@@ -1,0 +1,571 @@
+﻿using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
+using System.Runtime.CompilerServices;
+using System.Windows.Controls;
+using System.Diagnostics;
+
+namespace OpenTK.Wpf
+{
+    struct DrawArraysIndirectCommand
+    {
+        public UInt32 vertexCount = 0;
+        public UInt32 instanceCount = 1;
+        public UInt32 firstVertex = 0;
+        public UInt32 firstInstance = 0;
+        public Int32 meshIndex = 0;
+        private Int32 padding0= 0;
+        private Int32 padding1= 0;
+        private Int32 padding2= 0;
+        public DrawArraysIndirectCommand() { }
+    };
+    struct DrawElementsIndirectCommand
+    {
+        public UInt32 indexCount = 0;
+        public UInt32 instanceCount = 1;
+        public UInt32 firstIndex = 0;
+        public Int32 vertexOffset = 0;
+        public UInt32 firstInstance = 0;
+        public Int32 meshIndex = 0;
+        private Int32 padding0= 0;
+        private Int32 padding1= 0;
+
+        public DrawElementsIndirectCommand() { }
+    };
+
+    struct InstanceAttribute
+    {
+        public uint Color = 0xffffffff;
+        public float LineWidth = 1;
+        public int primitiveType = (int)PrimitiveType.LineStrip;
+        private int padding;
+        public InstanceAttribute() { }
+    }
+
+    struct Vertex
+    {
+        public Vector3 Position;
+        public Vector3 Normal = new Vector3(0, 0, 1);
+
+        public Vertex() { }
+
+        public Vertex(Vector3 p)
+        {
+            Position = p;
+        }
+
+        public Vertex(Vector3 p, Vector3 n)
+        {
+            Position = p;
+            Normal = n;
+        }
+    }
+
+    struct AABB
+    {
+        public Vector3 Min { get; set; } = new Vector3(float.MaxValue);
+        public Vector3 Max { get; set; } = new Vector3(float.MinValue);
+        public AABB() { }
+
+        public Vector3 Size()
+        {
+            return Max - Min;
+        }
+        public Vector3 Center()
+        {
+            return (Min + Max) / 2;
+        }
+
+        public void Merge(AABB other)
+        {
+            Min = Vector3.ComponentMin(Min, other.Min);
+            Max = Vector3.ComponentMax(Max, other.Max);
+        }
+        public void Merge(Vector3 p)
+        {
+            Min = Vector3.ComponentMin(Min, p);
+            Max = Vector3.ComponentMax(Max, p);
+        }
+        public void Reset()
+        {
+            Min = new Vector3(float.MaxValue);
+            Max = new Vector3(float.MinValue);
+        }
+    }
+
+    internal class Mesh
+    {
+        public UInt32 vertexCount = 0;
+        public UInt32 indexCount = 0;
+
+        public UInt32 firstIndex = 0;
+        public Int32 vertexOffset = 0; //first vertex
+
+        public UInt32 firstInstance = 0;
+        public UInt32 instanceCount = 1;
+
+        public PrimitiveType primitiveType = PrimitiveType.LineStrip;
+
+        private LineType _lineType = LineType.ByLayer;
+
+        public AABB AABB = new AABB();
+
+        public LineType LineType
+        {
+            get
+            {
+                if (_lineType == LineType.ByLayer)
+                    return Layer.LineType;
+                else
+                    return _lineType;
+            }
+            set
+            {
+                _lineType = value;
+            }
+        }
+
+        public Layer Layer { get; }
+
+        private Mesh() { }
+
+        public Mesh(Layer layer)
+        {
+            this.Layer = layer;
+        }
+    }
+    class MeshComparer : IComparer<Mesh>
+    {
+        public int Compare(Mesh? x, Mesh? y)
+        {
+            if (x == null) return -1;
+            if (y == null) return 1;
+
+            var ret = x.LineType.CompareTo(y.LineType);
+            if (ret == 0)
+                ret = x.primitiveType.CompareTo(y.primitiveType);
+            return ret;
+        }
+    }
+
+    internal class Layer : IEquatable<Layer>
+    {
+        public List<Mesh> Meshes { get; set; } = [];
+
+        private List<DrawArraysIndirectCommand> DrawArraysIndirectCommands = [];
+        private List<int> DrawArraysIndirectCommandCount = [];
+        private Buffer DrawArraysIndirectCommandsGPUBuffer = new Buffer();
+        private Buffer DrawArraysIndirectCommandCountGPUBuffer = new Buffer();
+
+        public List<DrawElementsIndirectCommand> DrawElementsIndirectCommands = [];
+        private List<int> DrawElementsIndirectCommandCount = [];
+        private Buffer DrawElementsIndirectCommandsGPUBuffer = new Buffer();
+        private Buffer DrawElementsIndirectCommandCountGPUBuffer = new Buffer();
+
+        public bool Enable { get; set; } = true;
+        public bool Frozen { get; set; } = false;
+
+        //unique
+        public string Name { get; } = "DefaultLayer";
+
+        public LineType LineType = LineType.Continuous;
+
+        public AABB AABB = new AABB();
+
+        public Layer() { }
+
+        public Layer(string name)
+        {
+            Name = name;
+        }
+
+        public bool Equals(Layer? other)
+        {
+            if (other == null) return false;
+            return Name.Equals(other.Name);
+        }
+
+        //sort meshes by line type and primitive type
+        public void Sort()
+        {
+            if (Meshes.Count == 0) return;
+
+            DrawArraysIndirectCommands.Clear();
+            DrawArraysIndirectCommandCount.Clear();
+
+            DrawElementsIndirectCommands.Clear();
+            DrawElementsIndirectCommandCount.Clear();
+
+            Meshes.Sort(new MeshComparer());
+
+            var preLineType = Meshes[0].LineType;
+            var prePrimitiveType = Meshes[0].primitiveType;
+
+            //if (Meshes[0].indexCount > 0)
+            //    DrawElementsIndirectCommandIndices.Add(0);
+            //else
+            //    DrawArraysIndirectCommandIndices.Add(0);
+
+            int preArrayIndex = 0;
+            int preElementIndex = 0;
+            for (int i = 0; i < Meshes.Count; i++)
+            {
+                var e = Meshes[i];
+
+                if (e.LineType != preLineType || prePrimitiveType != e.primitiveType)
+                {
+                    if (e.indexCount > 0)
+                    {
+                        DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count() - preElementIndex);
+                        preElementIndex = DrawElementsIndirectCommands.Count();
+                    }
+                    else
+                    {
+                        DrawArraysIndirectCommandCount.Add(DrawArraysIndirectCommands.Count() - preArrayIndex);
+                        preArrayIndex = DrawArraysIndirectCommands.Count();
+                    }
+                    preLineType = e.LineType;
+                    prePrimitiveType = e.primitiveType;
+                }
+
+                if (e.indexCount > 0)
+                {
+                    var cmd = new DrawElementsIndirectCommand();
+                    cmd.indexCount = e.indexCount;
+                    cmd.firstIndex = e.firstIndex;
+                    cmd.vertexOffset = e.vertexOffset;
+                    cmd.firstInstance = e.firstInstance;
+                    cmd.instanceCount = e.instanceCount;
+
+                    cmd.meshIndex = i;
+                    DrawElementsIndirectCommands.Add(cmd);
+                }
+                else
+                {
+                    var cmd = new DrawArraysIndirectCommand();
+                    cmd.vertexCount = e.vertexCount;
+                    cmd.firstVertex = (uint)e.vertexOffset;
+                    cmd.firstInstance = e.firstInstance;
+                    cmd.instanceCount = e.instanceCount;
+
+                    cmd.meshIndex = i;
+                    DrawArraysIndirectCommands.Add(cmd);
+                }
+            }
+            if (DrawElementsIndirectCommands.Count > 0)
+            {
+                DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count - preElementIndex);
+                DrawElementsIndirectCommandsGPUBuffer.Update(DrawElementsIndirectCommands);
+                DrawElementsIndirectCommandCountGPUBuffer.Update(DrawElementsIndirectCommandCount);
+            }
+            if (DrawArraysIndirectCommands.Count > 0)
+            {
+                DrawArraysIndirectCommandCount.Add(DrawArraysIndirectCommands.Count - preArrayIndex);
+                DrawArraysIndirectCommandsGPUBuffer.Update(DrawArraysIndirectCommands);
+                DrawArraysIndirectCommandCountGPUBuffer.Update(DrawArraysIndirectCommandCount);
+            }
+        }
+
+        public void Draw(int[] vbos, int ibo)
+        {
+            if (!Enable || Meshes.Count == 0) return;
+
+            //foreach(var mesh in Meshes)
+            //{
+            //    GL.MultiDrawArrays(mesh.primitiveType, [mesh.vertexOffset], [(int)mesh.vertexCount], 1);
+            //}
+
+            //draw arrays
+            GraphicsPipeline pipeline = null;
+            var pipeline0 = pipeline;
+
+            GL.BindBuffer(BufferTarget.DrawIndirectBuffer, DrawArraysIndirectCommandsGPUBuffer.Handle);
+            GL.BindBuffer(BufferTarget.ParameterBuffer, DrawArraysIndirectCommandCountGPUBuffer.Handle);
+
+            var stride0 = Unsafe.SizeOf<DrawArraysIndirectCommand>();
+            for (int i = 0, cmdOffset = 0; i < DrawArraysIndirectCommandCount.Count; ++i)
+            {
+                var cmd = DrawArraysIndirectCommands[cmdOffset];
+
+                pipeline0 = PipelineManager.GetPipeline(Meshes[cmd.meshIndex].LineType);
+
+                if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
+                {
+                    pipeline = pipeline0;
+                    pipeline.Bind(vbos);
+                }
+
+                //Debug.WriteLine($"==--=0==  {GL.GetError()}");
+                //GL.MultiDrawArraysIndirect(Meshes[cmd.meshIndex].primitiveType, cmdOffset * stride0, DrawArraysIndirectCommandCount[i], stride0);
+                GL.MultiDrawArraysIndirectCount(Meshes[cmd.meshIndex].primitiveType, cmdOffset * stride0, i * 4, DrawArraysIndirectCommandCount[i], stride0);
+                //Debug.WriteLine($"==--=1==  {GL.GetError()}");
+
+                cmdOffset += DrawArraysIndirectCommandCount[i];
+            }
+
+            //Debug.WriteLine($"==draw 0=== {Name} {GL.GetError()}");
+
+            //draw elements
+            pipeline = null;
+            GL.BindBuffer(BufferTarget.DrawIndirectBuffer, DrawElementsIndirectCommandsGPUBuffer.Handle);
+            GL.BindBuffer(BufferTarget.ParameterBuffer, DrawElementsIndirectCommandCountGPUBuffer.Handle);
+
+            var stride1 = Unsafe.SizeOf<DrawElementsIndirectCommand>();
+            for (int i = 0, cmdOffset = 0; i < DrawElementsIndirectCommandCount.Count; ++i)
+            {
+                var cmd = DrawElementsIndirectCommands[cmdOffset];
+
+                pipeline0 = PipelineManager.GetPipeline(Meshes[cmd.meshIndex].LineType);
+
+                if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
+                {
+                    pipeline = pipeline0;
+                    pipeline.Bind(vbos);
+                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo);
+                }
+
+                GL.MultiDrawElementsIndirectCount(Meshes[cmd.meshIndex].primitiveType, DrawElementsType.UnsignedShort,
+                    cmdOffset * stride1, i * 4, DrawElementsIndirectCommandCount[i], stride1);
+
+                cmdOffset += DrawElementsIndirectCommandCount[i];
+            }
+        }
+    }
+
+    internal class Scene
+    {
+        public List<Vertex> Vertices { get; set; } = [];
+        public List<UInt16> Indices { get; set; } = [];
+        public List<InstanceAttribute> InstanceAttributes = [];
+
+        public int VBO { get; private set; } = 0;
+        public int VBOInstanceAttributes { get; private set; } = 0;
+        public int IBO { get; private set; } = 0;
+
+        public List<Layer> Layers { get; set; } = [];
+
+        public AABB AABB = new AABB();
+
+        public void Reset()
+        {
+            Vertices.Clear();
+            Indices.Clear();
+            InstanceAttributes.Clear();
+            Layers.Clear();
+            AABB.Reset();
+        }
+
+        public Layer GetLayer(string name)
+        {
+            foreach (var layer in Layers)
+            {
+                if (layer.Name == name) return layer;
+            }
+            return null;
+        }
+        public void UpdateAABB()
+        {
+            foreach (var layer in Layers)
+            {
+                foreach (var mesh in layer.Meshes)
+                {
+                    if (mesh.indexCount > 0)
+                    {
+                        for (int i = 0; i < mesh.indexCount; ++i)
+                            mesh.AABB.Merge(Vertices[Indices[(int)mesh.firstIndex + i]].Position);
+                    }
+                    else
+                    {
+                        for (int i = 0; i < mesh.vertexCount; ++i)
+                            mesh.AABB.Merge(Vertices[(int)mesh.vertexOffset + i].Position);
+                    }
+                    layer.AABB.Merge(mesh.AABB);
+                }
+                AABB.Merge(layer.AABB);
+            }
+        }
+
+        public void UploadToGPU()
+        {
+            {
+                if (VBO == 0)
+                    VBO = GL.GenBuffer();
+                var tempData = Vertices.ToArray();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, VBO);
+                GL.BufferData(BufferTarget.ArrayBuffer, Vertices.Count * Unsafe.SizeOf<Vertex>(), tempData, BufferUsageHint.StaticDraw);
+            }
+
+            if (InstanceAttributes.Count > 0)
+            {
+                if (VBOInstanceAttributes == 0)
+                    VBOInstanceAttributes = GL.GenBuffer();
+                var tempData = InstanceAttributes.ToArray();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, VBOInstanceAttributes);
+                GL.BufferData(BufferTarget.ArrayBuffer, InstanceAttributes.Count * Unsafe.SizeOf<InstanceAttribute>(), tempData, BufferUsageHint.StaticDraw);
+            }
+            if (Indices.Count > 0)
+            {
+                if (IBO == 0)
+                    IBO = GL.GenBuffer();
+                var tempData = Indices.ToArray();
+                GL.BindBuffer(BufferTarget.ArrayBuffer, IBO);
+                GL.BufferData(BufferTarget.ArrayBuffer, Indices.Count * sizeof(UInt16), tempData, BufferUsageHint.StaticDraw);
+            }
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+
+            foreach (var layer in Layers)
+                layer.Sort();
+        }
+
+        public void Draw()
+        {
+            //GL.BindBuffer(BufferTarget.ElementArrayBuffer, IBO);
+            int[] vbos = [VBO, VBOInstanceAttributes];
+            foreach (var layer in Layers)
+                layer.Draw(vbos, IBO);
+        }
+
+        public static void BuildCube(Scene scene)
+        {
+            Vector3 a = (-1, -1, -1);
+            Vector3 b = (1, 1, 1);
+
+            Vector3[] pos = {
+                a,
+                (b.X, a.Y, a.Z),
+                (b.X, b.Y, a.Z),
+                (a.X, b.Y, a.Z),
+
+                (a.X, a.Y, b.Z),
+                (b.X, a.Y, b.Z),
+                b,
+                (a.X, b.Y, b.Z),
+            };
+
+            Vector3[] Positions = [
+                pos[0], pos[2], pos[1], pos[0], pos[3], pos[2],  //-z
+                pos[4], pos[5], pos[6], pos[4], pos[6], pos[7],  // z
+                pos[0], pos[4], pos[7], pos[0], pos[7], pos[3],  //-x
+                pos[1], pos[2], pos[6], pos[1], pos[6], pos[5],  //+x
+                pos[0], pos[5], pos[4], pos[0], pos[1], pos[5],  //-y
+                pos[3], pos[7], pos[6], pos[3], pos[6], pos[2],  //+y
+            ];
+
+            Vector3[] Normals = [
+                (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1),  //
+                (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1),   //
+                (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0),  //
+                (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0),   //
+                (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0),  //
+                (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0),   //
+            ];
+
+            for (var i = 0; i < Positions.Length; i++)
+                scene.Vertices.Add(new Vertex(Positions[i], Normals[i]));
+
+            Layer layer = new Layer();
+            scene.Layers.Add(layer);
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.primitiveType = (int)PrimitiveType.Triangles;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            Mesh mesh = new Mesh(layer);
+            mesh.vertexCount = (uint)scene.Vertices.Count;
+            mesh.primitiveType = PrimitiveType.Triangles;
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildTriangle(Scene scene)
+        {
+            scene.Vertices.Add(new Vertex(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vector3(1f, 0f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f)));
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.primitiveType = (int)PrimitiveType.Triangles;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh=new Mesh(layer);
+            mesh.vertexCount = 3;
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildQuad(Scene scene)
+        {
+            scene.Vertices.Add(new Vertex(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vector3(100f, 0f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vector3(100f, 100f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vector3(0f, 100f, 0f), new Vector3(0f, 0f, 1f)));
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.primitiveType = (int)PrimitiveType.LineLoop;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            //
+            //{
+            //    SubMesh subMesh = new SubMesh();
+            //    subMesh.firstIndex = 0;
+            //    subMesh.indexCount = 3;
+            //    scene.SubMeshes.Add(subMesh);
+            //    subMesh.firstIndex = 3;
+            //    scene.SubMeshes.Add(subMesh);
+            //}
+            {
+                Mesh mesh = new Mesh(layer);
+                mesh.primitiveType = PrimitiveType.LineLoop;
+                mesh.vertexCount = 4;
+
+                layer.Meshes.Add(mesh);
+            }
+        }
+        public static void BuildLine(Scene scene, Vector3 a,Vector3 b, Vector3 color)
+        {
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh = new Mesh(layer);
+            mesh.primitiveType = PrimitiveType.Lines;
+            mesh.vertexOffset = scene.Vertices.Count;
+            mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
+
+            scene.Vertices.Add(new Vertex(a));
+            scene.Vertices.Add(new Vertex(b));
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.Color = Common.PackUnorm4x8(color.X, color.Y, color.Z, 1f);
+            instanceAttribute.primitiveType = (int)PrimitiveType.Lines;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            mesh.vertexCount = 2;
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildAxis(Scene scene)
+        {
+            BuildLine(scene, (0, 0, 0), (1000, 0, 0), (1, 0, 0));
+            BuildLine(scene, (0, 0, 0), (0, 1000, 0), (0, 1, 0));
+            BuildLine(scene, (0, 0, 0), (0, 0, 1000), (0, 0, 1));
+        }
+    }
+}
