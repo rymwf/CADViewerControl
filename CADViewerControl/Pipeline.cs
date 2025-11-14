@@ -105,114 +105,6 @@ namespace OpenTK.Wpf
         }
 
     }
-    class GraphicsPipelineGrid3D : GraphicsPipeline
-    {
-        private static readonly string VertexShaderSource =
-            @"#version 330
-uniform UBOCamera {
-    mat4 _view;
-    mat4 _proj;
-    vec3 _eyePos;
-    float _viewportWidth;
-    float _near;
-    float _far;
-};
-vec3 UnprojectPoint(float x, float y, float z, mat4 view, mat4 projection) {
-    mat4 viewInv = inverse(view);
-    mat4 projInv = inverse(projection);
-    vec4 unprojectedPoint =  viewInv * projInv * vec4(x, y, z, 1.0);
-    return unprojectedPoint.xyz / unprojectedPoint.w;
-}
-
-out vec3 nearPoint;
-out vec3 farPoint;
-
-void main() {
-    vec2 p = vec2(((gl_VertexID & 1) << 2) - 1, ((gl_VertexID & 2) << 1) - 1);
-    nearPoint = UnprojectPoint(p.x, p.y, -1.0, _view, _proj).xyz;  // unprojecting on the near plane
-    farPoint = UnprojectPoint(p.x, p.y, 1.0, _view, _proj).xyz;   // unprojecting on the far plane
-    gl_Position = vec4(p, 0, 1.0);                                // using directly the clipped coordinates
-}
-";
-
-        private static readonly string FragmentShaderSource =
-@"#version 330
-out vec4 fragColor;
-// in vec2 vsTexcoord;
-
-in vec3 nearPoint;
-in vec3 farPoint;
-
-uniform UBOCamera {
-    mat4 _view;
-    mat4 _proj;
-    vec3 _eyePos;
-    float _viewportWidth;
-    float _near;
-    float _far;
-};
-
-vec4 grid(vec3 fragPos3D, float scale) {
-    vec2 coord = fragPos3D.xz * scale; // use the scale variable to set the distance between the lines
-    vec2 derivative = fwidth(coord);
-    vec2 grid = abs(fract(coord - 0.5) - 0.5) / derivative;
-    float line = min(grid.x, grid.y);
-    float minimumz = min(derivative.y, 1);
-    float minimumx = min(derivative.x, 1);
-
-    vec4 color = vec4(0.2, 0.2, 0.2, 1.0 - min(line, 1.0));
-
-    // z axis
-    if(fragPos3D.x > -0.1 * minimumx && fragPos3D.x < 0.1 * minimumx)
-        color.z = 1.0;
-    // x axis
-    if(fragPos3D.z > -0.1 * minimumz && fragPos3D.z < 0.1 * minimumz)
-        color.x = 1.0;
-    return color;
-}
-
-float computeDepth(vec3 pos) {
-    // clip space z is in [-1 1], need to map to range [0 1]
-    vec4 clip_space_pos = _proj * _view * vec4(pos.xyz, 1.0);
-    return (clip_space_pos.z / clip_space_pos.w) * 0.5 + 0.5;
-}
-
-float computeLinearDepth(vec3 pos) {
-    //clip space z is in [-1 1]
-    vec4 clip_space_pos = _proj * _view * vec4(pos.xyz, 1.0);
-    float clip_space_depth = (clip_space_pos.z / clip_space_pos.w);  // * 2.0 - 1.0;  // put back between -1 and 1
-    float linearDepth =
-        (2.0 * _near * _far) / (_far + _near - clip_space_depth * (_far - _near));  // get linear value between n and f
-    return linearDepth / _far;                                                      // normalize
-}
-
-void main() { 
-    //
-    float t = -nearPoint.y / (farPoint.y - nearPoint.y);
-    if (t <= 0) discard;
-
-    vec3 fragPos3D = nearPoint + t * (farPoint - nearPoint);
-
-    gl_FragDepth = computeDepth(fragPos3D);
-
-    float linearDepth = computeLinearDepth(fragPos3D);
-    float fading = max(0, (0.5 - linearDepth));
-
-    fragColor = grid(fragPos3D, 1);  // + grid(fragPos3D, 1);// * float(t > 0);
-    fragColor.a *= fading;
-
-    if (fragColor.a <= 0.01) discard;
-}
-";
-
-        public GraphicsPipelineGrid3D()
-        {
-            ShaderType[] shaderTypes = new ShaderType[] { ShaderType.VertexShader, ShaderType.FragmentShader };
-            string[] shaderCodes = new string[] { VertexShaderSource, FragmentShaderSource };
-            Program = CreateProgram(shaderTypes, shaderCodes);
-        }
-    }
-
     class GraphicsPipeline : Pipeline
     {
         protected int vao = GL.GenVertexArray();
@@ -324,7 +216,7 @@ void main()
             vertexInputAttributes.Add(vi);
         }
     }
-    class GraphicsPipelineVertexColor: GraphicsPipeline
+    class GraphicsPipelineVertexColor : GraphicsPipeline
     {
         private static readonly string VertexShaderSource =
 @"#version 450 core
@@ -456,6 +348,124 @@ void main()
             vi2.location = 1;
             vi2.binding = 2;
             vertexInputAttributes.Add(vi2);
+        }
+    }
+
+    class GraphicsPipelineGrid3D : GraphicsPipeline
+    {
+        private static readonly string VertexShaderSource =
+            @"#version 450
+uniform UBOCamera {
+    mat4 _viewProj;
+    mat4 _viewProjInv;
+    vec3 _eyePos;
+    float _viewportWidth;
+    float _near;
+    float _far;
+    int _isOrtho;
+    float _orthoScale;
+};
+vec3 UnprojectPoint(float x, float y, float z) {
+    vec4 unprojectedPoint =  _viewProjInv * vec4(x, y, z, 1.0);
+    return unprojectedPoint.xyz / unprojectedPoint.w;
+}
+
+out vec3 nearPoint;
+out vec3 farPoint;
+
+void main() {
+    vec2 p = vec2(((gl_VertexID & 1) << 2) - 1, ((gl_VertexID & 2) << 1) - 1);
+    nearPoint = UnprojectPoint(p.x, p.y, -1.0).xyz;  // unprojecting on the near plane
+    farPoint = UnprojectPoint(p.x, p.y, 1.0).xyz;   // unprojecting on the far plane
+    gl_Position = vec4(p, 0, 1.0);                  // using directly the clipped coordinates
+}
+";
+
+        private static readonly string FragmentShaderSource =
+@"#version 450
+out vec4 fragColor;
+// in vec2 vsTexcoord;
+
+in vec3 nearPoint;
+in vec3 farPoint;
+
+uniform UBOCamera {
+    mat4 _viewProj;
+    mat4 _viewProjInv;
+    vec3 _eyePos;
+    float _viewportWidth;
+    float _near;
+    float _far;
+    int _isOrtho;
+    float _orthoScale;
+};
+
+vec4 grid(vec3 fragPos3D, float scale) {
+    vec2 coord = fragPos3D.xy * scale; // use the scale variable to set the distance between the lines
+    vec2 derivative = fwidth(coord);
+    vec2 grid = abs(fract(coord - 0.5) - 0.5) / derivative;
+    float line = min(grid.x, grid.y);
+    float minimumz = min(derivative.y, 1);
+    float minimumx = min(derivative.x, 1);
+
+    vec4 color = vec4(0.2, 0.2, 0.2, 1.0 - min(line, 1.0));
+
+    // y axis
+    float cx=1.*minimumx;
+    float cz=1.*minimumz;
+    if(coord.x > -cx && coord.x < cx)
+        color.y = 1.0;
+    // x axis
+    if(coord.y > -cz && coord.y < cz)
+        color.x = 1.0;
+    return color;
+}
+
+float computeDepth(vec3 pos) {
+    // clip space z is in [-1 1], need to map to range [0 1]
+    vec4 clip_space_pos = _viewProj * vec4(pos.xyz, 1.0);
+    return (clip_space_pos.z / clip_space_pos.w) * 0.5 + 0.5;
+}
+
+float computeLinearDepth(vec3 pos) {
+    //clip space z is in [-1 1]
+    vec4 clip_space_pos = _viewProj * vec4(pos.xyz, 1.0);
+    float clip_space_depth = (clip_space_pos.z / clip_space_pos.w);  // * 2.0 - 1.0;  // put back between -1 and 1
+    float linearDepth =
+        (2.0 * _near * _far) / (_far + _near - clip_space_depth * (_far - _near));  // get linear value between n and f
+    return linearDepth / _far;                                                      // normalize
+}
+
+void main() { 
+    //
+    float t = -nearPoint.z / (farPoint.z - nearPoint.z);
+    if (t <= 0) discard;
+
+    vec3 fragPos3D = nearPoint + t * (farPoint - nearPoint);
+
+    gl_FragDepth = computeDepth(fragPos3D);
+
+    float linearDepth = computeLinearDepth(fragPos3D);
+    float fading = max(0, (0.5 - linearDepth));
+
+    float c=1.;
+    if(_isOrtho==1)
+        c=.02/(floor(_orthoScale)+1);
+    else
+        c=0.1/abs(floor(_eyePos.z*0.01)+.1);
+
+    fragColor = grid(fragPos3D, c);//  + grid(fragPos3D, 1);// * float(t > 0);
+    fragColor.a *= fading;
+
+    if (fragColor.a <= 0.01) discard;
+}
+";
+
+        public GraphicsPipelineGrid3D()
+        {
+            ShaderType[] shaderTypes = new ShaderType[] { ShaderType.VertexShader, ShaderType.FragmentShader };
+            string[] shaderCodes = new string[] { VertexShaderSource, FragmentShaderSource };
+            Program = CreateProgram(shaderTypes, shaderCodes);
         }
     }
 }

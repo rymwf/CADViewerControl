@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Security.RightsManagement;
 using System.Windows;
 using System.Windows.Input;
 using OpenTK.Graphics.OpenGL;
@@ -10,6 +11,13 @@ namespace OpenTK.Wpf
     struct UBOCameraData
     {
         public Matrix4 viewProj = Matrix4.Identity;
+        public Matrix4 viewProjInv = Matrix4.Identity;
+        public Vector3 eyePos;
+        public float viewportWidth;
+        public float zNear;
+        public float zFar;
+        public int isOrtho = 0;
+        public float orthoScale = 1;
         public UBOCameraData() { }
     };
 
@@ -28,7 +36,10 @@ namespace OpenTK.Wpf
         public float Fovy = 60;
 
         public float ZNear = 1f;
-        public float ZFar = 5000f;
+        public float ZFar = 100000f;
+
+        //public float OrthoNear = -1000f;
+        //public float OrthoFar = 1000f;
 
         public bool IsOrtho
         {
@@ -53,17 +64,29 @@ namespace OpenTK.Wpf
             float aspect = Width / (float)Height;
             Matrix4 proj = Matrix4.Identity;
 
+            var view = Matrix4.Invert(LocalTransform.GetMatrix() * ParentTransform.GetMatrix());
+
             if (IsOrtho)
             {
                 var w = Width / 2 * OrthoScale;
                 var h = Height / 2 * OrthoScale;
-                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, -500, 500);
+                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, 0, -view.Row3.Z + 1000);
             }
             else
+            {
                 proj = Matrix4.CreatePerspectiveFieldOfView(Common.Deg2Rad(Fovy), aspect, ZNear, ZFar);
+            }
 
-            var view = Matrix4.Invert(LocalTransform.GetMatrix() * ParentTransform.GetMatrix());
+
             uboCameraData.viewProj = view * proj;
+            uboCameraData.viewProjInv = Matrix4.Invert(uboCameraData.viewProj);
+
+            uboCameraData.eyePos = -view.Row3.Xyz;
+            uboCameraData.viewportWidth = Width;
+            uboCameraData.zNear = ZNear;
+            uboCameraData.zFar = ZFar;
+            uboCameraData.isOrtho = IsOrtho ? 1 : 0;
+            uboCameraData.orthoScale = OrthoScale;
 
             GPUBuffer.Update(uboCameraData);
         }
@@ -71,7 +94,7 @@ namespace OpenTK.Wpf
 
     class CameraController
     {
-        private Camera _initCamera;
+        public Camera InitCamera { get; set; }
 
         public Camera Camera
         {
@@ -95,20 +118,21 @@ namespace OpenTK.Wpf
             camera.IsOrtho = true;
             camera.LocalTransform.Translation = (0f, 0, 300);
 
-            _initCamera = (Camera)camera.Clone();
+            InitCamera = (Camera)camera.Clone();
             camera.UploadToGPU();
         }
         public void Reset()
         {
-            Camera.ParentTransform = _initCamera.ParentTransform;
-            Camera.LocalTransform = _initCamera.LocalTransform;
-            Camera.Fovy = _initCamera.Fovy;
+            Camera.ParentTransform = InitCamera.ParentTransform;
+            Camera.LocalTransform = InitCamera.LocalTransform;
+            Camera.Fovy = InitCamera.Fovy;
+            Camera.ParentTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
             Camera.UploadToGPU();
         }
 
         public void SetInitCamera(Camera cam)
         {
-            _initCamera = (Camera)cam.Clone();
+            InitCamera = (Camera)cam.Clone();
         }
 
         public void OnMouseMove(Point pos)
@@ -127,8 +151,7 @@ namespace OpenTK.Wpf
                     Camera.UploadToGPU();
                     preMousePos = pos;
                 }
-            }
-            else
+            } else
             {
                 if (leftBuffonDown || rightBuffonDown)
                 {
@@ -175,6 +198,7 @@ namespace OpenTK.Wpf
                 if (Camera.IsOrtho)
                 {
                     Camera.OrthoScale *= (10f - k) / 10f;
+                    Camera.ParentTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
                 }
                 else
                 {

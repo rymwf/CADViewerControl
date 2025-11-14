@@ -83,6 +83,7 @@ namespace OpenTK.Wpf
 
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.FramebufferSrgb);
+            GL.Enable(EnableCap.PolygonOffsetFill);
 
             GL.Enable(EnableCap.DebugOutput);
             GL.DebugMessageCallback(OnDebugMessage, 0);
@@ -130,11 +131,16 @@ namespace OpenTK.Wpf
                         var w = Math.Min(mainCamera.Width, mainCamera.Height);
 
                         //Trace.WriteLine($"{c}");
+                        //mainCamera = (Camera)mainCameraController.InitCamera.Clone();
+
+                        mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
+                        mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
+
                         mainCamera.ParentTransform.Translation = c;
                         mainCamera.OrthoScale = smax / w * 1.2f;
                         mainCamera.UploadToGPU();
 
-                        mainCameraController.SetInitCamera(mainCamera);
+                        mainCameraController.InitCamera = (Camera)mainCamera.Clone();
                     }
                     else
                     {
@@ -222,7 +228,12 @@ namespace OpenTK.Wpf
 
             mainCamera.GPUBuffer.Bind((int)BufferRangeTarget.UniformBuffer, 0);
 
-            axisScene.Draw();
+            GL.PolygonOffset(10, 10);
+            PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
+            GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+            GL.PolygonOffset(0, 0f);
+
+            //axisScene.Draw();
             testScene.Draw();
         }
 
