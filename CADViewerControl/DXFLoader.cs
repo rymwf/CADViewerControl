@@ -48,6 +48,16 @@ namespace OpenTK.Wpf
             //load dxf
             try
             {
+                var dxfVersion = DxfDocument.CheckDxfFileVersion(file);
+                // netDxf is only compatible with AutoCad2000 and higher DXF versions
+                Trace.WriteLine($"current dxf version {dxfVersion}");
+                if (dxfVersion < netDxf.Header.DxfVersion.AutoCad2000)
+                {
+                    Debug.WriteLine($"only support AutoCad2000 and higher DXF versions, current version {dxfVersion}");
+                    return false;
+                }
+
+
                 var doc = DxfDocument.Load(file);
                 if (doc == null)
                 {
@@ -61,8 +71,13 @@ namespace OpenTK.Wpf
                 Trace.WriteLine($"entity count {n0} block {n1} layer {n2} ");
 
                 foreach (var block in doc.Blocks)
-                    Trace.WriteLine($"block entity count {block.Name} {block.Entities.Count} ");
+                {
+                    
 
+                }
+                //    Trace.WriteLine($"block entity count {block.Name} {block.Entities.Count} ");
+
+                //counter
                 int loadEntityCount = doc.Entities.Points.Count();
                 loadEntityCount += doc.Entities.Lines.Count();
                 loadEntityCount += doc.Entities.Circles.Count();
@@ -74,6 +89,7 @@ namespace OpenTK.Wpf
                 loadEntityCount += doc.Entities.Faces3D.Count();
                 loadEntityCount += doc.Entities.Solids.Count();
                 loadEntityCount += doc.Entities.Meshes.Count();
+                loadEntityCount += doc.Entities.Inserts.Count();
 
                 Trace.WriteLine($"Loaded entity count: {loadEntityCount}");
 
@@ -84,66 +100,11 @@ namespace OpenTK.Wpf
                     scene.Layers.Add(layer);
                 }
 
-                foreach (var e in doc.Entities.Points)
-                    AddPoint(scene, e);
-                foreach (var e in doc.Entities.Lines)
-                    AddLine(scene, e);
-                foreach (var e in doc.Entities.Circles)
-                    AddCircle(scene, e);
-                foreach (var e in doc.Entities.Ellipses)
-                    AddEllipses(scene, e);
-                foreach (var e in doc.Entities.Arcs)
-                    AddArc(scene, e);
-                foreach (var e in doc.Entities.Polylines2D)
-                    AddPolyline2D(scene, e);
-                foreach (var e in doc.Entities.Polylines3D)
-                    AddPolyline3D(scene, e);
-                foreach (var e in doc.Entities.PolyfaceMeshes)
-                    AddPolyfaceMesh(scene, e);
-                foreach (var e in doc.Entities.Faces3D)
-                    AddFaces3D(scene, e);
-                foreach (var e in doc.Entities.Solids)
-                    AddSolid(scene, e);
-                foreach (var e in doc.Entities.Meshes)
-                    AddMesh(scene, e);
-
-                //TODO:
-                foreach (var e in doc.Entities.Traces)
-                    AddTrace(scene, e);
-                foreach (var e in doc.Entities.Inserts)
-                    AddInsert(scene, e);
-                foreach (var e in doc.Entities.Shapes)
-                    AddShape(scene, e);
-                foreach (var e in doc.Entities.PolygonMeshes)
-                    AddPolygonMesh(scene, e);
-                foreach (var e in doc.Entities.Texts)
-                    AddText(scene, e);
-                foreach (var e in doc.Entities.MTexts)
-                    AddMText(scene, e);
-                foreach (var e in doc.Entities.Hatches)
-                    AddHatch(scene, e);
-                foreach (var e in doc.Entities.Images)
-                    AddImage(scene, e);
-                foreach (var e in doc.Entities.Leaders)
-                    AddLeader(scene, e);
-                foreach (var e in doc.Entities.Tolerances)
-                    AddTolerance(scene, e);
-                foreach (var e in doc.Entities.Underlays)
-                    AddUnderlay(scene, e);
-                foreach (var e in doc.Entities.MLines)
-                    AddMLine(scene, e);
-                foreach (var e in doc.Entities.Dimensions)
-                    AddDimension(scene, e);
-                foreach (var e in doc.Entities.Splines)
-                    AddSpline(scene, e);
-                foreach (var e in doc.Entities.Rays)
-                    AddRay(scene, e);
-                foreach (var e in doc.Entities.Viewports)
-                    AddViewport(scene, e);
-                foreach (var e in doc.Entities.XLines)
-                    AddXLine(scene, e);
-                foreach (var e in doc.Entities.Wipeouts)
-                    AddWipeout(scene, e);
+                foreach (var e in doc.Entities.All)
+                    if (!AddEntity(scene, e))
+                    {
+                        Debug.WriteLine($"failed to load entity: {e.Type.ToString()} {e.CodeName}");
+                    }
 
                 //
                 scene.UpdateAABB();
@@ -155,7 +116,75 @@ namespace OpenTK.Wpf
 
             return true;
         }
-        private static void AddPoint(Scene scene, netDxf.Entities.Point point)
+        private static bool AddEntity(Scene scene, netDxf.Entities.EntityObject entity)
+        {
+            if (entity == null) return false;
+            switch (entity.Type)
+            {
+                case netDxf.Entities.EntityType.Arc:
+                    return AddEntity(scene, (netDxf.Entities.Arc)entity);
+                case netDxf.Entities.EntityType.Circle:
+                    return AddEntity(scene, (netDxf.Entities.Circle)entity);
+                case netDxf.Entities.EntityType.Dimension:
+                    return AddEntity(scene, (netDxf.Entities.Dimension)entity);
+                case netDxf.Entities.EntityType.Ellipse:
+                    return AddEntity(scene, (netDxf.Entities.Ellipse)entity);
+                case netDxf.Entities.EntityType.Face3D:
+                    return AddEntity(scene, (netDxf.Entities.Face3D)entity);
+                case netDxf.Entities.EntityType.Hatch:
+                    return AddEntity(scene, (netDxf.Entities.Hatch)entity);
+                case netDxf.Entities.EntityType.Image:
+                    return AddEntity(scene, (netDxf.Entities.Image)entity);
+                case netDxf.Entities.EntityType.Insert:
+                    return AddEntity(scene, (netDxf.Entities.Insert)entity);
+                case netDxf.Entities.EntityType.Leader:
+                    return AddEntity(scene, (netDxf.Entities.Leader)entity);
+                case netDxf.Entities.EntityType.Line:
+                    return AddEntity(scene, (netDxf.Entities.Line)entity);
+                case netDxf.Entities.EntityType.Mesh:
+                    return AddEntity(scene, (netDxf.Entities.Mesh)entity);
+                case netDxf.Entities.EntityType.MLine:
+                    return AddEntity(scene, (netDxf.Entities.MLine)entity);
+                case netDxf.Entities.EntityType.MText:
+                    return AddEntity(scene, (netDxf.Entities.MText)entity);
+                case netDxf.Entities.EntityType.Point:
+                    return AddEntity(scene, (netDxf.Entities.Point)entity);
+                case netDxf.Entities.EntityType.PolyfaceMesh:
+                    return AddEntity(scene, (netDxf.Entities.PolyfaceMesh)entity);
+                case netDxf.Entities.EntityType.PolygonMesh:
+                    return AddEntity(scene, (netDxf.Entities.PolygonMesh)entity);
+                case netDxf.Entities.EntityType.Polyline2D:
+                    return AddEntity(scene, (netDxf.Entities.Polyline2D)entity);
+                case netDxf.Entities.EntityType.Polyline3D:
+                    return AddEntity(scene, (netDxf.Entities.Polyline3D)entity);
+                case netDxf.Entities.EntityType.Ray:
+                    return AddEntity(scene, (netDxf.Entities.Ray)entity);
+                case netDxf.Entities.EntityType.Shape:
+                    return AddEntity(scene, (netDxf.Entities.Shape)entity);
+                case netDxf.Entities.EntityType.Solid:
+                    return AddEntity(scene, (netDxf.Entities.Solid)entity);
+                case netDxf.Entities.EntityType.Spline:
+                    return AddEntity(scene, (netDxf.Entities.Spline)entity);
+                case netDxf.Entities.EntityType.Text:
+                    return AddEntity(scene, (netDxf.Entities.Text)entity);
+                case netDxf.Entities.EntityType.Tolerance:
+                    return AddEntity(scene, (netDxf.Entities.Tolerance)entity);
+                case netDxf.Entities.EntityType.Trace:
+                    return AddEntity(scene, (netDxf.Entities.Trace)entity);
+                case netDxf.Entities.EntityType.Underlay:
+                    return AddEntity(scene, (netDxf.Entities.Underlay)entity);
+                case netDxf.Entities.EntityType.Viewport:
+                    return AddEntity(scene, (netDxf.Entities.Viewport)entity);
+                case netDxf.Entities.EntityType.Wipeout:
+                    return AddEntity(scene, (netDxf.Entities.Wipeout)entity);
+                case netDxf.Entities.EntityType.XLine:
+                    return AddEntity(scene, (netDxf.Entities.XLine)entity);
+                default:
+                    Trace.TraceWarning($"unknown entity type {entity.Type.ToString()}");
+                    return false;
+            }
+        }
+        private static bool AddEntity(Scene scene, netDxf.Entities.Point point)
         {
             var layer = scene.GetLayer(point.Layer.Name);
 
@@ -175,9 +204,10 @@ namespace OpenTK.Wpf
 
             var p = new Vertex(Map(point.Position));
             scene.Vertices.Add(p);
+            return true;
         }
 
-        private static void AddLine(Scene scene, netDxf.Entities.Line line)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Line line)
         {
             var layer = scene.GetLayer(line.Layer.Name);
 
@@ -195,23 +225,27 @@ namespace OpenTK.Wpf
             instanceAttribute.LineWidth = GetLineWidth(line.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
+            return true;
         }
-        private static void AddEllipses(Scene scene, netDxf.Entities.Ellipse ellipse)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Ellipse ellipse)
         {
             var polyline = ellipse.ToPolyline2D(PRECISION);
-            AddPolyline2D(scene, polyline);
+            AddEntity(scene, polyline);
+            return true;
         }
-        private static void AddCircle(Scene scene, netDxf.Entities.Circle circle)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Circle circle)
         {
             var polyline = circle.ToPolyline2D(PRECISION);
-            AddPolyline2D(scene, polyline);
+            AddEntity(scene, polyline);
+            return true;
         }
-        private static void AddArc(Scene scene, netDxf.Entities.Arc arc)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Arc arc)
         {
             var polyline = arc.ToPolyline2D(PRECISION);
-            AddPolyline2D(scene, polyline);
+            AddEntity(scene, polyline);
+            return true;
         }
-        private static void AddPolyline2D(Scene scene, netDxf.Entities.Polyline2D polyline)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Polyline2D polyline)
         {
             var vertices = polyline.PolygonalVertexes(PRECISION);
 
@@ -239,8 +273,9 @@ namespace OpenTK.Wpf
                 var v = vertices[0];
                 scene.Vertices.Add(new Vertex(((float)v.X, (float)v.Y, 0f)));
             }
+            return true;
         }
-        private static void AddPolyline3D(Scene scene, netDxf.Entities.Polyline3D polyline)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Polyline3D polyline)
         {
             var vertices = polyline.PolygonalVertexes(PRECISION);
 
@@ -268,8 +303,9 @@ namespace OpenTK.Wpf
                 var v = vertices[0];
                 scene.Vertices.Add(new Vertex(Map(vertices[0])));
             }
+            return true;
         }
-        private static void AddPolyfaceMesh(Scene scene, netDxf.Entities.PolyfaceMesh polyFaceMesh)
+        private static bool AddEntity(Scene scene, netDxf.Entities.PolyfaceMesh polyFaceMesh)
         {
             var layer = scene.GetLayer(polyFaceMesh.Layer.Name);
 
@@ -310,10 +346,11 @@ namespace OpenTK.Wpf
             }
             foreach (var v in polyFaceMesh.Vertexes)
                 scene.Vertices.Add(new Vertex(Map(v)));
+            return true;
         }
-        private static void AddFaces3D(Scene scene, netDxf.Entities.Face3D face3D)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Face3D face3D)
         {
-            Trace.WriteLine($"face3d {face3D.Linetype}");
+            //Trace.WriteLine($"face3d {face3D.Linetype}");
             //var vertices = face3D.PolygonalVertexes(PRECISION);
 
             var layer = scene.GetLayer(face3D.Layer.Name);
@@ -341,10 +378,11 @@ namespace OpenTK.Wpf
             scene.Vertices.Add(new Vertex(Map(face3D.FirstVertex), Map(n)));
             scene.Vertices.Add(new Vertex(Map(face3D.ThirdVertex), Map(n)));
             scene.Vertices.Add(new Vertex(Map(face3D.FourthVertex), Map(n)));
+            return true;
         }
-        private static void AddSolid(Scene scene, netDxf.Entities.Solid solid)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Solid solid)
         {
-            //Trace.WriteLine($"face3d {solid.Linetype}");
+            //Trace.WriteLine($"load solid {solid.CodeName}");
 
             var layer = scene.GetLayer(solid.Layer.Name);
             var mesh = new Mesh(layer);
@@ -370,8 +408,9 @@ namespace OpenTK.Wpf
             scene.Vertices.Add(new Vertex(Map3D(solid.SecondVertex), new OpenTK.Mathematics.Vector3(0, 0, Math.Sign(n))));
             scene.Vertices.Add(new Vertex(Map3D(solid.ThirdVertex), new OpenTK.Mathematics.Vector3(0, 0, Math.Sign(n))));
             scene.Vertices.Add(new Vertex(Map3D(solid.FourthVertex), new OpenTK.Mathematics.Vector3(0, 0, Math.Sign(n))));
+            return true;
         }
-        private static void AddMesh(Scene scene, netDxf.Entities.Mesh dxfmesh)
+        private static bool AddEntity(Scene scene, netDxf.Entities.Mesh dxfmesh)
         {
             var layer = scene.GetLayer(dxfmesh.Layer.Name);
             var mesh = new Mesh(layer);
@@ -412,28 +451,95 @@ namespace OpenTK.Wpf
                 }
             }
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
+            return true;
         }
-        public static void AddTrace(Scene scene, netDxf.Entities.Trace trace) { }
-        public static void AddInsert(Scene scene, netDxf.Entities.Insert insert) { }
-        public static void AddShape(Scene scene, netDxf.Entities.Shape shape) { }
-        public static void AddPolygonMesh(Scene scene, netDxf.Entities.PolygonMesh polygonMesh) { }
-        public static void AddText(Scene scene, netDxf.Entities.Text text)
+        public static bool AddEntity(Scene scene, netDxf.Entities.Insert insert)
         {
+            //Trace.WriteLine($"loading insert {insert.CodeName} {insert.Block.Name}");
+            foreach (var entity in insert.Block.Entities)
+                AddEntity(scene, entity);
+
             //
-            //
+            foreach (var entity in insert.Explode())
+                AddEntity(scene, entity);
+            return true;
         }
-        public static void AddMText(Scene scene, netDxf.Entities.MText mtext) { }
-        public static void AddHatch(Scene scene, netDxf.Entities.Hatch hatch) { }
-        public static void AddImage(Scene scene, netDxf.Entities.Image image) { }
-        public static void AddLeader(Scene scene, netDxf.Entities.Leader leader) { }
-        public static void AddTolerance(Scene scene, netDxf.Entities.Tolerance tolerance) { }
-        public static void AddUnderlay(Scene scene, netDxf.Entities.Underlay underlay) { }
-        public static void AddMLine(Scene scene, netDxf.Entities.MLine mline) { }
-        public static void AddDimension(Scene scene, netDxf.Entities.Dimension dimension) { }
-        public static void AddSpline(Scene scene, netDxf.Entities.Spline spline) { }
-        public static void AddRay(Scene scene, netDxf.Entities.Ray ray) { }
-        public static void AddViewport(Scene scene, netDxf.Entities.Viewport viewport) { }
-        public static void AddXLine(Scene scene, netDxf.Entities.XLine xline) { }
-        public static void AddWipeout(Scene scene, netDxf.Entities.Wipeout wipeout) { }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Trace trace)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Shape shape)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.PolygonMesh polygonMesh)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Text text)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.MText mtext)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Hatch hatch)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Image image)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Leader leader)
+        {
+
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Tolerance tolerance)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Underlay underlay)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.MLine mline)
+        {
+            foreach (var entity in mline.Explode())
+                AddEntity(scene, entity);
+            return true;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Dimension dimension)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Spline spline)
+        {
+            AddEntity(scene, spline.ToPolyline3D(PRECISION));
+            return true;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Ray ray)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Viewport viewport)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.XLine xline)
+        {
+            return false;
+        }
+        public static bool AddEntity(Scene scene, netDxf.Entities.Wipeout wipeout)
+        {
+            return false;
+        }
     }
 }
