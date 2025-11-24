@@ -2,8 +2,8 @@
 using System.Collections;
 using System.Diagnostics;
 using OpenTK.Mathematics;
-using System.ComponentModel;
-using netDxf.Blocks;
+using System.Drawing;
+using LibTessDotNet;
 
 namespace OpenTK.Wpf
 {
@@ -72,6 +72,30 @@ namespace OpenTK.Wpf
             var A = Math.Clamp((uint)a * 255, 0, 255);
 
             return (A << 24) | (B << 16) | (G << 8) | R;
+        }
+        public static void Triangulate(List<List<PointF>> contours, out List<float> vertices)
+        {
+            vertices = new List<float>();
+            var tess = new Tess();
+
+            foreach (var contour in contours)
+            {
+                var contourVerts = new ContourVertex[contour.Count];
+                for (int i = 0; i < contour.Count; i++)
+                {
+                    //contourVerts[i].Position = new Vec3 { X = contour[i].X, Y = -contour[i].Y, Z = 0 }; // Y 翻转
+                    contourVerts[i].Position = new Vec3 { X = contour[i].X, Y = contour[i].Y, Z = 0 }; 
+                }
+                tess.AddContour(contourVerts, ContourOrientation.Original);
+            }
+
+            tess.Tessellate(WindingRule.Positive, ElementType.Polygons, 3);
+
+            foreach (var idx in tess.Elements)
+            {
+                vertices.Add(tess.Vertices[idx].Position.X);
+                vertices.Add(tess.Vertices[idx].Position.Y);
+            }
         }
     }
 

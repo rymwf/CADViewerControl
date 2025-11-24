@@ -5,6 +5,8 @@ using System.Windows.Media.Animation;
 using netDxf.GTE;
 using System.Net.NetworkInformation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Drawing.Drawing2D;
 
 namespace OpenTK.Wpf
 {
@@ -31,6 +33,22 @@ namespace OpenTK.Wpf
         private static uint PackUnorm4x8(netDxf.AciColor a)
         {
             return Common.PackUnorm4x8(a.R, a.G, a.B, 1);
+        }
+
+        private static uint GetColor(netDxf.AciColor a, netDxf.Tables.Layer layer)
+        {
+            var col = a.ToColor();
+            if (a.IsByLayer && layer != null)
+                col = System.Drawing.Color.FromArgb(layer.Color.R, layer.Color.G, layer.Color.B);
+            return Common.PackUnorm4x8(col.R, col.G, col.B, 255);
+        }
+        private static OpenTK.Mathematics.Vector2 Map(Vector2 p, float rotation)
+        {
+            return Map(netDxf.MathHelper.Transform(p, rotation, CoordinateSystem.World, CoordinateSystem.Object));
+        }
+        private static OpenTK.Mathematics.Vector3 Map(Vector3 p, Vector3 n)
+        {
+            return Map(netDxf.MathHelper.Transform(p, n, CoordinateSystem.World, CoordinateSystem.Object));
         }
         //private static LineType Map(netDxf.Tables.Linetype lineType)
         //{
@@ -70,29 +88,6 @@ namespace OpenTK.Wpf
                 var n2 = doc.Layers.Count();
                 Trace.WriteLine($"entity count {n0} block {n1} layer {n2} ");
 
-                foreach (var block in doc.Blocks)
-                {
-                    
-
-                }
-                //    Trace.WriteLine($"block entity count {block.Name} {block.Entities.Count} ");
-
-                //counter
-                int loadEntityCount = doc.Entities.Points.Count();
-                loadEntityCount += doc.Entities.Lines.Count();
-                loadEntityCount += doc.Entities.Circles.Count();
-                loadEntityCount += doc.Entities.Ellipses.Count();
-                loadEntityCount += doc.Entities.Arcs.Count();
-                loadEntityCount += doc.Entities.Polylines2D.Count();
-                loadEntityCount += doc.Entities.Polylines3D.Count();
-                loadEntityCount += doc.Entities.PolyfaceMeshes.Count();
-                loadEntityCount += doc.Entities.Faces3D.Count();
-                loadEntityCount += doc.Entities.Solids.Count();
-                loadEntityCount += doc.Entities.Meshes.Count();
-                loadEntityCount += doc.Entities.Inserts.Count();
-
-                Trace.WriteLine($"Loaded entity count: {loadEntityCount}");
-
                 foreach (var e in doc.Layers)
                 {
                     Trace.WriteLine($"layer name {e.Name}, linetypename {e.Linetype.Name}");
@@ -119,6 +114,11 @@ namespace OpenTK.Wpf
         private static bool AddEntity(Scene scene, netDxf.Entities.EntityObject entity)
         {
             if (entity == null) return false;
+            //if (
+            //    entity.Type != netDxf.Entities.EntityType.PolyfaceMesh
+            //    //&&entity.Type != netDxf.Entities.EntityType.Solid
+            //    ) return true;
+
             switch (entity.Type)
             {
                 case netDxf.Entities.EntityType.Arc:
@@ -184,6 +184,9 @@ namespace OpenTK.Wpf
                     return false;
             }
         }
+
+        //var 
+
         private static bool AddEntity(Scene scene, netDxf.Entities.Point point)
         {
             var layer = scene.GetLayer(point.Layer.Name);
@@ -197,13 +200,12 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(point.Color);
+            instanceAttribute.Color = GetColor(point.Color, point.Layer);
             instanceAttribute.LineWidth = GetLineWidth(point.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
 
-            var p = new Vertex(Map(point.Position));
-            scene.Vertices.Add(p);
+            scene.Vertices.Add(new Vertex(Map(point.Position)));
             return true;
         }
 
@@ -221,7 +223,7 @@ namespace OpenTK.Wpf
             scene.Vertices.Add(new Vertex(Map(line.StartPoint)));
             scene.Vertices.Add(new Vertex(Map(line.EndPoint)));
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(line.Color);
+            instanceAttribute.Color = GetColor(line.Color, line.Layer);
             instanceAttribute.LineWidth = GetLineWidth(line.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
@@ -259,19 +261,21 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(polyline.Color);
+            instanceAttribute.Color = GetColor(polyline.Color, polyline.Layer);
             instanceAttribute.LineWidth = GetLineWidth(polyline.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             foreach (var v in vertices)
-                scene.Vertices.Add(new Vertex(((float)v.X, (float)v.Y, 0f)));
+            {
+                scene.Vertices.Add(new Vertex(Map(netDxf.MathHelper.Transform(v, polyline.Normal, polyline.Elevation))));
+            }
 
             if (polyline.IsClosed)
             {
                 mesh.vertexCount += 1;
                 var v = vertices[0];
-                scene.Vertices.Add(new Vertex(((float)v.X, (float)v.Y, 0f)));
+                scene.Vertices.Add(new Vertex(Map(netDxf.MathHelper.Transform(v, polyline.Normal, polyline.Elevation))));
             }
             return true;
         }
@@ -289,19 +293,21 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(polyline.Color);
+            instanceAttribute.Color = GetColor(polyline.Color, polyline.Layer);
             instanceAttribute.LineWidth = GetLineWidth(polyline.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             foreach (var v in vertices)
                 scene.Vertices.Add(new Vertex(Map(v)));
+            //scene.Vertices.Add(new Vertex(Map(netDxf.MathHelper.Transform(v, polyline.Normal, CoordinateSystem.Object, CoordinateSystem.World))));
 
             if (polyline.IsClosed)
             {
                 mesh.vertexCount += 1;
                 var v = vertices[0];
                 scene.Vertices.Add(new Vertex(Map(vertices[0])));
+                //scene.Vertices.Add(new Vertex(Map(netDxf.MathHelper.Transform(v, polyline.Normal, CoordinateSystem.Object, CoordinateSystem.World))));
             }
             return true;
         }
@@ -322,7 +328,7 @@ namespace OpenTK.Wpf
                 mesh.indexCount = (UInt32)face.VertexIndexes.Length;
 
                 var instanceAttribute = new InstanceAttribute();
-                instanceAttribute.Color = PackUnorm4x8(polyFaceMesh.Color);
+                instanceAttribute.Color = GetColor(polyFaceMesh.Color, polyFaceMesh.Layer);
                 instanceAttribute.LineWidth = GetLineWidth(polyFaceMesh.Lineweight);
                 instanceAttribute.primitiveType = (int)mesh.primitiveType;
                 scene.InstanceAttributes.Add(instanceAttribute);
@@ -350,9 +356,6 @@ namespace OpenTK.Wpf
         }
         private static bool AddEntity(Scene scene, netDxf.Entities.Face3D face3D)
         {
-            //Trace.WriteLine($"face3d {face3D.Linetype}");
-            //var vertices = face3D.PolygonalVertexes(PRECISION);
-
             var layer = scene.GetLayer(face3D.Layer.Name);
             var mesh = new Mesh(layer);
             layer.Meshes.Add(mesh);
@@ -363,7 +366,7 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(face3D.Color);
+            instanceAttribute.Color = GetColor(face3D.Color, face3D.Layer);
             instanceAttribute.LineWidth = GetLineWidth(face3D.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
@@ -394,7 +397,7 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(solid.Color);
+            instanceAttribute.Color = GetColor(solid.Color, solid.Layer);
             instanceAttribute.LineWidth = GetLineWidth(solid.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
@@ -422,7 +425,7 @@ namespace OpenTK.Wpf
             mesh.firstInstance = (uint)scene.InstanceAttributes.Count;
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.Color = PackUnorm4x8(dxfmesh.Color);
+            instanceAttribute.Color = GetColor(dxfmesh.Color, dxfmesh.Layer);
             instanceAttribute.LineWidth = GetLineWidth(dxfmesh.Lineweight);
             instanceAttribute.primitiveType = (int)mesh.primitiveType;
             scene.InstanceAttributes.Add(instanceAttribute);
@@ -480,7 +483,42 @@ namespace OpenTK.Wpf
         }
         public static bool AddEntity(Scene scene, netDxf.Entities.Text text)
         {
-            return false;
+            //var a = text.Style.FontFile;
+            var font = text.Style.FontFile;
+            switch (font)
+            {
+                case "simplex.shx":
+                case "txt.shx":
+                case "romans.shx":
+                    font = "Arial";  // 或者 "SimSun" 用于中文
+                    break;
+                default:
+                    font = text.Style.FontFamilyName;
+                    break;
+            }
+            if (font == null)
+                font = "Arial";
+
+
+            //Trace.WriteLine($"====== {text.Linetype.ToString()} {text.Style.ToString()} {text.Style.FontFile} {text.Style.FontFamilyName} {text.Value}");
+
+            var textPath = FontLoader.GetFontPath(text.Value, font, (float)text.Height);
+
+            List<OpenTK.Mathematics.Vector3> positions=[];
+            for (int i = 0; i < textPath.Count(); i += 2)
+            {
+                Vector3 p = new Vector3(textPath[i], textPath[i + 1], 0);
+
+                var rotM = Matrix3.RotationZ(text.Rotation);
+                p = rotM * p;
+                p += text.Position;
+                positions.Add(Map(p));
+            }
+            var arr = positions.ToArray();
+
+            Scene.BuildTriangles(scene, arr, GetColor(text.Color, text.Layer));
+
+            return true;
         }
         public static bool AddEntity(Scene scene, netDxf.Entities.MText mtext)
         {

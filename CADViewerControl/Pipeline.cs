@@ -94,7 +94,7 @@ namespace OpenTK.Wpf
         }
 
 
-        public static GraphicsPipeline GetPipeline(LineType lineType)
+        public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType)
         {
             //switch (lineType)
             //{

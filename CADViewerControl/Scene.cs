@@ -3,6 +3,7 @@ using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 using System.Windows.Controls;
 using System.Diagnostics;
+using System.Drawing;
 
 namespace OpenTK.Wpf
 {
@@ -48,15 +49,19 @@ namespace OpenTK.Wpf
 
         public Vertex() { }
 
+        public Vertex(float x, float y, float z)
+        {
+            Position = new Vector3(x, y, z);
+        }
         public Vertex(Vector3 p)
         {
-            Position = p;
+            Position = new Vector3(p);
         }
 
         public Vertex(Vector3 p, Vector3 n)
         {
-            Position = p;
-            Normal = n;
+            Position = new Vector3(p);
+            Normal = new Vector3(n);
         }
     }
 
@@ -286,7 +291,9 @@ namespace OpenTK.Wpf
             {
                 var cmd = DrawArraysIndirectCommands[cmdOffset];
 
-                pipeline0 = PipelineManager.GetPipeline(Meshes[cmd.meshIndex].LineType);
+                var mesh = Meshes[cmd.meshIndex];
+
+                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType);
 
                 if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
                 {
@@ -302,8 +309,6 @@ namespace OpenTK.Wpf
                 cmdOffset += DrawArraysIndirectCommandCount[i];
             }
 
-            //Debug.WriteLine($"==draw 0=== {Name} {GL.GetError()}");
-
             //draw elements
             pipeline = null;
             GL.BindBuffer(BufferTarget.DrawIndirectBuffer, DrawElementsIndirectCommandsGPUBuffer.Handle);
@@ -314,7 +319,8 @@ namespace OpenTK.Wpf
             {
                 var cmd = DrawElementsIndirectCommands[cmdOffset];
 
-                pipeline0 = PipelineManager.GetPipeline(Meshes[cmd.meshIndex].LineType);
+                var mesh = Meshes[cmd.meshIndex];
+                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType);
 
                 if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
                 {
@@ -566,6 +572,130 @@ namespace OpenTK.Wpf
             BuildLine(scene, (0, 0, 0), (1000, 0, 0), (1, 0, 0));
             BuildLine(scene, (0, 0, 0), (0, 1000, 0), (0, 1, 0));
             BuildLine(scene, (0, 0, 0), (0, 0, 1000), (0, 0, 1));
+        }
+        public static void BuildLineStrip(Scene scene, Vector3[] points)
+        {
+            //
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh = new Mesh(layer);
+            mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.vertexOffset = scene.Vertices.Count;
+            mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
+
+            foreach (var p in points)
+            {
+                scene.Vertices.Add(new Vertex(p));
+            }
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.Color = Common.PackUnorm4x8(255, 255, 255, 255);
+            instanceAttribute.primitiveType = (int)mesh.primitiveType;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            mesh.vertexCount = (uint)points.Count();
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildLineStrip(Scene scene, PointF[] points)
+        {
+            List<Vector3> points2 = [];
+            foreach (var p in points)
+                points2.Add(new Vector3(p.X, p.Y, 0));
+            var arr = points2.ToArray();
+            BuildLineStrip(scene, arr);
+        }
+        public static void BuildTriangles(Scene scene, float[] points)
+        {
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh = new Mesh(layer);
+            mesh.primitiveType = PrimitiveType.Triangles;
+            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.vertexOffset = scene.Vertices.Count;
+            mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
+
+            for (int i = 0; i < points.Count(); i += 2)
+            {
+                scene.Vertices.Add(new Vertex(points[i], points[i + 1], 0));
+            }
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.Color = Common.PackUnorm4x8(255, 255, 255, 255);
+            instanceAttribute.primitiveType = (int)mesh.primitiveType;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildTriangles(Scene scene, Vector2[] points)
+        {
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh = new Mesh(layer);
+            mesh.primitiveType = PrimitiveType.Triangles;
+            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.vertexOffset = scene.Vertices.Count;
+            mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
+
+            foreach (var p in points)
+                scene.Vertices.Add(new Vertex(p.X, p.Y, 0));
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.Color = Common.PackUnorm4x8(255, 255, 255, 255);
+            instanceAttribute.primitiveType = (int)mesh.primitiveType;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
+            layer.Meshes.Add(mesh);
+        }
+        public static void BuildTriangles(Scene scene, Vector3[] points, uint col)
+        {
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            Mesh mesh = new Mesh(layer);
+            mesh.primitiveType = PrimitiveType.Triangles;
+            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.vertexOffset = scene.Vertices.Count;
+            mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
+
+            foreach (var p in points)
+                scene.Vertices.Add(new Vertex(p.X, p.Y, p.Z));
+
+            var instanceAttribute = new InstanceAttribute();
+            instanceAttribute.Color = col;
+            instanceAttribute.primitiveType = (int)mesh.primitiveType;
+            scene.InstanceAttributes.Add(instanceAttribute);
+
+            mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
+            layer.Meshes.Add(mesh);
         }
     }
 }

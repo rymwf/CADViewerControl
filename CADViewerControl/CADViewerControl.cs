@@ -23,6 +23,8 @@ namespace OpenTK.Wpf
 
         private DpiScale dpiScale;
 
+        public bool ShowGrid { get; set; } = true;
+
         private static void OnDebugMessage(
     DebugSource source,     // Source of the debugging message.
     DebugType type,         // Type of the debugging message.
@@ -102,6 +104,11 @@ namespace OpenTK.Wpf
             aabb.Merge((2, 2, 2));
 
             Trace.WriteLine($"{aabb.Center()}");
+
+            //var textPath = FontLoader.GetFontPath("ABC", "Arial", 12);
+            //Scene.BuildTriangles(testScene, textPath);
+            //testScene.UploadToGPU();
+            //ShowGrid = false;
         }
 
         protected override void OnDrop(DragEventArgs e)
@@ -130,14 +137,13 @@ namespace OpenTK.Wpf
                         var smax = Math.Max(s.X, s.Y);
                         var w = Math.Min(mainCamera.Width, mainCamera.Height);
 
-                        //Trace.WriteLine($"{c}");
-                        //mainCamera = (Camera)mainCameraController.InitCamera.Clone();
-
                         mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
                         mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
 
                         mainCamera.ParentTransform.Translation = c;
-                        mainCamera.OrthoScale = smax / w * 1.2f;
+
+                        if (smax > 0)
+                            mainCamera.OrthoScale = smax / w * 1.2f;
                         mainCamera.UploadToGPU();
 
                         mainCameraController.InitCamera = (Camera)mainCamera.Clone();
@@ -228,10 +234,13 @@ namespace OpenTK.Wpf
 
             mainCamera.GPUBuffer.Bind((int)BufferRangeTarget.UniformBuffer, 0);
 
-            GL.PolygonOffset(10, 10);
-            PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
-            GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
-            GL.PolygonOffset(0, 0f);
+            if (ShowGrid)
+            {
+                GL.PolygonOffset(10, 10);
+                PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
+                GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+                GL.PolygonOffset(0, 0f);
+            }
 
             //axisScene.Draw();
             testScene.Draw();

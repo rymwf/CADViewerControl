@@ -70,7 +70,7 @@ namespace OpenTK.Wpf
             {
                 var w = Width / 2 * OrthoScale;
                 var h = Height / 2 * OrthoScale;
-                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, 0, -view.Row3.Z + 1000);
+                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, -1000, -view.Row3.Z + 1000);
             }
             else
             {
