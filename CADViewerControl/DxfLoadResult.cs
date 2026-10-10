@@ -12,7 +12,9 @@ namespace OpenTK.Wpf
     public enum DxfLoadIssueKind
     {
         UnsupportedEntity,
-        ConversionFailed
+        ConversionFailed,
+        MissingExternalResource,
+        StyleDegraded
     }
 
     /// <summary>Diagnostic information for a skipped or partially imported entity.</summary>

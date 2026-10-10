@@ -46,22 +46,33 @@ namespace OpenTK.Wpf
     {
         public Vector3 Position;
         public Vector3 Normal = new Vector3(0, 0, 1);
+        public Vector2 TexCoord;
 
         public Vertex() { }
 
         public Vertex(float x, float y, float z)
         {
             Position = new Vector3(x, y, z);
+            TexCoord = Vector2.Zero;
         }
         public Vertex(Vector3 p)
         {
             Position = new Vector3(p);
+            TexCoord = Vector2.Zero;
         }
 
         public Vertex(Vector3 p, Vector3 n)
         {
             Position = new Vector3(p);
             Normal = new Vector3(n);
+            TexCoord = Vector2.Zero;
+        }
+
+        public Vertex(Vector3 p, Vector3 n, Vector2 texCoord)
+        {
+            Position = new Vector3(p);
+            Normal = new Vector3(n);
+            TexCoord = new Vector2(texCoord.X, texCoord.Y);
         }
     }
 
@@ -110,7 +121,11 @@ namespace OpenTK.Wpf
         public UInt32 firstInstance = 0;
         public UInt32 instanceCount = 1;
 
+        public int TextureIndex = -1;
+
         public PrimitiveType primitiveType = PrimitiveType.LineStrip;
+
+        public int TextureHandle;
 
         private LineType _lineType = LineType.ByLayer;
 
@@ -146,6 +161,8 @@ namespace OpenTK.Wpf
             if (y == null) return 1;
 
             var ret = x.LineType.CompareTo(y.LineType);
+            if (ret == 0)
+                ret = x.TextureHandle.CompareTo(y.TextureHandle);
             if (ret == 0)
                 ret = x.primitiveType.CompareTo(y.primitiveType);
             if (ret == 0)
@@ -209,12 +226,13 @@ namespace OpenTK.Wpf
             var preLineType = Meshes[0].LineType;
             var prePrimitiveType = Meshes[0].primitiveType;
             var preUsesIndices = Meshes[0].indexCount > 0;
+            var preTextureHandle = Meshes[0].TextureHandle;
             for (int i = 0; i < Meshes.Count; i++)
             {
                 var e = Meshes[i];
 
                 var usesIndices = e.indexCount > 0;
-                if (i > 0 && (e.LineType != preLineType || e.primitiveType != prePrimitiveType || usesIndices != preUsesIndices))
+                if (i > 0 && (e.LineType != preLineType || e.primitiveType != prePrimitiveType || usesIndices != preUsesIndices || e.TextureHandle != preTextureHandle))
                 {
                     if (preUsesIndices)
                     {
@@ -229,6 +247,7 @@ namespace OpenTK.Wpf
                     preLineType = e.LineType;
                     prePrimitiveType = e.primitiveType;
                     preUsesIndices = usesIndices;
+                    preTextureHandle = e.TextureHandle;
                 }
 
                 if (e.indexCount > 0)
@@ -277,7 +296,7 @@ namespace OpenTK.Wpf
 
         public void Draw(int[] vbos, int ibo)
         {
-            if (!Enable || Meshes.Count == 0) return;
+            if (!Enable || Frozen || Meshes.Count == 0) return;
 
             //foreach(var mesh in Meshes)
             //{
@@ -298,7 +317,9 @@ namespace OpenTK.Wpf
 
                 var mesh = Meshes[cmd.meshIndex];
 
-                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType);
+                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType, mesh.TextureHandle != 0);
+                GL.ActiveTexture(TextureUnit.Texture0);
+                GL.BindTexture(TextureTarget.Texture2D, mesh.TextureHandle);
 
                 if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
                 {
@@ -325,7 +346,9 @@ namespace OpenTK.Wpf
                 var cmd = DrawElementsIndirectCommands[cmdOffset];
 
                 var mesh = Meshes[cmd.meshIndex];
-                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType);
+                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType, mesh.TextureHandle != 0);
+                GL.ActiveTexture(TextureUnit.Texture0);
+                GL.BindTexture(TextureTarget.Texture2D, mesh.TextureHandle);
 
                 if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
                 {
@@ -355,6 +378,7 @@ namespace OpenTK.Wpf
         public List<Vertex> Vertices { get; set; } = [];
         public List<UInt16> Indices { get; set; } = [];
         public List<InstanceAttribute> InstanceAttributes = [];
+        public List<SceneImageTexture> ImageTextures { get; } = [];
 
         public int VBO { get; private set; } = 0;
         public int VBOInstanceAttributes { get; private set; } = 0;
@@ -368,10 +392,13 @@ namespace OpenTK.Wpf
         {
             foreach (var layer in Layers)
                 layer.Dispose();
+            foreach (var texture in ImageTextures)
+                texture.Dispose();
 
             Vertices.Clear();
             Indices.Clear();
             InstanceAttributes.Clear();
+            ImageTextures.Clear();
             Layers.Clear();
             AABB.Reset();
         }
@@ -439,6 +466,14 @@ namespace OpenTK.Wpf
                 GL.BufferData(BufferTarget.ArrayBuffer, Indices.Count * sizeof(UInt16), tempData, BufferUsageHint.StaticDraw);
             }
             GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+
+            foreach (var texture in ImageTextures)
+                texture.Upload();
+            foreach (var layer in Layers)
+            foreach (var mesh in layer.Meshes)
+                mesh.TextureHandle = mesh.TextureIndex >= 0 && mesh.TextureIndex < ImageTextures.Count
+                    ? ImageTextures[mesh.TextureIndex].Handle
+                    : 0;
 
             foreach (var layer in Layers)
                 layer.Sort();
@@ -728,6 +763,51 @@ namespace OpenTK.Wpf
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
             layer.Meshes.Add(mesh);
+        }
+    }
+
+    internal sealed class SceneImageTexture : IDisposable
+    {
+        public int Width { get; }
+        public int Height { get; }
+        public byte[] Pixels { get; }
+        public int Handle { get; private set; }
+
+        public SceneImageTexture(int width, int height, byte[] pixels)
+        {
+            Width = width;
+            Height = height;
+            Pixels = pixels;
+        }
+
+        public void Upload()
+        {
+            if (Handle == 0)
+                Handle = GL.GenTexture();
+            GL.BindTexture(TextureTarget.Texture2D, Handle);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+            GL.TexImage2D(
+                TextureTarget.Texture2D,
+                0,
+                PixelInternalFormat.Rgba8,
+                Width,
+                Height,
+                0,
+                PixelFormat.Rgba,
+                PixelType.UnsignedByte,
+                Pixels);
+            GL.BindTexture(TextureTarget.Texture2D, 0);
+        }
+
+        public void Dispose()
+        {
+            if (Handle != 0)
+                GL.DeleteTexture(Handle);
+            Handle = 0;
         }
     }
 }

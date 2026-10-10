@@ -2,6 +2,7 @@ using System.IO;
 using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
+using netDxf.Objects;
 using OpenTK.Wpf;
 using Xunit;
 using DxfVector3 = netDxf.Vector3;
@@ -40,12 +41,96 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void UnsupportedEntityProducesPartialResultAndKeepsSupportedGeometry()
+    public void RayIsConvertedToFiniteGeometryWithoutSkippingTheEntity()
     {
         var path = Save(document =>
         {
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
-            document.Entities.Add(new Ray(new DxfVector3(5, 5, 0), new DxfVector3(1, 0, 0)));
+            document.Entities.Add(new Ray(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(2, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(4, outcome.Scene!.Vertices.Count);
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ModelSpaceLoadIgnoresPaperSpaceEntities()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.ActiveLayout = Layout.ModelSpaceName;
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)));
+            document.Layouts.Add(new Layout("Sheet1"));
+            document.Entities.ActiveLayout = "Sheet1";
+            document.Entities.Add(new Line(new DxfVector3(100, 100, 0), new DxfVector3(200, 100, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene!.AABB.Min);
+            Assert.Equal(new OpenTK.Mathematics.Vector3(10, 0, 0), outcome.Scene.AABB.Max);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void UnresolvedRaysInsideAnInsertCountAsOneSkippedTopLevelEntity()
+    {
+        var block = new Block("RayBlock");
+        block.Entities.Add(new Ray(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+        block.Entities.Add(new Ray(new DxfVector3(0, 1, 0), new DxfVector3(0, 1, 0)));
+        var path = Save(document => document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0))));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.LoadedEntityCount);
+            Assert.Equal(1, outcome.Result.SkippedEntityCount);
+            Assert.False(outcome.Scene!.AABB.IsValid);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InsertWithFiniteGeometryRemainsLoadedWhenOneInfiniteChildIsSkipped()
+    {
+        var block = new Block("MixedGeometryBlock");
+        block.Entities.Add(new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0)));
+        block.Entities.Add(new Ray(new DxfVector3(100, 100, 0), new DxfVector3(1, 0, 0)));
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)));
+            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)));
         });
 
         try
@@ -54,13 +139,9 @@ public sealed class DxfLoaderTests
 
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
-            Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            Assert.Equal(1, outcome.Result.SkippedEntityCount);
-            var issue = Assert.Single(outcome.Result.Issues);
-            Assert.Equal(DxfLoadIssueKind.UnsupportedEntity, issue.Kind);
-            Assert.Equal("RAY", issue.EntityType);
-            Assert.Equal(2, outcome.Scene!.Vertices.Count);
-
+            Assert.Equal(2, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
             outcome.Scene.Dispose();
         }
         finally
@@ -153,9 +234,11 @@ public sealed class DxfLoaderTests
 
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
-            Assert.Equal(4, outcome.Scene!.Indices.Count);
-            Assert.Equal(new ushort[] { 1, 2, 2, 0 }, outcome.Scene.Indices);
-            Assert.Equal(2, outcome.Scene.Layers.Single(layer => layer.Name == "0").Meshes.Count);
+            Assert.Empty(outcome.Scene!.Indices);
+            var meshes = outcome.Scene.Layers.Single(layer => layer.Name == "0").Meshes;
+            Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines && mesh.vertexCount == 4);
+            Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles && mesh.vertexCount == 3);
+            Assert.Equal(2, meshes.Count);
 
             outcome.Scene.Dispose();
         }
@@ -193,6 +276,516 @@ public sealed class DxfLoaderTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void CenteredTextUsesItsAlignmentPointAsTheHorizontalCenter()
+    {
+        var text = new Text("CENTER", new netDxf.Vector2(100, 20), 10)
+        {
+            Alignment = TextAlignment.BaselineCenter
+        };
+        var path = Save(document => document.Entities.Add(text));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
+            var centerX = (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0;
+            Assert.InRange(Math.Abs(centerX - 100), 0, 0.01);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void TopRightTextUsesItsAlignmentPointAsTheUpperRightCorner()
+    {
+        var text = new Text("TOP", new netDxf.Vector2(100, 50), 10)
+        {
+            Alignment = TextAlignment.TopRight
+        };
+        var path = Save(document => document.Entities.Add(text));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
+            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.X) - 100), 0, 0.01);
+            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.Y) - 50), 0, 0.01);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void FontOutlinePreservesTheCounterInTheLetterO()
+    {
+        var path = Save(document => document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20)));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
+            var center = new OpenTK.Mathematics.Vector2(
+                (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2,
+                (vertices.Min(vertex => vertex.Y) + vertices.Max(vertex => vertex.Y)) / 2);
+
+            for (var i = 0; i < vertices.Length; i += 3)
+                Assert.False(PointInTriangle(center, vertices[i], vertices[i + 1], vertices[i + 2]));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextCreatesSeparateTextGeometryForEachLine()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new MText(@"First\PSecond", new netDxf.Vector2(10, 20), 5)
+            {
+                AttachmentPoint = MTextAttachmentPoint.MiddleCenter
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.True(
+                outcome.Result.Status == DxfLoadStatus.Success,
+                string.Join(Environment.NewLine, outcome.Result.Issues.Select(issue => $"{issue.Kind}: {issue.Message}")));
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var textMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
+            Assert.True(textMeshes.Length >= 2);
+            var textVertices = textMeshes.SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position)).ToArray();
+            var centerX = (textVertices.Min(vertex => vertex.X) + textVertices.Max(vertex => vertex.X)) / 2.0;
+            Assert.InRange(Math.Abs(centerX - 10), 0, 0.01);
+            Assert.True(outcome.Scene.AABB.IsValid);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InfiniteEntitiesProduceFiniteGeometryAroundTheDrawing()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 10, 0)));
+            document.Entities.Add(new Ray(new DxfVector3(5, 5, 0), new DxfVector3(1, 0, 0)));
+            document.Entities.Add(new XLine(new DxfVector3(5, 5, 0), new DxfVector3(0, 1, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(3, outcome.Result.LoadedEntityCount);
+            Assert.True(outcome.Scene!.AABB.IsValid);
+            Assert.True(outcome.Scene.AABB.Max.X > 10);
+            Assert.True(outcome.Scene.AABB.Min.Y < 0);
+            Assert.Equal(3, outcome.Scene.Layers.SelectMany(layer => layer.Meshes).Count(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PolygonMeshConvertsToTriangleGeometry()
+    {
+        var mesh = new PolygonMesh(
+            2,
+            2,
+            new[]
+            {
+                new DxfVector3(0, 0, 0),
+                new DxfVector3(10, 0, 0),
+                new DxfVector3(0, 10, 0),
+                new DxfVector3(10, 10, 0)
+            });
+        var path = Save(document => document.Entities.Add(mesh));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene.AABB.Min);
+            Assert.Equal(new OpenTK.Mathematics.Vector3(10, 10, 0), outcome.Scene.AABB.Max);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SplineKeepsItsThreeDimensionalControlGeometry()
+    {
+        var spline = new Spline(new[]
+        {
+            new DxfVector3(0, 0, 0),
+            new DxfVector3(10, 0, 10),
+            new DxfVector3(20, 10, 20)
+        });
+        var path = Save(document => document.Entities.Add(spline));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.True(outcome.Scene!.AABB.Max.Z > 0);
+            Assert.Contains(outcome.Scene.Vertices, vertex => vertex.Position.Z > 0);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WipeoutTriangulatesClockwiseBoundaryAndReportsMaskingLimitations()
+    {
+        var boundary = new ClippingBoundary(new[]
+        {
+            new netDxf.Vector2(10, 10),
+            new netDxf.Vector2(10, 0),
+            new netDxf.Vector2(0, 0),
+            new netDxf.Vector2(0, 10)
+        });
+        var wipeout = new Wipeout(boundary)
+        {
+            Normal = new DxfVector3(0, 1, 0),
+            Elevation = 2
+        };
+        var path = Save(document => document.Entities.Add(wipeout));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var area = 0.0;
+            for (var index = triangles.vertexOffset; index < triangles.vertexOffset + triangles.vertexCount; index += 3)
+            {
+                var a = outcome.Scene.Vertices[index].Position;
+                var b = outcome.Scene.Vertices[index + 1].Position;
+                var c = outcome.Scene.Vertices[index + 2].Position;
+                area += OpenTK.Mathematics.Vector3.Cross(b - a, c - a).Length / 2.0;
+            }
+            Assert.Equal(100, area);
+            Assert.True(outcome.Scene.AABB.Size().Z > 0);
+            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("WIPEOUT", StringComparison.Ordinal));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SolidHatchTessellationPreservesAnInteriorHole()
+    {
+        var outer = new Polyline2D(
+            new[] { new netDxf.Vector2(0, 0), new netDxf.Vector2(100, 0), new netDxf.Vector2(100, 100), new netDxf.Vector2(0, 100) },
+            true);
+        var inner = new Polyline2D(
+            new[] { new netDxf.Vector2(25, 25), new netDxf.Vector2(75, 25), new netDxf.Vector2(75, 75), new netDxf.Vector2(25, 75) },
+            true);
+        var pattern = HatchPattern.Solid;
+        var hatch = new Hatch(
+            pattern,
+            new[]
+            {
+                new HatchBoundaryPath(new EntityObject[] { outer }),
+                new HatchBoundaryPath(new EntityObject[] { inner })
+            },
+            false);
+        var path = Save(document => document.Entities.Add(hatch));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var area = 0.0;
+            for (var index = triangles.vertexOffset; index < triangles.vertexOffset + triangles.vertexCount; index += 3)
+            {
+                var a = outcome.Scene.Vertices[index].Position;
+                var b = outcome.Scene.Vertices[index + 1].Position;
+                var c = outcome.Scene.Vertices[index + 2].Position;
+                area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+            }
+            Assert.True(Math.Abs(area - 7500) < 1, $"Expected hatch area 7500, got {area}.");
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchClipsItsPatternLinesToBoundary()
+    {
+        var boundary = new Polyline2D(
+            new[] { new netDxf.Vector2(0, 0), new netDxf.Vector2(10, 0), new netDxf.Vector2(10, 10), new netDxf.Vector2(0, 10) },
+            true);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 5)
+        };
+        var pattern = new HatchPattern("TEST", new[] { line });
+        var hatch = new Hatch(pattern, new[] { new HatchBoundaryPath(new EntityObject[] { boundary }) }, false);
+        var path = Save(document => document.Entities.Add(hatch));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var lineMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).Where(mesh =>
+            {
+                if (mesh.primitiveType != OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip || mesh.vertexCount != 2)
+                    return false;
+                var first = outcome.Scene.Vertices[mesh.vertexOffset].Position;
+                var second = outcome.Scene.Vertices[mesh.vertexOffset + 1].Position;
+                return Math.Abs(first.Y - 5) < 1e-4 && Math.Abs(second.Y - 5) < 1e-4;
+            }).ToList();
+            var lineMesh = Assert.Single(lineMeshes);
+            Assert.Equal(2u, lineMesh.vertexCount);
+            var first = outcome.Scene.Vertices[lineMesh.vertexOffset].Position;
+            var second = outcome.Scene.Vertices[lineMesh.vertexOffset + 1].Position;
+            Assert.Equal(0, first.X);
+            Assert.Equal(10, second.X);
+            Assert.Equal(5, first.Y);
+            Assert.Equal(5, second.Y);
+            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SimpleLinetypeDashPatternCreatesVisibleDashSegments()
+    {
+        var path = Save(document =>
+        {
+            var dash = new netDxf.Tables.Linetype(
+                "TEST_DASH",
+                new netDxf.Tables.LinetypeSegment[]
+                {
+                    new netDxf.Tables.LinetypeSimpleSegment(5),
+                    new netDxf.Tables.LinetypeSimpleSegment(-5)
+                });
+            document.Linetypes.Add(dash);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(20, 0, 0)) { Linetype = dash });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes));
+            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Lines, mesh.primitiveType);
+            Assert.Equal(4u, mesh.vertexCount);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).ToArray();
+            Assert.Equal(0, vertices[0].Position.X);
+            Assert.Equal(5, vertices[1].Position.X);
+            Assert.Equal(10, vertices[2].Position.X);
+            Assert.Equal(15, vertices[3].Position.X);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void EntityTransparencyIsPreservedInPackedVertexStyle()
+    {
+        var path = Save(document =>
+        {
+            var line = new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0))
+            {
+                Transparency = new netDxf.Transparency(50)
+            };
+            document.Entities.Add(line);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var instance = Assert.Single(outcome.Scene!.InstanceAttributes);
+            Assert.Equal(128, (int)(instance.Color >> 24));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LayerTransparencyAppliesToByLayerEntityColor()
+    {
+        var path = Save(document =>
+        {
+            var layer = new netDxf.Tables.Layer("HalfTransparent")
+            {
+                Transparency = new netDxf.Transparency(50)
+            };
+            document.Layers.Add(layer);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var instance = Assert.Single(outcome.Scene!.InstanceAttributes);
+            Assert.Equal(128, (int)(instance.Color >> 24));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void FrozenAndInvisibleLayersRetainTheirVisibilityState()
+    {
+        var path = Save(document =>
+        {
+            var frozen = new netDxf.Tables.Layer("Frozen") { IsFrozen = true };
+            var invisible = new netDxf.Tables.Layer("Invisible") { IsVisible = false };
+            document.Layers.Add(frozen);
+            document.Layers.Add(invisible);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)) { Layer = frozen });
+            document.Entities.Add(new Line(new DxfVector3(10, 0, 0), new DxfVector3(11, 0, 0)) { Layer = invisible });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.True(outcome.Scene!.Layers.Single(layer => layer.Name == "Frozen").Frozen);
+            Assert.False(outcome.Scene.Layers.Single(layer => layer.Name == "Invisible").Enable);
+            Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.vertexCount == 2);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ZeroLengthLinetypeFallsBackToContinuousWithAStyleDiagnostic()
+    {
+        var path = Save(document =>
+        {
+            var zeroLength = new netDxf.Tables.Linetype(
+                "ZERO_LENGTH",
+                new netDxf.Tables.LinetypeSegment[]
+                {
+                    new netDxf.Tables.LinetypeSimpleSegment(0),
+                    new netDxf.Tables.LinetypeSimpleSegment(0)
+                });
+            document.Linetypes.Add(zeroLength);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Linetype = zeroLength });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes));
+            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, mesh.primitiveType);
+            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("zero", StringComparison.OrdinalIgnoreCase));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SampleDrawingLoadsExtendedEntitiesAndRasterTexture()
+    {
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../models/sample.dxf"));
+        Assert.True(File.Exists(path), $"Sample DXF was not found at {path}.");
+
+        var outcome = DXFLoader.Load(path);
+
+        Assert.NotNull(outcome.Scene);
+        Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+        Assert.True(outcome.Result.LoadedEntityCount > 20);
+        Assert.True(
+            outcome.Result.SkippedEntityCount == 0,
+            string.Join(Environment.NewLine, outcome.Result.Issues.Select(issue => $"{issue.EntityType}: {issue.Kind}: {issue.Message}")));
+        Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+        Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource);
+        Assert.Single(outcome.Scene!.ImageTextures);
+        Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.TextureIndex == 0 && mesh.vertexCount > 0);
+        Assert.True(outcome.Scene.AABB.IsValid);
+
+        outcome.Scene.Dispose();
     }
 
     [Fact]
@@ -244,6 +837,27 @@ public sealed class DxfLoaderTests
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
         document.Save(path);
         return path;
+    }
+
+    private static bool PointInTriangle(
+        OpenTK.Mathematics.Vector2 point,
+        OpenTK.Mathematics.Vector3 a,
+        OpenTK.Mathematics.Vector3 b,
+        OpenTK.Mathematics.Vector3 c)
+    {
+        static float Cross(OpenTK.Mathematics.Vector2 p1, OpenTK.Mathematics.Vector2 p2, OpenTK.Mathematics.Vector2 p3)
+        {
+            return (p2.X - p1.X) * (p3.Y - p1.Y) - (p2.Y - p1.Y) * (p3.X - p1.X);
+        }
+
+        var va = new OpenTK.Mathematics.Vector2(a.X, a.Y);
+        var vb = new OpenTK.Mathematics.Vector2(b.X, b.Y);
+        var vc = new OpenTK.Mathematics.Vector2(c.X, c.Y);
+        var first = Cross(va, vb, point);
+        var second = Cross(vb, vc, point);
+        var third = Cross(vc, va, point);
+        return first >= -1e-5f && second >= -1e-5f && third >= -1e-5f ||
+               first <= 1e-5f && second <= 1e-5f && third <= 1e-5f;
     }
 }
 

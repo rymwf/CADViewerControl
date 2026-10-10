@@ -96,12 +96,17 @@ namespace OpenTK.Wpf
 
         public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType)
         {
+            return GetPipeline(lineType, primitiveType, false);
+        }
+
+        public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
+        {
             //switch (lineType)
             //{
             //    case LineType.Center:
             //        brea
             //}
-            return GetPipeline<GraphicsPipelineContinuous>();
+            return textured ? GetPipeline<GraphicsPipelineTexture>() : GetPipeline<GraphicsPipelineContinuous>();
         }
 
     }
@@ -154,9 +159,9 @@ namespace OpenTK.Wpf
 
 layout(location=0) in vec3 vPosition;
 layout(location=1) in vec3 vNormal;
-layout(location=2) in uvec4 vInstanceAttribute;
+layout(location=3) in uvec4 vInstanceAttribute;
 
-layout(location=0) out vec3 vsColor;
+layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
 
 layout(binding=0) uniform UBOCamera
@@ -167,7 +172,7 @@ layout(binding=0) uniform UBOCamera
 void main()
 {
     gl_Position = viewProj*vec4(vPosition, 1);
-    vsColor= unpackUnorm4x8(vInstanceAttribute.x).xyz;
+    vsColor= unpackUnorm4x8(vInstanceAttribute.x);
 }
 ";
 
@@ -176,12 +181,12 @@ void main()
 
 layout(location=0) out vec4 oColor;
 
-layout(location=0) in vec3 vsColor;
+layout(location=0) in vec4 vsColor;
 layout(location=1) in vec3 vsNormal;
 
 void main()
 {
-    oColor = vec4(vsColor,1);
+    oColor = vsColor;
     //oColor = vec4(vsNormal,1);
     //oColor = vec4(1,1,0,1);
 }
@@ -198,7 +203,7 @@ void main()
             vi.componentCount = 3;
             vi.type = VertexAttribPointerType.Float;
             vi.normalized = false;
-            vi.stride = sizeof(float) * 6;
+            vi.stride = sizeof(float) * 8;
             vi.offset = 0;
             vertexInputAttributes.Add(vi);
 
@@ -207,6 +212,14 @@ void main()
             vertexInputAttributes.Add(vi);
 
             vi.location = 2;
+            vi.binding = 0;
+            vi.componentCount = 2;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 8;
+            vi.offset = sizeof(float) * 6;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 3;
             vi.binding = 1;
             vi.componentCount = 4;
             vi.type = VertexAttribPointerType.UnsignedInt;
@@ -214,6 +227,95 @@ void main()
             vi.offset = 0;
             vi.divisor = 1;
             vertexInputAttributes.Add(vi);
+        }
+    }
+
+    class GraphicsPipelineTexture : GraphicsPipeline
+    {
+        private static readonly string VertexShaderSource =
+@"#version 450 core
+
+layout(location=0) in vec3 vPosition;
+layout(location=1) in vec3 vNormal;
+layout(location=2) in vec2 vTexCoord;
+layout(location=3) in uvec4 vInstanceAttribute;
+
+layout(location=0) out vec4 vsColor;
+layout(location=1) out vec2 vsTexCoord;
+
+layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+};
+
+void main()
+{
+    gl_Position = viewProj * vec4(vPosition, 1);
+    vsColor = unpackUnorm4x8(vInstanceAttribute.x);
+    vsTexCoord = vTexCoord;
+}
+";
+
+        private static readonly string FragmentShaderSource =
+@"#version 450 core
+
+layout(location=0) out vec4 oColor;
+layout(location=0) in vec4 vsColor;
+layout(location=1) in vec2 vsTexCoord;
+layout(binding=0) uniform sampler2D imageTexture;
+
+void main()
+{
+    vec4 color = texture(imageTexture, vsTexCoord) * vsColor;
+    if (color.a <= 0.001)
+        discard;
+    oColor = color;
+}
+";
+
+        public GraphicsPipelineTexture()
+        {
+            Program = CreateProgram(
+                [ShaderType.VertexShader, ShaderType.FragmentShader],
+                [VertexShaderSource, FragmentShaderSource]);
+
+            vertexInputAttributes.Add(new VertexInputAttributeDescription
+            {
+                location = 0,
+                binding = 0,
+                componentCount = 3,
+                type = VertexAttribPointerType.Float,
+                stride = sizeof(float) * 8,
+                offset = 0
+            });
+            vertexInputAttributes.Add(new VertexInputAttributeDescription
+            {
+                location = 1,
+                binding = 0,
+                componentCount = 3,
+                type = VertexAttribPointerType.Float,
+                stride = sizeof(float) * 8,
+                offset = sizeof(float) * 3
+            });
+            vertexInputAttributes.Add(new VertexInputAttributeDescription
+            {
+                location = 2,
+                binding = 0,
+                componentCount = 2,
+                type = VertexAttribPointerType.Float,
+                stride = sizeof(float) * 8,
+                offset = sizeof(float) * 6
+            });
+            vertexInputAttributes.Add(new VertexInputAttributeDescription
+            {
+                location = 3,
+                binding = 1,
+                componentCount = 4,
+                type = VertexAttribPointerType.UnsignedInt,
+                stride = Unsafe.SizeOf<InstanceAttribute>(),
+                offset = 0,
+                divisor = 1
+            });
         }
     }
     class GraphicsPipelineVertexColor : GraphicsPipeline

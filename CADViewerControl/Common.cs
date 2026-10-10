@@ -75,6 +75,14 @@ namespace OpenTK.Wpf
         }
         public static void Triangulate(List<List<PointF>> contours, out List<float> vertices)
         {
+            Triangulate(contours, WindingRule.Positive, out vertices);
+        }
+
+        public static void Triangulate(
+            List<List<PointF>> contours,
+            WindingRule windingRule,
+            out List<float> vertices)
+        {
             vertices = new List<float>();
             var tess = new Tess();
 
@@ -89,7 +97,7 @@ namespace OpenTK.Wpf
                 tess.AddContour(contourVerts, ContourOrientation.Original);
             }
 
-            tess.Tessellate(WindingRule.Positive, ElementType.Polygons, 3);
+            tess.Tessellate(windingRule, ElementType.Polygons, 3);
 
             foreach (var idx in tess.Elements)
             {

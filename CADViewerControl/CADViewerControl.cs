@@ -88,6 +88,8 @@ namespace OpenTK.Wpf
             Trace.WriteLine(GL.GetString(StringName.ShadingLanguageVersion));
 
             GL.Enable(EnableCap.DepthTest);
+            GL.Enable(EnableCap.Blend);
+            GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha);
             GL.Enable(EnableCap.FramebufferSrgb);
             GL.Enable(EnableCap.PolygonOffsetFill);
 

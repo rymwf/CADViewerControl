@@ -10,7 +10,7 @@ namespace OpenTK.Wpf
     {
         public static bool HasFont(string font)
         {
-            InstalledFontCollection fonts = new InstalledFontCollection();
+            using InstalledFontCollection fonts = new InstalledFontCollection();
             foreach (var f in fonts.Families)
             {
                 if (string.Equals(f.Name, font, StringComparison.OrdinalIgnoreCase))
@@ -30,9 +30,9 @@ namespace OpenTK.Wpf
         //return 2d vertex positions
         public static float[] GetFontPath(string text, string fontName, float size)
         {
-            var font = GetFont(fontName, size);
+            using var font = GetFont(fontName, size);
 
-            GraphicsPath path = new GraphicsPath();
+            using GraphicsPath path = new GraphicsPath();
             path.AddString(
                 text,                  // 文本
                 font.FontFamily,              // 字体
@@ -60,8 +60,31 @@ namespace OpenTK.Wpf
                 }
             }
 
-            Common.Triangulate(subPaths, out List<float> vertices);
+            // Font outlines use both contour directions for glyphs and counters.
+            Common.Triangulate(subPaths, LibTessDotNet.WindingRule.NonZero, out List<float> vertices);
             return vertices.ToArray();
+        }
+
+        public static float MeasureWidth(string text, string fontName, float size)
+        {
+            return MeasureBounds(text, fontName, size).Width;
+        }
+
+        public static RectangleF MeasureBounds(string text, string fontName, float size)
+        {
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return RectangleF.Empty;
+
+            using var font = GetFont(fontName, size);
+            using var path = new GraphicsPath();
+            path.AddString(
+                text,
+                font.FontFamily,
+                (int)font.Style,
+                font.Size,
+                new Point(0, 0),
+                StringFormat.GenericDefault);
+            return path.GetBounds();
         }
     }
 }
