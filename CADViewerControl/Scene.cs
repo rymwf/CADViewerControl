@@ -80,6 +80,8 @@ namespace OpenTK.Wpf
             return (Min + Max) / 2;
         }
 
+        public bool IsValid => Min.X <= Max.X && Min.Y <= Max.Y && Min.Z <= Max.Z;
+
         public void Merge(AABB other)
         {
             Min = Vector3.ComponentMin(Min, other.Min);
@@ -131,8 +133,6 @@ namespace OpenTK.Wpf
 
         public Layer Layer { get; }
 
-        private Mesh() { }
-
         public Mesh(Layer layer)
         {
             this.Layer = layer;
@@ -148,11 +148,13 @@ namespace OpenTK.Wpf
             var ret = x.LineType.CompareTo(y.LineType);
             if (ret == 0)
                 ret = x.primitiveType.CompareTo(y.primitiveType);
+            if (ret == 0)
+                ret = (x.indexCount > 0).CompareTo(y.indexCount > 0);
             return ret;
         }
     }
 
-    internal class Layer : IEquatable<Layer>
+    internal class Layer : IEquatable<Layer>, IDisposable
     {
         public List<Mesh> Meshes { get; set; } = [];
 
@@ -202,23 +204,19 @@ namespace OpenTK.Wpf
 
             Meshes.Sort(new MeshComparer());
 
-            var preLineType = Meshes[0].LineType;
-            var prePrimitiveType = Meshes[0].primitiveType;
-
-            //if (Meshes[0].indexCount > 0)
-            //    DrawElementsIndirectCommandIndices.Add(0);
-            //else
-            //    DrawArraysIndirectCommandIndices.Add(0);
-
             int preArrayIndex = 0;
             int preElementIndex = 0;
+            var preLineType = Meshes[0].LineType;
+            var prePrimitiveType = Meshes[0].primitiveType;
+            var preUsesIndices = Meshes[0].indexCount > 0;
             for (int i = 0; i < Meshes.Count; i++)
             {
                 var e = Meshes[i];
 
-                if (e.LineType != preLineType || prePrimitiveType != e.primitiveType)
+                var usesIndices = e.indexCount > 0;
+                if (i > 0 && (e.LineType != preLineType || e.primitiveType != prePrimitiveType || usesIndices != preUsesIndices))
                 {
-                    if (e.indexCount > 0)
+                    if (preUsesIndices)
                     {
                         DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count() - preElementIndex);
                         preElementIndex = DrawElementsIndirectCommands.Count();
@@ -230,6 +228,7 @@ namespace OpenTK.Wpf
                     }
                     preLineType = e.LineType;
                     prePrimitiveType = e.primitiveType;
+                    preUsesIndices = usesIndices;
                 }
 
                 if (e.indexCount > 0)
@@ -256,15 +255,21 @@ namespace OpenTK.Wpf
                     DrawArraysIndirectCommands.Add(cmd);
                 }
             }
-            if (DrawElementsIndirectCommands.Count > 0)
+            if (preUsesIndices)
             {
                 DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count - preElementIndex);
+            }
+            if (DrawElementsIndirectCommands.Count > 0)
+            {
                 DrawElementsIndirectCommandsGPUBuffer.Update(DrawElementsIndirectCommands);
                 DrawElementsIndirectCommandCountGPUBuffer.Update(DrawElementsIndirectCommandCount);
             }
-            if (DrawArraysIndirectCommands.Count > 0)
+            if (!preUsesIndices)
             {
                 DrawArraysIndirectCommandCount.Add(DrawArraysIndirectCommands.Count - preArrayIndex);
+            }
+            if (DrawArraysIndirectCommands.Count > 0)
+            {
                 DrawArraysIndirectCommandsGPUBuffer.Update(DrawArraysIndirectCommands);
                 DrawArraysIndirectCommandCountGPUBuffer.Update(DrawArraysIndirectCommandCount);
             }
@@ -335,9 +340,17 @@ namespace OpenTK.Wpf
                 cmdOffset += DrawElementsIndirectCommandCount[i];
             }
         }
+
+        public void Dispose()
+        {
+            DrawArraysIndirectCommandsGPUBuffer.Dispose();
+            DrawArraysIndirectCommandCountGPUBuffer.Dispose();
+            DrawElementsIndirectCommandsGPUBuffer.Dispose();
+            DrawElementsIndirectCommandCountGPUBuffer.Dispose();
+        }
     }
 
-    internal class Scene
+    internal class Scene : IDisposable
     {
         public List<Vertex> Vertices { get; set; } = [];
         public List<UInt16> Indices { get; set; } = [];
@@ -353,6 +366,9 @@ namespace OpenTK.Wpf
 
         public void Reset()
         {
+            foreach (var layer in Layers)
+                layer.Dispose();
+
             Vertices.Clear();
             Indices.Clear();
             InstanceAttributes.Clear();
@@ -370,14 +386,20 @@ namespace OpenTK.Wpf
         }
         public void UpdateAABB()
         {
+            AABB.Reset();
             foreach (var layer in Layers)
             {
+                layer.AABB.Reset();
                 foreach (var mesh in layer.Meshes)
                 {
+                    mesh.AABB.Reset();
                     if (mesh.indexCount > 0)
                     {
                         for (int i = 0; i < mesh.indexCount; ++i)
-                            mesh.AABB.Merge(Vertices[Indices[(int)mesh.firstIndex + i]].Position);
+                        {
+                            var vertexIndex = mesh.vertexOffset + Indices[(int)mesh.firstIndex + i];
+                            mesh.AABB.Merge(Vertices[vertexIndex].Position);
+                        }
                     }
                     else
                     {
@@ -428,6 +450,17 @@ namespace OpenTK.Wpf
             int[] vbos = [VBO, VBOInstanceAttributes];
             foreach (var layer in Layers)
                 layer.Draw(vbos, IBO);
+        }
+
+        public void Dispose()
+        {
+            Reset();
+            if (VBO != 0) GL.DeleteBuffer(VBO);
+            if (VBOInstanceAttributes != 0) GL.DeleteBuffer(VBOInstanceAttributes);
+            if (IBO != 0) GL.DeleteBuffer(IBO);
+            VBO = 0;
+            VBOInstanceAttributes = 0;
+            IBO = 0;
         }
 
         public static void BuildCube(Scene scene)
@@ -671,14 +704,13 @@ namespace OpenTK.Wpf
         }
         public static void BuildTriangles(Scene scene, Vector3[] points, uint col)
         {
-            Layer layer;
-            if (scene.Layers.Count > 0)
-                layer = scene.Layers[0];
-            else
-            {
-                layer = new Layer();
-                scene.Layers.Add(layer);
-            }
+            if (scene.Layers.Count == 0)
+                scene.Layers.Add(new Layer());
+            BuildTriangles(scene, scene.Layers[0], points, col);
+        }
+
+        public static void BuildTriangles(Scene scene, Layer layer, Vector3[] points, uint col)
+        {
 
             Mesh mesh = new Mesh(layer);
             mesh.primitiveType = PrimitiveType.Triangles;

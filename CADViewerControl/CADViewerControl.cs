@@ -22,6 +22,10 @@ namespace OpenTK.Wpf
         private CameraController mainCameraController;
 
         private DpiScale dpiScale;
+        private bool glReady;
+
+        /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
+        public DxfLoadResult? LastDxfLoadResult { get; private set; }
 
         public bool ShowGrid { get; set; } = true;
 
@@ -109,6 +113,105 @@ namespace OpenTK.Wpf
             //Scene.BuildTriangles(testScene, textPath);
             //testScene.UploadToGPU();
             //ShowGrid = false;
+            glReady = true;
+        }
+
+        /// <summary>
+        /// Loads a DXF file on the control's Dispatcher thread and replaces the current drawing
+        /// only after parsing and GPU upload complete successfully.
+        /// </summary>
+        public DxfLoadResult LoadDxf(string path)
+        {
+            if (!Dispatcher.CheckAccess())
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread."));
+            if (!glReady)
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
+
+            var outcome = DXFLoader.Load(path);
+            if (outcome.Scene == null)
+                return SetLoadResult(outcome.Result);
+
+            var candidate = outcome.Scene;
+            var previousCamera = (Camera)mainCamera.Clone();
+            try
+            {
+                MakeControlContextCurrent();
+
+                candidate.UploadToGPU();
+
+                if (candidate.AABB.IsValid)
+                {
+                    mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
+                    mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
+                    mainCamera.ParentTransform.Translation = candidate.AABB.Center();
+
+                    var size = candidate.AABB.Size();
+                    var maxSize = Math.Max(size.X, size.Y);
+                    var viewportSize = Math.Min(mainCamera.Width, mainCamera.Height);
+                    if (maxSize > 0 && viewportSize > 0)
+                        mainCamera.OrthoScale = maxSize / viewportSize * 1.2f;
+                    mainCamera.UploadToGPU();
+                    mainCameraController.InitCamera = (Camera)mainCamera.Clone();
+                }
+            }
+            catch (Exception e)
+            {
+                mainCamera.ParentTransform = previousCamera.ParentTransform;
+                mainCamera.LocalTransform = previousCamera.LocalTransform;
+                mainCamera.OrthoScale = previousCamera.OrthoScale;
+                mainCamera.IsOrtho = previousCamera.IsOrtho;
+                mainCameraController.InitCamera = (Camera)previousCamera.Clone();
+                try
+                {
+                    mainCamera.UploadToGPU();
+                }
+                catch (Exception restoreError)
+                {
+                    Trace.WriteLine($"Failed to restore camera after DXF upload failure: {restoreError.Message}");
+                }
+                try
+                {
+                    candidate.Dispose();
+                }
+                catch (Exception disposeError)
+                {
+                    Trace.WriteLine($"Failed to release temporary DXF scene: {disposeError.Message}");
+                }
+                return SetLoadResult(outcome.Result.WithFailure(e.Message));
+            }
+
+            var previousScene = testScene;
+            testScene = candidate;
+            var result = SetLoadResult(outcome.Result);
+            try
+            {
+                previousScene.Dispose();
+            }
+            catch (Exception e)
+            {
+                Trace.WriteLine($"Failed to release previous DXF scene: {e.Message}");
+            }
+            return result;
+        }
+
+        private DxfLoadResult SetLoadResult(DxfLoadResult result)
+        {
+            LastDxfLoadResult = result;
+            return result;
+        }
+
+        private void MakeControlContextCurrent()
+        {
+            // GLWpfControl exposes a context from its own OpenTK dependency version.
+            var context = typeof(GLWpfControl).GetProperty("Context")?.GetValue(this)
+                ?? throw new InvalidOperationException("The OpenGL context is not available.");
+            var contextType = context.GetType();
+            if (contextType.GetProperty("IsCurrent")?.GetValue(context) is not true)
+            {
+                var makeCurrent = contextType.GetMethod("MakeCurrent", Type.EmptyTypes)
+                    ?? throw new InvalidOperationException("The OpenGL context cannot be made current.");
+                makeCurrent.Invoke(context, null);
+            }
         }
 
         protected override void OnDrop(DragEventArgs e)
@@ -119,34 +222,9 @@ namespace OpenTK.Wpf
                 if (files.Length > 0)
                 {
                     string fileName = files[0];
-                    //
-                    //Debug.WriteLine($"========OnDrop======={fileName}");
                     if (fileName.ToLower().EndsWith(".dxf"))
                     {
-                        testScene.Vertices.Clear();
-                        testScene.Indices.Clear();
-                        testScene.InstanceAttributes.Clear();
-                        testScene.Layers.Clear();
-
-                        DXFLoader.Load(testScene, fileName);
-                        testScene.UploadToGPU();
-
-                        var c = testScene.AABB.Center();
-                        var s = testScene.AABB.Size();
-
-                        var smax = Math.Max(s.X, s.Y);
-                        var w = Math.Min(mainCamera.Width, mainCamera.Height);
-
-                        mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
-                        mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
-
-                        mainCamera.ParentTransform.Translation = c;
-
-                        if (smax > 0)
-                            mainCamera.OrthoScale = smax / w * 1.2f;
-                        mainCamera.UploadToGPU();
-
-                        mainCameraController.InitCamera = (Camera)mainCamera.Clone();
+                        LoadDxf(fileName);
                     }
                     else
                     {

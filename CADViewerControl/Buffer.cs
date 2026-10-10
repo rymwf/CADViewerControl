@@ -9,36 +9,45 @@ using OpenTK.Graphics.OpenGL;
 
 namespace OpenTK.Wpf
 {
-    internal class Buffer
+    internal sealed class Buffer : IDisposable
     {
         public int Handle { get; private set; } =0;
 
         public int Size { get; private set; } = 0;
 
-        public Buffer()
+        private void EnsureCreated()
         {
-            Handle = GL.GenBuffer();
+            if (Handle == 0)
+                Handle = GL.GenBuffer();
         }
 
-        ~Buffer()
+        public void Dispose()
         {
+            if (Handle == 0) return;
+            GL.DeleteBuffer(Handle);
+            Handle = 0;
+            Size = 0;
         }
 
         public void Bind(int Target)
         {
+            EnsureCreated();
             GL.BindBuffer((BufferTarget)Target, Handle);
         }
         public void Bind(int Target, int index)
         {
+            EnsureCreated();
             GL.BindBuffersBase((BufferRangeTarget)Target, index, 1, [Handle]);
         }
         public void Bind(int Target, int index, int offset, int size)
         {
+            EnsureCreated();
             GL.BindBuffersRange((BufferRangeTarget)Target, index, 1, [Handle], [offset], [size]);
         }
 
         public void Allocate(int size)
         {
+            EnsureCreated();
             Size = size;
             GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
             GL.BufferData(BufferTarget.ArrayBuffer, Size, 0, BufferUsageHint.StaticDraw);
@@ -50,6 +59,7 @@ namespace OpenTK.Wpf
             if (list.Count == 0) return;
 
             var s = offset + Unsafe.SizeOf<T>() * list.Count;
+            EnsureCreated();
             GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
 
             if (s > Size)
@@ -74,6 +84,7 @@ namespace OpenTK.Wpf
         }
         public void Update<T>(T val, int offset = 0) where T : struct
         {
+            EnsureCreated();
             GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
             var s = offset + Unsafe.SizeOf<T>();
             if (s > Size)
