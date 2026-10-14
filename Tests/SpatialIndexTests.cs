@@ -1,6 +1,7 @@
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using OpenTK.Wpf;
+using MAS.DxfViewer3D.Mathematics;
+using MAS.DxfViewer3D.Scene;
 using System.Runtime.CompilerServices;
 using Xunit;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
@@ -217,3 +218,4 @@ public sealed class SpatialIndexTests
         };
     }
 }
+

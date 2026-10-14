@@ -3,11 +3,14 @@ using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
 using netDxf.Objects;
-using OpenTK.Wpf;
+using MAS.DxfViewer3D;
+using MAS.DxfViewer3D.Load;
+using MAS.DxfViewer3D.Scene;
 using Xunit;
 using DxfVector3 = netDxf.Vector3;
-using GpuMesh = OpenTK.Wpf.Mesh;
+using GpuMesh = MAS.DxfViewer3D.Scene.Mesh;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
+using SceneGraph = MAS.DxfViewer3D.Scene.Scene;
 
 namespace CADViewerControl.Tests;
 

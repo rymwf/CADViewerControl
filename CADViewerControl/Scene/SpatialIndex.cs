@@ -2,7 +2,12 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 
-namespace OpenTK.Wpf
+using MAS.DxfViewer3D.Mathematics;
+using GpuBuffer = MAS.DxfViewer3D.Render.Buffer;
+using GraphicsPipeline = MAS.DxfViewer3D.Render.GraphicsPipeline;
+using PipelineManager = MAS.DxfViewer3D.Render.PipelineManager;
+
+namespace MAS.DxfViewer3D.Scene
 {
     internal struct ChunkDrawArraysCommand
     {
@@ -117,7 +122,7 @@ namespace OpenTK.Wpf
     {
         private readonly List<ChunkDrawArraysCommand> arrayCommands = [];
         private readonly List<ChunkDrawElementsCommand> elementCommands = [];
-        private readonly Buffer indirectCommands = new();
+        private readonly GpuBuffer indirectCommands = new();
 
         internal int Id { get; init; }
         internal AABB Bounds { get; init; }
@@ -445,3 +450,5 @@ namespace OpenTK.Wpf
         }
     }
 }
+
+

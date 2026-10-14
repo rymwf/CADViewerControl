@@ -1,4 +1,4 @@
-namespace OpenTK.Wpf
+namespace MAS.DxfViewer3D
 {
     /// <summary>Describes the outcome of loading a DXF file.</summary>
     public enum DxfLoadStatus
@@ -67,6 +67,9 @@ namespace OpenTK.Wpf
                 message);
         }
     }
+}
 
-    internal sealed record DxfLoadOutcome(Scene? Scene, DxfLoadResult Result);
+namespace MAS.DxfViewer3D.Load
+{
+    internal sealed record DxfLoadOutcome(MAS.DxfViewer3D.Scene.Scene? Scene, DxfLoadResult Result);
 }

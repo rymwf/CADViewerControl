@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 
-namespace OpenTK.Wpf
+namespace MAS.DxfViewer3D.Render
 {
     internal sealed class Buffer : IDisposable
     {
@@ -112,3 +112,4 @@ namespace OpenTK.Wpf
         }
     }
 }
+

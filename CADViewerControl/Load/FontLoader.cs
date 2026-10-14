@@ -1,10 +1,11 @@
-﻿using System;
+using System;
 using System.Drawing.Text;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using OpenTK.Wpf;
 
-namespace OpenTK.Wpf
+using MAS.DxfViewer3D.Mathematics;
+
+namespace MAS.DxfViewer3D.Load
 {
     internal class FontLoader
     {
@@ -88,3 +89,5 @@ namespace OpenTK.Wpf
         }
     }
 }
+
+

@@ -1,0 +1,721 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Runtime.InteropServices;
+using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
+using netDxf;
+using netDxf.Entities;
+using netDxf.Tables;
+using netDxf.Objects;
+using GpuVector3 = OpenTK.Mathematics.Vector3;
+using DxfPoint = netDxf.Entities.Point;
+using DxfTrace = netDxf.Entities.Trace;
+using DxfImage = netDxf.Entities.Image;
+
+using MAS.DxfViewer3D.Mathematics;
+using SceneGraph = MAS.DxfViewer3D.Scene.Scene;
+using ViewerLayer = MAS.DxfViewer3D.Scene.Layer;
+using ViewerMesh = MAS.DxfViewer3D.Scene.Mesh;
+using ViewerVertex = MAS.DxfViewer3D.Scene.Vertex;
+using ViewerInstanceAttribute = MAS.DxfViewer3D.Scene.InstanceAttribute;
+using ViewerImageTexture = MAS.DxfViewer3D.Scene.SceneImageTexture;
+using MAS.DxfViewer3D;
+
+namespace MAS.DxfViewer3D.Load
+{
+    /// <summary>Converts model-space netDxf entities into the viewer scene.</summary>
+    internal static partial class DXFLoader
+    {
+        private const int Precision = 32;
+        private const double Epsilon = 1e-8;
+
+        private sealed class LoadContext
+        {
+            internal LoadContext(string baseDirectory, List<DxfLoadIssue> issues)
+            {
+                BaseDirectory = baseDirectory;
+                Issues = issues;
+            }
+
+            internal string BaseDirectory { get; }
+            internal List<DxfLoadIssue> Issues { get; }
+            internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
+            internal int CurrentSceneEntityId { get; set; } = -1;
+            internal string? CurrentEntityHandle { get; set; }
+        }
+
+        private sealed class PendingInfiniteLine
+        {
+            internal PendingInfiniteLine(
+                EntityObject source,
+                EntityObject rootEntity,
+                int sceneEntityId,
+                string? entityHandle,
+                ViewerLayer layer,
+                netDxf.Vector3 origin,
+                netDxf.Vector3 direction,
+                bool bothDirections)
+            {
+                Source = source;
+                RootEntity = rootEntity;
+                SceneEntityId = sceneEntityId;
+                EntityHandle = entityHandle;
+                Layer = layer;
+                Origin = origin;
+                Direction = direction;
+                BothDirections = bothDirections;
+            }
+
+            internal EntityObject Source { get; }
+            internal EntityObject RootEntity { get; }
+            internal int SceneEntityId { get; }
+            internal string? EntityHandle { get; }
+            internal bool RootHasFiniteGeometry { get; set; }
+            internal ViewerLayer Layer { get; }
+            internal netDxf.Vector3 Origin { get; }
+            internal netDxf.Vector3 Direction { get; }
+            internal bool BothDirections { get; }
+        }
+
+        private static GpuVector3 Map(netDxf.Vector3 value)
+        {
+            return new GpuVector3((float)value.X, (float)value.Y, (float)value.Z);
+        }
+
+        private static GpuVector3 Map(netDxf.Vector2 value, netDxf.Vector3 normal, double elevation)
+        {
+            return Map(netDxf.MathHelper.Transform(value, normal, elevation));
+        }
+
+        private static GpuVector3 Map(netDxf.Vector2 value)
+        {
+            return new GpuVector3((float)value.X, (float)value.Y, 0f);
+        }
+
+        private static uint GetColor(
+            netDxf.AciColor color,
+            netDxf.Tables.Layer? layer,
+            netDxf.Transparency? transparency = null)
+        {
+            var value = color.ToColor();
+            if (color.IsByLayer && layer != null)
+                value = System.Drawing.Color.FromArgb(layer.Color.R, layer.Color.G, layer.Color.B);
+
+            var effectiveTransparency = transparency == null || transparency.IsByLayer || transparency.IsByBlock
+                ? (int)(layer?.Transparency.Value ?? 0)
+                : transparency.Value;
+            var alpha = (int)Math.Round((100 - Math.Clamp(effectiveTransparency, 0, 90)) * 255.0 / 100.0);
+            return Common.PackUnorm4x8(value.R, value.G, value.B, alpha);
+        }
+
+        private static int GetAlpha(netDxf.Tables.Layer? layer, netDxf.Transparency? transparency)
+        {
+            var effectiveTransparency = transparency == null || transparency.IsByLayer || transparency.IsByBlock
+                ? (int)(layer?.Transparency.Value ?? 0)
+                : transparency.Value;
+            return (int)Math.Round((100 - Math.Clamp(effectiveTransparency, 0, 90)) * 255.0 / 100.0);
+        }
+
+        private static float GetLineWidth(Lineweight lineweight)
+        {
+            return lineweight > 0 ? (float)lineweight * 10f : 1f;
+        }
+
+        private static LineType MapLineType(Linetype? lineType)
+        {
+            if (lineType == null || lineType.IsByLayer)
+                return LineType.ByLayer;
+            if (lineType.IsByBlock)
+                return LineType.ByBlock;
+
+            return lineType.Name.ToUpperInvariant() switch
+            {
+                "CENTER" or "CENTERX2" or "CENTER2" => LineType.Center,
+                "DASHDOT" or "DASHDOT2" or "DASHDOTX2" => LineType.DashDot,
+                "DASHED" or "DASHED2" or "DASHEDX2" => LineType.Dashed,
+                "DOT" or "DOT2" or "DOTX2" => LineType.Dot,
+                "GAS_LINE" or "GASLINE" => LineType.GasLine,
+                "FENCELINE1" or "FENCELINE2" or "FENCE" => LineType.Fence,
+                "BATTMAN" or "BATTING" or "BATTING_LINE" => LineType.Batting,
+                _ => LineType.Continuous
+            };
+        }
+
+        internal static DxfLoadOutcome Load(string file)
+        {
+            var scene = new SceneGraph();
+            var issues = new List<DxfLoadIssue>();
+            var loadedEntityCount = 0;
+            var skippedEntityCount = 0;
+
+            try
+            {
+                if (!string.Equals(Path.GetExtension(file), ".dxf", StringComparison.OrdinalIgnoreCase))
+                    return Failed(scene, "Only DXF files can be loaded.");
+
+                var dxfVersion = DxfDocument.CheckDxfFileVersion(file);
+                System.Diagnostics.Trace.WriteLine($"current dxf version {dxfVersion}");
+                if (dxfVersion < netDxf.Header.DxfVersion.AutoCad2000)
+                    return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.");
+
+                var document = DxfDocument.Load(file);
+                if (document == null)
+                    return Failed(scene, $"Failed to load DXF file '{file}'.");
+
+                document.Entities.ActiveLayout = Layout.ModelSpaceName;
+
+                foreach (var dxfLayer in document.Layers)
+                {
+                    var layer = new ViewerLayer(dxfLayer.Name)
+                    {
+                        LineType = MapLineType(dxfLayer.Linetype),
+                        Enable = dxfLayer.IsVisible,
+                        Frozen = dxfLayer.IsFrozen
+                    };
+                    scene.Layers.Add(layer);
+                }
+
+                var context = new LoadContext(Path.GetDirectoryName(Path.GetFullPath(file))!, issues);
+                foreach (var entity in document.Entities.All)
+                {
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle);
+                    context.CurrentEntityHandle = entity.Handle;
+                    var firstVertex = scene.Vertices.Count;
+                    var firstPendingLine = context.PendingInfiniteLines.Count;
+                    var firstTexture = scene.ImageTextures.Count;
+                    if (AddEntity(scene, entity, entity, context))
+                        loadedEntityCount++;
+                    else
+                        skippedEntityCount++;
+
+                    // Infinite children count with their owning top-level entity, including block inserts.
+                    var rootHasFiniteGeometry = scene.Vertices.Count > firstVertex || scene.ImageTextures.Count > firstTexture;
+                    for (var i = firstPendingLine; i < context.PendingInfiniteLines.Count; i++)
+                        context.PendingInfiniteLines[i].RootHasFiniteGeometry = rootHasFiniteGeometry;
+                }
+                context.CurrentSceneEntityId = -1;
+                context.CurrentEntityHandle = null;
+
+                // Infinite entities are clipped after finite geometry has established a useful drawing extent.
+                scene.UpdateAABB();
+                var unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
+                loadedEntityCount -= unresolvedInfiniteCount;
+                skippedEntityCount += unresolvedInfiniteCount;
+                scene.UpdateAABB();
+                scene.BuildSpatialIndex();
+
+                var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
+                return new DxfLoadOutcome(
+                    scene,
+                    new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues));
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Trace.WriteLine($"DXF load failed: {exception.Message}");
+                return Failed(scene, exception.Message, loadedEntityCount, skippedEntityCount, issues);
+            }
+        }
+
+        private static DxfLoadOutcome Failed(
+            SceneGraph scene,
+            string message,
+            int loadedEntityCount = 0,
+            int skippedEntityCount = 0,
+            IEnumerable<DxfLoadIssue>? issues = null)
+        {
+            scene.Dispose();
+            return new DxfLoadOutcome(
+                null,
+                new DxfLoadResult(
+                    DxfLoadStatus.Failed,
+                    loadedEntityCount,
+                    skippedEntityCount,
+                    issues,
+                    message));
+        }
+
+        private static bool AddEntity(
+            SceneGraph scene,
+            EntityObject entity,
+            EntityObject sourceEntity,
+            LoadContext context)
+        {
+            if (entity == null)
+                return false;
+
+            if (!entity.IsVisible)
+            {
+                AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.StyleDegraded,
+                    "Entity is invisible or belongs to an invisible or frozen layer and was omitted.");
+                return false;
+            }
+
+            var vertexCount = scene.Vertices.Count;
+            var indexCount = scene.Indices.Count;
+            var instanceCount = scene.InstanceAttributes.Count;
+            var layers = scene.Layers.ToArray();
+            var meshCounts = layers.Select(layer => layer.Meshes.Count).ToArray();
+            var pendingCount = context.PendingInfiniteLines.Count;
+            var textureCount = scene.ImageTextures.Count;
+            var issueCount = context.Issues.Count;
+
+            try
+            {
+                var loaded = AddEntityCore(scene, entity, sourceEntity, context);
+                if (loaded)
+                {
+                    AssignSceneEntity(scene, context, layers, meshCounts);
+                    AddLinetypeDiagnostic(sourceEntity, context, issueCount);
+                }
+                if (!loaded)
+                {
+                    RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                    if (context.PendingInfiniteLines.Count > pendingCount)
+                        context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
+                    if (context.Issues.Count == issueCount)
+                        AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.UnsupportedEntity, "Entity type is not supported.");
+                }
+                return loaded;
+            }
+            catch (Exception exception)
+            {
+                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                if (context.PendingInfiniteLines.Count > pendingCount)
+                    context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
+                if (context.Issues.Count > issueCount)
+                    context.Issues.RemoveRange(issueCount, context.Issues.Count - issueCount);
+                AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.ConversionFailed, exception.Message);
+                return false;
+            }
+        }
+
+        private static void AssignSceneEntity(SceneGraph scene, LoadContext context, ViewerLayer[] originalLayers, int[] originalMeshCounts)
+        {
+            if (context.CurrentSceneEntityId < 0)
+                return;
+
+            if (!scene.TryGetSceneEntity(context.CurrentSceneEntityId, out var sceneEntity) || sceneEntity == null)
+                return;
+
+            for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
+            {
+                var layer = scene.Layers[layerIndex];
+                var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
+                    ? originalMeshCounts[layerIndex]
+                    : 0;
+                for (var meshIndex = firstMesh; meshIndex < layer.Meshes.Count; meshIndex++)
+                {
+                    layer.Meshes[meshIndex].SceneEntityId = context.CurrentSceneEntityId;
+                    layer.Meshes[meshIndex].EntityHandle = context.CurrentEntityHandle;
+                    sceneEntity.LayerName ??= layer.Name;
+                }
+            }
+        }
+
+        private static void RollbackEntity(
+            SceneGraph scene,
+            int vertexCount,
+            int indexCount,
+            int instanceCount,
+            int textureCount,
+            ViewerLayer[] layers,
+            int[] meshCounts)
+        {
+            scene.Vertices.RemoveRange(vertexCount, scene.Vertices.Count - vertexCount);
+            scene.Indices.RemoveRange(indexCount, scene.Indices.Count - indexCount);
+            scene.InstanceAttributes.RemoveRange(instanceCount, scene.InstanceAttributes.Count - instanceCount);
+            for (var i = scene.ImageTextures.Count - 1; i >= textureCount; i--)
+            {
+                scene.ImageTextures[i].Dispose();
+                scene.ImageTextures.RemoveAt(i);
+            }
+
+            for (var i = scene.Layers.Count - 1; i >= layers.Length; i--)
+            {
+                scene.Layers[i].Dispose();
+                scene.Layers.RemoveAt(i);
+            }
+
+            for (var i = 0; i < layers.Length; i++)
+            {
+                var meshes = layers[i].Meshes;
+                if (meshes.Count > meshCounts[i])
+                    meshes.RemoveRange(meshCounts[i], meshes.Count - meshCounts[i]);
+            }
+        }
+
+        private static void AddIssue(
+            LoadContext context,
+            EntityObject sourceEntity,
+            EntityObject entity,
+            DxfLoadIssueKind kind,
+            string message)
+        {
+            var handle = string.IsNullOrWhiteSpace(sourceEntity.Handle) ? null : sourceEntity.Handle;
+            context.Issues.Add(new DxfLoadIssue(entity.CodeName, handle, kind, message));
+        }
+
+        private static void AddLinetypeDiagnostic(EntityObject entity, LoadContext context, int issueCount)
+        {
+            if (context.Issues.Count != issueCount)
+                return;
+            var lineType = ResolveLinetype(entity);
+            if (lineType?.Segments.Any(segment => segment is not LinetypeSimpleSegment) == true)
+                AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
+                    $"Complex linetype '{lineType.Name}' contains text or shape segments; those segments were omitted.");
+            else if (lineType?.Segments.Count > 0 && lineType.Segments.All(segment => Math.Abs(segment.Length) <= Epsilon))
+                AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
+                    $"Linetype '{lineType.Name}' has no non-zero segment lengths; it was rendered continuously.");
+        }
+
+        private static Linetype? ResolveLinetype(EntityObject entity)
+        {
+            if (entity.Linetype == null || entity.Linetype.IsByLayer)
+                return entity.Layer?.Linetype;
+            if (entity.Linetype.IsByBlock)
+                return entity.Layer?.Linetype;
+            return entity.Linetype;
+        }
+
+        private static bool AddEntityCore(
+            SceneGraph scene,
+            EntityObject entity,
+            EntityObject sourceEntity,
+            LoadContext context)
+        {
+            return entity.Type switch
+            {
+                EntityType.Arc => AddEntity(scene, (Arc)entity),
+                EntityType.Circle => AddEntity(scene, (Circle)entity),
+                EntityType.Dimension => AddEntity(scene, (Dimension)entity, context),
+                EntityType.Ellipse => AddEntity(scene, (Ellipse)entity),
+                EntityType.Face3D => AddEntity(scene, (Face3D)entity),
+                EntityType.Hatch => AddEntity(scene, (Hatch)entity, context),
+                EntityType.Image => AddEntity(scene, (DxfImage)entity, context),
+                EntityType.Insert => AddEntity(scene, (Insert)entity, sourceEntity, context),
+                EntityType.Leader => AddEntity(scene, (Leader)entity, context),
+                EntityType.Line => AddEntity(scene, (Line)entity),
+                EntityType.Mesh => AddEntity(scene, (netDxf.Entities.Mesh)entity),
+                EntityType.MLine => AddEntity(scene, (MLine)entity, sourceEntity, context),
+                EntityType.MText => AddEntity(scene, (MText)entity, context),
+                EntityType.Point => AddEntity(scene, (DxfPoint)entity),
+                EntityType.PolyfaceMesh => AddEntity(scene, (PolyfaceMesh)entity),
+                EntityType.PolygonMesh => AddEntity(scene, (PolygonMesh)entity),
+                EntityType.Polyline2D => AddEntity(scene, (Polyline2D)entity),
+                EntityType.Polyline3D => AddEntity(scene, (Polyline3D)entity),
+                EntityType.Ray => AddEntity(scene, (Ray)entity, sourceEntity, context),
+                EntityType.Shape => AddEntity(scene, (Shape)entity, context),
+                EntityType.Solid => AddEntity(scene, (Solid)entity),
+                EntityType.Spline => AddEntity(scene, (Spline)entity),
+                EntityType.Text => AddEntity(scene, (Text)entity),
+                EntityType.Tolerance => AddEntity(scene, (Tolerance)entity),
+                EntityType.Trace => AddEntity(scene, (DxfTrace)entity),
+                EntityType.Underlay => AddEntity(scene, (Underlay)entity, context),
+                EntityType.Viewport => false,
+                EntityType.Wipeout => AddEntity(scene, (Wipeout)entity, context),
+                EntityType.XLine => AddEntity(scene, (XLine)entity, sourceEntity, context),
+                _ => false
+            };
+        }
+
+        private static ViewerLayer GetLayer(SceneGraph scene, string? name)
+        {
+            var layerName = string.IsNullOrWhiteSpace(name) ? "0" : name;
+            var layer = scene.GetLayer(layerName);
+            if (layer != null)
+                return layer;
+
+            layer = new ViewerLayer(layerName);
+            scene.Layers.Add(layer);
+            return layer;
+        }
+
+        private static ViewerMesh BeginMesh(
+            SceneGraph scene,
+            ViewerLayer layer,
+            EntityObject entity,
+            PrimitiveType primitiveType,
+            uint? color = null)
+        {
+            var mesh = new ViewerMesh(layer)
+            {
+                vertexOffset = scene.Vertices.Count,
+                primitiveType = primitiveType,
+                firstInstance = (uint)scene.InstanceAttributes.Count,
+                LineType = MapLineType(entity.Linetype)
+            };
+            layer.Meshes.Add(mesh);
+
+            scene.InstanceAttributes.Add(new ViewerInstanceAttribute
+            {
+                Color = color ?? GetColor(entity.Color, entity.Layer, entity.Transparency),
+                LineWidth = GetLineWidth(entity.Lineweight),
+                primitiveType = (int)primitiveType
+            });
+            return mesh;
+        }
+
+        private static bool AddLineStrip(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> points,
+            EntityObject entity,
+            bool close = false,
+            uint? color = null)
+        {
+            if (points.Count < 2)
+                return false;
+
+            var segments = ResolveLinetype(entity)?.Segments;
+            if (segments != null && segments.Count > 0 && segments.Any(segment => Math.Abs(segment.Length) > Epsilon))
+            {
+                var pattern = segments
+                    .Where(segment => segment is LinetypeSimpleSegment)
+                    .Select(segment => segment.Length * Math.Max(Math.Abs(entity.LinetypeScale), 1e-6))
+                    .ToArray();
+                if (pattern.Length > 0 && pattern.Any(length => length < 0))
+                    return AddDashedLineStrip(scene, layer, points, entity, pattern, close, color);
+            }
+
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color);
+            foreach (var point in points)
+                scene.Vertices.Add(new ViewerVertex(point));
+            if (close)
+                scene.Vertices.Add(new ViewerVertex(points[0]));
+            mesh.vertexCount = (uint)(points.Count + (close ? 1 : 0));
+            return true;
+        }
+
+        private static bool AddLineSegments(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> points,
+            EntityObject entity)
+        {
+            if (points.Count < 2)
+                return false;
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines);
+            foreach (var point in points)
+                scene.Vertices.Add(new ViewerVertex(point));
+            mesh.vertexCount = (uint)points.Count;
+            return true;
+        }
+
+        private static bool AddDashedLineStrip(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> points,
+            EntityObject entity,
+            double[] pattern,
+            bool close,
+            uint? color)
+        {
+            var path = points.ToList();
+            if (close && path.Count > 2)
+                path.Add(path[0]);
+            var totalLength = 0.0;
+            for (var i = 1; i < path.Count; i++)
+                totalLength += (path[i] - path[i - 1]).Length;
+            if (totalLength <= Epsilon)
+                return false;
+
+            var positiveUnits = pattern.Where(length => length > Epsilon).ToArray();
+            var dotLength = positiveUnits.Length == 0 ? totalLength / 256.0 : positiveUnits.Average() * 0.05;
+            var patternIndex = 0;
+            var remaining = Math.Max(Math.Abs(pattern[patternIndex]), Epsilon);
+            var drawnSegments = new List<(GpuVector3 Start, GpuVector3 End)>();
+            for (var i = 1; i < path.Count; i++)
+            {
+                var start = path[i - 1];
+                var end = path[i];
+                var segmentLength = (end - start).Length;
+                if (segmentLength <= Epsilon)
+                    continue;
+                var direction = (end - start) / segmentLength;
+                var distance = 0.0;
+                while (distance < segmentLength - Epsilon)
+                {
+                    var isDash = pattern[patternIndex] >= 0;
+                    var step = pattern[patternIndex] == 0 ? Math.Min(dotLength, segmentLength - distance) : Math.Min(remaining, segmentLength - distance);
+                    if (isDash)
+                    {
+                        var dashEnd = Math.Min(distance + Math.Max(step, dotLength), segmentLength);
+                        drawnSegments.Add((start + direction * (float)distance, start + direction * (float)dashEnd));
+                    }
+                    distance += Math.Max(step, dotLength);
+                    remaining -= Math.Max(step, dotLength);
+                    if (remaining <= Epsilon)
+                    {
+                        patternIndex = (patternIndex + 1) % pattern.Length;
+                        remaining = Math.Abs(pattern[patternIndex]);
+                        if (remaining <= Epsilon)
+                            remaining = dotLength;
+                    }
+                }
+            }
+
+            if (drawnSegments.Count == 0)
+                return true;
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color);
+            foreach (var (start, end) in drawnSegments)
+            {
+                scene.Vertices.Add(new ViewerVertex(start));
+                scene.Vertices.Add(new ViewerVertex(end));
+            }
+            mesh.vertexCount = (uint)(drawnSegments.Count * 2);
+            mesh.LineType = LineType.Continuous;
+            return true;
+        }
+
+        private static bool AddTriangles(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> points,
+            EntityObject entity,
+            uint? color = null)
+        {
+            if (points.Count < 3)
+                return false;
+
+            var validPointCount = points.Count - points.Count % 3;
+            if (validPointCount < 3)
+                return false;
+
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Triangles, color);
+            for (var i = 0; i < validPointCount; i += 3)
+            {
+                var a = points[i];
+                var b = points[i + 1];
+                var c = points[i + 2];
+                var normal = GpuVector3.Cross(b - a, c - a);
+                if (normal.LengthSquared < 1e-12f)
+                    continue;
+                normal.Normalize();
+                scene.Vertices.Add(new ViewerVertex(a, normal));
+                scene.Vertices.Add(new ViewerVertex(b, normal));
+                scene.Vertices.Add(new ViewerVertex(c, normal));
+            }
+
+            mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
+            if (mesh.vertexCount == 0)
+            {
+                layer.Meshes.Remove(mesh);
+                scene.InstanceAttributes.RemoveAt(scene.InstanceAttributes.Count - 1);
+                return false;
+            }
+            return true;
+        }
+
+        private static int ResolvePendingInfiniteLines(SceneGraph scene, LoadContext context)
+        {
+            if (context.PendingInfiniteLines.Count == 0)
+                return 0;
+
+            var hasDrawingBounds = scene.AABB.IsValid;
+            var min = default(GpuVector3);
+            var max = default(GpuVector3);
+            if (hasDrawingBounds)
+            {
+                var size = scene.AABB.Size();
+                var margin = Math.Max(1f, Math.Max(size.X, Math.Max(size.Y, size.Z)) * 0.05f);
+                min = scene.AABB.Min - new GpuVector3(margin);
+                max = scene.AABB.Max + new GpuVector3(margin);
+            }
+            var unresolvedRoots = new HashSet<EntityObject>(ReferenceEqualityComparer.Instance);
+            var resolvedRoots = new HashSet<EntityObject>(ReferenceEqualityComparer.Instance);
+            var rootsWithFiniteGeometry = new HashSet<EntityObject>(
+                context.PendingInfiniteLines.Where(pending => pending.RootHasFiniteGeometry).Select(pending => pending.RootEntity),
+                ReferenceEqualityComparer.Instance);
+
+            foreach (var pending in context.PendingInfiniteLines)
+            {
+                if (!hasDrawingBounds)
+                {
+                    AddIssue(context, pending.Source, pending.Source, DxfLoadIssueKind.StyleDegraded, "Infinite entity was skipped because no finite drawing bounds were available for clipping.");
+                    unresolvedRoots.Add(pending.RootEntity);
+                    continue;
+                }
+
+                var direction = Map(pending.Direction);
+                if (direction.LengthSquared < 1e-12f)
+                {
+                    AddIssue(context, pending.Source, pending.Source, DxfLoadIssueKind.ConversionFailed, "Infinite line has a zero direction vector.");
+                    unresolvedRoots.Add(pending.RootEntity);
+                    continue;
+                }
+                direction.Normalize();
+                var origin = Map(pending.Origin);
+                if (!ClipInfiniteLine(origin, direction, min, max, pending.BothDirections, out var start, out var end))
+                {
+                    AddIssue(context, pending.Source, pending.Source, DxfLoadIssueKind.StyleDegraded, "Infinite entity did not intersect the finite drawing bounds and was skipped.");
+                    unresolvedRoots.Add(pending.RootEntity);
+                    continue;
+                }
+                var firstMesh = pending.Layer.Meshes.Count;
+                if (AddLineStrip(scene, pending.Layer, [start, end], pending.Source))
+                {
+                    for (var meshIndex = firstMesh; meshIndex < pending.Layer.Meshes.Count; meshIndex++)
+                    {
+                        pending.Layer.Meshes[meshIndex].SceneEntityId = pending.SceneEntityId;
+                        pending.Layer.Meshes[meshIndex].EntityHandle = pending.EntityHandle;
+                    }
+                    resolvedRoots.Add(pending.RootEntity);
+                }
+            }
+            context.PendingInfiniteLines.Clear();
+            return unresolvedRoots.Count(root => !rootsWithFiniteGeometry.Contains(root) && !resolvedRoots.Contains(root));
+        }
+
+        private static bool ClipInfiniteLine(
+            GpuVector3 origin,
+            GpuVector3 direction,
+            GpuVector3 min,
+            GpuVector3 max,
+            bool bothDirections,
+            out GpuVector3 start,
+            out GpuVector3 end)
+        {
+            var low = bothDirections ? double.NegativeInfinity : 0.0;
+            var high = double.PositiveInfinity;
+            if (!ClipAxis(origin.X, direction.X, min.X, max.X, ref low, ref high) ||
+                !ClipAxis(origin.Y, direction.Y, min.Y, max.Y, ref low, ref high) ||
+                !ClipAxis(origin.Z, direction.Z, min.Z, max.Z, ref low, ref high) ||
+                !double.IsFinite(low) || !double.IsFinite(high) || high - low <= Epsilon)
+            {
+                start = end = default;
+                return false;
+            }
+            start = origin + direction * (float)low;
+            end = origin + direction * (float)high;
+            return true;
+        }
+
+        private static bool ClipAxis(float origin, float direction, float min, float max, ref double low, ref double high)
+        {
+            if (Math.Abs(direction) < Epsilon)
+                return origin >= min && origin <= max;
+            var first = (min - origin) / direction;
+            var second = (max - origin) / direction;
+            if (first > second)
+                (first, second) = (second, first);
+            low = Math.Max(low, first);
+            high = Math.Min(high, second);
+            return low <= high;
+        }
+
+        private static string? ResolvePath(string baseDirectory, string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return null;
+            return Path.GetFullPath(path.Trim().Trim('"'), baseDirectory);
+        }
+
+        private static bool SamePoint(netDxf.Vector3 a, netDxf.Vector3 b)
+        {
+            return Math.Abs(a.X - b.X) <= Epsilon && Math.Abs(a.Y - b.Y) <= Epsilon && Math.Abs(a.Z - b.Z) <= Epsilon;
+        }
+    }
+}
+

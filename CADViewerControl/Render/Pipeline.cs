@@ -1,9 +1,12 @@
-﻿using System.Configuration;
+using System.Configuration;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 
-namespace OpenTK.Wpf
+using MAS.DxfViewer3D.Mathematics;
+using MAS.DxfViewer3D.Scene;
+
+namespace MAS.DxfViewer3D.Render
 {
     struct VertexInputAttributeDescription
     {
@@ -571,3 +574,5 @@ void main() {
         }
     }
 }
+
+

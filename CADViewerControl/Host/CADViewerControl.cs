@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
@@ -11,14 +11,22 @@ using System.Threading.Tasks;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 
-namespace OpenTK.Wpf
+using OpenTK.Wpf;
+using MAS.DxfViewer3D.Camera;
+using MAS.DxfViewer3D.Load;
+using MAS.DxfViewer3D.Render;
+using MAS.DxfViewer3D.Scene;
+using CameraType = MAS.DxfViewer3D.Camera.Camera;
+using SceneType = MAS.DxfViewer3D.Scene.Scene;
+
+namespace MAS.DxfViewer3D
 {
     public class CADViewerControl : GLWpfControl
     {
-        private Scene testScene = new Scene();
-        private Scene axisScene = new Scene();
+        private SceneType testScene = new SceneType();
+        private SceneType axisScene = new SceneType();
 
-        private Camera mainCamera = new Camera();
+        private CameraType mainCamera = new CameraType();
         private CameraController mainCameraController;
 
         private DpiScale dpiScale;
@@ -98,7 +106,7 @@ namespace OpenTK.Wpf
 
             mainCameraController = new CameraController(mainCamera);
 
-            Scene.BuildAxis(axisScene);
+            SceneType.BuildAxis(axisScene);
             axisScene.UploadToGPU();
 
             Render += Draw;
@@ -134,7 +142,7 @@ namespace OpenTK.Wpf
                 return SetLoadResult(outcome.Result);
 
             var candidate = outcome.Scene;
-            var previousCamera = (Camera)mainCamera.Clone();
+            var previousCamera = (CameraType)mainCamera.Clone();
             try
             {
                 MakeControlContextCurrent();
@@ -153,7 +161,7 @@ namespace OpenTK.Wpf
                     if (maxSize > 0 && viewportSize > 0)
                         mainCamera.OrthoScale = maxSize / viewportSize * 1.2f;
                     mainCamera.UploadToGPU();
-                    mainCameraController.InitCamera = (Camera)mainCamera.Clone();
+                    mainCameraController.InitCamera = (CameraType)mainCamera.Clone();
                 }
             }
             catch (Exception e)
@@ -162,7 +170,7 @@ namespace OpenTK.Wpf
                 mainCamera.LocalTransform = previousCamera.LocalTransform;
                 mainCamera.OrthoScale = previousCamera.OrthoScale;
                 mainCamera.IsOrtho = previousCamera.IsOrtho;
-                mainCameraController.InitCamera = (Camera)previousCamera.Clone();
+                mainCameraController.InitCamera = (CameraType)previousCamera.Clone();
                 try
                 {
                     mainCamera.UploadToGPU();
@@ -413,3 +421,4 @@ namespace OpenTK.Wpf
         }
     }
 }
+

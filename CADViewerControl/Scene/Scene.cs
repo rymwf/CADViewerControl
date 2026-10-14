@@ -1,394 +1,13 @@
-﻿using OpenTK.Graphics.OpenGL;
+using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
-using System.Windows.Controls;
 using System.Diagnostics;
 using System.Drawing;
+using MAS.DxfViewer3D.Mathematics;
+using MAS.DxfViewer3D.Render;
 
-namespace OpenTK.Wpf
+namespace MAS.DxfViewer3D.Scene
 {
-    struct DrawArraysIndirectCommand
-    {
-        public UInt32 vertexCount = 0;
-        public UInt32 instanceCount = 1;
-        public UInt32 firstVertex = 0;
-        public UInt32 firstInstance = 0;
-        public Int32 meshIndex = 0;
-        private Int32 padding0= 0;
-        private Int32 padding1= 0;
-        private Int32 padding2= 0;
-        public DrawArraysIndirectCommand() { }
-    };
-    struct DrawElementsIndirectCommand
-    {
-        public UInt32 indexCount = 0;
-        public UInt32 instanceCount = 1;
-        public UInt32 firstIndex = 0;
-        public Int32 vertexOffset = 0;
-        public UInt32 firstInstance = 0;
-        public Int32 meshIndex = 0;
-        private Int32 padding0= 0;
-        private Int32 padding1= 0;
-
-        public DrawElementsIndirectCommand() { }
-    };
-
-    struct InstanceAttribute
-    {
-        public uint Color = 0xffffffff;
-        public float LineWidth = 1;
-        public int primitiveType = (int)PrimitiveType.LineStrip;
-        private int padding;
-        public InstanceAttribute() { }
-    }
-
-    struct Vertex
-    {
-        public Vector3 Position;
-        public Vector3 Normal = new Vector3(0, 0, 1);
-        public Vector2 TexCoord;
-
-        public Vertex() { }
-
-        public Vertex(float x, float y, float z)
-        {
-            Position = new Vector3(x, y, z);
-            TexCoord = Vector2.Zero;
-        }
-        public Vertex(Vector3 p)
-        {
-            Position = new Vector3(p);
-            TexCoord = Vector2.Zero;
-        }
-
-        public Vertex(Vector3 p, Vector3 n)
-        {
-            Position = new Vector3(p);
-            Normal = new Vector3(n);
-            TexCoord = Vector2.Zero;
-        }
-
-        public Vertex(Vector3 p, Vector3 n, Vector2 texCoord)
-        {
-            Position = new Vector3(p);
-            Normal = new Vector3(n);
-            TexCoord = new Vector2(texCoord.X, texCoord.Y);
-        }
-    }
-
-    struct AABB
-    {
-        public Vector3 Min { get; set; } = new Vector3(float.MaxValue);
-        public Vector3 Max { get; set; } = new Vector3(float.MinValue);
-        public AABB() { }
-
-        public Vector3 Size()
-        {
-            return Max - Min;
-        }
-        public Vector3 Center()
-        {
-            return (Min + Max) / 2;
-        }
-
-        public bool IsValid => Min.X <= Max.X && Min.Y <= Max.Y && Min.Z <= Max.Z;
-
-        public void Merge(AABB other)
-        {
-            Min = Vector3.ComponentMin(Min, other.Min);
-            Max = Vector3.ComponentMax(Max, other.Max);
-        }
-        public void Merge(Vector3 p)
-        {
-            Min = Vector3.ComponentMin(Min, p);
-            Max = Vector3.ComponentMax(Max, p);
-        }
-        public void Reset()
-        {
-            Min = new Vector3(float.MaxValue);
-            Max = new Vector3(float.MinValue);
-        }
-    }
-
-    internal class Mesh
-    {
-        public int Id = -1;
-        public int SceneEntityId = -1;
-        public string? EntityHandle;
-        public UInt32 vertexCount = 0;
-        public UInt32 indexCount = 0;
-
-        public UInt32 firstIndex = 0;
-        public Int32 vertexOffset = 0; //first vertex
-
-        public UInt32 firstInstance = 0;
-        public UInt32 instanceCount = 1;
-
-        public int TextureIndex = -1;
-
-        public PrimitiveType primitiveType = PrimitiveType.LineStrip;
-
-        public int TextureHandle;
-
-        private LineType _lineType = LineType.ByLayer;
-
-        public AABB AABB = new AABB();
-
-        public LineType LineType
-        {
-            get
-            {
-                if (_lineType == LineType.ByLayer)
-                    return Layer.LineType;
-                else
-                    return _lineType;
-            }
-            set
-            {
-                _lineType = value;
-            }
-        }
-
-        public Layer Layer { get; }
-
-        public Mesh(Layer layer)
-        {
-            this.Layer = layer;
-        }
-    }
-
-    internal sealed class SceneEntityMapping
-    {
-        internal SceneEntityMapping(int id, string? handle)
-        {
-            Id = id;
-            Handle = handle;
-        }
-
-        internal int Id { get; }
-        internal string? Handle { get; }
-        internal List<int> MeshIds { get; } = [];
-    }
-    class MeshComparer : IComparer<Mesh>
-    {
-        public int Compare(Mesh? x, Mesh? y)
-        {
-            if (x == null) return -1;
-            if (y == null) return 1;
-
-            var ret = x.LineType.CompareTo(y.LineType);
-            if (ret == 0)
-                ret = x.TextureHandle.CompareTo(y.TextureHandle);
-            if (ret == 0)
-                ret = x.primitiveType.CompareTo(y.primitiveType);
-            if (ret == 0)
-                ret = (x.indexCount > 0).CompareTo(y.indexCount > 0);
-            return ret;
-        }
-    }
-
-    internal class Layer : IEquatable<Layer>, IDisposable
-    {
-        public List<Mesh> Meshes { get; set; } = [];
-
-        private List<DrawArraysIndirectCommand> DrawArraysIndirectCommands = [];
-        private List<int> DrawArraysIndirectCommandCount = [];
-        private Buffer DrawArraysIndirectCommandsGPUBuffer = new Buffer();
-        private Buffer DrawArraysIndirectCommandCountGPUBuffer = new Buffer();
-
-        public List<DrawElementsIndirectCommand> DrawElementsIndirectCommands = [];
-        private List<int> DrawElementsIndirectCommandCount = [];
-        private Buffer DrawElementsIndirectCommandsGPUBuffer = new Buffer();
-        private Buffer DrawElementsIndirectCommandCountGPUBuffer = new Buffer();
-
-        public bool Enable { get; set; } = true;
-        public bool Frozen { get; set; } = false;
-
-        //unique
-        public string Name { get; } = "DefaultLayer";
-
-        public LineType LineType = LineType.Continuous;
-
-        public AABB AABB = new AABB();
-
-        public Layer() { }
-
-        public Layer(string name)
-        {
-            Name = name;
-        }
-
-        public bool Equals(Layer? other)
-        {
-            if (other == null) return false;
-            return Name.Equals(other.Name);
-        }
-
-        //sort meshes by line type and primitive type
-        public void Sort()
-        {
-            if (Meshes.Count == 0) return;
-
-            DrawArraysIndirectCommands.Clear();
-            DrawArraysIndirectCommandCount.Clear();
-
-            DrawElementsIndirectCommands.Clear();
-            DrawElementsIndirectCommandCount.Clear();
-
-            Meshes.Sort(new MeshComparer());
-
-            int preArrayIndex = 0;
-            int preElementIndex = 0;
-            var preLineType = Meshes[0].LineType;
-            var prePrimitiveType = Meshes[0].primitiveType;
-            var preUsesIndices = Meshes[0].indexCount > 0;
-            var preTextureHandle = Meshes[0].TextureHandle;
-            for (int i = 0; i < Meshes.Count; i++)
-            {
-                var e = Meshes[i];
-
-                var usesIndices = e.indexCount > 0;
-                if (i > 0 && (e.LineType != preLineType || e.primitiveType != prePrimitiveType || usesIndices != preUsesIndices || e.TextureHandle != preTextureHandle))
-                {
-                    if (preUsesIndices)
-                    {
-                        DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count() - preElementIndex);
-                        preElementIndex = DrawElementsIndirectCommands.Count();
-                    }
-                    else
-                    {
-                        DrawArraysIndirectCommandCount.Add(DrawArraysIndirectCommands.Count() - preArrayIndex);
-                        preArrayIndex = DrawArraysIndirectCommands.Count();
-                    }
-                    preLineType = e.LineType;
-                    prePrimitiveType = e.primitiveType;
-                    preUsesIndices = usesIndices;
-                    preTextureHandle = e.TextureHandle;
-                }
-
-                if (e.indexCount > 0)
-                {
-                    var cmd = new DrawElementsIndirectCommand();
-                    cmd.indexCount = e.indexCount;
-                    cmd.firstIndex = e.firstIndex;
-                    cmd.vertexOffset = e.vertexOffset;
-                    cmd.firstInstance = e.firstInstance;
-                    cmd.instanceCount = e.instanceCount;
-
-                    cmd.meshIndex = i;
-                    DrawElementsIndirectCommands.Add(cmd);
-                }
-                else
-                {
-                    var cmd = new DrawArraysIndirectCommand();
-                    cmd.vertexCount = e.vertexCount;
-                    cmd.firstVertex = (uint)e.vertexOffset;
-                    cmd.firstInstance = e.firstInstance;
-                    cmd.instanceCount = e.instanceCount;
-
-                    cmd.meshIndex = i;
-                    DrawArraysIndirectCommands.Add(cmd);
-                }
-            }
-            if (preUsesIndices)
-            {
-                DrawElementsIndirectCommandCount.Add(DrawElementsIndirectCommands.Count - preElementIndex);
-            }
-            if (DrawElementsIndirectCommands.Count > 0)
-            {
-                DrawElementsIndirectCommandsGPUBuffer.Update(DrawElementsIndirectCommands);
-                DrawElementsIndirectCommandCountGPUBuffer.Update(DrawElementsIndirectCommandCount);
-            }
-            if (!preUsesIndices)
-            {
-                DrawArraysIndirectCommandCount.Add(DrawArraysIndirectCommands.Count - preArrayIndex);
-            }
-            if (DrawArraysIndirectCommands.Count > 0)
-            {
-                DrawArraysIndirectCommandsGPUBuffer.Update(DrawArraysIndirectCommands);
-                DrawArraysIndirectCommandCountGPUBuffer.Update(DrawArraysIndirectCommandCount);
-            }
-        }
-
-        public void Draw(int[] vbos, int ibo)
-        {
-            if (!Enable || Frozen || Meshes.Count == 0) return;
-
-            //foreach(var mesh in Meshes)
-            //{
-            //    GL.MultiDrawArrays(mesh.primitiveType, [mesh.vertexOffset], [(int)mesh.vertexCount], 1);
-            //}
-
-            //draw arrays
-            GraphicsPipeline pipeline = null;
-            var pipeline0 = pipeline;
-
-            GL.BindBuffer(BufferTarget.DrawIndirectBuffer, DrawArraysIndirectCommandsGPUBuffer.Handle);
-            GL.BindBuffer(BufferTarget.ParameterBuffer, DrawArraysIndirectCommandCountGPUBuffer.Handle);
-
-            var stride0 = Unsafe.SizeOf<DrawArraysIndirectCommand>();
-            for (int i = 0, cmdOffset = 0; i < DrawArraysIndirectCommandCount.Count; ++i)
-            {
-                var cmd = DrawArraysIndirectCommands[cmdOffset];
-
-                var mesh = Meshes[cmd.meshIndex];
-
-                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType, mesh.TextureHandle != 0);
-                GL.ActiveTexture(TextureUnit.Texture0);
-                GL.BindTexture(TextureTarget.Texture2D, mesh.TextureHandle);
-
-                if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
-                {
-                    pipeline = pipeline0;
-                    pipeline.Bind(vbos);
-                }
-
-                //Debug.WriteLine($"==--=0==  {GL.GetError()}");
-                //GL.MultiDrawArraysIndirect(Meshes[cmd.meshIndex].primitiveType, cmdOffset * stride0, DrawArraysIndirectCommandCount[i], stride0);
-                GL.MultiDrawArraysIndirectCount(Meshes[cmd.meshIndex].primitiveType, cmdOffset * stride0, i * 4, DrawArraysIndirectCommandCount[i], stride0);
-                //Debug.WriteLine($"==--=1==  {GL.GetError()}");
-
-                cmdOffset += DrawArraysIndirectCommandCount[i];
-            }
-
-            //draw elements
-            pipeline = null;
-            GL.BindBuffer(BufferTarget.DrawIndirectBuffer, DrawElementsIndirectCommandsGPUBuffer.Handle);
-            GL.BindBuffer(BufferTarget.ParameterBuffer, DrawElementsIndirectCommandCountGPUBuffer.Handle);
-
-            var stride1 = Unsafe.SizeOf<DrawElementsIndirectCommand>();
-            for (int i = 0, cmdOffset = 0; i < DrawElementsIndirectCommandCount.Count; ++i)
-            {
-                var cmd = DrawElementsIndirectCommands[cmdOffset];
-
-                var mesh = Meshes[cmd.meshIndex];
-                pipeline0 = PipelineManager.GetPipeline(mesh.LineType, mesh.primitiveType, mesh.TextureHandle != 0);
-                GL.ActiveTexture(TextureUnit.Texture0);
-                GL.BindTexture(TextureTarget.Texture2D, mesh.TextureHandle);
-
-                if (pipeline == null || pipeline.GetType() != pipeline0.GetType())
-                {
-                    pipeline = pipeline0;
-                    pipeline.Bind(vbos);
-                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo);
-                }
-
-                GL.MultiDrawElementsIndirectCount(Meshes[cmd.meshIndex].primitiveType, DrawElementsType.UnsignedShort,
-                    cmdOffset * stride1, i * 4, DrawElementsIndirectCommandCount[i], stride1);
-
-                cmdOffset += DrawElementsIndirectCommandCount[i];
-            }
-        }
-
-        public void Dispose()
-        {
-            DrawArraysIndirectCommandsGPUBuffer.Dispose();
-            DrawArraysIndirectCommandCountGPUBuffer.Dispose();
-            DrawElementsIndirectCommandsGPUBuffer.Dispose();
-            DrawElementsIndirectCommandCountGPUBuffer.Dispose();
-        }
-    }
-
     internal class Scene : IDisposable
     {
         public List<Vertex> Vertices { get; set; } = [];
@@ -411,6 +30,7 @@ namespace OpenTK.Wpf
         private int nextMeshId;
 
         internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
+        internal IEnumerable<SceneEntity> Entities => entityMappings.Values.Select(mapping => mapping.Entity);
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
@@ -427,10 +47,26 @@ namespace OpenTK.Wpf
 
         internal bool TryGetSceneEntityId(string handle, out int id) => entityIdsByHandle.TryGetValue(handle, out id);
 
+        internal bool TryGetSceneEntity(int id, out SceneEntity? entity)
+        {
+            if (entityMappings.TryGetValue(id, out var mapping))
+            {
+                entity = mapping.Entity;
+                return true;
+            }
+
+            entity = null;
+            return false;
+        }
+
         internal void BuildSpatialIndex()
         {
             foreach (var mapping in entityMappings.Values)
+            {
                 mapping.MeshIds.Clear();
+                mapping.AABB = new AABB();
+                mapping.LayerName = null;
+            }
 
             foreach (var layer in Layers)
             foreach (var mesh in layer.Meshes)
@@ -438,7 +74,13 @@ namespace OpenTK.Wpf
                 if (mesh.Id < 0)
                     mesh.Id = nextMeshId++;
                 if (mesh.SceneEntityId >= 0 && entityMappings.TryGetValue(mesh.SceneEntityId, out var mapping))
+                {
                     mapping.MeshIds.Add(mesh.Id);
+                    var bounds = mapping.AABB;
+                    bounds.Merge(mesh.AABB);
+                    mapping.AABB = bounds;
+                    mapping.LayerName ??= layer.Name;
+                }
             }
 
             spatialIndex?.Dispose();
@@ -858,49 +500,5 @@ namespace OpenTK.Wpf
             layer.Meshes.Add(mesh);
         }
     }
-
-    internal sealed class SceneImageTexture : IDisposable
-    {
-        public int Width { get; }
-        public int Height { get; }
-        public byte[] Pixels { get; }
-        public int Handle { get; private set; }
-
-        public SceneImageTexture(int width, int height, byte[] pixels)
-        {
-            Width = width;
-            Height = height;
-            Pixels = pixels;
-        }
-
-        public void Upload()
-        {
-            if (Handle == 0)
-                Handle = GL.GenTexture();
-            GL.BindTexture(TextureTarget.Texture2D, Handle);
-            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
-            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
-            GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
-            GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
-            GL.TexImage2D(
-                TextureTarget.Texture2D,
-                0,
-                PixelInternalFormat.Rgba8,
-                Width,
-                Height,
-                0,
-                PixelFormat.Rgba,
-                PixelType.UnsignedByte,
-                Pixels);
-            GL.BindTexture(TextureTarget.Texture2D, 0);
-        }
-
-        public void Dispose()
-        {
-            if (Handle != 0)
-                GL.DeleteTexture(Handle);
-            Handle = 0;
-        }
-    }
 }
+

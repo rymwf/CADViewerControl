@@ -1,46 +1,8 @@
-﻿using OpenTK.Graphics.OpenGL;
-using System.Collections;
-using System.Diagnostics;
-using OpenTK.Mathematics;
 using System.Drawing;
 using LibTessDotNet;
 
-namespace OpenTK.Wpf
+namespace MAS.DxfViewer3D.Mathematics
 {
-    enum RenderMode
-    {
-        Line
-    }
-    enum LineType
-    {
-        ByLayer,
-        ByBlock,
-        Continuous,
-        Center,
-        DashDot,
-        Dashed,
-        Dot,
-        GasLine,
-        Fence,
-        Batting,
-    }
-
-    struct Transform
-    {
-        public Quaternion Rotation = Quaternion.Identity;
-        public Vector3 Translation = Vector3.Zero;
-        public Vector3 Scale = Vector3.One;
-
-        public Transform() { }
-
-        public Matrix4 GetMatrix()
-        {
-            return Matrix4.CreateScale(Scale) * Matrix4.CreateFromQuaternion(Rotation) * Matrix4.CreateTranslation(Translation);
-        }
-
-        public static readonly Transform Identity = new Transform();
-    }
-
     internal class Common
     {
 
@@ -66,10 +28,10 @@ namespace OpenTK.Wpf
         }
         public static uint PackUnorm4x8(float r, float g, float b, float a)
         {
-            var R = Math.Clamp((uint)r * 255, 0, 255);
-            var G = Math.Clamp((uint)g * 255, 0, 255);
-            var B = Math.Clamp((uint)b * 255, 0, 255);
-            var A = Math.Clamp((uint)a * 255, 0, 255);
+            var R = System.Math.Clamp((uint)r * 255, 0, 255);
+            var G = System.Math.Clamp((uint)g * 255, 0, 255);
+            var B = System.Math.Clamp((uint)b * 255, 0, 255);
+            var A = System.Math.Clamp((uint)a * 255, 0, 255);
 
             return (A << 24) | (B << 16) | (G << 8) | R;
         }
@@ -106,5 +68,5 @@ namespace OpenTK.Wpf
             }
         }
     }
-
 }
+

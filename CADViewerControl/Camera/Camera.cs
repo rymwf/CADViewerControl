@@ -1,0 +1,96 @@
+using System.Diagnostics;
+using OpenTK.Mathematics;
+using MAS.DxfViewer3D.Mathematics;
+using MAS.DxfViewer3D.Scene;
+using GpuBuffer = MAS.DxfViewer3D.Render.Buffer;
+
+namespace MAS.DxfViewer3D.Camera
+{
+    struct UBOCameraData
+    {
+        public Matrix4 viewProj = Matrix4.Identity;
+        public Matrix4 viewProjInv = Matrix4.Identity;
+        public Vector3 eyePos;
+        public float viewportWidth;
+        public float zNear;
+        public float zFar;
+        public int isOrtho = 0;
+        public float orthoScale = 1;
+        public UBOCameraData() { }
+    };
+
+    internal class Camera : ICloneable
+    {
+        public GpuBuffer? GPUBuffer = null;
+
+        private UBOCameraData uboCameraData = new UBOCameraData();
+
+        internal ViewFrustum Frustum { get; private set; }
+
+        public Transform ParentTransform = Transform.Identity;
+        public Transform LocalTransform = Transform.Identity;
+
+        public int Width = 800;
+        public int Height = 600;
+
+        public float Fovy = 60;
+
+        public float ZNear = 1f;
+        public float ZFar = 100000f;
+
+        //public float OrthoNear = -1000f;
+        //public float OrthoFar = 1000f;
+
+        public bool IsOrtho
+        {
+            get;
+            set;
+        } = false;
+
+        public float OrthoScale = 1f;
+
+        public object Clone()
+        {
+            return this.MemberwiseClone();
+        }
+
+        public void UploadToGPU()
+        {
+            if (GPUBuffer == null)
+            {
+                GPUBuffer = new GpuBuffer();
+            }
+
+            float aspect = Width / (float)Height;
+            Matrix4 proj = Matrix4.Identity;
+
+            var view = Matrix4.Invert(LocalTransform.GetMatrix() * ParentTransform.GetMatrix());
+
+            if (IsOrtho)
+            {
+                var w = Width / 2 * OrthoScale;
+                var h = Height / 2 * OrthoScale;
+                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, -1000, -view.Row3.Z + 1000);
+            }
+            else
+            {
+                proj = Matrix4.CreatePerspectiveFieldOfView(Common.Deg2Rad(Fovy), aspect, ZNear, ZFar);
+            }
+
+
+            uboCameraData.viewProj = view * proj;
+            uboCameraData.viewProjInv = Matrix4.Invert(uboCameraData.viewProj);
+
+            uboCameraData.eyePos = -view.Row3.Xyz;
+            uboCameraData.viewportWidth = Width;
+            uboCameraData.zNear = ZNear;
+            uboCameraData.zFar = ZFar;
+            uboCameraData.isOrtho = IsOrtho ? 1 : 0;
+            uboCameraData.orthoScale = OrthoScale;
+            Frustum = new ViewFrustum(uboCameraData.viewProj);
+
+            GPUBuffer.Update(uboCameraData);
+        }
+    }
+}
+
