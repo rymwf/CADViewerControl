@@ -112,6 +112,9 @@ namespace OpenTK.Wpf
 
     internal class Mesh
     {
+        public int Id = -1;
+        public int SceneEntityId = -1;
+        public string? EntityHandle;
         public UInt32 vertexCount = 0;
         public UInt32 indexCount = 0;
 
@@ -152,6 +155,19 @@ namespace OpenTK.Wpf
         {
             this.Layer = layer;
         }
+    }
+
+    internal sealed class SceneEntityMapping
+    {
+        internal SceneEntityMapping(int id, string? handle)
+        {
+            Id = id;
+            Handle = handle;
+        }
+
+        internal int Id { get; }
+        internal string? Handle { get; }
+        internal List<int> MeshIds { get; } = [];
     }
     class MeshComparer : IComparer<Mesh>
     {
@@ -388,8 +404,51 @@ namespace OpenTK.Wpf
 
         public AABB AABB = new AABB();
 
+        private SceneSpatialIndex? spatialIndex;
+        private readonly List<ChunkDrawBatch> visibleBatches = [];
+        private readonly Dictionary<int, SceneEntityMapping> entityMappings = [];
+        private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
+        private int nextMeshId;
+
+        internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
+        internal int LastVisibleChunkCount { get; private set; }
+        internal int LastVisibleMeshCount { get; private set; }
+        internal int LastVisitedSpatialNodeCount { get; private set; }
+        internal int LastSubmittedBatchCount { get; private set; }
+
+        internal int RegisterSceneEntity(string? handle)
+        {
+            var id = entityMappings.Count;
+            entityMappings.Add(id, new SceneEntityMapping(id, string.IsNullOrWhiteSpace(handle) ? null : handle));
+            if (!string.IsNullOrWhiteSpace(handle))
+                entityIdsByHandle.TryAdd(handle, id);
+            return id;
+        }
+
+        internal bool TryGetSceneEntityId(string handle, out int id) => entityIdsByHandle.TryGetValue(handle, out id);
+
+        internal void BuildSpatialIndex()
+        {
+            foreach (var mapping in entityMappings.Values)
+                mapping.MeshIds.Clear();
+
+            foreach (var layer in Layers)
+            foreach (var mesh in layer.Meshes)
+            {
+                if (mesh.Id < 0)
+                    mesh.Id = nextMeshId++;
+                if (mesh.SceneEntityId >= 0 && entityMappings.TryGetValue(mesh.SceneEntityId, out var mapping))
+                    mapping.MeshIds.Add(mesh.Id);
+            }
+
+            spatialIndex?.Dispose();
+            spatialIndex = SceneSpatialIndex.Build(Layers);
+        }
+
         public void Reset()
         {
+            spatialIndex?.Dispose();
+            spatialIndex = null;
             foreach (var layer in Layers)
                 layer.Dispose();
             foreach (var texture in ImageTextures)
@@ -401,6 +460,14 @@ namespace OpenTK.Wpf
             ImageTextures.Clear();
             Layers.Clear();
             AABB.Reset();
+            entityMappings.Clear();
+            entityIdsByHandle.Clear();
+            visibleBatches.Clear();
+            nextMeshId = 0;
+            LastVisibleChunkCount = 0;
+            LastVisibleMeshCount = 0;
+            LastVisitedSpatialNodeCount = 0;
+            LastSubmittedBatchCount = 0;
         }
 
         public Layer GetLayer(string name)
@@ -441,6 +508,12 @@ namespace OpenTK.Wpf
 
         public void UploadToGPU()
         {
+            if (spatialIndex == null)
+            {
+                UpdateAABB();
+                BuildSpatialIndex();
+            }
+
             {
                 if (VBO == 0)
                     VBO = GL.GenBuffer();
@@ -475,16 +548,36 @@ namespace OpenTK.Wpf
                     ? ImageTextures[mesh.TextureIndex].Handle
                     : 0;
 
-            foreach (var layer in Layers)
-                layer.Sort();
+            foreach (var chunk in spatialIndex!.Chunks)
+                chunk.UploadCommands();
         }
 
-        public void Draw()
+        public void Draw(ViewFrustum frustum)
         {
-            //GL.BindBuffer(BufferTarget.ElementArrayBuffer, IBO);
+            if (spatialIndex == null)
+                return;
+
+            spatialIndex.CollectVisibleBatches(
+                frustum,
+                Layers,
+                visibleBatches,
+                out var visitedNodes,
+                out var visibleChunks,
+                out var visibleMeshes);
+            LastVisitedSpatialNodeCount = visitedNodes;
+            LastVisibleChunkCount = visibleChunks;
+            LastVisibleMeshCount = visibleMeshes;
+            LastSubmittedBatchCount = visibleBatches.Count;
+
             int[] vbos = [VBO, VBOInstanceAttributes];
-            foreach (var layer in Layers)
-                layer.Draw(vbos, IBO);
+            GraphicsPipeline? boundPipeline = null;
+            foreach (var batch in visibleBatches)
+            {
+                var textureHandle = batch.Key.TextureIndex >= 0 && batch.Key.TextureIndex < ImageTextures.Count
+                    ? ImageTextures[batch.Key.TextureIndex].Handle
+                    : 0;
+                batch.Chunk.Draw(batch, vbos, IBO, textureHandle, ref boundPipeline);
+            }
         }
 
         public void Dispose()

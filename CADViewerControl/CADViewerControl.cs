@@ -323,7 +323,7 @@ namespace OpenTK.Wpf
             }
 
             //axisScene.Draw();
-            testScene.Draw();
+            testScene.Draw(mainCamera.Frustum);
         }
 
         public void ShowAllLayers()

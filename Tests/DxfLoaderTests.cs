@@ -58,6 +58,7 @@ public sealed class DxfLoaderTests
             Assert.Equal(2, outcome.Result.LoadedEntityCount);
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.Equal(4, outcome.Scene!.Vertices.Count);
+            Assert.Equal(2, outcome.Scene.EntityMappings.Values.Sum(entity => entity.MeshIds.Count));
 
             outcome.Scene.Dispose();
         }
@@ -172,6 +173,15 @@ public sealed class DxfLoaderTests
             Assert.Equal(20, outcome.Scene.Vertices[0].Position.Y);
             Assert.Equal(11, outcome.Scene.Vertices[1].Position.X);
             Assert.Equal(20, outcome.Scene.Vertices[1].Position.Y);
+            var entity = Assert.Single(outcome.Scene.EntityMappings.Values);
+            var meshId = Assert.Single(entity.MeshIds);
+            var mesh = Assert.Single(outcome.Scene.Layers.SelectMany(layer => layer.Meshes));
+            Assert.False(string.IsNullOrWhiteSpace(entity.Handle));
+            Assert.Equal(entity.Id, mesh.SceneEntityId);
+            Assert.Equal(entity.Handle, mesh.EntityHandle);
+            Assert.Equal(mesh.Id, meshId);
+            Assert.True(outcome.Scene.TryGetSceneEntityId(entity.Handle!, out var mappedEntityId));
+            Assert.Equal(entity.Id, mappedEntityId);
 
             outcome.Scene.Dispose();
         }

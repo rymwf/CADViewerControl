@@ -33,6 +33,8 @@ namespace OpenTK.Wpf
             internal string BaseDirectory { get; }
             internal List<DxfLoadIssue> Issues { get; }
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
+            internal int CurrentSceneEntityId { get; set; } = -1;
+            internal string? CurrentEntityHandle { get; set; }
         }
 
         private sealed class PendingInfiniteLine
@@ -40,6 +42,8 @@ namespace OpenTK.Wpf
             internal PendingInfiniteLine(
                 EntityObject source,
                 EntityObject rootEntity,
+                int sceneEntityId,
+                string? entityHandle,
                 Layer layer,
                 netDxf.Vector3 origin,
                 netDxf.Vector3 direction,
@@ -47,6 +51,8 @@ namespace OpenTK.Wpf
             {
                 Source = source;
                 RootEntity = rootEntity;
+                SceneEntityId = sceneEntityId;
+                EntityHandle = entityHandle;
                 Layer = layer;
                 Origin = origin;
                 Direction = direction;
@@ -55,6 +61,8 @@ namespace OpenTK.Wpf
 
             internal EntityObject Source { get; }
             internal EntityObject RootEntity { get; }
+            internal int SceneEntityId { get; }
+            internal string? EntityHandle { get; }
             internal bool RootHasFiniteGeometry { get; set; }
             internal Layer Layer { get; }
             internal netDxf.Vector3 Origin { get; }
@@ -163,6 +171,8 @@ namespace OpenTK.Wpf
                 var context = new LoadContext(Path.GetDirectoryName(Path.GetFullPath(file))!, issues);
                 foreach (var entity in document.Entities.All)
                 {
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle);
+                    context.CurrentEntityHandle = entity.Handle;
                     var firstVertex = scene.Vertices.Count;
                     var firstPendingLine = context.PendingInfiniteLines.Count;
                     var firstTexture = scene.ImageTextures.Count;
@@ -176,6 +186,8 @@ namespace OpenTK.Wpf
                     for (var i = firstPendingLine; i < context.PendingInfiniteLines.Count; i++)
                         context.PendingInfiniteLines[i].RootHasFiniteGeometry = rootHasFiniteGeometry;
                 }
+                context.CurrentSceneEntityId = -1;
+                context.CurrentEntityHandle = null;
 
                 // Infinite entities are clipped after finite geometry has established a useful drawing extent.
                 scene.UpdateAABB();
@@ -183,6 +195,7 @@ namespace OpenTK.Wpf
                 loadedEntityCount -= unresolvedInfiniteCount;
                 skippedEntityCount += unresolvedInfiniteCount;
                 scene.UpdateAABB();
+                scene.BuildSpatialIndex();
 
                 var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
                 return new DxfLoadOutcome(
@@ -243,7 +256,10 @@ namespace OpenTK.Wpf
             {
                 var loaded = AddEntityCore(scene, entity, sourceEntity, context);
                 if (loaded)
+                {
+                    AssignSceneEntity(scene, context, layers, meshCounts);
                     AddLinetypeDiagnostic(sourceEntity, context, issueCount);
+                }
                 if (!loaded)
                 {
                     RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
@@ -263,6 +279,25 @@ namespace OpenTK.Wpf
                     context.Issues.RemoveRange(issueCount, context.Issues.Count - issueCount);
                 AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.ConversionFailed, exception.Message);
                 return false;
+            }
+        }
+
+        private static void AssignSceneEntity(Scene scene, LoadContext context, Layer[] originalLayers, int[] originalMeshCounts)
+        {
+            if (context.CurrentSceneEntityId < 0)
+                return;
+
+            for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
+            {
+                var layer = scene.Layers[layerIndex];
+                var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
+                    ? originalMeshCounts[layerIndex]
+                    : 0;
+                for (var meshIndex = firstMesh; meshIndex < layer.Meshes.Count; meshIndex++)
+                {
+                    layer.Meshes[meshIndex].SceneEntityId = context.CurrentSceneEntityId;
+                    layer.Meshes[meshIndex].EntityHandle = context.CurrentEntityHandle;
+                }
             }
         }
 
@@ -1376,13 +1411,17 @@ namespace OpenTK.Wpf
 
         private static bool AddEntity(Scene scene, Ray ray, EntityObject rootEntity, LoadContext context)
         {
-            context.PendingInfiniteLines.Add(new PendingInfiniteLine(ray, rootEntity, GetLayer(scene, ray.Layer?.Name), ray.Origin, ray.Direction, false));
+            context.PendingInfiniteLines.Add(new PendingInfiniteLine(
+                ray, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
+                GetLayer(scene, ray.Layer?.Name), ray.Origin, ray.Direction, false));
             return true;
         }
 
         private static bool AddEntity(Scene scene, XLine xline, EntityObject rootEntity, LoadContext context)
         {
-            context.PendingInfiniteLines.Add(new PendingInfiniteLine(xline, rootEntity, GetLayer(scene, xline.Layer?.Name), xline.Origin, xline.Direction, true));
+            context.PendingInfiniteLines.Add(new PendingInfiniteLine(
+                xline, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
+                GetLayer(scene, xline.Layer?.Name), xline.Origin, xline.Direction, true));
             return true;
         }
 
@@ -1431,8 +1470,16 @@ namespace OpenTK.Wpf
                     unresolvedRoots.Add(pending.RootEntity);
                     continue;
                 }
-                AddLineStrip(scene, pending.Layer, [start, end], pending.Source);
-                resolvedRoots.Add(pending.RootEntity);
+                var firstMesh = pending.Layer.Meshes.Count;
+                if (AddLineStrip(scene, pending.Layer, [start, end], pending.Source))
+                {
+                    for (var meshIndex = firstMesh; meshIndex < pending.Layer.Meshes.Count; meshIndex++)
+                    {
+                        pending.Layer.Meshes[meshIndex].SceneEntityId = pending.SceneEntityId;
+                        pending.Layer.Meshes[meshIndex].EntityHandle = pending.EntityHandle;
+                    }
+                    resolvedRoots.Add(pending.RootEntity);
+                }
             }
             context.PendingInfiniteLines.Clear();
             return unresolvedRoots.Count(root => !rootsWithFiniteGeometry.Contains(root) && !resolvedRoots.Contains(root));

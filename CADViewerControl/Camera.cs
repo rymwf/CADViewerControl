@@ -27,6 +27,8 @@ namespace OpenTK.Wpf
 
         private UBOCameraData uboCameraData = new UBOCameraData();
 
+        internal ViewFrustum Frustum { get; private set; }
+
         public Transform ParentTransform = Transform.Identity;
         public Transform LocalTransform = Transform.Identity;
 
@@ -87,6 +89,7 @@ namespace OpenTK.Wpf
             uboCameraData.zFar = ZFar;
             uboCameraData.isOrtho = IsOrtho ? 1 : 0;
             uboCameraData.orthoScale = OrthoScale;
+            Frustum = new ViewFrustum(uboCameraData.viewProj);
 
             GPUBuffer.Update(uboCameraData);
         }
