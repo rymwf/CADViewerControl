@@ -1,6 +1,6 @@
 using OpenTK.Mathematics;
 
-namespace MAS.DxfViewer3D.Mathematics
+namespace CadViewer3D.Mathematics
 {
     struct Transform
     {

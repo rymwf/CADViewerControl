@@ -1,7 +1,7 @@
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     struct DrawArraysIndirectCommand
     {

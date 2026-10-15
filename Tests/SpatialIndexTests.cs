@@ -1,7 +1,7 @@
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using MAS.DxfViewer3D.Mathematics;
-using MAS.DxfViewer3D.Scene;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using System.Runtime.CompilerServices;
 using Xunit;
 using GpuVector3 = OpenTK.Mathematics.Vector3;

@@ -1,6 +1,6 @@
 using OpenTK.Graphics.OpenGL;
 
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     internal sealed class SceneImageTexture : IDisposable
     {

@@ -1,9 +1,9 @@
 using System.Windows;
 using System.Windows.Input;
 using OpenTK.Mathematics;
-using MAS.DxfViewer3D.Mathematics;
+using CadViewer3D.Mathematics;
 
-namespace MAS.DxfViewer3D.Camera
+namespace CadViewer3D.Camera
 {
     class CameraController
     {

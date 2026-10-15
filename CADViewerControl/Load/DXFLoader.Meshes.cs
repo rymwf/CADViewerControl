@@ -13,16 +13,16 @@ using GpuVector3 = OpenTK.Mathematics.Vector3;
 using DxfPoint = netDxf.Entities.Point;
 using DxfTrace = netDxf.Entities.Trace;
 using DxfImage = netDxf.Entities.Image;
-using MAS.DxfViewer3D.Mathematics;
-using SceneGraph = MAS.DxfViewer3D.Scene.Scene;
-using ViewerLayer = MAS.DxfViewer3D.Scene.Layer;
-using ViewerMesh = MAS.DxfViewer3D.Scene.Mesh;
-using ViewerVertex = MAS.DxfViewer3D.Scene.Vertex;
-using ViewerInstanceAttribute = MAS.DxfViewer3D.Scene.InstanceAttribute;
-using ViewerImageTexture = MAS.DxfViewer3D.Scene.SceneImageTexture;
-using MAS.DxfViewer3D;
+using CadViewer3D.Mathematics;
+using SceneGraph = CadViewer3D.Scene.Scene;
+using ViewerLayer = CadViewer3D.Scene.Layer;
+using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerVertex = CadViewer3D.Scene.Vertex;
+using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
+using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
+using CadViewer3D;
 
-namespace MAS.DxfViewer3D.Load
+namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {

@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using OpenTK.Mathematics;
-using MAS.DxfViewer3D.Mathematics;
-using MAS.DxfViewer3D.Scene;
-using GpuBuffer = MAS.DxfViewer3D.Render.Buffer;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
+using GpuBuffer = CadViewer3D.Render.Buffer;
 
-namespace MAS.DxfViewer3D.Camera
+namespace CadViewer3D.Camera
 {
     struct UBOCameraData
     {

@@ -1,4 +1,4 @@
-namespace MAS.DxfViewer3D
+namespace CadViewer3D
 {
     /// <summary>Describes the outcome of loading a DXF file.</summary>
     public enum DxfLoadStatus
@@ -69,7 +69,7 @@ namespace MAS.DxfViewer3D
     }
 }
 
-namespace MAS.DxfViewer3D.Load
+namespace CadViewer3D.Load
 {
-    internal sealed record DxfLoadOutcome(MAS.DxfViewer3D.Scene.Scene? Scene, DxfLoadResult Result);
+    internal sealed record DxfLoadOutcome(CadViewer3D.Scene.Scene? Scene, DxfLoadResult Result);
 }

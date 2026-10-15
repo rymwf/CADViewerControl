@@ -5,7 +5,7 @@ using System.Text;
 using System.Threading.Tasks;
 using OpenTK.Mathematics;
 
-namespace MAS.DxfViewer3D.Render
+namespace CadViewer3D.Render
 {
     struct UBOLightData
     {

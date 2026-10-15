@@ -1,7 +1,7 @@
 using OpenTK.Graphics.OpenGL;
-using MAS.DxfViewer3D.Mathematics;
+using CadViewer3D.Mathematics;
 
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     internal class Mesh
     {

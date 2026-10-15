@@ -3,10 +3,10 @@ using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 
-using MAS.DxfViewer3D.Mathematics;
-using MAS.DxfViewer3D.Scene;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 
-namespace MAS.DxfViewer3D.Render
+namespace CadViewer3D.Render
 {
     struct VertexInputAttributeDescription
     {

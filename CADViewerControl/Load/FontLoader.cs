@@ -3,9 +3,9 @@ using System.Drawing.Text;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
-using MAS.DxfViewer3D.Mathematics;
+using CadViewer3D.Mathematics;
 
-namespace MAS.DxfViewer3D.Load
+namespace CadViewer3D.Load
 {
     internal class FontLoader
     {

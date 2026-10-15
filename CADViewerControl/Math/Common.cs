@@ -1,7 +1,7 @@
 using System.Drawing;
 using LibTessDotNet;
 
-namespace MAS.DxfViewer3D.Mathematics
+namespace CadViewer3D.Mathematics
 {
     internal class Common
     {

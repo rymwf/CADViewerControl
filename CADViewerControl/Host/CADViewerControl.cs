@@ -12,14 +12,14 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 
 using OpenTK.Wpf;
-using MAS.DxfViewer3D.Camera;
-using MAS.DxfViewer3D.Load;
-using MAS.DxfViewer3D.Render;
-using MAS.DxfViewer3D.Scene;
-using CameraType = MAS.DxfViewer3D.Camera.Camera;
-using SceneType = MAS.DxfViewer3D.Scene.Scene;
+using CadViewer3D.Camera;
+using CadViewer3D.Load;
+using CadViewer3D.Render;
+using CadViewer3D.Scene;
+using CameraType = CadViewer3D.Camera.Camera;
+using SceneType = CadViewer3D.Scene.Scene;
 
-namespace MAS.DxfViewer3D
+namespace CadViewer3D
 {
     public class CADViewerControl : GLWpfControl
     {

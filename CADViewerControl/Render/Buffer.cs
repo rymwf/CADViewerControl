@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 
-namespace MAS.DxfViewer3D.Render
+namespace CadViewer3D.Render
 {
     internal sealed class Buffer : IDisposable
     {

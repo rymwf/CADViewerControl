@@ -1,4 +1,4 @@
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     /// <summary>
     /// Lightweight logical entity linking DXF handles to GPU meshes without replacing the Mesh→GPU path.

@@ -2,12 +2,12 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 
-using MAS.DxfViewer3D.Mathematics;
-using GpuBuffer = MAS.DxfViewer3D.Render.Buffer;
-using GraphicsPipeline = MAS.DxfViewer3D.Render.GraphicsPipeline;
-using PipelineManager = MAS.DxfViewer3D.Render.PipelineManager;
+using CadViewer3D.Mathematics;
+using GpuBuffer = CadViewer3D.Render.Buffer;
+using GraphicsPipeline = CadViewer3D.Render.GraphicsPipeline;
+using PipelineManager = CadViewer3D.Render.PipelineManager;
 
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     internal struct ChunkDrawArraysCommand
     {

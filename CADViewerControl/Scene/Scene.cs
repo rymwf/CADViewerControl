@@ -3,10 +3,10 @@ using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Drawing;
-using MAS.DxfViewer3D.Mathematics;
-using MAS.DxfViewer3D.Render;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 
-namespace MAS.DxfViewer3D.Scene
+namespace CadViewer3D.Scene
 {
     internal class Scene : IDisposable
     {

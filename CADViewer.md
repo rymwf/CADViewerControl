@@ -7,20 +7,20 @@
 
 公开控件与加载结果类型位于根命名空间：
 
-- `MAS.DxfViewer3D`（`CADViewerControl`、`DxfLoadResult`、`DxfLoadStatus`、`DxfLoadIssue`）
+- `CadViewer3D`（`CADViewerControl`、`DxfLoadResult`、`DxfLoadStatus`、`DxfLoadIssue`）
 
 内部模块按职责划分：
 
 | 目录 | 命名空间 |
 | --- | --- |
-| `Host/` | `MAS.DxfViewer3D` |
-| `Camera/` | `MAS.DxfViewer3D.Camera` |
-| `Scene/` | `MAS.DxfViewer3D.Scene` |
-| `Render/` | `MAS.DxfViewer3D.Render` |
-| `Load/` | `MAS.DxfViewer3D.Load` |
-| `Math/` | `MAS.DxfViewer3D.Mathematics`（避免与 `System.Math` 冲突） |
+| `Host/` | `CadViewer3D` |
+| `Camera/` | `CadViewer3D.Camera` |
+| `Scene/` | `CadViewer3D.Scene` |
+| `Render/` | `CadViewer3D.Render` |
+| `Load/` | `CadViewer3D.Load` |
+| `Math/` | `CadViewer3D.Mathematics`（避免与 `System.Math` 冲突） |
 
-WPF 宿主引用示例：`clr-namespace:MAS.DxfViewer3D;assembly=CADViewerControl`
+WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 
 
 ## 接口方法
