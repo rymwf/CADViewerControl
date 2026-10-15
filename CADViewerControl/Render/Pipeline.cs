@@ -80,25 +80,65 @@ namespace CadViewer3D.Render
         }
     }
 
+    enum PipelineKind
+    {
+        Continuous,
+        Texture,
+        Grid3D,
+        VertexColor, // legacy, reachable via GetPipeline<T> only
+        Phong,       // legacy
+    }
+
     class PipelineManager
     {
-        static List<Pipeline> pipelines = [];
+        static readonly Dictionary<PipelineKind, Pipeline> pipelines = [];
+        static readonly Dictionary<Type, PipelineKind> typeToKind = new()
+        {
+            [typeof(GraphicsPipelineContinuous)] = PipelineKind.Continuous,
+            [typeof(GraphicsPipelineTexture)] = PipelineKind.Texture,
+            [typeof(GraphicsPipelineGrid3D)] = PipelineKind.Grid3D,
+            [typeof(GraphicsPipelineVertexColor)] = PipelineKind.VertexColor,
+            [typeof(GraphicsPipelinePhong)] = PipelineKind.Phong,
+        };
 
         /// <summary>0 = flat color, 1 = simple Lambert lighting.</summary>
         public static int ShadingMode { get; set; }
 
-        public static T GetPipeline<T>() where T : Pipeline, new()
+        /// <summary>
+        /// Mesh draw-path selection. CPU tessellation currently owns dashed geometry,
+        /// so all LineTypes share Continuous/Texture; future GPU linetypes branch here.
+        /// </summary>
+        static PipelineKind SelectMeshPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
         {
-            foreach (var e in pipelines)
-            {
-                if (e.GetType() == typeof(T))
-                    return (T)e;
-            }
-            T ret = new T();
-            pipelines.Add(ret);
-            return ret;
+            _ = lineType;
+            _ = primitiveType;
+            return textured ? PipelineKind.Texture : PipelineKind.Continuous;
         }
 
+        static Pipeline GetOrCreate(PipelineKind kind)
+        {
+            if (pipelines.TryGetValue(kind, out var existing))
+                return existing;
+
+            Pipeline created = kind switch
+            {
+                PipelineKind.Continuous => new GraphicsPipelineContinuous(),
+                PipelineKind.Texture => new GraphicsPipelineTexture(),
+                PipelineKind.Grid3D => new GraphicsPipelineGrid3D(),
+                PipelineKind.VertexColor => new GraphicsPipelineVertexColor(),
+                PipelineKind.Phong => new GraphicsPipelinePhong(),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+            };
+            pipelines[kind] = created;
+            return created;
+        }
+
+        public static T GetPipeline<T>() where T : Pipeline, new()
+        {
+            if (!typeToKind.TryGetValue(typeof(T), out var kind))
+                throw new InvalidOperationException($"No PipelineKind registered for {typeof(T).Name}.");
+            return (T)GetOrCreate(kind);
+        }
 
         public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType)
         {
@@ -107,14 +147,9 @@ namespace CadViewer3D.Render
 
         public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
         {
-            //switch (lineType)
-            //{
-            //    case LineType.Center:
-            //        brea
-            //}
-            return textured ? GetPipeline<GraphicsPipelineTexture>() : GetPipeline<GraphicsPipelineContinuous>();
+            var kind = SelectMeshPipeline(lineType, primitiveType, textured);
+            return (GraphicsPipeline)GetOrCreate(kind);
         }
-
     }
     class GraphicsPipeline : Pipeline
     {
