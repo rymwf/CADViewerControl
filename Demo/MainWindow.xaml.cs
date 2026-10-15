@@ -12,7 +12,7 @@ using System.Diagnostics;
 using CadViewer3D;
 
 
-namespace Test
+namespace Demo
 {
     /// <summary>
     /// Interaction logic for MainWindow.xaml

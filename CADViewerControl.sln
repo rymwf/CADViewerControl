@@ -5,7 +5,7 @@ VisualStudioVersion = 18.0.11205.157 d18.0
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CADViewerControl", "CADViewerControl\CADViewerControl.csproj", "{F8F9EF97-3CAF-4AE4-857D-89DA6885D124}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Test", "Test\Test.csproj", "{94ED4A07-59BA-4166-B9B4-753D256551B0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Demo", "Demo\Demo.csproj", "{94ED4A07-59BA-4166-B9B4-753D256551B0}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CADViewerControl.Tests", "Tests\CADViewerControl.Tests.csproj", "{7E0B9987-CC67-46BB-B447-72403BAA3207}"
 EndProject
