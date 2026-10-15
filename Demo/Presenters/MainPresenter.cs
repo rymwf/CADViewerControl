@@ -12,6 +12,9 @@ namespace Demo.Presenters
     public sealed class MainPresenter : INotifyPropertyChanged
     {
         public const string AllLayersLabel = "全部图层";
+        public const string StyleWireframe = "二维线框";
+        public const string StyleShaded = "着色";
+        public const string StyleRealistic = "真实";
 
         private readonly CADViewerControl _viewer;
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
@@ -28,18 +31,28 @@ namespace Demo.Presenters
         private bool _showGrid = true;
         private bool _isOrtho = true;
         private string? _selectedLayer = AllLayersLabel;
+        private string _selectedVisualStyleOption = StyleShaded;
         private bool _suppressLayerApply;
 
         public MainPresenter(CADViewerControl viewer)
         {
             _viewer = viewer;
             LayerOptions = new ObservableCollection<string> { AllLayersLabel };
+            VisualStyleOptions = new ObservableCollection<string>
+            {
+                StyleWireframe,
+                StyleShaded,
+                StyleRealistic
+            };
             _showGrid = viewer.ShowGrid;
             _isOrtho = viewer.IsOrtho;
+            _selectedVisualStyleOption = ToStyleOption(viewer.VisualStyle);
             UpdateProjectionText();
         }
 
         public ObservableCollection<string> LayerOptions { get; }
+
+        public ObservableCollection<string> VisualStyleOptions { get; }
 
         public string? SelectedLayer
         {
@@ -50,6 +63,18 @@ namespace Demo.Presenters
                     return;
                 if (!_suppressLayerApply)
                     ApplyLayerSelection(value);
+            }
+        }
+
+        public string SelectedVisualStyleOption
+        {
+            get => _selectedVisualStyleOption;
+            set
+            {
+                var option = string.IsNullOrEmpty(value) ? StyleShaded : value;
+                if (!SetField(ref _selectedVisualStyleOption, option))
+                    return;
+                _viewer.VisualStyle = FromStyleOption(option);
             }
         }
 
@@ -190,6 +215,7 @@ namespace Demo.Presenters
                 "正交模式：左键拖动平移\n" +
                 "透视模式：左键旋转，右键平移\n" +
                 "工具栏图层：选择「全部图层」或单个图层（仅显示该层）\n" +
+                "工具栏样式：二维线框 / 着色 / 真实\n" +
                 "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
                 "适应：当前选中图层，或全部内容",
                 "快捷键说明",
@@ -292,6 +318,20 @@ namespace Demo.Presenters
         {
             ProjectionText = _isOrtho ? "正交" : "透视";
         }
+
+        private static string ToStyleOption(VisualStyle style) => style switch
+        {
+            VisualStyle.Wireframe => StyleWireframe,
+            VisualStyle.Realistic => StyleRealistic,
+            _ => StyleShaded
+        };
+
+        private static VisualStyle FromStyleOption(string? option) => option switch
+        {
+            StyleWireframe => VisualStyle.Wireframe,
+            StyleRealistic => VisualStyle.Realistic,
+            _ => VisualStyle.Shaded
+        };
 
         private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
         {

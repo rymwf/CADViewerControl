@@ -84,6 +84,9 @@ namespace CadViewer3D.Render
     {
         static List<Pipeline> pipelines = [];
 
+        /// <summary>0 = flat color, 1 = simple Lambert lighting.</summary>
+        public static int ShadingMode { get; set; }
+
         public static T GetPipeline<T>() where T : Pipeline, new()
         {
             foreach (var e in pipelines)
@@ -117,6 +120,7 @@ namespace CadViewer3D.Render
     {
         protected int vao = GL.GenVertexArray();
         protected List<VertexInputAttributeDescription> vertexInputAttributes = [];
+        private int _shadingModeLocation = int.MinValue;
 
         ~GraphicsPipeline()
         {
@@ -128,6 +132,15 @@ namespace CadViewer3D.Render
             base.Bind();
             GL.BindVertexArray(vao);
         }
+
+        public void SetShadingMode(int mode)
+        {
+            if (_shadingModeLocation == int.MinValue)
+                _shadingModeLocation = GL.GetUniformLocation(Program, "uShadingMode");
+            if (_shadingModeLocation >= 0)
+                GL.Uniform1(_shadingModeLocation, mode);
+        }
+
         public void Bind(int[] vbos)
         {
             base.Bind();
@@ -152,6 +165,8 @@ namespace CadViewer3D.Render
 
                 GL.VertexBindingDivisor(e.location, e.divisor);
             }
+
+            SetShadingMode(PipelineManager.ShadingMode);
         }
     }
 
@@ -176,6 +191,7 @@ void main()
 {
     gl_Position = viewProj*vec4(vPosition, 1);
     vsColor= unpackUnorm4x8(vInstanceAttribute.x);
+    vsNormal = vNormal;
 }
 ";
 
@@ -187,11 +203,24 @@ layout(location=0) out vec4 oColor;
 layout(location=0) in vec4 vsColor;
 layout(location=1) in vec3 vsNormal;
 
+uniform int uShadingMode;
+
 void main()
 {
-    oColor = vsColor;
-    //oColor = vec4(vsNormal,1);
-    //oColor = vec4(1,1,0,1);
+    vec3 color = vsColor.rgb;
+    if (uShadingMode == 1)
+    {
+        float nLen = length(vsNormal);
+        float lit = 1.0;
+        if (nLen > 1e-4)
+        {
+            vec3 N = vsNormal / nLen;
+            vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+            lit = 0.35 + 0.65 * max(dot(N, L), 0.0);
+        }
+        color *= lit;
+    }
+    oColor = vec4(color, vsColor.a);
 }
 ";
 
@@ -245,6 +274,7 @@ layout(location=3) in uvec4 vInstanceAttribute;
 
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec2 vsTexCoord;
+layout(location=2) out vec3 vsNormal;
 
 layout(binding=0) uniform UBOCamera
 {
@@ -256,6 +286,7 @@ void main()
     gl_Position = viewProj * vec4(vPosition, 1);
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsTexCoord = vTexCoord;
+    vsNormal = vNormal;
 }
 ";
 
@@ -265,13 +296,28 @@ void main()
 layout(location=0) out vec4 oColor;
 layout(location=0) in vec4 vsColor;
 layout(location=1) in vec2 vsTexCoord;
+layout(location=2) in vec3 vsNormal;
 layout(binding=0) uniform sampler2D imageTexture;
+
+uniform int uShadingMode;
 
 void main()
 {
     vec4 color = texture(imageTexture, vsTexCoord) * vsColor;
     if (color.a <= 0.001)
         discard;
+    if (uShadingMode == 1)
+    {
+        float nLen = length(vsNormal);
+        float lit = 1.0;
+        if (nLen > 1e-4)
+        {
+            vec3 N = vsNormal / nLen;
+            vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+            lit = 0.35 + 0.65 * max(dot(N, L), 0.0);
+        }
+        color.rgb *= lit;
+    }
     oColor = color;
 }
 ";

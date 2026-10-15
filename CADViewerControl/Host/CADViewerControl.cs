@@ -40,6 +40,9 @@ namespace CadViewer3D
 
         public bool ShowGrid { get; set; } = true;
 
+        /// <summary>Viewport visual style (wireframe / shaded / realistic).</summary>
+        public VisualStyle VisualStyle { get; set; } = VisualStyle.Shaded;
+
         /// <summary>Whether the camera is in orthographic projection mode.</summary>
         public bool IsOrtho
         {
@@ -351,8 +354,21 @@ namespace CadViewer3D
                 GL.PolygonOffset(0, 0f);
             }
 
-            //axisScene.Draw();
-            testScene.Draw(mainCamera.Frustum);
+            PipelineManager.ShadingMode = VisualStyle == VisualStyle.Realistic ? 1 : 0;
+            bool wireframe = VisualStyle == VisualStyle.Wireframe;
+            if (wireframe)
+                GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
+
+            try
+            {
+                //axisScene.Draw();
+                testScene.Draw(mainCamera.Frustum);
+            }
+            finally
+            {
+                if (wireframe)
+                    GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
+            }
         }
 
         public void ShowAllLayers()
