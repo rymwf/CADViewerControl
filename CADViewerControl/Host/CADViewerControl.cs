@@ -35,7 +35,26 @@ namespace CadViewer3D
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
 
+        /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
+        public string? LastLoadedPath { get; private set; }
+
         public bool ShowGrid { get; set; } = true;
+
+        /// <summary>Whether the camera is in orthographic projection mode.</summary>
+        public bool IsOrtho
+        {
+            get => mainCamera.IsOrtho;
+            set
+            {
+                if (mainCamera.IsOrtho == value)
+                    return;
+                mainCamera.IsOrtho = value;
+                if (value && mainCameraController != null)
+                    mainCameraController.Reset();
+                else
+                    mainCamera.UploadToGPU();
+            }
+        }
 
         private static void OnDebugMessage(
     DebugSource source,     // Source of the debugging message.
@@ -132,6 +151,8 @@ namespace CadViewer3D
         /// </summary>
         public DxfLoadResult LoadDxf(string path)
         {
+            LastLoadedPath = path;
+
             if (!Dispatcher.CheckAccess())
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread."));
             if (!glReady)
@@ -365,6 +386,19 @@ namespace CadViewer3D
             {
                 Trace.WriteLine($"failed to find layer {name}");
             }
+        }
+
+        /// <summary>Returns whether the named layer is visible, or false if not found.</summary>
+        public bool GetLayerVisibility(string name)
+        {
+            var layer = testScene.Layers.Find(x => x.Name == name);
+            return layer != null && layer.Enable;
+        }
+
+        /// <summary>Toggles orthographic and perspective projection (same as Space key).</summary>
+        public void ToggleProjection()
+        {
+            mainCameraController?.ToggleProjection();
         }
         public void ResetView()
         {

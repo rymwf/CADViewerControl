@@ -1,55 +1,44 @@
-using System.Text;
 using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
-using System.Diagnostics;
-using CadViewer3D;
-
+using Demo.Presenters;
 
 namespace Demo
 {
-    /// <summary>
-    /// Interaction logic for MainWindow.xaml
-    /// </summary>
     public partial class MainWindow : Window
     {
-        private Stopwatch _stopwatch;
-        private int _frameCount = 0;
-        private long _lastTime = 0;
-        private int _fps = 0;
+        private MainPresenter? _presenter;
 
         public MainWindow()
         {
             InitializeComponent();
-            InitializeComponent();
+
             CADViewerControl.Init();
             CADViewerControl.Focus();
 
-            _stopwatch = Stopwatch.StartNew();
-            _lastTime = _stopwatch.ElapsedMilliseconds;
-            CADViewerControl.Render += Update;
+            _presenter = new MainPresenter(CADViewerControl);
+            DataContext = _presenter;
+            CADViewerControl.Render += OnRender;
 
-        }
-        private void Update(TimeSpan dt)
-        {
-            _frameCount++;
-            long currentTime = _stopwatch.ElapsedMilliseconds;
-            long elapsed = currentTime - _lastTime;
-
-            if (elapsed >= 1000) // 1秒
-            {
-                _fps = (int)(_frameCount * 1000.0 / elapsed);
-                _frameCount = 0;
-                _lastTime = currentTime;
-            }
-            Title = string.Format($"FPS: {_fps}");
+            CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => _presenter.OpenFile()));
+            InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
         }
 
+        private void OnRender(TimeSpan dt) => _presenter?.OnRenderTick(dt);
+
+        private void Open_Click(object sender, RoutedEventArgs e) => _presenter?.OpenFile();
+
+        private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+        private void Fit_Click(object sender, RoutedEventArgs e) => _presenter?.FitContent();
+
+        private void Reset_Click(object sender, RoutedEventArgs e) => _presenter?.ResetView();
+
+        private void ZoomIn_Click(object sender, RoutedEventArgs e) => _presenter?.ZoomIn();
+
+        private void ZoomOut_Click(object sender, RoutedEventArgs e) => _presenter?.ZoomOut();
+
+        private void ToggleProjection_Click(object sender, RoutedEventArgs e) => _presenter?.ToggleProjection();
+
+        private void Shortcuts_Click(object sender, RoutedEventArgs e) => _presenter?.ShowShortcutsHelp();
     }
 }

@@ -1,0 +1,310 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Windows;
+using CadViewer3D;
+using Microsoft.Win32;
+
+namespace Demo.Presenters
+{
+    public sealed class MainPresenter : INotifyPropertyChanged
+    {
+        public const string AllLayersLabel = "全部图层";
+
+        private readonly CADViewerControl _viewer;
+        private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+        private DxfLoadResult? _lastSeenLoadResult;
+        private int _frameCount;
+        private long _lastFpsSampleMs;
+        private int _fps;
+        private string _windowTitle = "DXF 三维查看器";
+        private string _fileNameText = "未打开文件";
+        private string _projectionText = "正交";
+        private string _loadStatusText = "就绪";
+        private string _entityStatsText = "实体 —";
+        private string _fpsText = "FPS: 0";
+        private bool _showGrid = true;
+        private bool _isOrtho = true;
+        private string? _selectedLayer = AllLayersLabel;
+        private bool _suppressLayerApply;
+
+        public MainPresenter(CADViewerControl viewer)
+        {
+            _viewer = viewer;
+            LayerOptions = new ObservableCollection<string> { AllLayersLabel };
+            _showGrid = viewer.ShowGrid;
+            _isOrtho = viewer.IsOrtho;
+            UpdateProjectionText();
+        }
+
+        public ObservableCollection<string> LayerOptions { get; }
+
+        public string? SelectedLayer
+        {
+            get => _selectedLayer;
+            set
+            {
+                if (!SetField(ref _selectedLayer, value))
+                    return;
+                if (!_suppressLayerApply)
+                    ApplyLayerSelection(value);
+            }
+        }
+
+        public string WindowTitle
+        {
+            get => _windowTitle;
+            private set => SetField(ref _windowTitle, value);
+        }
+
+        public string FileNameText
+        {
+            get => _fileNameText;
+            private set => SetField(ref _fileNameText, value);
+        }
+
+        public string ProjectionText
+        {
+            get => _projectionText;
+            private set => SetField(ref _projectionText, value);
+        }
+
+        public string LoadStatusText
+        {
+            get => _loadStatusText;
+            private set => SetField(ref _loadStatusText, value);
+        }
+
+        public string EntityStatsText
+        {
+            get => _entityStatsText;
+            private set => SetField(ref _entityStatsText, value);
+        }
+
+        public string FpsText
+        {
+            get => _fpsText;
+            private set => SetField(ref _fpsText, value);
+        }
+
+        public bool ShowGrid
+        {
+            get => _showGrid;
+            set
+            {
+                if (!SetField(ref _showGrid, value))
+                    return;
+                _viewer.ShowGrid = value;
+            }
+        }
+
+        public bool IsOrtho
+        {
+            get => _isOrtho;
+            set
+            {
+                if (_isOrtho == value)
+                    return;
+                _viewer.IsOrtho = value;
+                _isOrtho = _viewer.IsOrtho;
+                OnPropertyChanged();
+                UpdateProjectionText();
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void OpenFile()
+        {
+            var dialog = new OpenFileDialog
+            {
+                Filter = "DXF 文件 (*.dxf)|*.dxf|所有文件 (*.*)|*.*",
+                Title = "打开 DXF 文件"
+            };
+
+            if (dialog.ShowDialog() != true)
+                return;
+
+            LoadPath(dialog.FileName);
+        }
+
+        public void FitContent()
+        {
+            if (!string.IsNullOrEmpty(_selectedLayer) && _selectedLayer != AllLayersLabel)
+                _viewer.CenterAndFitLayer(_selectedLayer);
+            else
+                _viewer.CenterAndFitContent();
+        }
+
+        public void ResetView() => _viewer.ResetView();
+
+        public void ZoomIn() => _viewer.ZoomIn();
+
+        public void ZoomOut() => _viewer.ZoomOut();
+
+        public void ToggleProjection()
+        {
+            _viewer.ToggleProjection();
+            SyncProjectionFromViewer();
+        }
+
+        public void OnRenderTick(TimeSpan _)
+        {
+            _frameCount++;
+            long now = _stopwatch.ElapsedMilliseconds;
+            long elapsed = now - _lastFpsSampleMs;
+            if (elapsed >= 1000)
+            {
+                _fps = (int)(_frameCount * 1000.0 / elapsed);
+                _frameCount = 0;
+                _lastFpsSampleMs = now;
+                FpsText = $"FPS: {_fps}";
+            }
+
+            SyncProjectionFromViewer();
+
+            var result = _viewer.LastDxfLoadResult;
+            if (!ReferenceEquals(result, _lastSeenLoadResult))
+            {
+                _lastSeenLoadResult = result;
+                if (result != null)
+                {
+                    if (!string.IsNullOrEmpty(_viewer.LastLoadedPath))
+                    {
+                        FileNameText = Path.GetFileName(_viewer.LastLoadedPath);
+                        WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+                    }
+                    ApplyLoadResult(result);
+                }
+            }
+        }
+
+        public void ShowShortcutsHelp()
+        {
+            MessageBox.Show(
+                "打开文件：菜单/工具栏「打开」，或将 .dxf 拖入视口\n" +
+                "Space：正交 / 透视切换\n" +
+                "滚轮：缩放\n" +
+                "正交模式：左键拖动平移\n" +
+                "透视模式：左键旋转，右键平移\n" +
+                "工具栏图层：选择「全部图层」或单个图层（仅显示该层）\n" +
+                "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
+                "适应：当前选中图层，或全部内容",
+                "快捷键说明",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+
+        private void LoadPath(string path)
+        {
+            var result = _viewer.LoadDxf(path);
+            _lastSeenLoadResult = result;
+            FileNameText = Path.GetFileName(path);
+            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            ApplyLoadResult(result);
+            _viewer.Focus();
+        }
+
+        private void ApplyLoadResult(DxfLoadResult result)
+        {
+            EntityStatsText = $"实体 {result.LoadedEntityCount} / 跳过 {result.SkippedEntityCount}";
+
+            LoadStatusText = result.Status switch
+            {
+                DxfLoadStatus.Success => "加载成功",
+                DxfLoadStatus.PartialSuccess => $"部分成功（问题 {result.Issues.Count}）",
+                DxfLoadStatus.Failed => string.IsNullOrWhiteSpace(result.ErrorMessage)
+                    ? "加载失败"
+                    : $"加载失败：{result.ErrorMessage}",
+                _ => "未知状态"
+            };
+
+            if (result.Status != DxfLoadStatus.Failed || _viewer.GetLayerCount() > 0)
+                RefreshLayers();
+            else
+                ClearLayers();
+        }
+
+        private void ClearLayers()
+        {
+            LayerOptions.Clear();
+            LayerOptions.Add(AllLayersLabel);
+            SetSelectedLayerSilent(AllLayersLabel);
+            _viewer.ShowAllLayers();
+        }
+
+        private void RefreshLayers()
+        {
+            LayerOptions.Clear();
+            LayerOptions.Add(AllLayersLabel);
+
+            int count = _viewer.GetLayerCount();
+            for (int i = 0; i < count; i++)
+            {
+                string? name = _viewer.GetLayerName(i);
+                if (!string.IsNullOrEmpty(name))
+                    LayerOptions.Add(name);
+            }
+
+            SetSelectedLayerSilent(AllLayersLabel);
+            _viewer.ShowAllLayers();
+        }
+
+        private void ApplyLayerSelection(string? selection)
+        {
+            if (string.IsNullOrEmpty(selection) || selection == AllLayersLabel)
+            {
+                _viewer.ShowAllLayers();
+                return;
+            }
+
+            _viewer.HideAllLayers();
+            _viewer.SetLayerVisibility(selection, true);
+            _viewer.CenterAndFitLayer(selection);
+        }
+
+        private void SetSelectedLayerSilent(string value)
+        {
+            _suppressLayerApply = true;
+            try
+            {
+                SelectedLayer = value;
+            }
+            finally
+            {
+                _suppressLayerApply = false;
+            }
+        }
+
+        private void SyncProjectionFromViewer()
+        {
+            bool ortho = _viewer.IsOrtho;
+            if (_isOrtho == ortho)
+                return;
+            _isOrtho = ortho;
+            OnPropertyChanged(nameof(IsOrtho));
+            UpdateProjectionText();
+        }
+
+        private void UpdateProjectionText()
+        {
+            ProjectionText = _isOrtho ? "正交" : "透视";
+        }
+
+        private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+        {
+            if (EqualityComparer<T>.Default.Equals(field, value))
+                return false;
+            field = value;
+            OnPropertyChanged(propertyName);
+            return true;
+        }
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+    }
+}

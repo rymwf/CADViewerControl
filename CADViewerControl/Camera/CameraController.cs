@@ -122,16 +122,19 @@ namespace CadViewer3D.Camera
                 Camera.UploadToGPU();
             }
         }
+        public void ToggleProjection()
+        {
+            Camera.IsOrtho = !Camera.IsOrtho;
+            if (Camera.IsOrtho)
+                Reset();
+            else
+                Camera.UploadToGPU();
+        }
+
         public void OnKeyUp(KeyEventArgs e)
         {
             if (e.Key == Key.Space)
-            {
-                Camera.IsOrtho = !Camera.IsOrtho;
-                if (Camera.IsOrtho)
-                    Reset();
-                else
-                    Camera.UploadToGPU();
-            }
+                ToggleProjection();
         }
     }
 }

@@ -3,15 +3,80 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:local="clr-namespace:Demo"
         xmlns:cadViewerControl="clr-namespace:CadViewer3D;assembly=CADViewerControl"
         mc:Ignorable="d"
-        Title="MainWindow" Height="450" Width="800">
-    <Grid>
-        <cadViewerControl:CADViewerControl
-            x:Name="CADViewerControl"
-            Focusable="True" 
-            AllowDrop="True"
-            />
-    </Grid>
+        Title="{Binding WindowTitle}"
+        Height="800" Width="1280"
+        MinHeight="480" MinWidth="800">
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="文件(_F)">
+                <MenuItem Header="打开(_O)..." Click="Open_Click" InputGestureText="Ctrl+O"/>
+                <Separator/>
+                <MenuItem Header="退出(_X)" Click="Exit_Click"/>
+            </MenuItem>
+            <MenuItem Header="视图(_V)">
+                <MenuItem Header="适应内容" Click="Fit_Click"/>
+                <MenuItem Header="复位视图" Click="Reset_Click"/>
+                <MenuItem Header="放大" Click="ZoomIn_Click"/>
+                <MenuItem Header="缩小" Click="ZoomOut_Click"/>
+                <Separator/>
+                <MenuItem Header="正交 / 透视" Click="ToggleProjection_Click" InputGestureText="Space"/>
+                <MenuItem Header="网格" IsCheckable="True" IsChecked="{Binding ShowGrid, Mode=TwoWay}" />
+            </MenuItem>
+            <MenuItem Header="帮助(_H)">
+                <MenuItem Header="快捷键说明" Click="Shortcuts_Click"/>
+            </MenuItem>
+        </Menu>
+
+        <ToolBarTray DockPanel.Dock="Top">
+            <ToolBar Band="0" BandIndex="0">
+                <Button Content="打开" Click="Open_Click" ToolTip="打开 DXF 文件"/>
+                <Separator/>
+                <TextBlock Text="图层" VerticalAlignment="Center" Margin="6,0,4,0"/>
+                <ComboBox Width="180"
+                          Margin="0,2"
+                          VerticalAlignment="Center"
+                          ItemsSource="{Binding LayerOptions}"
+                          SelectedItem="{Binding SelectedLayer, Mode=TwoWay}"
+                          ToolTip="选择显示的图层"/>
+                <Separator/>
+                <Button Content="适应" Click="Fit_Click" ToolTip="适应当前图层或全部内容"/>
+                <Button Content="复位" Click="Reset_Click" ToolTip="复位视图"/>
+                <Button Content="放大" Click="ZoomIn_Click"/>
+                <Button Content="缩小" Click="ZoomOut_Click"/>
+                <Separator/>
+                <ToggleButton Content="正交" IsChecked="{Binding IsOrtho}" ToolTip="正交投影（取消勾选为透视）"/>
+                <ToggleButton Content="网格" IsChecked="{Binding ShowGrid}" ToolTip="显示背景网格"/>
+            </ToolBar>
+        </ToolBarTray>
+
+        <StatusBar DockPanel.Dock="Bottom">
+            <StatusBarItem>
+                <TextBlock Text="{Binding FileNameText}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock Text="{Binding ProjectionText}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock Text="{Binding EntityStatsText}"/>
+            </StatusBarItem>
+            <Separator/>
+            <StatusBarItem>
+                <TextBlock Text="{Binding LoadStatusText}"/>
+            </StatusBarItem>
+            <StatusBarItem HorizontalAlignment="Right">
+                <TextBlock Text="{Binding FpsText}"/>
+            </StatusBarItem>
+        </StatusBar>
+
+        <Border Background="Black">
+            <cadViewerControl:CADViewerControl
+                x:Name="CADViewerControl"
+                Focusable="True"
+                AllowDrop="True"/>
+        </Border>
+    </DockPanel>
 </Window>
