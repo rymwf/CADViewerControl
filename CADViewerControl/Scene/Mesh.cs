@@ -23,9 +23,21 @@ namespace CadViewer3D.Scene
 
         public int TextureHandle;
 
+        /// <summary>Set during DXF load when the source entity color is ByBlock.</summary>
+        internal bool ColorIsByBlock;
+
+        /// <summary>Set during DXF load when the source entity lineweight is ByBlock.</summary>
+        internal bool LineWidthIsByBlock;
+
+        /// <summary>Set during DXF load when the source entity linetype is ByBlock.</summary>
+        internal bool LineTypeIsByBlock;
+
         private LineType _lineType = LineType.ByLayer;
 
         public AABB AABB = new AABB();
+
+        /// <summary>Line type assigned at creation, before ByLayer resolution.</summary>
+        internal LineType AssignedLineType => _lineType;
 
         public LineType LineType
         {

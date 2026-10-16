@@ -113,18 +113,6 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(
             SceneGraph scene,
-            Insert insert,
-            EntityObject sourceEntity,
-            LoadContext context)
-        {
-            var loaded = false;
-            foreach (var entity in insert.Explode())
-                loaded |= AddEntity(scene, entity, sourceEntity, context);
-            return loaded;
-        }
-
-        private static bool AddEntity(
-            SceneGraph scene,
             MLine mline,
             EntityObject sourceEntity,
             LoadContext context)

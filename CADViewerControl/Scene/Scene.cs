@@ -23,6 +23,7 @@ namespace CadViewer3D.Scene
 
         public AABB AABB = new AABB();
 
+        private Dictionary<string, Layer>? layerIndex;
         private SceneSpatialIndex? spatialIndex;
         private readonly List<ChunkDrawBatch> visibleBatches = [];
         private readonly Dictionary<int, SceneEntityMapping> entityMappings = [];
@@ -101,6 +102,7 @@ namespace CadViewer3D.Scene
             InstanceAttributes.Clear();
             ImageTextures.Clear();
             Layers.Clear();
+            layerIndex = null;
             AABB.Reset();
             entityMappings.Clear();
             entityIdsByHandle.Clear();
@@ -114,11 +116,14 @@ namespace CadViewer3D.Scene
 
         public Layer GetLayer(string name)
         {
-            foreach (var layer in Layers)
+            if (layerIndex == null || layerIndex.Count != Layers.Count)
             {
-                if (layer.Name == name) return layer;
+                layerIndex = new Dictionary<string, Layer>(Layers.Count, StringComparer.OrdinalIgnoreCase);
+                foreach (var layer in Layers)
+                    layerIndex[layer.Name] = layer;
             }
-            return null;
+
+            return layerIndex.TryGetValue(name, out var match) ? match : null!;
         }
         public void UpdateAABB()
         {

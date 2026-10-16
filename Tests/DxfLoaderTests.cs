@@ -195,6 +195,41 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void RepeatedInsertsReuseBlockTemplateGeometry()
+    {
+        var block = new Block("SharedCircleBlock");
+        block.Entities.Add(new Circle(new DxfVector3(0, 0, 0), 5));
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)));
+            document.Entities.Add(new Insert(block, new DxfVector3(100, 0, 0)));
+            document.Entities.Add(new Insert(block, new DxfVector3(0, 100, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(3, outcome.Result.LoadedEntityCount);
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).ToArray();
+            Assert.Equal(3, meshes.Length);
+            Assert.Equal(meshes[0].vertexCount, meshes[1].vertexCount);
+            Assert.Equal(meshes[0].vertexCount, meshes[2].vertexCount);
+            Assert.True(meshes[0].vertexCount >= 32);
+            Assert.Contains(outcome.Scene.Vertices, vertex => Math.Abs(vertex.Position.X - 105) < 0.1f);
+            Assert.Contains(outcome.Scene.Vertices, vertex => Math.Abs(vertex.Position.Y - 105) < 0.1f);
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PolyfaceBoundsUseTheMeshVertexOffset()
     {
         var polyface = new PolyfaceMesh(

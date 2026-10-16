@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
@@ -31,6 +32,8 @@ namespace CadViewer3D
 
         private DpiScale dpiScale;
         private bool glReady;
+        private CancellationTokenSource? loadCts;
+        private int loadGeneration;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
@@ -151,6 +154,7 @@ namespace CadViewer3D
         /// <summary>
         /// Loads a DXF file on the control's Dispatcher thread and replaces the current drawing
         /// only after parsing and GPU upload complete successfully.
+        /// Prefer <see cref="LoadDxfAsync"/> so parsing does not block the UI thread.
         /// </summary>
         public DxfLoadResult LoadDxf(string path)
         {
@@ -161,7 +165,77 @@ namespace CadViewer3D
             if (!glReady)
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
+            CancelPendingLoad();
             var outcome = DXFLoader.Load(path);
+            return ApplyLoadOutcome(outcome);
+        }
+
+        /// <summary>
+        /// Parses and converts the DXF on a background thread, then uploads GPU resources on the
+        /// Dispatcher thread. Concurrent loads cancel the previous parse.
+        /// </summary>
+        public async Task<DxfLoadResult> LoadDxfAsync(string path, CancellationToken cancellationToken = default)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                return await await Dispatcher.InvokeAsync(
+                    () => LoadDxfAsync(path, cancellationToken)).Task.ConfigureAwait(false);
+            }
+
+            LastLoadedPath = path;
+            if (!glReady)
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
+
+            CancelPendingLoad();
+            loadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var token = loadCts.Token;
+            var generation = loadGeneration;
+
+            DxfLoadOutcome outcome;
+            try
+            {
+                outcome = await Task.Run(() => DXFLoader.Load(path), token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException)
+            {
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+            }
+
+            if (token.IsCancellationRequested || generation != loadGeneration)
+            {
+                try
+                {
+                    outcome.Scene?.Dispose();
+                }
+                catch (Exception disposeError)
+                {
+                    Trace.WriteLine($"Failed to release superseded DXF scene: {disposeError.Message}");
+                }
+                return LastDxfLoadResult
+                    ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
+            }
+
+            return ApplyLoadOutcome(outcome);
+        }
+
+        private void CancelPendingLoad()
+        {
+            loadGeneration++;
+            if (loadCts == null)
+                return;
+            try
+            {
+                loadCts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            loadCts.Dispose();
+            loadCts = null;
+        }
+
+        private DxfLoadResult ApplyLoadOutcome(DxfLoadOutcome outcome)
+        {
             if (outcome.Scene == null)
                 return SetLoadResult(outcome.Result);
 
@@ -258,7 +332,7 @@ namespace CadViewer3D
                     string fileName = files[0];
                     if (fileName.ToLower().EndsWith(".dxf"))
                     {
-                        LoadDxf(fileName);
+                        _ = LoadDxfAsync(fileName);
                     }
                     else
                     {

@@ -33,17 +33,60 @@ namespace CadViewer3D.Load
 
         private sealed class LoadContext
         {
-            internal LoadContext(string baseDirectory, List<DxfLoadIssue> issues)
+            internal LoadContext(
+                string baseDirectory,
+                List<DxfLoadIssue> issues,
+                Dictionary<string, BlockTemplate>? blockTemplates = null,
+                HashSet<string>? blockTemplatesInProgress = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
+                BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
+                BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
             internal List<DxfLoadIssue> Issues { get; }
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
+            internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
+            internal HashSet<string> BlockTemplatesInProgress { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
+        }
+
+        private sealed class BlockTemplate
+        {
+            internal List<BlockMeshPiece> Meshes { get; } = [];
+            internal List<BlockInfiniteLine> InfiniteLines { get; } = [];
+            internal List<DxfLoadIssue> Issues { get; } = [];
+            /// <summary>When true, inserts of this block must use Explode (e.g. embedded images).</summary>
+            internal bool RequiresExplode { get; set; }
+        }
+
+        private sealed class BlockMeshPiece
+        {
+            internal required string LayerName { get; init; }
+            internal required PrimitiveType PrimitiveType { get; init; }
+            internal required LineType LineType { get; init; }
+            internal required List<ViewerVertex> Vertices { get; init; }
+            internal required List<ushort> Indices { get; init; }
+            internal required uint Color { get; init; }
+            internal required float LineWidth { get; init; }
+            internal required bool ColorIsByBlock { get; init; }
+            internal required bool LineWidthIsByBlock { get; init; }
+            internal required bool LineTypeIsByBlock { get; init; }
+            internal int TextureIndex { get; init; } = -1;
+        }
+
+        private sealed class BlockInfiniteLine
+        {
+            internal required string LayerName { get; init; }
+            internal required netDxf.Vector3 Origin { get; init; }
+            internal required netDxf.Vector3 Direction { get; init; }
+            internal required bool BothDirections { get; init; }
+            internal required bool ColorIsByBlock { get; init; }
+            internal required bool LineWidthIsByBlock { get; init; }
+            internal required EntityObject StyleSource { get; init; }
         }
 
         private sealed class PendingInfiniteLine
@@ -444,7 +487,10 @@ namespace CadViewer3D.Load
                 vertexOffset = scene.Vertices.Count,
                 primitiveType = primitiveType,
                 firstInstance = (uint)scene.InstanceAttributes.Count,
-                LineType = MapLineType(entity.Linetype)
+                LineType = MapLineType(entity.Linetype),
+                ColorIsByBlock = entity.Color.IsByBlock,
+                LineWidthIsByBlock = entity.Lineweight == Lineweight.ByBlock,
+                LineTypeIsByBlock = entity.Linetype?.IsByBlock == true
             };
             layer.Meshes.Add(mesh);
 

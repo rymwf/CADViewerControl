@@ -223,12 +223,14 @@ namespace Demo.Presenters
                 MessageBoxImage.Information);
         }
 
-        private void LoadPath(string path)
+        private async void LoadPath(string path)
         {
-            var result = _viewer.LoadDxf(path);
-            _lastSeenLoadResult = result;
             FileNameText = Path.GetFileName(path);
             WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            LoadStatusText = "加载中…";
+
+            var result = await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
+            _lastSeenLoadResult = result;
             ApplyLoadResult(result);
             _viewer.Focus();
         }
