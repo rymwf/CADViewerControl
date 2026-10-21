@@ -816,7 +816,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void SampleDrawingLoadsExtendedEntitiesAndRasterTexture()
     {
-        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../models/sample.dxf"));
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
         Assert.True(File.Exists(path), $"Sample DXF was not found at {path}.");
 
         var outcome = DXFLoader.Load(path);
