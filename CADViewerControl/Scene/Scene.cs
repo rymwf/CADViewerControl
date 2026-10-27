@@ -158,6 +158,7 @@ namespace CadViewer3D.Scene
             if (spatialIndex == null)
             {
                 UpdateAABB();
+                MeshEdgeBuilder.BuildAll(this);
                 BuildSpatialIndex();
             }
 
@@ -199,7 +200,10 @@ namespace CadViewer3D.Scene
                 chunk.UploadCommands();
         }
 
-        public void Draw(ViewFrustum frustum)
+        public void Draw(ViewFrustum frustum) =>
+            Draw(frustum, SceneDrawFilter.AllGeometry);
+
+        public void Draw(ViewFrustum frustum, SceneDrawFilter filter)
         {
             if (spatialIndex == null)
                 return;
@@ -214,17 +218,80 @@ namespace CadViewer3D.Scene
             LastVisitedSpatialNodeCount = visitedNodes;
             LastVisibleChunkCount = visibleChunks;
             LastVisibleMeshCount = visibleMeshes;
-            LastSubmittedBatchCount = visibleBatches.Count;
 
             int[] vbos = [VBO, VBOInstanceAttributes];
             GraphicsPipeline? boundPipeline = null;
+            var submitted = 0;
             foreach (var batch in visibleBatches)
             {
+                if (!filter.Accepts(batch))
+                    continue;
+
                 var textureHandle = batch.Key.TextureIndex >= 0 && batch.Key.TextureIndex < ImageTextures.Count
                     ? ImageTextures[batch.Key.TextureIndex].Handle
                     : 0;
                 batch.Chunk.Draw(batch, vbos, IBO, textureHandle, ref boundPipeline);
+                submitted++;
             }
+            LastSubmittedBatchCount = submitted;
+        }
+
+        /// <summary>Selects which spatial batches participate in a render pass.</summary>
+        internal readonly struct SceneDrawFilter
+        {
+            public bool IncludeSolidFaces { get; init; }
+            public bool IncludeNativeLines { get; init; }
+            public bool IncludeMeshEdges { get; init; }
+
+            public static SceneDrawFilter AllGeometry => new()
+            {
+                IncludeSolidFaces = true,
+                IncludeNativeLines = true,
+                IncludeMeshEdges = false,
+            };
+
+            public static SceneDrawFilter FacesAndNativeLines => new()
+            {
+                IncludeSolidFaces = true,
+                IncludeNativeLines = true,
+                IncludeMeshEdges = false,
+            };
+
+            public static SceneDrawFilter NativeLinesOnly => new()
+            {
+                IncludeSolidFaces = false,
+                IncludeNativeLines = true,
+                IncludeMeshEdges = false,
+            };
+
+            public static SceneDrawFilter MeshEdgesOnly => new()
+            {
+                IncludeSolidFaces = false,
+                IncludeNativeLines = false,
+                IncludeMeshEdges = true,
+            };
+
+            public static SceneDrawFilter SolidFacesOnly => new()
+            {
+                IncludeSolidFaces = true,
+                IncludeNativeLines = false,
+                IncludeMeshEdges = false,
+            };
+
+            public bool Accepts(ChunkDrawBatch batch)
+            {
+                if (batch.Key.Kind == DrawBatchKind.MeshEdges)
+                    return IncludeMeshEdges;
+
+                if (IsLinePrimitive(batch.Key.PrimitiveType))
+                    return IncludeNativeLines;
+
+                return IncludeSolidFaces;
+            }
+
+            private static bool IsLinePrimitive(PrimitiveType type) =>
+                type is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop or
+                        PrimitiveType.LinesAdjacency or PrimitiveType.LineStripAdjacency;
         }
 
         public void Dispose()
@@ -380,6 +447,55 @@ namespace CadViewer3D.Scene
             BuildLine(scene, (0, 0, 0), (1000, 0, 0), (1, 0, 0));
             BuildLine(scene, (0, 0, 0), (0, 1000, 0), (0, 1, 0));
             BuildLine(scene, (0, 0, 0), (0, 0, 1000), (0, 0, 1));
+        }
+
+        /// <summary>Wire-sphere compass glyph around the origin (AutoCAD COMPASS).</summary>
+        public static void BuildCompass(Scene scene, float radius = 200f, int segments = 32)
+        {
+            Layer layer;
+            if (scene.Layers.Count > 0)
+                layer = scene.Layers[0];
+            else
+            {
+                layer = new Layer();
+                scene.Layers.Add(layer);
+            }
+
+            void AddRing(Func<int, Vector3> pointAt)
+            {
+                var mesh = new Mesh(layer)
+                {
+                    primitiveType = PrimitiveType.LineLoop,
+                    vertexOffset = scene.Vertices.Count,
+                    firstInstance = (uint)scene.InstanceAttributes.Count,
+                };
+                for (var i = 0; i < segments; i++)
+                    scene.Vertices.Add(new Vertex(pointAt(i)));
+                mesh.vertexCount = (uint)segments;
+                layer.Meshes.Add(mesh);
+
+                scene.InstanceAttributes.Add(new InstanceAttribute
+                {
+                    Color = Common.PackUnorm4x8(180, 180, 220, 255),
+                    primitiveType = (int)PrimitiveType.LineLoop,
+                });
+            }
+
+            AddRing(i =>
+            {
+                var a = i * (MathF.PI * 2f / segments);
+                return new Vector3(MathF.Cos(a) * radius, MathF.Sin(a) * radius, 0);
+            });
+            AddRing(i =>
+            {
+                var a = i * (MathF.PI * 2f / segments);
+                return new Vector3(MathF.Cos(a) * radius, 0, MathF.Sin(a) * radius);
+            });
+            AddRing(i =>
+            {
+                var a = i * (MathF.PI * 2f / segments);
+                return new Vector3(0, MathF.Cos(a) * radius, MathF.Sin(a) * radius);
+            });
         }
         public static void BuildLineStrip(Scene scene, Vector3[] points)
         {

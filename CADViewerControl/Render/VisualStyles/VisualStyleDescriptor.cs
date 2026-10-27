@@ -1,0 +1,48 @@
+namespace CadViewer3D.Render.VisualStyles
+{
+    internal enum FaceMode
+    {
+        None,
+        Solid,
+    }
+
+    internal enum LightingModel
+    {
+        Off = 0,
+        Flat = 1,
+        Lambert = 2,
+        Conceptual = 3,
+        Material = 4,
+    }
+
+    internal enum EdgeMode
+    {
+        Off,
+        MeshEdges,
+        HiddenLines,
+    }
+
+    internal enum ColorMode
+    {
+        Object = 0,
+        Grayscale = 1,
+    }
+
+    /// <summary>Orthogonal rendering features composing an AutoCAD-like visual style.</summary>
+    internal sealed class VisualStyleDescriptor
+    {
+        public required FaceMode FaceMode { get; init; }
+        public required LightingModel LightingModel { get; init; }
+        public required EdgeMode EdgeMode { get; init; }
+        public float FaceOpacity { get; init; } = 1f;
+        public ColorMode ColorMode { get; init; } = ColorMode.Object;
+        public bool SketchyEnabled { get; init; }
+
+        /// <summary>World-space jitter magnitude when <see cref="SketchyEnabled"/> is true.</summary>
+        public float SketchyAmount { get; init; } = 1.5f;
+
+        public bool ShowUcsIcon { get; init; }
+        public bool ShowCompass { get; init; }
+        public bool ShowLineweightAndLinetype { get; init; }
+    }
+}

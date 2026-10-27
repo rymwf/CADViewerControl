@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 
 namespace CadViewer3D.Render
@@ -101,8 +102,13 @@ namespace CadViewer3D.Render
             [typeof(GraphicsPipelinePhong)] = PipelineKind.Phong,
         };
 
-        /// <summary>0 = flat color, 1 = simple Lambert lighting.</summary>
-        public static int ShadingMode { get; set; }
+        /// <summary>Active visual-style descriptor applied on the next pipeline bind.</summary>
+        public static VisualStyleDescriptor? ActiveDescriptor { get; private set; }
+
+        public static void ApplyDescriptor(VisualStyleDescriptor descriptor)
+        {
+            ActiveDescriptor = descriptor;
+        }
 
         /// <summary>
         /// Mesh draw-path selection. CPU tessellation currently owns dashed geometry,
@@ -155,7 +161,10 @@ namespace CadViewer3D.Render
     {
         protected int vao = GL.GenVertexArray();
         protected List<VertexInputAttributeDescription> vertexInputAttributes = [];
-        private int _shadingModeLocation = int.MinValue;
+        private int _lightingModelLocation = int.MinValue;
+        private int _colorModeLocation = int.MinValue;
+        private int _faceOpacityLocation = int.MinValue;
+        private int _sketchyAmountLocation = int.MinValue;
 
         ~GraphicsPipeline()
         {
@@ -168,12 +177,29 @@ namespace CadViewer3D.Render
             GL.BindVertexArray(vao);
         }
 
-        public void SetShadingMode(int mode)
+        public void ApplyStyleUniforms(VisualStyleDescriptor? descriptor)
         {
-            if (_shadingModeLocation == int.MinValue)
-                _shadingModeLocation = GL.GetUniformLocation(Program, "uShadingMode");
-            if (_shadingModeLocation >= 0)
-                GL.Uniform1(_shadingModeLocation, mode);
+            if (_lightingModelLocation == int.MinValue)
+            {
+                _lightingModelLocation = GL.GetUniformLocation(Program, "uLightingModel");
+                _colorModeLocation = GL.GetUniformLocation(Program, "uColorMode");
+                _faceOpacityLocation = GL.GetUniformLocation(Program, "uFaceOpacity");
+                _sketchyAmountLocation = GL.GetUniformLocation(Program, "uSketchyAmount");
+            }
+
+            var lighting = descriptor != null ? (int)descriptor.LightingModel : (int)LightingModel.Flat;
+            var colorMode = descriptor != null ? (int)descriptor.ColorMode : (int)ColorMode.Object;
+            var opacity = descriptor?.FaceOpacity ?? 1f;
+            var sketchy = descriptor is { SketchyEnabled: true } ? descriptor.SketchyAmount : 0f;
+
+            if (_lightingModelLocation >= 0)
+                GL.Uniform1(_lightingModelLocation, lighting);
+            if (_colorModeLocation >= 0)
+                GL.Uniform1(_colorModeLocation, colorMode);
+            if (_faceOpacityLocation >= 0)
+                GL.Uniform1(_faceOpacityLocation, opacity);
+            if (_sketchyAmountLocation >= 0)
+                GL.Uniform1(_sketchyAmountLocation, sketchy);
         }
 
         public void Bind(int[] vbos)
@@ -201,7 +227,7 @@ namespace CadViewer3D.Render
                 GL.VertexBindingDivisor(e.location, e.divisor);
             }
 
-            SetShadingMode(PipelineManager.ShadingMode);
+            ApplyStyleUniforms(PipelineManager.ActiveDescriptor);
         }
     }
 
@@ -222,9 +248,26 @@ layout(binding=0) uniform UBOCamera
     mat4 viewProj;
 };
 
+uniform float uSketchyAmount;
+
+float sketchHash(float n)
+{
+    return fract(sin(n) * 43758.5453);
+}
+
 void main()
 {
-    gl_Position = viewProj*vec4(vPosition, 1);
+    vec3 pos = vPosition;
+    if (uSketchyAmount > 0.001)
+    {
+        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
+        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
+        float nLen = length(vNormal);
+        if (nLen > 1e-4)
+            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
+        pos += jitter;
+    }
+    gl_Position = viewProj*vec4(pos, 1);
     vsColor= unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
 }
@@ -238,24 +281,39 @@ layout(location=0) out vec4 oColor;
 layout(location=0) in vec4 vsColor;
 layout(location=1) in vec3 vsNormal;
 
-uniform int uShadingMode;
+uniform int uLightingModel;
+uniform int uColorMode;
+uniform float uFaceOpacity;
+
+vec3 applyLighting(vec3 color, vec3 normal)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+    vec3 N = normal / nLen;
+    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel == 2 || uLightingModel == 4) // Lambert / Material
+        return color * (0.35 + 0.65 * ndotl);
+    if (uLightingModel == 3) // Conceptual (Gooch)
+    {
+        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
+        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
+        float t = ndotl * 0.5 + 0.5;
+        return mix(cool, warm, t);
+    }
+    return color; // Off / Flat
+}
 
 void main()
 {
-    vec3 color = vsColor.rgb;
-    if (uShadingMode == 1)
+    vec3 color = applyLighting(vsColor.rgb, vsNormal);
+    if (uColorMode == 1)
     {
-        float nLen = length(vsNormal);
-        float lit = 1.0;
-        if (nLen > 1e-4)
-        {
-            vec3 N = vsNormal / nLen;
-            vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-            lit = 0.35 + 0.65 * max(dot(N, L), 0.0);
-        }
-        color *= lit;
+        float g = dot(color, vec3(0.299, 0.587, 0.114));
+        color = vec3(g);
     }
-    oColor = vec4(color, vsColor.a);
+    oColor = vec4(color, vsColor.a * uFaceOpacity);
 }
 ";
 
@@ -316,9 +374,26 @@ layout(binding=0) uniform UBOCamera
     mat4 viewProj;
 };
 
+uniform float uSketchyAmount;
+
+float sketchHash(float n)
+{
+    return fract(sin(n) * 43758.5453);
+}
+
 void main()
 {
-    gl_Position = viewProj * vec4(vPosition, 1);
+    vec3 pos = vPosition;
+    if (uSketchyAmount > 0.001)
+    {
+        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
+        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
+        float nLen = length(vNormal);
+        if (nLen > 1e-4)
+            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
+        pos += jitter;
+    }
+    gl_Position = viewProj * vec4(pos, 1);
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsTexCoord = vTexCoord;
     vsNormal = vNormal;
@@ -334,25 +409,42 @@ layout(location=1) in vec2 vsTexCoord;
 layout(location=2) in vec3 vsNormal;
 layout(binding=0) uniform sampler2D imageTexture;
 
-uniform int uShadingMode;
+uniform int uLightingModel;
+uniform int uColorMode;
+uniform float uFaceOpacity;
+
+vec3 applyLighting(vec3 color, vec3 normal)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+    vec3 N = normal / nLen;
+    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel == 2 || uLightingModel == 4)
+        return color * (0.35 + 0.65 * ndotl);
+    if (uLightingModel == 3)
+    {
+        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
+        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
+        float t = ndotl * 0.5 + 0.5;
+        return mix(cool, warm, t);
+    }
+    return color;
+}
 
 void main()
 {
     vec4 color = texture(imageTexture, vsTexCoord) * vsColor;
     if (color.a <= 0.001)
         discard;
-    if (uShadingMode == 1)
+    color.rgb = applyLighting(color.rgb, vsNormal);
+    if (uColorMode == 1)
     {
-        float nLen = length(vsNormal);
-        float lit = 1.0;
-        if (nLen > 1e-4)
-        {
-            vec3 N = vsNormal / nLen;
-            vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-            lit = 0.35 + 0.65 * max(dot(N, L), 0.0);
-        }
-        color.rgb *= lit;
+        float g = dot(color.rgb, vec3(0.299, 0.587, 0.114));
+        color.rgb = vec3(g);
     }
+    color.a *= uFaceOpacity;
     oColor = color;
 }
 ";
