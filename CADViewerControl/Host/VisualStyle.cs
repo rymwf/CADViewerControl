@@ -1,15 +1,36 @@
 namespace CadViewer3D
 {
-    /// <summary>Viewport display / shading style for DXF geometry.</summary>
+    /// <summary>Viewport display / shading style aligned with AutoCAD visual styles.</summary>
     public enum VisualStyle
     {
-        /// <summary>Draw filled primitives as outlines (polygon line mode).</summary>
+        /// <summary>2D wireframe: boundaries as lines/curves; compass suppressed.</summary>
+        TwoDWireframe,
+
+        /// <summary>3D wireframe: boundaries as lines/curves; UCS/compass allowed.</summary>
         Wireframe,
 
-        /// <summary>Flat entity colors with filled surfaces.</summary>
+        /// <summary>3D wireframe with back-facing edges hidden.</summary>
+        Hidden,
+
+        /// <summary>Smooth shaded surfaces with lighting (and textures when present).</summary>
+        Realistic,
+
+        /// <summary>Gooch cool/warm shading for model detail readability.</summary>
+        Conceptual,
+
+        /// <summary>Smooth shaded model without edge overlay.</summary>
         Shaded,
 
-        /// <summary>Simple Lambert lighting on surfaces using vertex normals.</summary>
-        Realistic
+        /// <summary>Smooth shaded model with visible mesh edges.</summary>
+        ShadedWithEdges,
+
+        /// <summary>Monochrome gray face coloring.</summary>
+        Grayscale,
+
+        /// <summary>Hand-drawn look via edge jitter / overhang.</summary>
+        Sketchy,
+
+        /// <summary>Partial face transparency so the whole scene is see-through.</summary>
+        XRay,
     }
 }

@@ -102,11 +102,18 @@ namespace CadViewer3D.Scene
         }
     }
 
+    internal enum DrawBatchKind : byte
+    {
+        Geometry = 0,
+        MeshEdges = 1,
+    }
+
     internal readonly record struct DrawBatchKey(
         LineType LineType,
         PrimitiveType PrimitiveType,
         int TextureIndex,
-        bool UsesIndices);
+        bool UsesIndices,
+        DrawBatchKind Kind = DrawBatchKind.Geometry);
 
     internal sealed class ChunkDrawBatch
     {
@@ -142,11 +149,12 @@ namespace CadViewer3D.Scene
             {
                 if (key.UsesIndices)
                 {
+                    var useEdges = key.Kind == DrawBatchKind.MeshEdges;
                     elementCommands.Add(new ChunkDrawElementsCommand
                     {
-                        IndexCount = mesh.indexCount,
+                        IndexCount = useEdges ? mesh.edgeIndexCount : mesh.indexCount,
                         InstanceCount = mesh.instanceCount,
-                        FirstIndex = mesh.firstIndex,
+                        FirstIndex = useEdges ? mesh.edgeFirstIndex : mesh.firstIndex,
                         VertexOffset = mesh.vertexOffset,
                         FirstInstance = mesh.firstInstance
                     });
@@ -383,6 +391,21 @@ namespace CadViewer3D.Scene
                         .ThenBy(group => group.Key.PrimitiveType);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
+
+                    if (!usesIndices)
+                        continue;
+
+                    var edgeGroups = layerMeshes
+                        .Where(mesh => mesh.HasMeshEdges)
+                        .GroupBy(mesh => new DrawBatchKey(
+                            mesh.LineType,
+                            PrimitiveType.Lines,
+                            -1,
+                            true,
+                            DrawBatchKind.MeshEdges))
+                        .OrderBy(group => group.Key.LineType);
+                    foreach (var group in edgeGroups)
+                        chunk.AddBatch(layer, layerOrder, group.Key, group);
                 }
             }
         }
@@ -390,6 +413,8 @@ namespace CadViewer3D.Scene
         private static int CompareBatches(ChunkDrawBatch left, ChunkDrawBatch right)
         {
             var result = left.LayerOrder.CompareTo(right.LayerOrder);
+            if (result == 0)
+                result = left.Key.Kind.CompareTo(right.Key.Kind);
             if (result == 0)
                 result = left.Key.UsesIndices.CompareTo(right.Key.UsesIndices);
             if (result == 0)

@@ -14,12 +14,20 @@ namespace CadViewer3D.Scene
         public UInt32 firstIndex = 0;
         public Int32 vertexOffset = 0; //first vertex
 
+        /// <summary>First index into Scene.Indices for unique mesh-boundary edges (line pairs).</summary>
+        public UInt32 edgeFirstIndex = 0;
+
+        /// <summary>Number of indices for mesh edges (2 per line segment).</summary>
+        public UInt32 edgeIndexCount = 0;
+
         public UInt32 firstInstance = 0;
         public UInt32 instanceCount = 1;
 
         public int TextureIndex = -1;
 
         public PrimitiveType primitiveType = PrimitiveType.LineStrip;
+
+        public bool HasMeshEdges => edgeIndexCount >= 2;
 
         public int TextureHandle;
 

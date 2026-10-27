@@ -16,6 +16,7 @@ using OpenTK.Wpf;
 using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using CadViewer3D.Render;
+using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using CameraType = CadViewer3D.Camera.Camera;
 using SceneType = CadViewer3D.Scene.Scene;
@@ -26,6 +27,7 @@ namespace CadViewer3D
     {
         private SceneType testScene = new SceneType();
         private SceneType axisScene = new SceneType();
+        private SceneType compassScene = new SceneType();
 
         private CameraType mainCamera = new CameraType();
         private CameraController mainCameraController;
@@ -43,7 +45,7 @@ namespace CadViewer3D
 
         public bool ShowGrid { get; set; } = true;
 
-        /// <summary>Viewport visual style (wireframe / shaded / realistic).</summary>
+        /// <summary>Viewport visual style (AutoCAD-like: wireframe, shaded, realistic, x-ray, …).</summary>
         public VisualStyle VisualStyle { get; set; } = VisualStyle.Shaded;
 
         /// <summary>Whether the camera is in orthographic projection mode.</summary>
@@ -133,6 +135,8 @@ namespace CadViewer3D
 
             SceneType.BuildAxis(axisScene);
             axisScene.UploadToGPU();
+            SceneType.BuildCompass(compassScene);
+            compassScene.UploadToGPU();
 
             Render += Draw;
 
@@ -413,36 +417,14 @@ namespace CadViewer3D
 
         private void Draw(TimeSpan dt)
         {
-            GL.ClearColor(0, 0, 0, 0);
-            GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-
-            GL.Viewport(0, 0, mainCamera.Width, mainCamera.Height);
-
-            mainCamera.GPUBuffer.Bind((int)BufferRangeTarget.UniformBuffer, 0);
-
-            if (ShowGrid)
-            {
-                GL.PolygonOffset(10, 10);
-                PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
-                GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
-                GL.PolygonOffset(0, 0f);
-            }
-
-            PipelineManager.ShadingMode = VisualStyle == VisualStyle.Realistic ? 1 : 0;
-            bool wireframe = VisualStyle == VisualStyle.Wireframe;
-            if (wireframe)
-                GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
-
-            try
-            {
-                //axisScene.Draw();
-                testScene.Draw(mainCamera.Frustum);
-            }
-            finally
-            {
-                if (wireframe)
-                    GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
-            }
+            var descriptor = VisualStyleCatalog.Get(VisualStyle);
+            FrameRenderer.Render(
+                mainCamera,
+                testScene,
+                descriptor,
+                ShowGrid,
+                ucsScene: axisScene,
+                compassScene: compassScene);
         }
 
         public void ShowAllLayers()

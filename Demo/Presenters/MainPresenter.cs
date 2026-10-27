@@ -12,9 +12,16 @@ namespace Demo.Presenters
     public sealed class MainPresenter : INotifyPropertyChanged
     {
         public const string AllLayersLabel = "全部图层";
-        public const string StyleWireframe = "二维线框";
-        public const string StyleShaded = "着色";
+        public const string StyleTwoDWireframe = "二维线框";
+        public const string StyleWireframe = "线框";
+        public const string StyleHidden = "隐藏";
         public const string StyleRealistic = "真实";
+        public const string StyleConceptual = "概念";
+        public const string StyleShaded = "着色";
+        public const string StyleShadedWithEdges = "带边着色";
+        public const string StyleGrayscale = "灰度";
+        public const string StyleSketchy = "勾画";
+        public const string StyleXRay = "X 射线";
 
         private readonly CADViewerControl _viewer;
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
@@ -40,9 +47,16 @@ namespace Demo.Presenters
             LayerOptions = new ObservableCollection<string> { AllLayersLabel };
             VisualStyleOptions = new ObservableCollection<string>
             {
+                StyleTwoDWireframe,
                 StyleWireframe,
+                StyleHidden,
+                StyleRealistic,
+                StyleConceptual,
                 StyleShaded,
-                StyleRealistic
+                StyleShadedWithEdges,
+                StyleGrayscale,
+                StyleSketchy,
+                StyleXRay,
             };
             _showGrid = viewer.ShowGrid;
             _isOrtho = viewer.IsOrtho;
@@ -323,15 +337,29 @@ namespace Demo.Presenters
 
         private static string ToStyleOption(VisualStyle style) => style switch
         {
+            VisualStyle.TwoDWireframe => StyleTwoDWireframe,
             VisualStyle.Wireframe => StyleWireframe,
+            VisualStyle.Hidden => StyleHidden,
             VisualStyle.Realistic => StyleRealistic,
+            VisualStyle.Conceptual => StyleConceptual,
+            VisualStyle.ShadedWithEdges => StyleShadedWithEdges,
+            VisualStyle.Grayscale => StyleGrayscale,
+            VisualStyle.Sketchy => StyleSketchy,
+            VisualStyle.XRay => StyleXRay,
             _ => StyleShaded
         };
 
         private static VisualStyle FromStyleOption(string? option) => option switch
         {
+            StyleTwoDWireframe => VisualStyle.TwoDWireframe,
             StyleWireframe => VisualStyle.Wireframe,
+            StyleHidden => VisualStyle.Hidden,
             StyleRealistic => VisualStyle.Realistic,
+            StyleConceptual => VisualStyle.Conceptual,
+            StyleShadedWithEdges => VisualStyle.ShadedWithEdges,
+            StyleGrayscale => VisualStyle.Grayscale,
+            StyleSketchy => VisualStyle.Sketchy,
+            StyleXRay => VisualStyle.XRay,
             _ => VisualStyle.Shaded
         };
 
