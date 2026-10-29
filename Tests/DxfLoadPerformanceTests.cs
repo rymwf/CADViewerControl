@@ -68,6 +68,7 @@ public sealed class DxfLoadPerformanceTests
             _output.WriteLine(
                 $"Stage share: parse={Share(profile.ParseMilliseconds, profile.TotalMilliseconds)}, " +
                 $"entities={Share(profile.EntityConversionMilliseconds, profile.TotalMilliseconds)}, " +
+                $"coalesce={Share(profile.MeshCoalesceMilliseconds, profile.TotalMilliseconds)}, " +
                 $"spatial={Share(profile.SpatialIndexMilliseconds, profile.TotalMilliseconds)}");
             foreach (var pair in profile.EntityTypeCounts.OrderByDescending(p => p.Value))
                 _output.WriteLine($"  entity type {pair.Key}: {pair.Value}");

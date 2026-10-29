@@ -78,6 +78,7 @@ namespace CadViewer3D.Load
         public long LayerSetupMilliseconds { get; init; }
         public long EntityConversionMilliseconds { get; init; }
         public long InfiniteLineResolveMilliseconds { get; init; }
+        public long MeshCoalesceMilliseconds { get; init; }
         public long SpatialIndexMilliseconds { get; init; }
         public long TotalMilliseconds { get; init; }
         public int VerticesWritten { get; init; }
@@ -97,7 +98,7 @@ namespace CadViewer3D.Load
                 $"DXF load profile: total={TotalMilliseconds}ms " +
                 $"(parse={ParseMilliseconds}, layers={LayerSetupMilliseconds}, " +
                 $"entities={EntityConversionMilliseconds}, infinite={InfiniteLineResolveMilliseconds}, " +
-                $"spatial={SpatialIndexMilliseconds}); " +
+                $"coalesce={MeshCoalesceMilliseconds}, spatial={SpatialIndexMilliseconds}); " +
                 $"verts={VerticesWritten}, meshes={MeshCount}, " +
                 $"insertTemplate={InsertTemplateInstantiations}, insertExplode={InsertExplodeFallbacks}; " +
                 $"types: {string.Join(", ", topTypes)}";

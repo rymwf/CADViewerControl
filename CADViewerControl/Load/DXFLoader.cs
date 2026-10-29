@@ -284,6 +284,11 @@ namespace CadViewer3D.Load
                 var infiniteLineResolveMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 stageWatch.Restart();
+                // Pack dense line geometry before BVH build; 1:1 entity meshes make spatial index dominate load time.
+                CadViewer3D.Scene.MeshCoalescer.Coalesce(scene, cancellationToken: cancellationToken);
+                var meshCoalesceMilliseconds = stageWatch.ElapsedMilliseconds;
+
+                stageWatch.Restart();
                 scene.UpdateAABB();
                 scene.BuildSpatialIndex();
                 var spatialIndexMilliseconds = stageWatch.ElapsedMilliseconds;
@@ -299,6 +304,7 @@ namespace CadViewer3D.Load
                     LayerSetupMilliseconds = layerSetupMilliseconds,
                     EntityConversionMilliseconds = entityConversionMilliseconds,
                     InfiniteLineResolveMilliseconds = infiniteLineResolveMilliseconds,
+                    MeshCoalesceMilliseconds = meshCoalesceMilliseconds,
                     SpatialIndexMilliseconds = spatialIndexMilliseconds,
                     TotalMilliseconds = totalWatch.ElapsedMilliseconds,
                     VerticesWritten = scene.Vertices.Count,
