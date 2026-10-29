@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using CadViewer3D;
 using CadViewer3D.Load;
 using Xunit;
@@ -60,6 +61,17 @@ public sealed class DxfLoadPerformanceTests
         _output.WriteLine($"Skipped entities: {outcome.Result.SkippedEntityCount}");
         if (outcome.Result.Issues.Count > 0)
             _output.WriteLine($"Issues: {outcome.Result.Issues.Count}");
+        if (outcome.Profile != null)
+        {
+            var profile = outcome.Profile;
+            _output.WriteLine(profile.FormatSummary());
+            _output.WriteLine(
+                $"Stage share: parse={Share(profile.ParseMilliseconds, profile.TotalMilliseconds)}, " +
+                $"entities={Share(profile.EntityConversionMilliseconds, profile.TotalMilliseconds)}, " +
+                $"spatial={Share(profile.SpatialIndexMilliseconds, profile.TotalMilliseconds)}");
+            foreach (var pair in profile.EntityTypeCounts.OrderByDescending(p => p.Value))
+                _output.WriteLine($"  entity type {pair.Key}: {pair.Value}");
+        }
         if (stopwatch.Elapsed > ProductLoadTarget)
             _output.WriteLine($"Note: exceeds product target by {(stopwatch.Elapsed - ProductLoadTarget).TotalSeconds:F3} s.");
 
@@ -76,5 +88,12 @@ public sealed class DxfLoadPerformanceTests
         {
             outcome.Scene?.Dispose();
         }
+    }
+
+    private static string Share(long partMs, long totalMs)
+    {
+        if (totalMs <= 0)
+            return "n/a";
+        return $"{100.0 * partMs / totalMs:F1}%";
     }
 }

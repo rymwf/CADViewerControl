@@ -170,7 +170,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             CancelPendingLoad();
-            var outcome = DXFLoader.Load(path);
+            var outcome = DXFLoader.Load(path, CancellationToken.None);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -198,7 +198,7 @@ namespace CadViewer3D
             DxfLoadOutcome outcome;
             try
             {
-                outcome = await Task.Run(() => DXFLoader.Load(path), token).ConfigureAwait(true);
+                outcome = await Task.Run(() => DXFLoader.Load(path, token), token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {

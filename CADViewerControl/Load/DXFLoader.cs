@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using netDxf;
@@ -36,22 +37,27 @@ namespace CadViewer3D.Load
             internal LoadContext(
                 string baseDirectory,
                 List<DxfLoadIssue> issues,
+                CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
+                Cancellation = cancellationToken;
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
             internal List<DxfLoadIssue> Issues { get; }
+            internal CancellationToken Cancellation { get; }
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
+            internal int InsertTemplateInstantiations { get; set; }
+            internal int InsertExplodeFallbacks { get; set; }
         }
 
         private sealed class BlockTemplate
@@ -186,15 +192,23 @@ namespace CadViewer3D.Load
             };
         }
 
-        internal static DxfLoadOutcome Load(string file)
+        /// <summary>
+        /// Parses and converts a DXF on the calling thread. Cooperative cancellation is checked
+        /// between entities and inside block bake/explode loops; <see cref="DxfDocument.Load"/> itself is not interruptible.
+        /// </summary>
+        internal static DxfLoadOutcome Load(string file, CancellationToken cancellationToken = default)
         {
             var scene = new SceneGraph();
             var issues = new List<DxfLoadIssue>();
             var loadedEntityCount = 0;
             var skippedEntityCount = 0;
+            var totalWatch = Stopwatch.StartNew();
+            var stageWatch = new Stopwatch();
 
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (!string.Equals(Path.GetExtension(file), ".dxf", StringComparison.OrdinalIgnoreCase))
                     return Failed(scene, "Only DXF files can be loaded.");
 
@@ -203,12 +217,17 @@ namespace CadViewer3D.Load
                 if (dxfVersion < netDxf.Header.DxfVersion.AutoCad2000)
                     return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.");
 
+                stageWatch.Restart();
                 var document = DxfDocument.Load(file);
+                var parseMilliseconds = stageWatch.ElapsedMilliseconds;
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
+                cancellationToken.ThrowIfCancellationRequested();
+
                 document.Entities.ActiveLayout = Layout.ModelSpaceName;
 
+                stageWatch.Restart();
                 foreach (var dxfLayer in document.Layers)
                 {
                     var layer = new ViewerLayer(dxfLayer.Name)
@@ -219,10 +238,24 @@ namespace CadViewer3D.Load
                     };
                     scene.Layers.Add(layer);
                 }
+                var layerSetupMilliseconds = stageWatch.ElapsedMilliseconds;
 
-                var context = new LoadContext(Path.GetDirectoryName(Path.GetFullPath(file))!, issues);
+                var context = new LoadContext(
+                    Path.GetDirectoryName(Path.GetFullPath(file))!,
+                    issues,
+                    cancellationToken);
+                var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+                stageWatch.Restart();
                 foreach (var entity in document.Entities.All)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var typeName = entity.Type.ToString();
+                    entityTypeCounts[typeName] = entityTypeCounts.TryGetValue(typeName, out var count)
+                        ? count + 1
+                        : 1;
+
                     context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle);
                     context.CurrentEntityHandle = entity.Handle;
                     var firstVertex = scene.Vertices.Count;
@@ -238,21 +271,54 @@ namespace CadViewer3D.Load
                     for (var i = firstPendingLine; i < context.PendingInfiniteLines.Count; i++)
                         context.PendingInfiniteLines[i].RootHasFiniteGeometry = rootHasFiniteGeometry;
                 }
+                var entityConversionMilliseconds = stageWatch.ElapsedMilliseconds;
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;
 
                 // Infinite entities are clipped after finite geometry has established a useful drawing extent.
+                stageWatch.Restart();
                 scene.UpdateAABB();
                 var unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
                 loadedEntityCount -= unresolvedInfiniteCount;
                 skippedEntityCount += unresolvedInfiniteCount;
+                var infiniteLineResolveMilliseconds = stageWatch.ElapsedMilliseconds;
+
+                stageWatch.Restart();
                 scene.UpdateAABB();
                 scene.BuildSpatialIndex();
+                var spatialIndexMilliseconds = stageWatch.ElapsedMilliseconds;
+
+                totalWatch.Stop();
+                var meshCount = 0;
+                foreach (var layer in scene.Layers)
+                    meshCount += layer.Meshes.Count;
+
+                var profile = new DxfLoadProfile
+                {
+                    ParseMilliseconds = parseMilliseconds,
+                    LayerSetupMilliseconds = layerSetupMilliseconds,
+                    EntityConversionMilliseconds = entityConversionMilliseconds,
+                    InfiniteLineResolveMilliseconds = infiniteLineResolveMilliseconds,
+                    SpatialIndexMilliseconds = spatialIndexMilliseconds,
+                    TotalMilliseconds = totalWatch.ElapsedMilliseconds,
+                    VerticesWritten = scene.Vertices.Count,
+                    MeshCount = meshCount,
+                    InsertTemplateInstantiations = context.InsertTemplateInstantiations,
+                    InsertExplodeFallbacks = context.InsertExplodeFallbacks,
+                    EntityTypeCounts = entityTypeCounts
+                };
+                System.Diagnostics.Trace.WriteLine(profile.FormatSummary());
 
                 var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
                 return new DxfLoadOutcome(
                     scene,
-                    new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues));
+                    new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues),
+                    profile);
+            }
+            catch (OperationCanceledException)
+            {
+                scene.Dispose();
+                throw;
             }
             catch (Exception exception)
             {
@@ -321,6 +387,13 @@ namespace CadViewer3D.Load
                         AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.UnsupportedEntity, "Entity type is not supported.");
                 }
                 return loaded;
+            }
+            catch (OperationCanceledException)
+            {
+                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                if (context.PendingInfiniteLines.Count > pendingCount)
+                    context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
+                throw;
             }
             catch (Exception exception)
             {

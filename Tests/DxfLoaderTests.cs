@@ -1,4 +1,5 @@
 using System.IO;
+using System.Threading;
 using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
@@ -34,8 +35,69 @@ public sealed class DxfLoaderTests
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.Equal(new OpenTK.Mathematics.Vector3(10, 20, 0), outcome.Scene!.AABB.Min);
             Assert.Equal(new OpenTK.Mathematics.Vector3(30, 40, 0), outcome.Scene.AABB.Max);
+            Assert.NotNull(outcome.Profile);
+            Assert.True(outcome.Profile!.TotalMilliseconds >= 0);
+            Assert.Equal(1, outcome.Profile.EntityTypeCounts["Line"]);
 
             outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LoadThrowsWhenCancellationAlreadyRequested()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+        });
+
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.ThrowsAny<OperationCanceledException>(() => DXFLoader.Load(path, cts.Token));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LoadThrowsWhenCancelledDuringEntityConversion()
+    {
+        var path = Save(document =>
+        {
+            for (var i = 0; i < 5000; i++)
+                document.Entities.Add(new Line(new DxfVector3(i, 0, 0), new DxfVector3(i + 1, 1, 0)));
+        });
+
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            Exception? loadError = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    DXFLoader.Load(path, cts.Token);
+                }
+                catch (Exception exception)
+                {
+                    loadError = exception;
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+            // Let parse/conversion start, then cancel so cooperative entity-loop checks observe it.
+            Thread.Sleep(5);
+            cts.Cancel();
+            Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "Cancelled load did not finish in time.");
+            Assert.IsAssignableFrom<OperationCanceledException>(loadError);
         }
         finally
         {

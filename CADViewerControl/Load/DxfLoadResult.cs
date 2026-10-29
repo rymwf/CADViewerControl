@@ -71,5 +71,41 @@ namespace CadViewer3D
 
 namespace CadViewer3D.Load
 {
-    internal sealed record DxfLoadOutcome(CadViewer3D.Scene.Scene? Scene, DxfLoadResult Result);
+    /// <summary>CPU-side stage timings and counters for a single <see cref="DXFLoader.Load"/> call.</summary>
+    internal sealed class DxfLoadProfile
+    {
+        public long ParseMilliseconds { get; init; }
+        public long LayerSetupMilliseconds { get; init; }
+        public long EntityConversionMilliseconds { get; init; }
+        public long InfiniteLineResolveMilliseconds { get; init; }
+        public long SpatialIndexMilliseconds { get; init; }
+        public long TotalMilliseconds { get; init; }
+        public int VerticesWritten { get; init; }
+        public int MeshCount { get; init; }
+        public int InsertTemplateInstantiations { get; init; }
+        public int InsertExplodeFallbacks { get; init; }
+        public IReadOnlyDictionary<string, int> EntityTypeCounts { get; init; } =
+            new Dictionary<string, int>();
+
+        internal string FormatSummary()
+        {
+            var topTypes = EntityTypeCounts
+                .OrderByDescending(pair => pair.Value)
+                .Take(8)
+                .Select(pair => $"{pair.Key}={pair.Value}");
+            return
+                $"DXF load profile: total={TotalMilliseconds}ms " +
+                $"(parse={ParseMilliseconds}, layers={LayerSetupMilliseconds}, " +
+                $"entities={EntityConversionMilliseconds}, infinite={InfiniteLineResolveMilliseconds}, " +
+                $"spatial={SpatialIndexMilliseconds}); " +
+                $"verts={VerticesWritten}, meshes={MeshCount}, " +
+                $"insertTemplate={InsertTemplateInstantiations}, insertExplode={InsertExplodeFallbacks}; " +
+                $"types: {string.Join(", ", topTypes)}";
+        }
+    }
+
+    internal sealed record DxfLoadOutcome(
+        CadViewer3D.Scene.Scene? Scene,
+        DxfLoadResult Result,
+        DxfLoadProfile? Profile = null);
 }

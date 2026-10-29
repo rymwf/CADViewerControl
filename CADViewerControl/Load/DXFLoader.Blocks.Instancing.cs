@@ -24,18 +24,31 @@ namespace CadViewer3D.Load
 
             // Attribute text still goes through explode until attribute baking is implemented.
             if (insert.Attributes.Count > 0)
+            {
+                context.InsertExplodeFallbacks++;
                 return AddInsertByExplode(scene, insert, sourceEntity, context);
+            }
 
             try
             {
                 var template = GetOrBuildBlockTemplate(insert.Block, context);
                 if (template.RequiresExplode)
+                {
+                    context.InsertExplodeFallbacks++;
                     return AddInsertByExplode(scene, insert, sourceEntity, context);
+                }
+
+                context.InsertTemplateInstantiations++;
                 return InstantiateBlockTemplate(scene, template, insert, sourceEntity, context);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception exception)
             {
                 System.Diagnostics.Trace.WriteLine($"Block template path failed for '{insert.Block.Name}', falling back to Explode: {exception.Message}");
+                context.InsertExplodeFallbacks++;
                 return AddInsertByExplode(scene, insert, sourceEntity, context);
             }
         }
@@ -48,7 +61,10 @@ namespace CadViewer3D.Load
         {
             var loaded = false;
             foreach (var entity in insert.Explode())
+            {
+                context.Cancellation.ThrowIfCancellationRequested();
                 loaded |= AddEntity(scene, entity, sourceEntity, context);
+            }
             return loaded;
         }
 
@@ -80,12 +96,14 @@ namespace CadViewer3D.Load
             var bakeContext = new LoadContext(
                 context.BaseDirectory,
                 bakeIssues,
+                context.Cancellation,
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             foreach (var entity in block.Entities)
             {
+                context.Cancellation.ThrowIfCancellationRequested();
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
                 AddEntity(bakeScene, entity, entity, bakeContext);
