@@ -10,17 +10,17 @@ namespace CADViewerControl.Tests;
 
 /// <summary>
 /// Load-time benchmarks against large sample drawings.
-/// Product target remains load ≤ 3s for ~100MB DXF (see DXFViewerRequirement3D.md);
-/// this test enforces a looser regression ceiling until that target is met.
+/// Product focus is an embeddable DXF viewer control (not a ≤3s hard gate);
+/// this test guards against large regressions and prints a stage profile for tuning.
 /// </summary>
 public sealed class DxfLoadPerformanceTests
 {
-    /// <summary>Aspirational product requirement for ~100MB samples.</summary>
-    private static readonly TimeSpan ProductLoadTarget = TimeSpan.FromSeconds(3);
+    /// <summary>Informational reference only; not a pass/fail gate.</summary>
+    private static readonly TimeSpan InformationalLoadReference = TimeSpan.FromSeconds(3);
 
     /// <summary>
     /// Regression gate based on current loader performance for this ~119MB drawing
-    /// (~15s locally). Fail only on large regressions, not the unmet 3s product target.
+    /// (~20s locally). Fail only on large regressions.
     /// </summary>
     private static readonly TimeSpan RegressionLoadBudget = TimeSpan.FromSeconds(30);
 
@@ -38,7 +38,7 @@ public sealed class DxfLoadPerformanceTests
         // Large local-only sample under repo models/ (gitignored). Skip when absent.
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
-            "..", "..", "..", "..", "..", "models", "PJ-HD850K1U62-T0LBK9性能测试2D.dxf"));
+            "..", "..", "..", "..", "models", "PJ-HD850K1U62-T0LBK9性能测试2D.dxf"));
         if (!File.Exists(path))
         {
             _output.WriteLine($"Skipped: performance DXF not found at {path}");
@@ -48,7 +48,7 @@ public sealed class DxfLoadPerformanceTests
         var fileSizeMb = new FileInfo(path).Length / (1024.0 * 1024.0);
         _output.WriteLine($"File: {path}");
         _output.WriteLine($"Size: {fileSizeMb:F2} MB");
-        _output.WriteLine($"Product target: ≤ {ProductLoadTarget.TotalSeconds:F0} s");
+        _output.WriteLine($"Informational reference: ≤ {InformationalLoadReference.TotalSeconds:F0} s (not a hard gate)");
         _output.WriteLine($"Regression budget: ≤ {RegressionLoadBudget.TotalSeconds:F0} s");
 
         var stopwatch = Stopwatch.StartNew();
@@ -72,8 +72,10 @@ public sealed class DxfLoadPerformanceTests
             foreach (var pair in profile.EntityTypeCounts.OrderByDescending(p => p.Value))
                 _output.WriteLine($"  entity type {pair.Key}: {pair.Value}");
         }
-        if (stopwatch.Elapsed > ProductLoadTarget)
-            _output.WriteLine($"Note: exceeds product target by {(stopwatch.Elapsed - ProductLoadTarget).TotalSeconds:F3} s.");
+        if (stopwatch.Elapsed > InformationalLoadReference)
+            _output.WriteLine(
+                $"Note: exceeds informational {InformationalLoadReference.TotalSeconds:F0}s reference by " +
+                $"{(stopwatch.Elapsed - InformationalLoadReference).TotalSeconds:F3} s (not a failure).");
 
         try
         {

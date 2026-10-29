@@ -3,6 +3,8 @@
 - 版本：1.0
 - 日期：2025-11-05
 
+可嵌入的 WPF DXF CAD 浏览控件公开 API 备忘。宿主应用引用 `CADViewerControl` 程序集并嵌入 `CadViewer3D.CADViewerControl`；仓库内 `Demo` 仅为用法示例。
+
 ## 命名空间
 
 公开控件与加载结果类型位于根命名空间：
