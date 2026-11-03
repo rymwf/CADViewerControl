@@ -81,6 +81,7 @@ namespace CadViewer3D.Load
             internal required bool ColorIsByBlock { get; init; }
             internal required bool LineWidthIsByBlock { get; init; }
             internal required bool LineTypeIsByBlock { get; init; }
+            internal bool KeepFilledInWireframe { get; init; }
             internal int TextureIndex { get; init; } = -1;
         }
 
@@ -702,7 +703,8 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
             EntityObject entity,
-            uint? color = null)
+            uint? color = null,
+            bool keepFilledInWireframe = false)
         {
             if (points.Count < 3)
                 return false;
@@ -712,6 +714,7 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Triangles, color);
+            mesh.KeepFilledInWireframe = keepFilledInWireframe;
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];

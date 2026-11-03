@@ -161,6 +161,8 @@ namespace CadViewer3D.Scene
             foreach (var layer in Layers)
             foreach (var mesh in layer.Meshes)
             {
+                if (mesh.KeepFilledInWireframe)
+                    continue;
                 if (IsTriangleMesh(mesh.primitiveType) && mesh.vertexCount >= 3 && !mesh.HasMeshEdges)
                     return true;
             }
@@ -258,12 +260,15 @@ namespace CadViewer3D.Scene
             public bool IncludeSolidFaces { get; init; }
             public bool IncludeNativeLines { get; init; }
             public bool IncludeMeshEdges { get; init; }
+            /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
+            public bool IncludeFilledAnnotations { get; init; }
 
             public static SceneDrawFilter AllGeometry => new()
             {
                 IncludeSolidFaces = true,
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
+                IncludeFilledAnnotations = true,
             };
 
             public static SceneDrawFilter FacesAndNativeLines => new()
@@ -271,6 +276,16 @@ namespace CadViewer3D.Scene
                 IncludeSolidFaces = true,
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
+                IncludeFilledAnnotations = true,
+            };
+
+            /// <summary>Shaded bodies + curves without TEXT/MTEXT fills (drawn in a stable pass).</summary>
+            public static SceneDrawFilter FacesAndNativeLinesWithoutAnnotations => new()
+            {
+                IncludeSolidFaces = true,
+                IncludeNativeLines = true,
+                IncludeMeshEdges = false,
+                IncludeFilledAnnotations = false,
             };
 
             public static SceneDrawFilter NativeLinesOnly => new()
@@ -278,6 +293,24 @@ namespace CadViewer3D.Scene
                 IncludeSolidFaces = false,
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
+                IncludeFilledAnnotations = false,
+            };
+
+            /// <summary>Wireframe / Hidden: CAD curves as lines, annotation glyphs still filled.</summary>
+            public static SceneDrawFilter NativeLinesAndFilledAnnotations => new()
+            {
+                IncludeSolidFaces = false,
+                IncludeNativeLines = true,
+                IncludeMeshEdges = false,
+                IncludeFilledAnnotations = true,
+            };
+
+            public static SceneDrawFilter FilledAnnotationsOnly => new()
+            {
+                IncludeSolidFaces = false,
+                IncludeNativeLines = false,
+                IncludeMeshEdges = false,
+                IncludeFilledAnnotations = true,
             };
 
             public static SceneDrawFilter MeshEdgesOnly => new()
@@ -285,6 +318,7 @@ namespace CadViewer3D.Scene
                 IncludeSolidFaces = false,
                 IncludeNativeLines = false,
                 IncludeMeshEdges = true,
+                IncludeFilledAnnotations = false,
             };
 
             public static SceneDrawFilter SolidFacesOnly => new()
@@ -292,6 +326,8 @@ namespace CadViewer3D.Scene
                 IncludeSolidFaces = true,
                 IncludeNativeLines = false,
                 IncludeMeshEdges = false,
+                // Depth pre-pass should occlude with annotation fills too.
+                IncludeFilledAnnotations = true,
             };
 
             public bool Accepts(ChunkDrawBatch batch)
@@ -301,6 +337,9 @@ namespace CadViewer3D.Scene
 
                 if (IsLinePrimitive(batch.Key.PrimitiveType))
                     return IncludeNativeLines;
+
+                if (batch.Key.KeepFilledInWireframe)
+                    return IncludeSolidFaces || IncludeFilledAnnotations;
 
                 return IncludeSolidFaces;
             }

@@ -451,7 +451,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void TextTriangleMeshesGetWireframeEdgesDuringLoad()
+    public void TextTriangleMeshesStayFilledAcrossStylesInsteadOfMeshEdges()
     {
         var path = Save(document =>
         {
@@ -468,7 +468,11 @@ public sealed class DxfLoaderTests
                 .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
                 .ToArray();
             Assert.NotEmpty(textMeshes);
-            Assert.All(textMeshes, mesh => Assert.True(mesh.HasMeshEdges));
+            Assert.All(textMeshes, mesh =>
+            {
+                Assert.True(mesh.KeepFilledInWireframe);
+                Assert.False(mesh.HasMeshEdges);
+            });
 
             outcome.Scene.Dispose();
         }

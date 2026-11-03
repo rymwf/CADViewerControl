@@ -147,6 +147,7 @@ namespace CadViewer3D.Load
                         ColorIsByBlock = mesh.ColorIsByBlock,
                         LineWidthIsByBlock = mesh.LineWidthIsByBlock,
                         LineTypeIsByBlock = mesh.LineTypeIsByBlock,
+                        KeepFilledInWireframe = mesh.KeepFilledInWireframe,
                         TextureIndex = mesh.TextureIndex
                     });
                 }
@@ -203,7 +204,8 @@ namespace CadViewer3D.Load
                     TextureIndex = piece.TextureIndex,
                     ColorIsByBlock = piece.ColorIsByBlock,
                     LineWidthIsByBlock = piece.LineWidthIsByBlock,
-                    LineTypeIsByBlock = piece.LineTypeIsByBlock
+                    LineTypeIsByBlock = piece.LineTypeIsByBlock,
+                    KeepFilledInWireframe = piece.KeepFilledInWireframe
                 };
                 layer.Meshes.Add(mesh);
 

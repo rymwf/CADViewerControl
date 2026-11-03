@@ -19,13 +19,16 @@ namespace CadViewer3D.Render.Passes
 
             if (descriptor.FaceMode == FaceMode.None)
             {
-                // Wireframe / Hidden: native lines only. Skip blend so thin coverage does not
-                // darken into the transparent/black clear color.
+                // Wireframe / Hidden: CAD curves as native lines. Skip blend so thin
+                // coverage does not darken into the transparent/black clear color.
                 var width = descriptor.ShowLineweightAndLinetype ? 2f : 1f;
                 LineRasterState.SetWidth(width);
                 LineRasterState.DrawOpaque(() =>
                     scene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly));
                 LineRasterState.SetWidth(1f);
+
+                // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
+                DrawFilledAnnotations(scene, frustum, descriptor);
                 return;
             }
 
@@ -39,12 +42,45 @@ namespace CadViewer3D.Render.Passes
                 GL.Enable(EnableCap.Blend);
             }
 
-            scene.Draw(frustum, SceneType.SceneDrawFilter.FacesAndNativeLines);
+            // Style-affected geometry only; annotation fills are drawn stably below.
+            scene.Draw(frustum, SceneType.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations);
 
             if (xray)
                 GL.DepthMask(true);
 
             LineRasterState.SetWidth(1f);
+
+            DrawFilledAnnotations(scene, frustum, descriptor);
+        }
+
+        /// <summary>
+        /// Glyph fills keep entity color across visual styles: no lighting, wireframe
+        /// edges, sketchy jitter, or x-ray opacity. Drawn opaque so SrcAlpha blend
+        /// into the transparent/black clear does not darken ACI colors.
+        /// </summary>
+        private static void DrawFilledAnnotations(
+            SceneType scene,
+            ViewFrustum frustum,
+            VisualStyleDescriptor descriptor)
+        {
+            PipelineManager.ApplyDescriptor(new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.Solid,
+                LightingModel = LightingModel.Off,
+                EdgeMode = EdgeMode.Off,
+                FaceOpacity = 1f,
+                ColorMode = descriptor.ColorMode,
+                SketchyEnabled = false,
+                SketchyAmount = 0f,
+                ShowUcsIcon = descriptor.ShowUcsIcon,
+                ShowCompass = descriptor.ShowCompass,
+                ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
+            });
+
+            LineRasterState.DrawOpaque(() =>
+                scene.Draw(frustum, SceneType.SceneDrawFilter.FilledAnnotationsOnly));
+
+            PipelineManager.ApplyDescriptor(descriptor);
         }
     }
 }

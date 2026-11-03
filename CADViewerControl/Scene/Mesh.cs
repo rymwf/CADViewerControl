@@ -40,6 +40,12 @@ namespace CadViewer3D.Scene
         /// <summary>Set during DXF load when the source entity linetype is ByBlock.</summary>
         internal bool LineTypeIsByBlock;
 
+        /// <summary>
+        /// Glyph / annotation fills stay shaded in wireframe styles (AutoCAD-like TEXT/MTEXT),
+        /// instead of being drawn as triangle mesh edges.
+        /// </summary>
+        internal bool KeepFilledInWireframe;
+
         private LineType _lineType = LineType.ByLayer;
 
         public AABB AABB = new AABB();

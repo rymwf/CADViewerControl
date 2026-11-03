@@ -113,7 +113,8 @@ namespace CadViewer3D.Scene
         PrimitiveType PrimitiveType,
         int TextureIndex,
         bool UsesIndices,
-        DrawBatchKind Kind = DrawBatchKind.Geometry);
+        DrawBatchKind Kind = DrawBatchKind.Geometry,
+        bool KeepFilledInWireframe = false);
 
     internal sealed class ChunkDrawBatch
     {
@@ -385,10 +386,17 @@ namespace CadViewer3D.Scene
                     var layerMeshes = chunkMeshes.Where(mesh => ReferenceEquals(mesh.Layer, layer));
                     var groups = layerMeshes
                         .Where(mesh => (mesh.indexCount > 0) == usesIndices)
-                        .GroupBy(mesh => new DrawBatchKey(mesh.LineType, mesh.primitiveType, mesh.TextureIndex, usesIndices))
+                        .GroupBy(mesh => new DrawBatchKey(
+                            mesh.LineType,
+                            mesh.primitiveType,
+                            mesh.TextureIndex,
+                            usesIndices,
+                            DrawBatchKind.Geometry,
+                            mesh.KeepFilledInWireframe))
                         .OrderBy(group => group.Key.LineType)
                         .ThenBy(group => group.Key.TextureIndex)
-                        .ThenBy(group => group.Key.PrimitiveType);
+                        .ThenBy(group => group.Key.PrimitiveType)
+                        .ThenBy(group => group.Key.KeepFilledInWireframe);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
 
@@ -396,7 +404,7 @@ namespace CadViewer3D.Scene
                         continue;
 
                     var edgeGroups = layerMeshes
-                        .Where(mesh => mesh.HasMeshEdges)
+                        .Where(mesh => mesh.HasMeshEdges && !mesh.KeepFilledInWireframe)
                         .GroupBy(mesh => new DrawBatchKey(
                             mesh.LineType,
                             PrimitiveType.Lines,
@@ -423,6 +431,8 @@ namespace CadViewer3D.Scene
                 result = left.Key.TextureIndex.CompareTo(right.Key.TextureIndex);
             if (result == 0)
                 result = left.Key.PrimitiveType.CompareTo(right.Key.PrimitiveType);
+            if (result == 0)
+                result = left.Key.KeepFilledInWireframe.CompareTo(right.Key.KeepFilledInWireframe);
             return result != 0 ? result : left.Chunk.Id.CompareTo(right.Chunk.Id);
         }
 

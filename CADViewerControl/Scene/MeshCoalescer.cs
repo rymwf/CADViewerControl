@@ -193,6 +193,7 @@ namespace CadViewer3D.Scene
                 ColorIsByBlock = mesh.ColorIsByBlock,
                 LineWidthIsByBlock = mesh.LineWidthIsByBlock,
                 LineTypeIsByBlock = mesh.LineTypeIsByBlock,
+                KeepFilledInWireframe = mesh.KeepFilledInWireframe,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,

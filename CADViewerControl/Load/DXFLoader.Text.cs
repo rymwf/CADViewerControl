@@ -180,7 +180,7 @@ namespace CadViewer3D.Load
                     position.Y + x * sin + y * cos,
                     position.Z)));
             }
-            return AddTriangles(scene, layer, points, new Line(), color);
+            return AddTriangles(scene, layer, points, new Line(), color, keepFilledInWireframe: true);
         }
 
         private static string GetFontName(TextStyle? style)
