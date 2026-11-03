@@ -42,6 +42,191 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 | RemoveLayer | `string layerName` | 移除指定图层 |
 | MoveToPoint | `Point3D point, Action? onCompleted = null` | 定位到指定坐标位置（平滑过渡动画） |
 
+## 加载流程
+
+DXF 加载分两段：**CPU 解析/几何化**（可后台）与 **GPU 上传/换景**（必须在控件 Dispatcher + GL 上下文）。公开入口是 `LoadDxf`（同步）与 `LoadDxfAsync`（推荐）；拖放 `.dxf` 也会走异步路径。
+
+### 总览
+
+```mermaid
+flowchart TD
+  A[LoadDxf / LoadDxfAsync] --> B{已 Init?}
+  B -->|否| Z[Failed]
+  B -->|是| C[取消上一次未完成加载]
+  C --> D[DXFLoader.Load]
+  D --> E[校验扩展名与 DXF 版本 ≥ AC2000]
+  E --> F[netDxf 解析 DxfDocument]
+  F --> G[建图层表]
+  G --> H[遍历模型空间实体 AddEntity]
+  H --> I[按有限图幅裁剪 Ray / XLine]
+  I --> J[MeshCoalescer 合并细碎线]
+  J --> K[BuildSpatialIndex]
+  K --> L[返回 DxfLoadOutcome]
+  L --> M[ApplyLoadOutcome]
+  M --> N[UploadToGPU + 适配相机]
+  N --> O[替换当前 Scene 并 Dispose 旧景]
+```
+
+### 宿主侧（`CADViewerControl`）
+
+| API | 线程 | 行为 |
+| --- | --- | --- |
+| `LoadDxf(path)` | 必须在 Dispatcher | 同线程完成 `DXFLoader.Load` + GPU 上传 |
+| `LoadDxfAsync(path, ct)` | Dispatcher 发起；解析在 `Task.Run` | 解析不堵 UI；上传仍回 Dispatcher |
+| 拖放 `.dxf` | 同上 | 内部调用 `LoadDxfAsync` |
+
+并发与取消：
+
+- 新加载会 `CancelPendingLoad`（`loadGeneration++` + 取消 CTS）。
+- 异步解析完成后若已被更新的 generation 取代，会 `Dispose` 候选 Scene，保留上一份有效结果。
+- 取消抛出 `OperationCanceledException` 时返回 `Failed`（“Load cancelled.”）。
+
+`ApplyLoadOutcome`（仅当 `outcome.Scene != null`）：
+
+1. `MakeControlContextCurrent` 确保 OpenGL 上下文当前。
+2. `candidate.UploadToGPU()`（若尚无空间索引则先提边、建索引，再传 VBO/IBO/纹理/Indirect 命令）。
+3. 按 AABB 居中并设置 `OrthoScale`，更新 `CameraController.InitCamera`。
+4. 上传失败则回滚相机、丢弃候选 Scene，结果标为 `Failed`。
+5. 成功则原子替换 `testScene`，再 Dispose 旧 Scene；结果写入 `LastDxfLoadResult` / `LastLoadedPath`。
+
+### CPU 侧（`DXFLoader.Load`）
+
+分阶段计时见内部 `DxfLoadProfile`（Trace 输出）：
+
+| 阶段 | 内容 |
+| --- | --- |
+| 校验 | 仅 `.dxf`；`CheckDxfFileVersion` ≥ AutoCAD 2000 |
+| Parse | `DxfDocument.Load`；激活模型空间布局 |
+| Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
+| Entities | 遍历 `document.Entities.All`，逐个 `AddEntity` |
+| Infinite | `UpdateAABB` 后裁剪挂起的 Ray/XLine |
+| Coalesce | `MeshCoalescer` 打包密集短线，降低后续 BVH 成本 |
+| Spatial | 再 `UpdateAABB` + `BuildSpatialIndex` |
+
+单实体转换（`AddEntity` → `AddEntityCore`）：
+
+- 不可见 / 冻结图层实体记 `StyleDegraded` 并跳过。
+- 失败时 **回滚** 本实体写入的顶点、索引、实例、纹理与 mesh，避免脏数据。
+- 支持类型按 `EntityType` 分发到 `DXFLoader.*.cs`（曲线、网格、文字、块、影像等）。
+- 不支持类型 → `UnsupportedEntity`；转换异常 → `ConversionFailed`。
+
+块参照（`Insert`）：
+
+1. 有属性或块内含需爆炸内容（如影像）→ `Explode` 递归转换。
+2. 否则缓存 `BlockTemplate`，按插入变换实例化（同定义只烘焙一次；检测循环引用）。
+3. 模板路径异常时回退 Explode。
+
+无限线（Ray / XLine）：先挂起，等有限几何定出图幅后再裁成有限线段；无法裁剪则记 issue 并计入 skipped。
+
+### 结果与诊断
+
+返回类型 `DxfLoadResult`（`LastDxfLoadResult`）：
+
+| `DxfLoadStatus` | 含义 |
+| --- | --- |
+| `Success` | 无 issue，Scene 已就绪（异步路径下 GPU 上传也成功） |
+| `PartialSuccess` | Scene 可用，但有跳过/降级实体（`Issues` 非空） |
+| `Failed` | 文件级失败、取消、或 GPU 上传失败；`ErrorMessage` 有说明 |
+
+`DxfLoadIssueKind`：`UnsupportedEntity` / `ConversionFailed` / `MissingExternalResource` / `StyleDegraded`。
+
+### 关键代码入口
+
+| 文件 | 职责 |
+| --- | --- |
+| `Host/CADViewerControl.cs` | `LoadDxf` / `LoadDxfAsync` / `ApplyLoadOutcome` |
+| `Load/DXFLoader.cs` | 主流程、实体分发、无限线、回滚 |
+| `Load/DXFLoader.Curves.cs` | 线、弧、样条、多段线等 |
+| `Load/DXFLoader.Meshes.cs` | 面、实体、Mesh、Wipeout 等 |
+| `Load/DXFLoader.Text.cs` | Text / MText / Dimension / Shape 等 |
+| `Load/DXFLoader.Blocks.cs` | Hatch / Image / Underlay 等 |
+| `Load/DXFLoader.Blocks.Instancing.cs` | Insert 模板实例化与 Explode |
+| `Load/DxfLoadResult.cs` | 状态、Issue、Profile、Outcome |
+| `Load/FontLoader.cs` | 文字轮廓字体路径 |
+| `Scene/MeshCoalescer.cs` | 线网合并 |
+| `Scene/Scene.cs` | `UploadToGPU` / 空间索引触发 |
+
+## 渲染流程
+
+控件基于 OpenTK / OpenGL 4.6，通过 `GLWpfControl` 嵌入 WPF。每帧由宿主 `Render` 事件驱动，经 `FrameRenderer` 按视觉样式拆成多个 Pass 提交到 GPU。
+
+### 总览
+
+```mermaid
+flowchart TD
+  A[CADViewerControl.Init] --> B[启用 Depth / Blend / sRGB]
+  B --> C[订阅 Render += Draw]
+  C --> D[每帧 Draw]
+  D --> E[VisualStyleCatalog.Get]
+  E --> F[FrameRenderer.Render]
+  F --> G[清屏 + 绑定 Camera UBO]
+  G --> H{ShowGrid?}
+  H -->|是| I[Grid3D Pass]
+  H -->|否| J[按 EdgeMode 决定 Hidden 深度预填]
+  I --> J
+  J --> K[FacePass]
+  K --> L[EdgePass]
+  L --> M[OverlayPass UCS / Compass]
+```
+
+### 帧内步骤（`FrameRenderer.Render`）
+
+1. **清屏与视口**：清空颜色/深度缓冲，按相机宽高设置 `Viewport`，绑定相机 UBO（binding 0）。
+2. **应用视觉样式**：`PipelineManager.ApplyDescriptor`，后续 shader uniform（光照、透明度、草图抖动等）据此写入。
+3. **可选网格**：`ShowGrid` 时用 `GraphicsPipelineGrid3D` 画全屏三角形，在片元里按射线与 XY 平面求交生成无限网格。
+4. **Hidden 深度预填**：`EdgeMode == HiddenLines` 时，`FacePass(depthOnly: true)` 只写深度、不写颜色，用实体面遮挡背面边。
+5. **FacePass**：按 `FaceMode` / 透明度绘制实体面与原生线实体（LINE、ARC 等）。
+6. **EdgePass**：按 `EdgeMode` 绘制由三角网格提取的边界边（`MeshEdges`）；与实体面共存时用 `PolygonOffset` 避免 z-fighting。
+7. **OverlayPass**：关闭深度测试后画 UCS 坐标轴与罗盘（由样式开关控制；2D 线框强制关闭罗盘）。
+
+### 数据准备（加载 → GPU）
+
+DXF 加载与每帧绘制分离：
+
+| 阶段 | 位置 | 作用 |
+| --- | --- | --- |
+| 解析 / 几何化 | `Load/DXFLoader` | DXF → `Scene`（顶点、索引、图层、纹理） |
+| 合并细碎线网 | `MeshCoalescer` | 把大量小线段打成更少 mesh，便于空间索引与 MultiDraw |
+| 提取网格边 | `MeshEdgeBuilder`（在 `UploadToGPU`） | 三角面 → 唯一边索引，供线框 / Hidden / Sketchy |
+| 空间索引 | `Scene.BuildSpatialIndex` | 按 AABB 分块，按 `LineType` / 图元 / 纹理 / 边种类建 `ChunkDrawBatch` |
+| 上传 | `Scene.UploadToGPU` | VBO / 实例属性 / IBO / 纹理 / Indirect 命令缓冲 |
+
+加载路径：`LoadDxf` / `LoadDxfAsync` → `UploadToGPU` → 按 AABB 适配正交相机。
+
+### 场景提交（`Scene.Draw`）
+
+每个 Pass 调用 `scene.Draw(frustum, SceneDrawFilter)`：
+
+1. 空间索引按视锥收集可见 `ChunkDrawBatch`。
+2. `SceneDrawFilter` 过滤批次种类：
+   - `SolidFacesOnly` / `FacesAndNativeLines` / `NativeLinesOnly` / `MeshEdgesOnly`
+3. 按批次选择 `Continuous` 或 `Texture` Pipeline，切换时绑定 VAO/VBO。
+4. `MultiDrawArraysIndirect` / `MultiDrawElementsIndirect` 一次提交同 key 的多条间接绘制命令。
+
+### 视觉样式如何映射到 Pass
+
+公开属性 `CADViewerControl.VisualStyle` → `VisualStyleCatalog` → `VisualStyleDescriptor`：
+
+| 样式 | Face | Edge | 备注 |
+| --- | --- | --- | --- |
+| TwoDWireframe / Wireframe | None（只画原生线） | MeshEdges | 2D 关闭 UCS/罗盘 |
+| Hidden | None + 深度预填 | HiddenLines | 深度测试隐藏背面边 |
+| Shaded / Realistic / Conceptual / Grayscale | Solid | Off | 光照模型不同 |
+| ShadedWithEdges / Sketchy | Solid | MeshEdges | Sketchy 加大边抖动 |
+| XRay | Solid + 低透明度 | Off | FacePass 关闭 depth write |
+
+### 关键代码入口
+
+| 文件 | 职责 |
+| --- | --- |
+| `Host/CADViewerControl.cs` | Init、每帧 `Draw`、加载与相机 |
+| `Render/FrameRenderer.cs` | 单帧编排 |
+| `Render/Passes/*` | Face / Edge / Overlay |
+| `Render/Pipeline.cs` | Shader 程序与 Pipeline 选择 |
+| `Render/VisualStyles/*` | 样式描述与预设表 |
+| `Scene/Scene.cs` | 上传、视锥裁剪、过滤绘制 |
+| `Scene/SpatialIndex.cs` | 分块批处理与 MultiDrawIndirect |
+
 ## 优化线路
 
 - 坐标轴无限延伸而不是固定长度
