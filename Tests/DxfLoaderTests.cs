@@ -451,6 +451,34 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void TextTriangleMeshesGetWireframeEdgesDuringLoad()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Text("EDGE", new netDxf.Vector2(0, 0), 10));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var textMeshes = outcome.Scene!.Layers
+                .SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .ToArray();
+            Assert.NotEmpty(textMeshes);
+            Assert.All(textMeshes, mesh => Assert.True(mesh.HasMeshEdges));
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CenteredTextUsesItsAlignmentPointAsTheHorizontalCenter()
     {
         var text = new Text("CENTER", new netDxf.Vector2(100, 20), 10)

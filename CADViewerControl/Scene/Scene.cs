@@ -153,9 +153,25 @@ namespace CadViewer3D.Scene
             }
         }
 
+        private static bool IsTriangleMesh(PrimitiveType type) =>
+            type is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan;
+
+        private bool NeedsMeshEdgeRebuild()
+        {
+            foreach (var layer in Layers)
+            foreach (var mesh in layer.Meshes)
+            {
+                if (IsTriangleMesh(mesh.primitiveType) && mesh.vertexCount >= 3 && !mesh.HasMeshEdges)
+                    return true;
+            }
+            return false;
+        }
+
         public void UploadToGPU()
         {
-            if (spatialIndex == null)
+            // MeshEdges must be baked before the spatial index creates wireframe batches.
+            // Rebuild if the index was built earlier without edges (e.g. older load paths).
+            if (spatialIndex == null || NeedsMeshEdgeRebuild())
             {
                 UpdateAABB();
                 MeshEdgeBuilder.BuildAll(this);

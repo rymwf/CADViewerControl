@@ -289,6 +289,9 @@ namespace CadViewer3D.Load
                 var meshCoalesceMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 stageWatch.Restart();
+                // Wireframe / Hidden styles draw triangle meshes via MeshEdges batches.
+                // Edges must exist before BuildSpatialIndex or those batches are never created.
+                CadViewer3D.Scene.MeshEdgeBuilder.BuildAll(scene);
                 scene.UpdateAABB();
                 scene.BuildSpatialIndex();
                 var spatialIndexMilliseconds = stageWatch.ElapsedMilliseconds;
