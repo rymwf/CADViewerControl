@@ -25,14 +25,6 @@ namespace CadViewer3D.Render
             camera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
             PipelineManager.ApplyDescriptor(descriptor);
 
-            if (showGrid)
-            {
-                GL.PolygonOffset(10, 10);
-                PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
-                GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
-                GL.PolygonOffset(0, 0f);
-            }
-
             var frustum = camera.Frustum;
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
@@ -41,6 +33,17 @@ namespace CadViewer3D.Render
 
             FacePass.Execute(scene, frustum, descriptor, depthOnly: false);
             EdgePass.Execute(scene, frustum, descriptor);
+
+            // After scene geometry: depth-test so solids occlude the grid, but never write
+            // depth — otherwise coplanar 2D entities on z=0 lose to grid FragDepth.
+            if (showGrid)
+            {
+                GL.DepthMask(false);
+                PipelineManager.GetPipeline<GraphicsPipelineGrid3D>().Bind();
+                GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+                GL.DepthMask(true);
+            }
+
             OverlayPass.Execute(descriptor, ucsScene, compassScene, frustum);
         }
     }
