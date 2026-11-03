@@ -11,7 +11,6 @@ namespace Demo.Presenters
 {
     public sealed class MainPresenter : INotifyPropertyChanged
     {
-        public const string AllLayersLabel = "全部图层";
         public const string StyleTwoDWireframe = "二维线框";
         public const string StyleWireframe = "线框";
         public const string StyleHidden = "隐藏";
@@ -38,14 +37,11 @@ namespace Demo.Presenters
         private string _fpsText = "FPS: 0";
         private bool _showGrid = true;
         private bool _isOrtho = true;
-        private string? _selectedLayer = AllLayersLabel;
         private string _selectedVisualStyleOption = StyleShaded;
-        private bool _suppressLayerApply;
 
         public MainPresenter(CADViewerControl viewer)
         {
             _viewer = viewer;
-            LayerOptions = new ObservableCollection<string> { AllLayersLabel };
             VisualStyleOptions = new ObservableCollection<string>
             {
                 StyleTwoDWireframe,
@@ -66,23 +62,9 @@ namespace Demo.Presenters
             UpdateProjectionText();
         }
 
-        public ObservableCollection<string> LayerOptions { get; }
-
         public ObservableCollection<string> VisualStyleOptions { get; }
 
         public ObservableCollection<EntityLayerNode> EntityTree { get; }
-
-        public string? SelectedLayer
-        {
-            get => _selectedLayer;
-            set
-            {
-                if (!SetField(ref _selectedLayer, value))
-                    return;
-                if (!_suppressLayerApply)
-                    ApplyLayerSelection(value);
-            }
-        }
 
         public string SelectedVisualStyleOption
         {
@@ -173,13 +155,7 @@ namespace Demo.Presenters
             LoadPath(dialog.FileName);
         }
 
-        public void FitContent()
-        {
-            if (!string.IsNullOrEmpty(_selectedLayer) && _selectedLayer != AllLayersLabel)
-                _viewer.CenterAndFitLayer(_selectedLayer);
-            else
-                _viewer.CenterAndFitContent();
-        }
+        public void FitContent() => _viewer.CenterAndFitContent();
 
         public void ResetView() => _viewer.ResetView();
 
@@ -207,6 +183,7 @@ namespace Demo.Presenters
             }
 
             SyncProjectionFromViewer();
+            SyncEntityTreeLayerVisibility();
 
             var result = _viewer.LastDxfLoadResult;
             if (!ReferenceEquals(result, _lastSeenLoadResult))
@@ -232,12 +209,11 @@ namespace Demo.Presenters
                 "滚轮：缩放\n" +
                 "正交模式：左键拖动平移\n" +
                 "透视模式：左键旋转，右键平移\n" +
-                "工具栏图层：选择「全部图层」或单个图层（仅显示该层）\n" +
                 "工具栏样式：二维线框 / 着色 / 真实\n" +
                 "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "左侧眼睛：切换图层/实体可见性\n" +
                 "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
-                "适应：当前选中图层，或全部内容",
+                "适应：全部内容",
                 "快捷键说明",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -324,39 +300,13 @@ namespace Demo.Presenters
 
             if (result.Status != DxfLoadStatus.Failed || _viewer.GetLayerCount() > 0)
             {
-                RefreshLayers();
+                _viewer.ShowAllLayers();
                 RefreshEntityTree();
             }
             else
             {
-                ClearLayers();
                 ClearEntityTree();
             }
-        }
-
-        private void ClearLayers()
-        {
-            LayerOptions.Clear();
-            LayerOptions.Add(AllLayersLabel);
-            SetSelectedLayerSilent(AllLayersLabel);
-            _viewer.ShowAllLayers();
-        }
-
-        private void RefreshLayers()
-        {
-            LayerOptions.Clear();
-            LayerOptions.Add(AllLayersLabel);
-
-            int count = _viewer.GetLayerCount();
-            for (int i = 0; i < count; i++)
-            {
-                string? name = _viewer.GetLayerName(i);
-                if (!string.IsNullOrEmpty(name))
-                    LayerOptions.Add(name);
-            }
-
-            SetSelectedLayerSilent(AllLayersLabel);
-            _viewer.ShowAllLayers();
         }
 
         private void ClearEntityTree() => EntityTree.Clear();
@@ -416,21 +366,6 @@ namespace Demo.Presenters
             unspecified.IsVisible = toggleable.All(child => child.IsVisible);
         }
 
-        private void ApplyLayerSelection(string? selection)
-        {
-            if (string.IsNullOrEmpty(selection) || selection == AllLayersLabel)
-            {
-                _viewer.ShowAllLayers();
-                SyncEntityTreeLayerVisibility();
-                return;
-            }
-
-            _viewer.HideAllLayers();
-            _viewer.SetLayerVisibility(selection, true);
-            _viewer.CenterAndFitLayer(selection);
-            SyncEntityTreeLayerVisibility();
-        }
-
         private void SyncEntityTreeLayerVisibility()
         {
             foreach (var layerNode in EntityTree)
@@ -446,19 +381,6 @@ namespace Demo.Presenters
                 }
 
                 layerNode.IsVisible = _viewer.GetLayerVisibility(layerNode.Name);
-            }
-        }
-
-        private void SetSelectedLayerSilent(string value)
-        {
-            _suppressLayerApply = true;
-            try
-            {
-                SelectedLayer = value;
-            }
-            finally
-            {
-                _suppressLayerApply = false;
             }
         }
 
