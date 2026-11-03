@@ -109,7 +109,9 @@ namespace CadViewer3D
             var settings = new GLWpfControlSettings
             {
                 MajorVersion = 4,
-                MinorVersion = 6
+                MinorVersion = 6,
+                // 4x MSAA via GLWpfControl's DXGI interop FBO; ignored when SupportsMSAA is false.
+                Samples = 4,
             };
 
             base.Start(settings);
@@ -121,8 +123,10 @@ namespace CadViewer3D
             Trace.WriteLine(GL.GetString(StringName.Version));
             Trace.WriteLine(GL.GetString(StringName.Renderer));
             Trace.WriteLine(GL.GetString(StringName.ShadingLanguageVersion));
+            Trace.WriteLine($"MSAA Samples={settings.Samples}, SupportsMSAA={SupportsMSAA}");
 
             GL.Enable(EnableCap.DepthTest);
+            GL.Enable(EnableCap.Multisample);
             GL.Enable(EnableCap.Blend);
             GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha);
             // GLWpfControl's DXGI interop target is not sRGB-capable; FramebufferSrgb is a no-op
