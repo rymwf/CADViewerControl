@@ -17,16 +17,20 @@ namespace CadViewer3D.Render.Passes
                 return;
             }
 
-            if (descriptor.ShowLineweightAndLinetype)
-                GL.LineWidth(1.5f);
-
             if (descriptor.FaceMode == FaceMode.None)
             {
-                // Wireframe / Hidden still need native line/curve entities.
-                scene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly);
-                GL.LineWidth(1f);
+                // Wireframe / Hidden: native lines only. Skip blend so thin coverage does not
+                // darken into the transparent/black clear color.
+                var width = descriptor.ShowLineweightAndLinetype ? 2f : 1f;
+                LineRasterState.SetWidth(width);
+                LineRasterState.DrawOpaque(() =>
+                    scene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly));
+                LineRasterState.SetWidth(1f);
                 return;
             }
+
+            if (descriptor.ShowLineweightAndLinetype)
+                LineRasterState.SetWidth(2f);
 
             var xray = descriptor.FaceOpacity < 0.999f;
             if (xray)
@@ -40,7 +44,7 @@ namespace CadViewer3D.Render.Passes
             if (xray)
                 GL.DepthMask(true);
 
-            GL.LineWidth(1f);
+            LineRasterState.SetWidth(1f);
         }
     }
 }

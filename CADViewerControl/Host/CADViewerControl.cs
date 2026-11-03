@@ -125,7 +125,8 @@ namespace CadViewer3D
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.Blend);
             GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha);
-            GL.Enable(EnableCap.FramebufferSrgb);
+            // GLWpfControl's DXGI interop target is not sRGB-capable; FramebufferSrgb is a no-op
+            // and CAD/ACI colors are already display-space, so leave it disabled.
             GL.Enable(EnableCap.PolygonOffsetFill);
 
             GL.Enable(EnableCap.DebugOutput);

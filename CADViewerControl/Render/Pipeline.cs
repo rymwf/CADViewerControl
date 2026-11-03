@@ -307,6 +307,8 @@ vec3 applyLighting(vec3 color, vec3 normal)
 
 void main()
 {
+    // DXF/ACI colors are display-space; GLWpfControl's DXGI target is not sRGB-capable,
+    // so write them directly (FramebufferSrgb would be a no-op here).
     vec3 color = applyLighting(vsColor.rgb, vsNormal);
     if (uColorMode == 1)
     {

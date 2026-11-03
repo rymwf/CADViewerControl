@@ -12,10 +12,12 @@ namespace CadViewer3D.Render.Passes
             if (descriptor.EdgeMode == EdgeMode.Off)
                 return;
 
+            float width;
             if (descriptor.ShowLineweightAndLinetype)
-                GL.LineWidth(descriptor.SketchyEnabled ? 2.2f : 1.5f);
+                width = descriptor.SketchyEnabled ? 2.5f : 2f;
             else
-                GL.LineWidth(descriptor.SketchyEnabled ? 1.8f : 1f);
+                width = descriptor.SketchyEnabled ? 2f : 1f;
+            LineRasterState.SetWidth(width);
 
             // Keep edges slightly in front of shaded faces when both are drawn.
             if (descriptor.FaceMode == FaceMode.Solid)
@@ -46,7 +48,17 @@ namespace CadViewer3D.Render.Passes
                 });
             }
 
-            scene.Draw(frustum, SceneType.SceneDrawFilter.MeshEdgesOnly);
+            // Opaque wireframe/edges: avoid SrcAlpha blend darkening into black clear.
+            // X-ray keeps blend so translucent faces behind edges still composite.
+            if (descriptor.FaceOpacity >= 0.999f)
+            {
+                LineRasterState.DrawOpaque(() =>
+                    scene.Draw(frustum, SceneType.SceneDrawFilter.MeshEdgesOnly));
+            }
+            else
+            {
+                scene.Draw(frustum, SceneType.SceneDrawFilter.MeshEdgesOnly);
+            }
 
             if (descriptor.SketchyEnabled)
                 PipelineManager.ApplyDescriptor(descriptor);
@@ -57,7 +69,7 @@ namespace CadViewer3D.Render.Passes
                 GL.Disable(EnableCap.PolygonOffsetLine);
             }
 
-            GL.LineWidth(1f);
+            LineRasterState.SetWidth(1f);
 
             if (!depthWasEnabled)
                 GL.Disable(EnableCap.DepthTest);

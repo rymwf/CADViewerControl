@@ -18,7 +18,7 @@ namespace CadViewer3D.Render.Passes
 
             // Overlays ignore the active face opacity / xray state.
             GL.Disable(EnableCap.DepthTest);
-            GL.LineWidth(2f);
+            LineRasterState.SetWidth(2f);
 
             if (descriptor.ShowUcsIcon && ucsScene != null)
                 ucsScene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly);
@@ -27,7 +27,7 @@ namespace CadViewer3D.Render.Passes
             if (descriptor.ShowCompass && compassScene != null)
                 compassScene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly);
 
-            GL.LineWidth(1f);
+            LineRasterState.SetWidth(1f);
             GL.Enable(EnableCap.DepthTest);
         }
     }
