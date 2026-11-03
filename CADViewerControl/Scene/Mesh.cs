@@ -8,6 +8,9 @@ namespace CadViewer3D.Scene
         public int Id = -1;
         public int SceneEntityId = -1;
         public string? EntityHandle;
+
+        /// <summary>Per-mesh visibility for entity hide/show; layers still gate drawing via Layer.Enable.</summary>
+        public bool Visible = true;
         public UInt32 vertexCount = 0;
         public UInt32 indexCount = 0;
 

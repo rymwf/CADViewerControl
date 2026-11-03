@@ -16,6 +16,7 @@ namespace CadViewer3D.Scene
         internal string? Handle { get; }
         internal string? EntityType { get; set; }
         internal string? LayerName { get; set; }
+        internal bool Visible { get; set; } = true;
         internal List<int> MeshIds { get; } = [];
         internal AABB AABB { get; set; } = new AABB();
     }
@@ -46,6 +47,11 @@ namespace CadViewer3D.Scene
         {
             get => entity.LayerName;
             set => entity.LayerName = value;
+        }
+        internal bool Visible
+        {
+            get => entity.Visible;
+            set => entity.Visible = value;
         }
         internal List<int> MeshIds => entity.MeshIds;
         internal AABB AABB

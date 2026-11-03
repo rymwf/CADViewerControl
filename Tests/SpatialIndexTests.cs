@@ -162,6 +162,36 @@ public sealed class SpatialIndexTests
     }
 
     [Fact]
+    public void MeshVisibilityRebuildOmitsHiddenMeshesWithoutChangingSpatialChunks()
+    {
+        var layer = new Layer("entities");
+        layer.Meshes.Add(MeshAt(layer, 0, 0, 2));
+        layer.Meshes.Add(MeshAt(layer, 1, 1, 2));
+        using var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 64);
+        var chunksBefore = index.Chunks.Count;
+        var visible = new List<ChunkDrawBatch>();
+        var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
+
+        index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var beforeHide);
+        Assert.Equal(2, beforeHide);
+        Assert.Equal(2, Assert.Single(index.Chunks).Batches.Sum(batch => batch.CommandCount));
+
+        layer.Meshes[0].Visible = false;
+        index.RebuildDrawBatches([layer]);
+
+        Assert.Equal(chunksBefore, index.Chunks.Count);
+        Assert.Equal(1, Assert.Single(index.Chunks).Batches.Sum(batch => batch.CommandCount));
+
+        index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var afterHide);
+        Assert.Equal(1, afterHide);
+
+        layer.Meshes[0].Visible = true;
+        index.RebuildDrawBatches([layer]);
+        index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var afterShow);
+        Assert.Equal(2, afterShow);
+    }
+
+    [Fact]
     public void AChunkKeepsSeparateLayerAndMaterialSubbatches()
     {
         var layerA = new Layer("A");

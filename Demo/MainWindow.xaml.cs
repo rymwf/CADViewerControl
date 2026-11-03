@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using Demo.Presenters;
 
@@ -43,5 +44,25 @@ namespace Demo
 
         private void EntityTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
             => _presenter?.OnEntityTreeSelectionChanged(e.NewValue);
+
+        private void EntityEye_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            e.Handled = true;
+            if (_presenter == null || sender is not ToggleButton button || !button.IsEnabled)
+                return;
+
+            bool next = button.IsChecked != true;
+            button.IsChecked = next;
+
+            switch (button.DataContext)
+            {
+                case EntityLayerNode layer:
+                    _presenter.OnLayerEyeToggled(layer, next);
+                    break;
+                case EntityItemNode item:
+                    _presenter.OnEntityEyeToggled(item, next);
+                    break;
+            }
+        }
     }
 }

@@ -479,6 +479,54 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void HidingAnEntityMeshRebuildsBatchesWithoutDroppingSpatialChunks()
+    {
+        var path = Save(document =>
+        {
+            var layerA = document.Layers.Add(new netDxf.Tables.Layer("LayerA"));
+            var layerB = document.Layers.Add(new netDxf.Tables.Layer("LayerB"));
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layerA });
+            document.Entities.Add(new Line(new DxfVector3(0, 5, 0), new DxfVector3(10, 5, 0)) { Layer = layerB });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var lineEntity = Assert.Single(scene.EntityMappings.Values, mapping => mapping.EntityType == "Line" && mapping.LayerName == "LayerA");
+            Assert.NotEmpty(lineEntity.MeshIds);
+
+            var commandsBefore = scene.Layers.SelectMany(layer => layer.Meshes).Count(mesh => mesh.Visible);
+            Assert.Equal(2, commandsBefore);
+
+            lineEntity.Visible = false;
+            foreach (var meshId in lineEntity.MeshIds)
+            {
+                Assert.True(scene.TryGetMesh(meshId, out var mesh));
+                mesh!.Visible = false;
+            }
+
+            var meshCountBefore = scene.Layers.Sum(layer => layer.Meshes.Count);
+            scene.RebuildDrawBatches(uploadCommands: false);
+
+            Assert.Equal(meshCountBefore, scene.Layers.Sum(layer => layer.Meshes.Count));
+            Assert.Equal(1, scene.Layers.SelectMany(layer => layer.Meshes).Count(mesh => mesh.Visible));
+            Assert.False(lineEntity.Visible);
+            Assert.Contains(
+                scene.Layers.SelectMany(layer => layer.Meshes),
+                mesh => lineEntity.MeshIds.Contains(mesh.Id) && !mesh.Visible);
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void TextGeometryIsAddedToItsOwnLayer()
     {
         var path = Save(document =>

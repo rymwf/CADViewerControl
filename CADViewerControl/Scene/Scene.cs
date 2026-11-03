@@ -63,6 +63,34 @@ namespace CadViewer3D.Scene
             return false;
         }
 
+        /// <summary>Rebuilds draw batches after mesh Visible changes without rebuilding the BVH.</summary>
+        internal void RebuildDrawBatches(bool uploadCommands = false)
+        {
+            if (spatialIndex == null)
+                return;
+            spatialIndex.RebuildDrawBatches(Layers);
+            if (uploadCommands)
+                spatialIndex.UploadAllChunkCommands();
+        }
+
+        internal bool TryGetMesh(int meshId, out Mesh? mesh)
+        {
+            foreach (var layer in Layers)
+            {
+                foreach (var candidate in layer.Meshes)
+                {
+                    if (candidate.Id == meshId)
+                    {
+                        mesh = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            mesh = null;
+            return false;
+        }
+
         internal void BuildSpatialIndex()
         {
             foreach (var mapping in entityMappings.Values)

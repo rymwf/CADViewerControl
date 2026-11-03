@@ -97,12 +97,53 @@
                           ItemsSource="{Binding EntityTree}"
                           SelectedItemChanged="EntityTree_SelectedItemChanged">
                     <TreeView.Resources>
+                        <Style x:Key="EntityEyeToggleStyle" TargetType="ToggleButton">
+                            <Setter Property="Width" Value="20"/>
+                            <Setter Property="Height" Value="20"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="Margin" Value="0,0,4,0"/>
+                            <Setter Property="Focusable" Value="False"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+                            <Setter Property="FontSize" Value="12"/>
+                            <Setter Property="Foreground" Value="#FF555555"/>
+                            <Setter Property="VerticalAlignment" Value="Center"/>
+                            <Setter Property="Content" Value="&#xE7B3;"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsChecked" Value="False">
+                                    <Setter Property="Content" Value="&#xED1A;"/>
+                                    <Setter Property="Foreground" Value="#FFAAAAAA"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Opacity" Value="0.35"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
                         <HierarchicalDataTemplate DataType="{x:Type presenters:EntityLayerNode}"
                                                   ItemsSource="{Binding Children}">
-                            <TextBlock Text="{Binding DisplayName}"/>
+                            <StackPanel Orientation="Horizontal">
+                                <ToggleButton Style="{StaticResource EntityEyeToggleStyle}"
+                                              IsChecked="{Binding IsVisible, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanToggleVisibility}"
+                                              ToolTip="显示/隐藏图层"
+                                              PreviewMouseLeftButtonDown="EntityEye_PreviewMouseLeftButtonDown"/>
+                                <TextBlock Text="{Binding DisplayName}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </HierarchicalDataTemplate>
                         <DataTemplate DataType="{x:Type presenters:EntityItemNode}">
-                            <TextBlock Text="{Binding DisplayName}"/>
+                            <StackPanel Orientation="Horizontal">
+                                <ToggleButton Style="{StaticResource EntityEyeToggleStyle}"
+                                              IsChecked="{Binding IsVisible, Mode=TwoWay}"
+                                              IsEnabled="{Binding CanToggleVisibility}"
+                                              ToolTip="显示/隐藏实体"
+                                              PreviewMouseLeftButtonDown="EntityEye_PreviewMouseLeftButtonDown"/>
+                                <TextBlock Text="{Binding DisplayName}"
+                                           VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                         </DataTemplate>
                     </TreeView.Resources>
                 </TreeView>

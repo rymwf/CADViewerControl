@@ -527,6 +527,39 @@ namespace CadViewer3D
             return true;
         }
 
+        /// <summary>Returns the entity visibility flag, or false when the id is unknown.</summary>
+        public bool GetEntityVisibility(int entityId)
+        {
+            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+                return false;
+            return entity.Visible;
+        }
+
+        /// <summary>
+        /// Shows or hides a top-level entity's meshes and rebuilds draw batches.
+        /// Returns false when the id is unknown or the entity has no meshes.
+        /// </summary>
+        public bool SetEntityVisibility(int entityId, bool isVisible)
+        {
+            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+                return false;
+            if (entity.MeshIds.Count == 0)
+            {
+                entity.Visible = isVisible;
+                return false;
+            }
+
+            entity.Visible = isVisible;
+            foreach (var meshId in entity.MeshIds)
+            {
+                if (testScene.TryGetMesh(meshId, out var mesh) && mesh != null)
+                    mesh.Visible = isVisible;
+            }
+
+            testScene.RebuildDrawBatches(uploadCommands: glReady);
+            return true;
+        }
+
         private void CenterAndFitBounds(AABB bounds)
         {
             if (!bounds.IsValid || mainCamera == null)

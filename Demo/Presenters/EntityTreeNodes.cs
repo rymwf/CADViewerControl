@@ -1,12 +1,18 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 namespace Demo.Presenters
 {
-    public sealed class EntityLayerNode
+    public sealed class EntityLayerNode : INotifyPropertyChanged
     {
-        public EntityLayerNode(string name)
+        private bool _isVisible = true;
+
+        public EntityLayerNode(string name, bool canToggleVisibility, bool isVisible = true)
         {
             Name = name;
+            CanToggleVisibility = canToggleVisibility;
+            _isVisible = isVisible;
             Children = new ObservableCollection<EntityItemNode>();
         }
 
@@ -15,15 +21,38 @@ namespace Demo.Presenters
         public ObservableCollection<EntityItemNode> Children { get; }
 
         public string DisplayName => $"{Name} ({Children.Count})";
+
+        public bool CanToggleVisibility { get; }
+
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible == value)
+                    return;
+                _isVisible = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 
-    public sealed class EntityItemNode
+    public sealed class EntityItemNode : INotifyPropertyChanged
     {
-        public EntityItemNode(int id, string displayName, bool hasGeometry)
+        private bool _isVisible = true;
+
+        public EntityItemNode(int id, string displayName, bool hasGeometry, bool isVisible = true)
         {
             Id = id;
             DisplayName = displayName;
             HasGeometry = hasGeometry;
+            CanToggleVisibility = hasGeometry;
+            _isVisible = isVisible;
         }
 
         public int Id { get; }
@@ -31,5 +60,24 @@ namespace Demo.Presenters
         public string DisplayName { get; }
 
         public bool HasGeometry { get; }
+
+        public bool CanToggleVisibility { get; }
+
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set
+            {
+                if (_isVisible == value)
+                    return;
+                _isVisible = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged([CallerMemberName] string? propertyName = null)
+            => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 }

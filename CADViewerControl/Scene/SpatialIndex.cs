@@ -139,6 +139,13 @@ namespace CadViewer3D.Scene
         internal List<ChunkDrawBatch> Batches { get; } = [];
         internal int MeshCount => MeshIds.Count;
 
+        internal void ClearDrawData()
+        {
+            Batches.Clear();
+            arrayCommands.Clear();
+            elementCommands.Clear();
+        }
+
         internal void AddBatch(Layer layer, int layerOrder, DrawBatchKey key, IEnumerable<Mesh> meshes)
         {
             var commands = meshes.ToArray();
@@ -282,6 +289,24 @@ namespace CadViewer3D.Scene
             return index;
         }
 
+        /// <summary>
+        /// Rebuilds CPU-side indirect draw batches from current mesh Visible flags without rebuilding the BVH.
+        /// Call <see cref="UploadAllChunkCommands"/> when a GL context is available.
+        /// </summary>
+        internal void RebuildDrawBatches(IReadOnlyList<Layer> layers)
+        {
+            var allMeshes = layers.SelectMany(layer => layer.Meshes).ToArray();
+            foreach (var chunk in chunks)
+                chunk.ClearDrawData();
+            BuildChunkBatches(layers, allMeshes);
+        }
+
+        internal void UploadAllChunkCommands()
+        {
+            foreach (var chunk in chunks)
+                chunk.UploadCommands();
+        }
+
         internal void CollectVisibleBatches(
             ViewFrustum frustum,
             IReadOnlyList<Layer> currentLayers,
@@ -383,7 +408,8 @@ namespace CadViewer3D.Scene
                 {
                     var usesIndices = indexed != 0;
                     var layer = layers[layerOrder];
-                    var layerMeshes = chunkMeshes.Where(mesh => ReferenceEquals(mesh.Layer, layer));
+                    var layerMeshes = chunkMeshes
+                        .Where(mesh => mesh.Visible && ReferenceEquals(mesh.Layer, layer));
                     var groups = layerMeshes
                         .Where(mesh => (mesh.indexCount > 0) == usesIndices)
                         .GroupBy(mesh => new DrawBatchKey(
