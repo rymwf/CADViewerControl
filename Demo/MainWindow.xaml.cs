@@ -40,5 +40,8 @@ namespace Demo
         private void ToggleProjection_Click(object sender, RoutedEventArgs e) => _presenter?.ToggleProjection();
 
         private void Shortcuts_Click(object sender, RoutedEventArgs e) => _presenter?.ShowShortcutsHelp();
+
+        private void EntityTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+            => _presenter?.OnEntityTreeSelectionChanged(e.NewValue);
     }
 }

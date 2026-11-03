@@ -421,6 +421,64 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void SceneEntitiesPreserveTypeAndLayerForEntitySummaries()
+    {
+        var path = Save(document =>
+        {
+            var layerA = document.Layers.Add(new netDxf.Tables.Layer("LayerA"));
+            var layerB = document.Layers.Add(new netDxf.Tables.Layer("LayerB"));
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layerA });
+            document.Entities.Add(new Circle(new DxfVector3(5, 5, 0), 2) { Layer = layerB });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(2, outcome.Scene!.EntityMappings.Count);
+
+            var byType = outcome.Scene.EntityMappings.Values.ToDictionary(
+                mapping => mapping.EntityType!,
+                mapping => mapping);
+
+            Assert.Equal("LayerA", byType["Line"].LayerName);
+            Assert.False(string.IsNullOrWhiteSpace(byType["Line"].Handle));
+            Assert.NotEmpty(byType["Line"].MeshIds);
+            Assert.True(byType["Line"].AABB.IsValid);
+
+            Assert.Equal("LayerB", byType["Circle"].LayerName);
+            Assert.False(string.IsNullOrWhiteSpace(byType["Circle"].Handle));
+            Assert.NotEmpty(byType["Circle"].MeshIds);
+            Assert.True(byType["Circle"].AABB.IsValid);
+
+            var summaries = outcome.Scene.EntityMappings.Values
+                .OrderBy(mapping => mapping.Id)
+                .Select(mapping => new ViewerEntitySummary
+                {
+                    Id = mapping.Id,
+                    Handle = mapping.Handle,
+                    EntityType = mapping.EntityType,
+                    LayerName = mapping.LayerName,
+                    HasGeometry = mapping.MeshIds.Count > 0 && mapping.AABB.IsValid
+                })
+                .ToArray();
+
+            Assert.Equal(2, summaries.Length);
+            Assert.All(summaries, summary => Assert.True(summary.HasGeometry));
+            Assert.Contains(summaries, summary => summary.EntityType == "Line" && summary.LayerName == "LayerA");
+            Assert.Contains(summaries, summary => summary.EntityType == "Circle" && summary.LayerName == "LayerB");
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void TextGeometryIsAddedToItsOwnLayer()
     {
         var path = Save(document =>

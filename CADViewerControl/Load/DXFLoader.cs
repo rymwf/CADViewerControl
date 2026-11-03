@@ -257,7 +257,7 @@ namespace CadViewer3D.Load
                         ? count + 1
                         : 1;
 
-                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle);
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle, typeName);
                     context.CurrentEntityHandle = entity.Handle;
                     var firstVertex = scene.Vertices.Count;
                     var firstPendingLine = context.PendingInfiniteLines.Count;

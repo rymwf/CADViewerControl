@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:cadViewerControl="clr-namespace:CadViewer3D;assembly=CADViewerControl"
+        xmlns:presenters="clr-namespace:Demo.Presenters"
         mc:Ignorable="d"
         Title="{Binding WindowTitle}"
         Height="800" Width="1280"
@@ -79,11 +80,47 @@
             </StatusBarItem>
         </StatusBar>
 
-        <Border Background="Black">
-            <cadViewerControl:CADViewerControl
-                x:Name="CADViewerControl"
-                Focusable="True"
-                AllowDrop="True"/>
-        </Border>
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="260" MinWidth="180"/>
+                <ColumnDefinition Width="4"/>
+                <ColumnDefinition Width="*" MinWidth="200"/>
+            </Grid.ColumnDefinitions>
+
+            <DockPanel Grid.Column="0" Background="#FFF5F5F5">
+                <TextBlock DockPanel.Dock="Top"
+                           Text="实体"
+                           FontWeight="SemiBold"
+                           Margin="10,8,10,6"/>
+                <TreeView x:Name="EntityTreeView"
+                          Margin="4,0,4,4"
+                          ItemsSource="{Binding EntityTree}"
+                          SelectedItemChanged="EntityTree_SelectedItemChanged">
+                    <TreeView.Resources>
+                        <HierarchicalDataTemplate DataType="{x:Type presenters:EntityLayerNode}"
+                                                  ItemsSource="{Binding Children}">
+                            <TextBlock Text="{Binding DisplayName}"/>
+                        </HierarchicalDataTemplate>
+                        <DataTemplate DataType="{x:Type presenters:EntityItemNode}">
+                            <TextBlock Text="{Binding DisplayName}"/>
+                        </DataTemplate>
+                    </TreeView.Resources>
+                </TreeView>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1"
+                          Width="4"
+                          HorizontalAlignment="Stretch"
+                          VerticalAlignment="Stretch"
+                          Background="#FFD0D0D0"
+                          ResizeBehavior="PreviousAndNext"/>
+
+            <Border Grid.Column="2" Background="Black">
+                <cadViewerControl:CADViewerControl
+                    x:Name="CADViewerControl"
+                    Focusable="True"
+                    AllowDrop="True"/>
+            </Border>
+        </Grid>
     </DockPanel>
 </Window>

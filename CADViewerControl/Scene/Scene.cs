@@ -37,10 +37,13 @@ namespace CadViewer3D.Scene
         internal int LastVisitedSpatialNodeCount { get; private set; }
         internal int LastSubmittedBatchCount { get; private set; }
 
-        internal int RegisterSceneEntity(string? handle)
+        internal int RegisterSceneEntity(string? handle, string? entityType = null)
         {
             var id = entityMappings.Count;
-            entityMappings.Add(id, new SceneEntityMapping(id, string.IsNullOrWhiteSpace(handle) ? null : handle));
+            entityMappings.Add(id, new SceneEntityMapping(
+                id,
+                string.IsNullOrWhiteSpace(handle) ? null : handle,
+                string.IsNullOrWhiteSpace(entityType) ? null : entityType));
             if (!string.IsNullOrWhiteSpace(handle))
                 entityIdsByHandle.TryAdd(handle, id);
             return id;

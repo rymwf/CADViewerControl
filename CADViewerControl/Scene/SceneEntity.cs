@@ -5,14 +5,16 @@ namespace CadViewer3D.Scene
     /// </summary>
     internal sealed class SceneEntity
     {
-        internal SceneEntity(int id, string? handle)
+        internal SceneEntity(int id, string? handle, string? entityType = null)
         {
             Id = id;
             Handle = handle;
+            EntityType = entityType;
         }
 
         internal int Id { get; }
         internal string? Handle { get; }
+        internal string? EntityType { get; set; }
         internal string? LayerName { get; set; }
         internal List<int> MeshIds { get; } = [];
         internal AABB AABB { get; set; } = new AABB();
@@ -28,13 +30,18 @@ namespace CadViewer3D.Scene
             this.entity = entity;
         }
 
-        internal SceneEntityMapping(int id, string? handle)
-            : this(new SceneEntity(id, handle))
+        internal SceneEntityMapping(int id, string? handle, string? entityType = null)
+            : this(new SceneEntity(id, handle, entityType))
         {
         }
 
         internal int Id => entity.Id;
         internal string? Handle => entity.Handle;
+        internal string? EntityType
+        {
+            get => entity.EntityType;
+            set => entity.EntityType = value;
+        }
         internal string? LayerName
         {
             get => entity.LayerName;

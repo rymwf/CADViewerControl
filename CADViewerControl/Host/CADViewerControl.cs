@@ -490,13 +490,59 @@ namespace CadViewer3D
             var layer = testScene.Layers.Find(x => x.Name == name);
             if (layer == null) return;
 
-            var c = layer.AABB.Center();
-            var s = layer.AABB.Size();
+            CenterAndFitBounds(layer.AABB);
+        }
+
+        /// <summary>Returns a snapshot of top-level model-space entities for UI listing.</summary>
+        public IReadOnlyList<ViewerEntitySummary> GetEntitySummaries()
+        {
+            var summaries = new List<ViewerEntitySummary>(testScene.EntityMappings.Count);
+            foreach (var mapping in testScene.EntityMappings.Values.OrderBy(m => m.Id))
+            {
+                summaries.Add(new ViewerEntitySummary
+                {
+                    Id = mapping.Id,
+                    Handle = mapping.Handle,
+                    EntityType = mapping.EntityType,
+                    LayerName = mapping.LayerName,
+                    HasGeometry = mapping.MeshIds.Count > 0 && mapping.AABB.IsValid
+                });
+            }
+
+            return summaries;
+        }
+
+        /// <summary>
+        /// Centers the camera on the entity AABB (same ortho fit as layers).
+        /// Returns false when the id is unknown or the entity has no valid bounds.
+        /// </summary>
+        public bool CenterAndFitEntity(int entityId)
+        {
+            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+                return false;
+            if (!entity.AABB.IsValid)
+                return false;
+
+            CenterAndFitBounds(entity.AABB);
+            return true;
+        }
+
+        private void CenterAndFitBounds(AABB bounds)
+        {
+            if (!bounds.IsValid || mainCamera == null)
+                return;
+
+            var c = bounds.Center();
+            var s = bounds.Size();
 
             var smax = Math.Max(s.X, s.Y);
-            var w = Math.Min(mainCamera.Width, mainCamera.Height);
+            if (smax <= 0)
+                smax = 1f;
 
-            //Trace.WriteLine($"{c}");
+            float w = Math.Min(mainCamera.Width, mainCamera.Height);
+            if (w <= 0)
+                w = 1f;
+
             mainCamera.ParentTransform.Translation = c;
             mainCamera.OrthoScale = smax / w * 1.2f;
             mainCamera.UploadToGPU();

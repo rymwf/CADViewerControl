@@ -22,6 +22,7 @@ namespace Demo.Presenters
         public const string StyleGrayscale = "灰度";
         public const string StyleSketchy = "勾画";
         public const string StyleXRay = "X 射线";
+        public const string UnspecifiedLayerLabel = "(未指定图层)";
 
         private readonly CADViewerControl _viewer;
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
@@ -61,12 +62,15 @@ namespace Demo.Presenters
             _showGrid = viewer.ShowGrid;
             _isOrtho = viewer.IsOrtho;
             _selectedVisualStyleOption = ToStyleOption(viewer.VisualStyle);
+            EntityTree = new ObservableCollection<EntityLayerNode>();
             UpdateProjectionText();
         }
 
         public ObservableCollection<string> LayerOptions { get; }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
+
+        public ObservableCollection<EntityLayerNode> EntityTree { get; }
 
         public string? SelectedLayer
         {
@@ -230,11 +234,20 @@ namespace Demo.Presenters
                 "透视模式：左键旋转，右键平移\n" +
                 "工具栏图层：选择「全部图层」或单个图层（仅显示该层）\n" +
                 "工具栏样式：二维线框 / 着色 / 真实\n" +
+                "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
                 "适应：当前选中图层，或全部内容",
                 "快捷键说明",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
+        }
+
+        public void OnEntityTreeSelectionChanged(object? selected)
+        {
+            if (selected is not EntityItemNode item || !item.HasGeometry)
+                return;
+
+            _viewer.CenterAndFitEntity(item.Id);
         }
 
         private async void LoadPath(string path)
@@ -264,9 +277,15 @@ namespace Demo.Presenters
             };
 
             if (result.Status != DxfLoadStatus.Failed || _viewer.GetLayerCount() > 0)
+            {
                 RefreshLayers();
+                RefreshEntityTree();
+            }
             else
+            {
                 ClearLayers();
+                ClearEntityTree();
+            }
         }
 
         private void ClearLayers()
@@ -292,6 +311,42 @@ namespace Demo.Presenters
 
             SetSelectedLayerSilent(AllLayersLabel);
             _viewer.ShowAllLayers();
+        }
+
+        private void ClearEntityTree() => EntityTree.Clear();
+
+        private void RefreshEntityTree()
+        {
+            EntityTree.Clear();
+
+            var summaries = _viewer.GetEntitySummaries();
+            if (summaries.Count == 0)
+                return;
+
+            var groups = summaries
+                .GroupBy(s => string.IsNullOrWhiteSpace(s.LayerName) ? UnspecifiedLayerLabel : s.LayerName!)
+                .OrderBy(g => g.Key == UnspecifiedLayerLabel ? 1 : 0)
+                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in groups)
+            {
+                var layerNode = new EntityLayerNode(group.Key);
+                foreach (var summary in group.OrderBy(s => s.Id))
+                    layerNode.Children.Add(CreateEntityItemNode(summary));
+                EntityTree.Add(layerNode);
+            }
+        }
+
+        private static EntityItemNode CreateEntityItemNode(ViewerEntitySummary summary)
+        {
+            var type = string.IsNullOrWhiteSpace(summary.EntityType) ? "Entity" : summary.EntityType;
+            var handle = string.IsNullOrWhiteSpace(summary.Handle)
+                ? $"#{summary.Id}"
+                : $"#{summary.Handle}";
+            var label = summary.HasGeometry
+                ? $"{type}  {handle}"
+                : $"{type}  {handle}（跳过）";
+            return new EntityItemNode(summary.Id, label, summary.HasGeometry);
         }
 
         private void ApplyLayerSelection(string? selection)
