@@ -33,7 +33,7 @@ namespace Demo.Presenters
         private string _fileNameText = "未打开文件";
         private string _projectionText = "正交";
         private string _loadStatusText = "就绪";
-        private string _entityStatsText = "实体 —";
+        private string _entityStatsText = "图层 — · 实体 —";
         private string _fpsText = "FPS: 0";
         private bool _showGrid = true;
         private bool _isOrtho = true;
@@ -213,10 +213,39 @@ namespace Demo.Presenters
                 "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "左侧眼睛：切换图层/实体可见性\n" +
                 "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
-                "适应：全部内容",
+                "适应：全部内容\n" +
+                "加载详情：视图菜单或点击状态栏统计/状态",
                 "快捷键说明",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
+        }
+
+        public void ShowLoadDetails(Window? owner = null)
+        {
+            var result = _viewer.LastDxfLoadResult;
+            if (result == null)
+            {
+                MessageBox.Show(
+                    owner,
+                    "尚未加载文件。",
+                    "加载详情",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            var fileName = string.IsNullOrEmpty(_viewer.LastLoadedPath)
+                ? FileNameText
+                : Path.GetFileName(_viewer.LastLoadedPath);
+            var dialog = new LoadDetailsWindow(
+                fileName,
+                _viewer.GetLayerCount(),
+                result,
+                _viewer.GetEntitySummaries())
+            {
+                Owner = owner ?? Application.Current?.MainWindow
+            };
+            dialog.ShowDialog();
         }
 
         public void OnEntityTreeSelectionChanged(object? selected)
@@ -286,7 +315,9 @@ namespace Demo.Presenters
 
         private void ApplyLoadResult(DxfLoadResult result)
         {
-            EntityStatsText = $"实体 {result.LoadedEntityCount} / 跳过 {result.SkippedEntityCount}";
+            int layerCount = _viewer.GetLayerCount();
+            EntityStatsText =
+                $"图层 {layerCount} · 实体 {result.LoadedEntityCount} / 跳过 {result.SkippedEntityCount}";
 
             LoadStatusText = result.Status switch
             {
@@ -298,7 +329,7 @@ namespace Demo.Presenters
                 _ => "未知状态"
             };
 
-            if (result.Status != DxfLoadStatus.Failed || _viewer.GetLayerCount() > 0)
+            if (result.Status != DxfLoadStatus.Failed || layerCount > 0)
             {
                 _viewer.ShowAllLayers();
                 RefreshEntityTree();

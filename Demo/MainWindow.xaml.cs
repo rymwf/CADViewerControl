@@ -42,6 +42,8 @@ namespace Demo
 
         private void Shortcuts_Click(object sender, RoutedEventArgs e) => _presenter?.ShowShortcutsHelp();
 
+        private void LoadDetails_Click(object sender, RoutedEventArgs e) => _presenter?.ShowLoadDetails(this);
+
         private void EntityTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
             => _presenter?.OnEntityTreeSelectionChanged(e.NewValue);
 

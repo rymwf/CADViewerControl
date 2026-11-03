@@ -24,6 +24,8 @@
                 <Separator/>
                 <MenuItem Header="正交 / 透视" Click="ToggleProjection_Click" InputGestureText="Space"/>
                 <MenuItem Header="网格" IsCheckable="True" IsChecked="{Binding ShowGrid, Mode=TwoWay}" />
+                <Separator/>
+                <MenuItem Header="加载详情(_D)..." Click="LoadDetails_Click"/>
             </MenuItem>
             <MenuItem Header="帮助(_H)">
                 <MenuItem Header="快捷键说明" Click="Shortcuts_Click"/>
@@ -62,11 +64,17 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock Text="{Binding EntityStatsText}"/>
+                <TextBlock Text="{Binding EntityStatsText}"
+                           Cursor="Hand"
+                           ToolTip="点击查看加载详情"
+                           MouseLeftButtonUp="LoadDetails_Click"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock Text="{Binding LoadStatusText}"/>
+                <TextBlock Text="{Binding LoadStatusText}"
+                           Cursor="Hand"
+                           ToolTip="点击查看加载详情"
+                           MouseLeftButtonUp="LoadDetails_Click"/>
             </StatusBarItem>
             <StatusBarItem HorizontalAlignment="Right">
                 <TextBlock Text="{Binding FpsText}"/>
