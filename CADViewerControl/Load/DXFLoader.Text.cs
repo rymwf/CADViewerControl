@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using netDxf;
@@ -30,9 +31,10 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, text.Layer?.Name);
             var fontName = GetFontName(text.Style);
+            var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
             var height = (float)text.Height;
             var widthFactor = text.WidthFactor;
-            var glyphBounds = FontLoader.MeasureBounds(text.Value, fontName, height);
+            var glyphBounds = FontLoader.MeasureBounds(value, fontName, height);
             var width = glyphBounds.Width * widthFactor;
             if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && text.Width > 0 && width > Epsilon)
             {
@@ -42,7 +44,7 @@ namespace CadViewer3D.Load
                 else
                     widthFactor *= scale;
                 width = text.Width;
-                glyphBounds = FontLoader.MeasureBounds(text.Value, fontName, height);
+                glyphBounds = FontLoader.MeasureBounds(value, fontName, height);
             }
 
             var horizontalOffset = text.Alignment switch
@@ -68,18 +70,28 @@ namespace CadViewer3D.Load
                 text.Position.X + horizontalOffset * cos - verticalOffset * sin,
                 text.Position.Y + horizontalOffset * sin + verticalOffset * cos,
                 text.Position.Z);
-            return AddTextPath(scene, layer, text.Value, position, height, text.Rotation, widthFactor, GetColor(text.Color, text.Layer, text.Transparency), text.Style);
+            return AddTextPath(scene, layer, value, position, height, text.Rotation, widthFactor, GetColor(text.Color, text.Layer, text.Transparency), text.Style);
         }
 
         private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)
         {
             var layer = GetLayer(scene, mtext.Layer?.Name);
             var plainText = mtext.PlainText();
+            var usedRawTextFallback = false;
+            if (string.IsNullOrEmpty(plainText) && !string.IsNullOrEmpty(mtext.Value))
+            {
+                plainText = DecodeRawMText(DecodeCaretEncoding(mtext.Value), out var formattingWasReduced);
+                usedRawTextFallback = true;
+                if (formattingWasReduced)
+                    AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT formatting could not be fully interpreted; raw text was used.");
+            }
             if (string.IsNullOrEmpty(plainText))
                 return false;
+            if (!usedRawTextFallback)
+                plainText = DecodeCaretEncoding(plainText);
+            plainText = RemoveNonPrintableCharacters(plainText, preserveLineBreaks: true);
 
-            var inlineFormatting = mtext.Value.Replace("\\P", string.Empty, StringComparison.OrdinalIgnoreCase);
-            if (inlineFormatting.Contains('\\') || inlineFormatting.Contains('{') || inlineFormatting.Contains('}'))
+            if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT inline formatting was reduced to plain text.");
 
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
@@ -122,7 +134,7 @@ namespace CadViewer3D.Load
         private static List<string> WrapMText(string value, string fontName, float height, float rectangleWidth)
         {
             var wrapped = new List<string>();
-            foreach (var paragraph in value.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var paragraph in value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
             {
                 if (rectangleWidth <= 0 || string.IsNullOrEmpty(paragraph))
                 {
@@ -193,6 +205,120 @@ namespace CadViewer3D.Load
             return string.IsNullOrWhiteSpace(style?.FontFamilyName) ? "Arial" : style.FontFamilyName;
         }
 
+        private static string DecodeCaretEncoding(string value)
+        {
+            var decoded = new StringBuilder(value.Length);
+            for (var index = 0; index < value.Length; index++)
+            {
+                var current = value[index];
+                if (current != '^' || index + 1 >= value.Length || value[index + 1] == '\n')
+                {
+                    decoded.Append(current);
+                    continue;
+                }
+
+                var encodedCharacter = value[++index];
+                // Offset from '@' and wrap to preserve DXF's caret mapping for control and punctuation characters.
+                decoded.Append((char)((encodedCharacter - 64 + 126) % 126));
+            }
+
+            return decoded.ToString();
+        }
+
+        private static string RemoveNonPrintableCharacters(string value, bool preserveLineBreaks)
+        {
+            var cleaned = new StringBuilder(value.Length);
+            foreach (var character in value)
+            {
+                if (character is '\r' or '\n')
+                {
+                    if (preserveLineBreaks)
+                        cleaned.Append(character);
+                    continue;
+                }
+
+                if (character == '\t')
+                {
+                    cleaned.Append(' ');
+                    continue;
+                }
+
+                if (!char.IsControl(character))
+                    cleaned.Append(character);
+            }
+
+            return cleaned.ToString();
+        }
+
+        private static string DecodeRawMText(string value, out bool formattingWasReduced)
+        {
+            var plainText = new StringBuilder(value.Length);
+            formattingWasReduced = false;
+            for (var index = 0; index < value.Length; index++)
+            {
+                var current = value[index];
+                if (current == '\\' && index + 1 < value.Length)
+                {
+                    var next = value[index + 1];
+                    if (next == '\\')
+                    {
+                        plainText.Append('\\');
+                        index++;
+                        continue;
+                    }
+
+                    if (next is 'P' or 'p')
+                    {
+                        plainText.Append('\n');
+                        index++;
+                        continue;
+                    }
+
+                    if (next == ':')
+                    {
+                        plainText.Append("\\:");
+                        index++;
+                        continue;
+                    }
+
+                    formattingWasReduced = true;
+                    plainText.Append(next);
+                    index++;
+                    continue;
+                }
+
+                if (current is '{' or '}')
+                    formattingWasReduced = true;
+                else
+                    plainText.Append(current);
+            }
+
+            return plainText.ToString();
+        }
+
+        private static bool HasUnsupportedMTextFormatting(string value)
+        {
+            for (var index = 0; index < value.Length; index++)
+            {
+                if (value[index] is '{' or '}')
+                    return true;
+
+                if (value[index] != '\\' || index + 1 >= value.Length)
+                    continue;
+
+                var next = value[index + 1];
+                if (next is '\\' or 'P' or 'p' or ':')
+                {
+                    index++;
+                    continue;
+                }
+
+                return true;
+            }
+
+            return false;
+        }
+
 
         private static bool AddEntity(SceneGraph scene, Leader leader, LoadContext context)
         {
@@ -222,7 +348,7 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Tolerance tolerance)
         {
-            var value = tolerance.ToStringRepresentation();
+            var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(tolerance.ToStringRepresentation()), preserveLineBreaks: false);
             return AddTextPath(
                 scene,
                 GetLayer(scene, tolerance.Layer?.Name),
@@ -249,6 +375,7 @@ namespace CadViewer3D.Load
             var text = string.IsNullOrWhiteSpace(dimension.UserText)
                 ? dimension.Measurement.ToString("G", System.Globalization.CultureInfo.InvariantCulture)
                 : dimension.UserText;
+            text = RemoveNonPrintableCharacters(DecodeCaretEncoding(text), preserveLineBreaks: false);
             AddIssue(context, dimension, dimension, DxfLoadIssueKind.StyleDegraded, "Dimension block was unavailable; only dimension text was rendered.");
             return AddTextPath(
                 scene,

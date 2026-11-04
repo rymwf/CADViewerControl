@@ -651,6 +651,19 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void DxfSimSunAliasResolvesToTheInstalledLocalizedCjkFont()
+    {
+        if (!FontLoader.HasFont("宋体"))
+            return;
+
+        using var dxfFont = FontLoader.GetFont("SimSun", 10);
+        using var installedFont = FontLoader.GetFont("宋体", 10);
+
+        Assert.Equal(installedFont.FontFamily.Name, dxfFont.FontFamily.Name);
+        Assert.Equal(FontLoader.GetFontPath("骑", "宋体", 10), FontLoader.GetFontPath("骑", "SimSun", 10));
+    }
+
+    [Fact]
     public void FontOutlinePreservesTheCounterInTheLetterO()
     {
         var path = Save(document => document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20)));
@@ -702,6 +715,68 @@ public sealed class DxfLoaderTests
             var centerX = (textVertices.Min(vertex => vertex.X) + textVertices.Max(vertex => vertex.X)) / 2.0;
             Assert.InRange(Math.Abs(centerX - 10), 0, 0.01);
             Assert.True(outcome.Scene.AABB.IsValid);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CaretEncodedPrintableCharactersMatchTheirDecodedText(bool multiline)
+    {
+        var encodedGeometry = LoadTextGeometry("abc^adef", multiline);
+        var decodedGeometry = LoadTextGeometry("abc!def", multiline);
+
+        Assert.Equal(decodedGeometry, encodedGeometry);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NonPrintableControlCharactersAreOmittedFromTextGeometry(bool multiline)
+    {
+        var controlGeometry = LoadTextGeometry("abc\u0001def", multiline);
+        var cleanGeometry = LoadTextGeometry("abcdef", multiline);
+
+        Assert.Equal(cleanGeometry, controlGeometry);
+    }
+
+    [Fact]
+    public void MTextTabsAreRenderedAsSpacesInsteadOfControlGlyphs()
+    {
+        var tabGeometry = LoadTextGeometry("abc\tdef", multiline: true);
+        var spaceGeometry = LoadTextGeometry("abc def", multiline: true);
+
+        Assert.Equal(spaceGeometry, tabGeometry);
+    }
+
+    [Fact]
+    public void MTextCaretEncodedNewlineCreatesSeparateTextGeometry()
+    {
+        var encodedGeometry = LoadTextGeometry("First^JSecond", multiline: true);
+        var paragraphGeometry = LoadTextGeometry(@"First\PSecond", multiline: true);
+
+        Assert.Equal(paragraphGeometry, encodedGeometry);
+    }
+
+    [Fact]
+    public void MTextWithCaretEncodedBackslashLoadsWithoutAStyleDegradation()
+    {
+        var path = Save(document => document.Entities.Add(new MText(@"\: abc^\def", new netDxf.Vector2(0, 0), 5)));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
             outcome.Scene.Dispose();
         }
         finally
@@ -1642,6 +1717,30 @@ public sealed class DxfLoaderTests
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
         document.Save(path);
         return path;
+    }
+
+    private static GpuVector3[] LoadTextGeometry(string value, bool multiline)
+    {
+        var path = Save(document => document.Entities.Add(multiline
+            ? new MText(value, new netDxf.Vector2(10, 20), 5)
+            : new Text(value, new netDxf.Vector2(10, 20), 5)));
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            return outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
     }
 
     private static DxfLoadOutcome LoadHatch(Hatch hatch, out string path)

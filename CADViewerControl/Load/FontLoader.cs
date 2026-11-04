@@ -9,22 +9,55 @@ namespace CadViewer3D.Load
 {
     internal class FontLoader
     {
+        // DXF styles use English family names while Windows may expose only the localized family name.
+        private static readonly string[][] LocalizedFontAliases =
+        [
+            ["SimSun", "宋体"],
+            ["NSimSun", "新宋体"],
+            ["FangSong", "仿宋"],
+            ["KaiTi", "楷体"],
+            ["SimHei", "黑体"],
+            ["Microsoft YaHei", "Microsoft YaHei UI", "微软雅黑", "微软雅黑 UI"],
+            ["MingLiU", "細明體"],
+            ["PMingLiU", "新細明體"]
+        ];
+
         public static bool HasFont(string font)
         {
-            using InstalledFontCollection fonts = new InstalledFontCollection();
-            foreach (var f in fonts.Families)
-            {
-                if (string.Equals(f.Name, font, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            }
-            return false;
+            using var fonts = new InstalledFontCollection();
+            return FindFontFamily(fonts, font) != null;
         }
 
         public static Font GetFont(string font, float size)
         {
-            if (HasFont(font))
-                return new Font(font, size);
-            return new Font(FontFamily.GenericSansSerif, size);  // fallback
+            using var fonts = new InstalledFontCollection();
+            var family = FindFontFamily(fonts, font);
+            return family == null
+                ? new Font(FontFamily.GenericSansSerif, size)
+                : new Font(family, size);
+        }
+
+        private static FontFamily? FindFontFamily(InstalledFontCollection fonts, string font)
+        {
+            foreach (var family in fonts.Families)
+            {
+                if (string.Equals(family.Name, font, StringComparison.OrdinalIgnoreCase))
+                    return family;
+            }
+
+            foreach (var aliasGroup in LocalizedFontAliases)
+            {
+                if (!aliasGroup.Any(alias => string.Equals(alias, font, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                foreach (var family in fonts.Families)
+                {
+                    if (aliasGroup.Any(alias => string.Equals(family.Name, alias, StringComparison.OrdinalIgnoreCase)))
+                        return family;
+                }
+            }
+
+            return null;
         }
 
 
