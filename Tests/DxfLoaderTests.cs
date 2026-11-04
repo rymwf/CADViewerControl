@@ -886,6 +886,150 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void HatchTextboxInsideAnExistingHoleDoesNotRefillTheHole()
+    {
+        static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
+        {
+            var path = new HatchBoundaryPath(new EntityObject[] { boundary });
+            typeof(HatchBoundaryPath).GetProperty(nameof(HatchBoundaryPath.PathType))!.SetValue(path, type);
+            return path;
+        }
+
+        var text = new MText("TEXT", new netDxf.Vector2(44, 56), 7);
+        var hatch = new Hatch(
+            HatchPattern.Solid,
+            [
+                Path(Rectangle(0, 0, 100, 100), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived),
+                Path(Rectangle(20, 20, 80, 80), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Outermost),
+                Path(Rectangle(40, 40, 60, 60), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Textbox)
+            ],
+            false);
+        var path = Save(document =>
+        {
+            document.Entities.Add(text);
+            document.Entities.Add(hatch);
+        });
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var textEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "MText");
+            Assert.NotEmpty(textEntity.MeshIds);
+
+            var hatchMesh = Assert.Single(outcome.Scene.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.SceneEntityId != textEntity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var holeCenter = new OpenTK.Mathematics.Vector2(50, 50);
+            for (var index = hatchMesh.vertexOffset; index < hatchMesh.vertexOffset + hatchMesh.vertexCount; index += 3)
+            {
+                Assert.False(PointInTriangle(
+                    holeCenter,
+                    outcome.Scene.Vertices[index].Position,
+                    outcome.Scene.Vertices[index + 1].Position,
+                    outcome.Scene.Vertices[index + 2].Position));
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void OutermostHatchTextboxDoesNotRefillAnExistingHole()
+    {
+        static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
+        {
+            var path = new HatchBoundaryPath(new EntityObject[] { boundary });
+            typeof(HatchBoundaryPath).GetProperty(nameof(HatchBoundaryPath.PathType))!.SetValue(path, type);
+            return path;
+        }
+
+        var hatch = new Hatch(
+            HatchPattern.Solid,
+            [
+                Path(Rectangle(0, 0, 100, 100), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived),
+                Path(Rectangle(20, 20, 80, 80), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Outermost),
+                Path(Rectangle(40, 40, 60, 60), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Textbox | HatchBoundaryPathTypeFlags.Outermost)
+            ],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var center = new OpenTK.Mathematics.Vector2(50, 50);
+            Assert.DoesNotContain(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
+            {
+                var index = hatchMesh.vertexOffset + triangle * 3;
+                return PointInTriangle(
+                    center,
+                    outcome.Scene.Vertices[index].Position,
+                    outcome.Scene.Vertices[index + 1].Position,
+                    outcome.Scene.Vertices[index + 2].Position);
+            });
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void OutermostTextboxOverlappingHatchFillDoesNotCutOutTheFill()
+    {
+        static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
+        {
+            var path = new HatchBoundaryPath(new EntityObject[] { boundary });
+            typeof(HatchBoundaryPath).GetProperty(nameof(HatchBoundaryPath.PathType))!.SetValue(path, type);
+            return path;
+        }
+
+        var hatch = new Hatch(
+            HatchPattern.Solid,
+            [
+                Path(Rectangle(0, 0, 100, 100), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived),
+                Path(Rectangle(50, 20, 80, 80), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Outermost),
+                Path(Rectangle(40, 40, 60, 60), HatchBoundaryPathTypeFlags.External | HatchBoundaryPathTypeFlags.Polyline | HatchBoundaryPathTypeFlags.Derived | HatchBoundaryPathTypeFlags.Textbox | HatchBoundaryPathTypeFlags.Outermost)
+            ],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var overlappingFillPoint = new OpenTK.Mathematics.Vector2(45, 50);
+            Assert.Contains(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
+            {
+                var index = hatchMesh.vertexOffset + triangle * 3;
+                return PointInTriangle(
+                    overlappingFillPoint,
+                    outcome.Scene.Vertices[index].Position,
+                    outcome.Scene.Vertices[index + 1].Position,
+                    outcome.Scene.Vertices[index + 2].Position);
+            });
+            var existingHolePoint = new OpenTK.Mathematics.Vector2(55, 50);
+            Assert.DoesNotContain(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
+            {
+                var index = hatchMesh.vertexOffset + triangle * 3;
+                return PointInTriangle(
+                    existingHolePoint,
+                    outcome.Scene.Vertices[index].Position,
+                    outcome.Scene.Vertices[index + 1].Position,
+                    outcome.Scene.Vertices[index + 2].Position);
+            });
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PatternHatchClipsItsPatternLinesToBoundary()
     {
         var boundary = new Polyline2D(

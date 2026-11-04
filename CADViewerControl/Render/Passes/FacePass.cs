@@ -78,8 +78,17 @@ namespace CadViewer3D.Render.Passes
                 ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
             });
 
-            LineRasterState.DrawOpaque(() =>
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FilledAnnotationsOnly));
+            GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
+            GL.DepthFunc(DepthFunction.Lequal);
+            try
+            {
+                LineRasterState.DrawOpaque(() =>
+                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FilledAnnotationsOnly));
+            }
+            finally
+            {
+                GL.DepthFunc((DepthFunction)previousDepthFunction);
+            }
 
             renderer.Pipelines.ApplyDescriptor(descriptor);
         }

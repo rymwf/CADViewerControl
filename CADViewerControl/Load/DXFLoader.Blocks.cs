@@ -33,6 +33,10 @@ namespace CadViewer3D.Load
             var contours = new List<List<PointF>>();
             foreach (var boundary in hatch.BoundaryPaths)
             {
+                // Textbox paths describe the associated text extent, not additional hatch fill.
+                if (boundary.PathType.HasFlag(HatchBoundaryPathTypeFlags.Textbox))
+                    continue;
+
                 // Loaded DXF paths may contain only edges; Update rebuilds those edges from Entities and clears them.
                 var points = new List<netDxf.Vector2>();
                 foreach (var entity in boundary.Entities)
@@ -450,16 +454,7 @@ namespace CadViewer3D.Load
             var containingContours = 0;
             foreach (var contour in contours)
             {
-                var contourInside = false;
-                for (int i = 0, j = contour.Count - 1; i < contour.Count; j = i++)
-                {
-                    var a = contour[i];
-                    var b = contour[j];
-                    if ((a.Y > point.Y) != (b.Y > point.Y) &&
-                        point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X)
-                        contourInside = !contourInside;
-                }
-                if (contourInside)
+                if (IsInsideContour(point, contour))
                     containingContours++;
             }
             return style switch
@@ -468,6 +463,20 @@ namespace CadViewer3D.Load
                 HatchStyle.Ignore => containingContours > 0,
                 _ => containingContours % 2 == 1,
             };
+        }
+
+        private static bool IsInsideContour(PointF point, IReadOnlyList<PointF> contour)
+        {
+            var inside = false;
+            for (int i = 0, j = contour.Count - 1; i < contour.Count; j = i++)
+            {
+                var a = contour[i];
+                var b = contour[j];
+                if ((a.Y > point.Y) != (b.Y > point.Y) &&
+                    point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X)
+                    inside = !inside;
+            }
+            return inside;
         }
 
         private static bool ClipLineToBounds(
