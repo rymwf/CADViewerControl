@@ -98,7 +98,8 @@ namespace CadViewer3D.Load
                 bakeIssues,
                 context.Cancellation,
                 context.BlockTemplates,
-                context.BlockTemplatesInProgress);
+                context.BlockTemplatesInProgress,
+                context.InvalidCircleHandles);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             foreach (var entity in block.Entities)

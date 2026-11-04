@@ -48,6 +48,53 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void CirclesWithNonPositiveRadiusAreSkipped()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "circle_radius_le_0.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.LoadedEntityCount);
+            Assert.Equal(2, outcome.Result.SkippedEntityCount);
+            Assert.Equal(2, outcome.Profile!.EntityTypeCounts["Circle"]);
+            Assert.Equal(2, outcome.Result.Issues.Count(issue => issue.Kind == DxfLoadIssueKind.ConversionFailed));
+            Assert.Empty(outcome.Scene!.Vertices);
+            Assert.Empty(outcome.Scene.Layers.SelectMany(layer => layer.Meshes));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ValidUnitRadiusCircleIsNotMistakenForAnInvalidCircle()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Circle(new DxfVector3(0, 0, 0), 1));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.NotEmpty(outcome.Scene!.Vertices);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void LoadThrowsWhenCancellationAlreadyRequested()
     {
         var path = Save(document =>

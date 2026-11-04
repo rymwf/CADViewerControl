@@ -39,13 +39,15 @@ namespace CadViewer3D.Load
                 List<DxfLoadIssue> issues,
                 CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
-                HashSet<string>? blockTemplatesInProgress = null)
+                HashSet<string>? blockTemplatesInProgress = null,
+                HashSet<string>? invalidCircleHandles = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
                 Cancellation = cancellationToken;
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
@@ -54,6 +56,7 @@ namespace CadViewer3D.Load
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
+            internal HashSet<string> InvalidCircleHandles { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -220,9 +223,13 @@ namespace CadViewer3D.Load
 
                 stageWatch.Restart();
                 var document = DxfDocument.Load(file);
-                var parseMilliseconds = stageWatch.ElapsedMilliseconds;
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
+
+                var invalidCircleHandles = ContainsUnitRadiusCircle(document)
+                    ? FindNonPositiveCircleHandles(file, cancellationToken)
+                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -244,7 +251,8 @@ namespace CadViewer3D.Load
                 var context = new LoadContext(
                     Path.GetDirectoryName(Path.GetFullPath(file))!,
                     issues,
-                    cancellationToken);
+                    cancellationToken,
+                    invalidCircleHandles: invalidCircleHandles);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -508,7 +516,7 @@ namespace CadViewer3D.Load
             return entity.Type switch
             {
                 EntityType.Arc => AddEntity(scene, (Arc)entity),
-                EntityType.Circle => AddEntity(scene, (Circle)entity),
+                EntityType.Circle => AddEntity(scene, (Circle)entity, context),
                 EntityType.Dimension => AddEntity(scene, (Dimension)entity, context),
                 EntityType.Ellipse => AddEntity(scene, (Ellipse)entity),
                 EntityType.Face3D => AddEntity(scene, (Face3D)entity),

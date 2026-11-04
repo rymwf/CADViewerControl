@@ -46,8 +46,17 @@ namespace CadViewer3D.Load
             return AddPolylineGeometry(scene, arc.ToPolyline2D(Precision), arc);
         }
 
-        private static bool AddEntity(SceneGraph scene, Circle circle)
+        private static bool AddEntity(SceneGraph scene, Circle circle, LoadContext context)
         {
+            // netDxf replaces raw non-positive radii with its default, so retain and check the original handle too.
+            if (circle.Radius <= 0 ||
+                (!string.IsNullOrWhiteSpace(circle.Handle) && context.InvalidCircleHandles.Contains(circle.Handle)))
+            {
+                AddIssue(context, circle, circle, DxfLoadIssueKind.ConversionFailed,
+                    "Circle with a non-positive DXF radius was skipped.");
+                return false;
+            }
+
             return AddPolylineGeometry(scene, circle.ToPolyline2D(Precision), circle);
         }
 
