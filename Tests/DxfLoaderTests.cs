@@ -1068,6 +1068,43 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void CircularPatternHatchLeavesTheCenterHoleEmpty()
+    {
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 1)
+        };
+        var hatch = new Hatch(
+            new HatchPattern("CIRCLE_HOLE_TEST", [line]),
+            [
+                new HatchBoundaryPath(new EntityObject[] { new Circle(new DxfVector3(0, 0, 0), 4) }),
+                new HatchBoundaryPath(new EntityObject[] { new Circle(new DxfVector3(0, 0, 0), 2) })
+            ],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var yZeroSegments = GetLineSegments(outcome.Scene!)
+                .Where(segment => Math.Abs(segment.Start.Y) < 1e-4 && Math.Abs(segment.End.Y) < 1e-4)
+                .ToArray();
+            Assert.Contains(yZeroSegments, segment => SegmentMatches(segment, -4, 0, -2, 0, 0.03f));
+            Assert.Contains(yZeroSegments, segment => SegmentMatches(segment, 2, 0, 4, 0, 0.03f));
+            Assert.DoesNotContain(yZeroSegments, segment =>
+                Math.Min(segment.Start.X, segment.End.X) < 1.9 &&
+                Math.Max(segment.Start.X, segment.End.X) > -1.9);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ZeroLengthPatternDashesProducePointGeometry()
     {
         var boundary = Rectangle(0, 0, 10, 10);
@@ -1444,10 +1481,11 @@ public sealed class DxfLoaderTests
         float startX,
         float startY,
         float endX,
-        float endY)
+        float endY,
+        float tolerance = 1e-4f)
     {
-        static bool Near(GpuVector3 point, float x, float y) =>
-            Math.Abs(point.X - x) < 1e-4f && Math.Abs(point.Y - y) < 1e-4f;
+        bool Near(GpuVector3 point, float x, float y) =>
+            Math.Abs(point.X - x) < tolerance && Math.Abs(point.Y - y) < tolerance;
 
         return Near(segment.Start, startX, startY) && Near(segment.End, endX, endY) ||
                Near(segment.Start, endX, endY) && Near(segment.End, startX, startY);

@@ -35,12 +35,12 @@ namespace CadViewer3D.Load
             {
                 // Loaded DXF paths may contain only edges; Update rebuilds those edges from Entities and clears them.
                 var points = new List<netDxf.Vector2>();
-                foreach (var edge in boundary.Edges)
-                    AppendBoundaryEdge(points, edge);
+                foreach (var entity in boundary.Entities)
+                    AppendBoundaryEntity(points, entity);
                 if (points.Count == 0)
                 {
-                    foreach (var entity in boundary.Entities)
-                        AppendBoundaryEntity(points, entity);
+                    foreach (var edge in boundary.Edges)
+                        AppendBoundaryEdge(points, edge);
                 }
                 RemoveAdjacentDuplicates(points);
                 if (points.Count >= 3)
