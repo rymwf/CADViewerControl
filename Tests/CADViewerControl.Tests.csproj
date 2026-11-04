@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CADViewerControl\CADViewerControl.csproj" />
+    <ProjectReference Include="..\Demo\Demo.csproj" />
   </ItemGroup>
 
   <ItemGroup>

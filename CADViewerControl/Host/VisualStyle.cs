@@ -3,7 +3,7 @@ namespace CadViewer3D
     /// <summary>Viewport display / shading style aligned with AutoCAD visual styles.</summary>
     public enum VisualStyle
     {
-        /// <summary>2D wireframe: boundaries as lines/curves; compass suppressed.</summary>
+        /// <summary>2D linework with flat entity-color faces and boundaries; compass suppressed.</summary>
         TwoDWireframe,
 
         /// <summary>3D wireframe: boundaries as lines/curves; UCS/compass allowed.</summary>

@@ -1,0 +1,91 @@
+using CadViewer3D;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render.VisualStyles;
+using CadViewer3D.Scene;
+using Demo.Presenters;
+using OpenTK.Graphics.OpenGL;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using Xunit;
+using ViewerControl = CadViewer3D.CADViewerControl;
+
+namespace CADViewerControl.Tests;
+
+public sealed class VisualStyleTests
+{
+    [Fact]
+    public void TwoDWireframeUsesUnlitFacesAndMeshEdges()
+    {
+        var descriptor = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
+
+        Assert.Equal(FaceMode.Solid, descriptor.FaceMode);
+        Assert.Equal(LightingModel.Off, descriptor.LightingModel);
+        Assert.Equal(EdgeMode.MeshEdges, descriptor.EdgeMode);
+        Assert.False(descriptor.ShowUcsIcon);
+        Assert.False(descriptor.ShowCompass);
+        Assert.True(descriptor.ShowLineweightAndLinetype);
+    }
+
+    [Fact]
+    public void FaceAndEdgePassesAcceptTheirTwoDWireframeBatches()
+    {
+        var face = CreateBatch(PrimitiveType.Triangles);
+        var nativeLine = CreateBatch(PrimitiveType.Lines);
+        var meshEdge = CreateBatch(PrimitiveType.Lines, DrawBatchKind.MeshEdges);
+
+        Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(face));
+        Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(nativeLine));
+        Assert.True(Scene.SceneDrawFilter.MeshEdgesOnly.Accepts(meshEdge));
+    }
+
+    [Fact]
+    public void ViewerAndDemoDefaultToTwoDWireframeAndNormalizeUnknownSelection()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var presenter = new MainPresenter(viewer);
+
+            Assert.Equal(VisualStyle.TwoDWireframe, viewer.VisualStyle);
+            Assert.Equal(MainPresenter.StyleTwoDWireframe, presenter.SelectedVisualStyleOption);
+
+            presenter.SelectedVisualStyleOption = MainPresenter.StyleShaded;
+            presenter.SelectedVisualStyleOption = "unknown";
+
+            Assert.Equal(MainPresenter.StyleTwoDWireframe, presenter.SelectedVisualStyleOption);
+            Assert.Equal(VisualStyle.TwoDWireframe, viewer.VisualStyle);
+        });
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception? exception = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception error)
+            {
+                exception = error;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (exception != null)
+            ExceptionDispatchInfo.Capture(exception).Throw();
+    }
+
+    private static ChunkDrawBatch CreateBatch(
+        PrimitiveType primitiveType,
+        DrawBatchKind kind = DrawBatchKind.Geometry) => new()
+    {
+        Chunk = new SpatialChunk(),
+        Layer = new Layer("test"),
+        LayerOrder = 0,
+        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind),
+    };
+}

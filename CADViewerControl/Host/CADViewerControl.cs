@@ -40,7 +40,7 @@ namespace CadViewer3D
         private bool initStarted;
         private bool resourcesReleased;
         private bool showGrid = true;
-        private VisualStyle visualStyle = VisualStyle.Shaded;
+        private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }

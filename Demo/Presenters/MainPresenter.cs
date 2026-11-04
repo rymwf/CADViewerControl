@@ -37,7 +37,7 @@ namespace Demo.Presenters
         private string _fpsText = "FPS: 0";
         private bool _showGrid = true;
         private bool _isOrtho = true;
-        private string _selectedVisualStyleOption = StyleShaded;
+        private string _selectedVisualStyleOption = StyleTwoDWireframe;
 
         public MainPresenter(CADViewerControl viewer)
         {
@@ -71,7 +71,9 @@ namespace Demo.Presenters
             get => _selectedVisualStyleOption;
             set
             {
-                var option = string.IsNullOrEmpty(value) ? StyleShaded : value;
+                var option = !string.IsNullOrEmpty(value) && VisualStyleOptions.Contains(value)
+                    ? value
+                    : StyleTwoDWireframe;
                 if (!SetField(ref _selectedVisualStyleOption, option))
                     return;
                 _viewer.VisualStyle = FromStyleOption(option);
@@ -516,7 +518,7 @@ namespace Demo.Presenters
             StyleGrayscale => VisualStyle.Grayscale,
             StyleSketchy => VisualStyle.Sketchy,
             StyleXRay => VisualStyle.XRay,
-            _ => VisualStyle.Shaded
+            _ => VisualStyle.TwoDWireframe
         };
 
         private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)

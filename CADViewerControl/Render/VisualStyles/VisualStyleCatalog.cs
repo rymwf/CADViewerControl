@@ -13,7 +13,7 @@ namespace CadViewer3D.Render.VisualStyles
         {
             [VisualStyle.TwoDWireframe] = new VisualStyleDescriptor
             {
-                FaceMode = FaceMode.None,
+                FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
                 ShowUcsIcon = false,

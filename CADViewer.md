@@ -219,7 +219,8 @@ DXF 加载与每帧绘制分离：
 
 | 样式 | Face | Edge | 备注 |
 | --- | --- | --- | --- |
-| TwoDWireframe / Wireframe | None（只画原生线） | MeshEdges | 2D 关闭 UCS/罗盘 |
+| TwoDWireframe | Solid（无光照，保留实体色） | MeshEdges | 显示面填充和边线；关闭 UCS/罗盘 |
+| Wireframe | None（只画原生线） | MeshEdges | 3D 线框，可显示 UCS/罗盘 |
 | Hidden | None + 深度预填 | HiddenLines | 深度测试隐藏背面边 |
 | Shaded / Realistic / Conceptual / Grayscale | Solid | Off | 光照模型不同 |
 | ShadedWithEdges / Sketchy | Solid | MeshEdges | Sketchy 加大边抖动 |
