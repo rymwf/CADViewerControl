@@ -1,5 +1,5 @@
-using OpenTK.Graphics.OpenGL;
 using CadViewer3D.Mathematics;
+using OpenTK.Graphics.OpenGL;
 
 namespace CadViewer3D.Scene
 {
@@ -32,7 +32,8 @@ namespace CadViewer3D.Scene
 
         public bool HasMeshEdges => edgeIndexCount >= 2;
 
-        public int TextureHandle;
+        /// <summary>Whether generic wireframe edge extraction should derive edges from this mesh.</summary>
+        internal bool GenerateMeshEdges { get; set; } = true;
 
         /// <summary>Set during DXF load when the source entity color is ByBlock.</summary>
         internal bool ColorIsByBlock;
@@ -79,22 +80,5 @@ namespace CadViewer3D.Scene
         }
     }
 
-    class MeshComparer : IComparer<Mesh>
-    {
-        public int Compare(Mesh? x, Mesh? y)
-        {
-            if (x == null) return -1;
-            if (y == null) return 1;
-
-            var ret = x.LineType.CompareTo(y.LineType);
-            if (ret == 0)
-                ret = x.TextureHandle.CompareTo(y.TextureHandle);
-            if (ret == 0)
-                ret = x.primitiveType.CompareTo(y.primitiveType);
-            if (ret == 0)
-                ret = (x.indexCount > 0).CompareTo(y.indexCount > 0);
-            return ret;
-        }
-    }
 }
 

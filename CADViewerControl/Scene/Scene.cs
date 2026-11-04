@@ -1,10 +1,7 @@
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using System.Runtime.CompilerServices;
-using System.Diagnostics;
 using System.Drawing;
 using CadViewer3D.Mathematics;
-using CadViewer3D.Render;
 
 namespace CadViewer3D.Scene
 {
@@ -15,23 +12,19 @@ namespace CadViewer3D.Scene
         public List<InstanceAttribute> InstanceAttributes = [];
         public List<SceneImageTexture> ImageTextures { get; } = [];
 
-        public int VBO { get; private set; } = 0;
-        public int VBOInstanceAttributes { get; private set; } = 0;
-        public int IBO { get; private set; } = 0;
-
         public List<Layer> Layers { get; set; } = [];
 
         public AABB AABB = new AABB();
 
         private Dictionary<string, Layer>? layerIndex;
         private SceneSpatialIndex? spatialIndex;
-        private readonly List<ChunkDrawBatch> visibleBatches = [];
         private readonly Dictionary<int, SceneEntityMapping> entityMappings = [];
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
         private int nextMeshId;
 
         internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
         internal IEnumerable<SceneEntity> Entities => entityMappings.Values.Select(mapping => mapping.Entity);
+        internal SceneSpatialIndex? SpatialIndex => spatialIndex;
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
@@ -64,13 +57,11 @@ namespace CadViewer3D.Scene
         }
 
         /// <summary>Rebuilds draw batches after mesh Visible changes without rebuilding the BVH.</summary>
-        internal void RebuildDrawBatches(bool uploadCommands = false)
+        internal void RebuildDrawBatches()
         {
             if (spatialIndex == null)
                 return;
             spatialIndex.RebuildDrawBatches(Layers);
-            if (uploadCommands)
-                spatialIndex.UploadAllChunkCommands();
         }
 
         internal bool TryGetMesh(int meshId, out Mesh? mesh)
@@ -115,18 +106,12 @@ namespace CadViewer3D.Scene
                 }
             }
 
-            spatialIndex?.Dispose();
             spatialIndex = SceneSpatialIndex.Build(Layers);
         }
 
         public void Reset()
         {
-            spatialIndex?.Dispose();
             spatialIndex = null;
-            foreach (var layer in Layers)
-                layer.Dispose();
-            foreach (var texture in ImageTextures)
-                texture.Dispose();
 
             Vertices.Clear();
             Indices.Clear();
@@ -137,7 +122,6 @@ namespace CadViewer3D.Scene
             AABB.Reset();
             entityMappings.Clear();
             entityIdsByHandle.Clear();
-            visibleBatches.Clear();
             nextMeshId = 0;
             LastVisibleChunkCount = 0;
             LastVisibleMeshCount = 0;
@@ -192,7 +176,7 @@ namespace CadViewer3D.Scene
             foreach (var layer in Layers)
             foreach (var mesh in layer.Meshes)
             {
-                if (mesh.KeepFilledInWireframe)
+                if (!mesh.GenerateMeshEdges || mesh.KeepFilledInWireframe)
                     continue;
                 if (IsTriangleMesh(mesh.primitiveType) && mesh.vertexCount >= 3 && !mesh.HasMeshEdges)
                     return true;
@@ -200,90 +184,40 @@ namespace CadViewer3D.Scene
             return false;
         }
 
-        public void UploadToGPU()
+        internal void PrepareForRendering()
         {
-            // MeshEdges must be baked before the spatial index creates wireframe batches.
-            // Rebuild if the index was built earlier without edges (e.g. older load paths).
             if (spatialIndex == null || NeedsMeshEdgeRebuild())
             {
                 UpdateAABB();
                 MeshEdgeBuilder.BuildAll(this);
                 BuildSpatialIndex();
             }
-
-            {
-                if (VBO == 0)
-                    VBO = GL.GenBuffer();
-                var tempData = Vertices.ToArray();
-                GL.BindBuffer(BufferTarget.ArrayBuffer, VBO);
-                GL.BufferData(BufferTarget.ArrayBuffer, Vertices.Count * Unsafe.SizeOf<Vertex>(), tempData, BufferUsageHint.StaticDraw);
-            }
-
-            if (InstanceAttributes.Count > 0)
-            {
-                if (VBOInstanceAttributes == 0)
-                    VBOInstanceAttributes = GL.GenBuffer();
-                var tempData = InstanceAttributes.ToArray();
-                GL.BindBuffer(BufferTarget.ArrayBuffer, VBOInstanceAttributes);
-                GL.BufferData(BufferTarget.ArrayBuffer, InstanceAttributes.Count * Unsafe.SizeOf<InstanceAttribute>(), tempData, BufferUsageHint.StaticDraw);
-            }
-            if (Indices.Count > 0)
-            {
-                if (IBO == 0)
-                    IBO = GL.GenBuffer();
-                var tempData = Indices.ToArray();
-                GL.BindBuffer(BufferTarget.ArrayBuffer, IBO);
-                GL.BufferData(BufferTarget.ArrayBuffer, Indices.Count * sizeof(UInt16), tempData, BufferUsageHint.StaticDraw);
-            }
-            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
-
-            foreach (var texture in ImageTextures)
-                texture.Upload();
-            foreach (var layer in Layers)
-            foreach (var mesh in layer.Meshes)
-                mesh.TextureHandle = mesh.TextureIndex >= 0 && mesh.TextureIndex < ImageTextures.Count
-                    ? ImageTextures[mesh.TextureIndex].Handle
-                    : 0;
-
-            foreach (var chunk in spatialIndex!.Chunks)
-                chunk.UploadCommands();
         }
 
-        public void Draw(ViewFrustum frustum) =>
-            Draw(frustum, SceneDrawFilter.AllGeometry);
-
-        public void Draw(ViewFrustum frustum, SceneDrawFilter filter)
+        internal List<ChunkDrawBatch> CollectVisibleBatches(
+            ViewFrustum frustum,
+            List<ChunkDrawBatch> output)
         {
             if (spatialIndex == null)
-                return;
+            {
+                output.Clear();
+                return output;
+            }
 
             spatialIndex.CollectVisibleBatches(
                 frustum,
                 Layers,
-                visibleBatches,
+                output,
                 out var visitedNodes,
                 out var visibleChunks,
                 out var visibleMeshes);
             LastVisitedSpatialNodeCount = visitedNodes;
             LastVisibleChunkCount = visibleChunks;
             LastVisibleMeshCount = visibleMeshes;
-
-            int[] vbos = [VBO, VBOInstanceAttributes];
-            GraphicsPipeline? boundPipeline = null;
-            var submitted = 0;
-            foreach (var batch in visibleBatches)
-            {
-                if (!filter.Accepts(batch))
-                    continue;
-
-                var textureHandle = batch.Key.TextureIndex >= 0 && batch.Key.TextureIndex < ImageTextures.Count
-                    ? ImageTextures[batch.Key.TextureIndex].Handle
-                    : 0;
-                batch.Chunk.Draw(batch, vbos, IBO, textureHandle, ref boundPipeline);
-                submitted++;
-            }
-            LastSubmittedBatchCount = submitted;
+            return output;
         }
+
+        internal void RecordSubmittedBatchCount(int count) => LastSubmittedBatchCount = count;
 
         /// <summary>Selects which spatial batches participate in a render pass.</summary>
         internal readonly struct SceneDrawFilter
@@ -383,12 +317,6 @@ namespace CadViewer3D.Scene
         public void Dispose()
         {
             Reset();
-            if (VBO != 0) GL.DeleteBuffer(VBO);
-            if (VBOInstanceAttributes != 0) GL.DeleteBuffer(VBOInstanceAttributes);
-            if (IBO != 0) GL.DeleteBuffer(IBO);
-            VBO = 0;
-            VBOInstanceAttributes = 0;
-            IBO = 0;
         }
 
         public static void BuildCube(Scene scene)

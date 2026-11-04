@@ -3,32 +3,6 @@ using OpenTK.Mathematics;
 
 namespace CadViewer3D.Scene
 {
-    struct DrawArraysIndirectCommand
-    {
-        public UInt32 vertexCount = 0;
-        public UInt32 instanceCount = 1;
-        public UInt32 firstVertex = 0;
-        public UInt32 firstInstance = 0;
-        public Int32 meshIndex = 0;
-        private Int32 padding0= 0;
-        private Int32 padding1= 0;
-        private Int32 padding2= 0;
-        public DrawArraysIndirectCommand() { }
-    };
-    struct DrawElementsIndirectCommand
-    {
-        public UInt32 indexCount = 0;
-        public UInt32 instanceCount = 1;
-        public UInt32 firstIndex = 0;
-        public Int32 vertexOffset = 0;
-        public UInt32 firstInstance = 0;
-        public Int32 meshIndex = 0;
-        private Int32 padding0= 0;
-        private Int32 padding1= 0;
-
-        public DrawElementsIndirectCommand() { }
-    };
-
     struct InstanceAttribute
     {
         public uint Color = 0xffffffff;

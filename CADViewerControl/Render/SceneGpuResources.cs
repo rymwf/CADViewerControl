@@ -1,0 +1,165 @@
+using System.Runtime.CompilerServices;
+using OpenTK.Graphics.OpenGL;
+using CadViewer3D.Scene;
+using GpuBuffer = CadViewer3D.Render.Buffer;
+using SceneData = CadViewer3D.Scene.Scene;
+
+namespace CadViewer3D.Render
+{
+    /// <summary>OpenGL allocations for one CPU scene. Must be used and disposed with its owning context current.</summary>
+    internal sealed class SceneGpuResources : IDisposable
+    {
+        private int vertexBuffer;
+        private int instanceBuffer;
+        private int indexBuffer;
+        private readonly int[] textureHandles;
+        private readonly Dictionary<int, GpuBuffer> indirectCommandBuffers = [];
+        private bool disposed;
+
+        private SceneGpuResources(SceneData scene)
+        {
+            textureHandles = new int[scene.ImageTextures.Count];
+        }
+
+        internal static SceneGpuResources Upload(SceneData scene)
+        {
+            var resources = new SceneGpuResources(scene);
+            try
+            {
+                resources.UploadBuffers(scene);
+                resources.UploadTextures(scene);
+                resources.UploadDrawCommands(scene);
+                return resources;
+            }
+            catch
+            {
+                resources.Dispose();
+                throw;
+            }
+        }
+
+        internal int VertexBuffer => vertexBuffer;
+        internal int InstanceBuffer => instanceBuffer;
+        internal int IndexBuffer => indexBuffer;
+
+        internal int GetTextureHandle(int textureIndex) =>
+            textureIndex >= 0 && textureIndex < textureHandles.Length ? textureHandles[textureIndex] : 0;
+
+        internal int GetIndirectCommandHandle(int chunkId) =>
+            indirectCommandBuffers.TryGetValue(chunkId, out var buffer) ? buffer.Handle : 0;
+
+        internal void UploadDrawCommands(SceneData scene)
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(SceneGpuResources));
+
+            var chunks = scene.SpatialIndex?.Chunks ?? [];
+            var activeChunkIds = chunks.Select(chunk => chunk.Id).ToHashSet();
+            foreach (var staleChunkId in indirectCommandBuffers.Keys.Where(id => !activeChunkIds.Contains(id)).ToArray())
+            {
+                indirectCommandBuffers[staleChunkId].Dispose();
+                indirectCommandBuffers.Remove(staleChunkId);
+            }
+
+            foreach (var chunk in chunks)
+            {
+                if (!indirectCommandBuffers.TryGetValue(chunk.Id, out var buffer))
+                {
+                    buffer = new GpuBuffer();
+                    indirectCommandBuffers.Add(chunk.Id, buffer);
+                }
+
+                var elementOffset = chunk.ArrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+                var totalSize = elementOffset + chunk.ElementCommands.Count * Unsafe.SizeOf<ChunkDrawElementsCommand>();
+                if (totalSize == 0)
+                {
+                    buffer.Dispose();
+                    continue;
+                }
+
+                buffer.Allocate(totalSize);
+                buffer.Update(chunk.ArrayCommands);
+                buffer.Update(chunk.ElementCommands, elementOffset);
+            }
+        }
+
+        private void UploadBuffers(SceneData scene)
+        {
+            if (scene.Vertices.Count > 0)
+            {
+                vertexBuffer = GL.GenBuffer();
+                UploadArrayBuffer(vertexBuffer, scene.Vertices);
+            }
+
+            if (scene.InstanceAttributes.Count > 0)
+            {
+                instanceBuffer = GL.GenBuffer();
+                UploadArrayBuffer(instanceBuffer, scene.InstanceAttributes);
+            }
+
+            if (scene.Indices.Count > 0)
+            {
+                indexBuffer = GL.GenBuffer();
+                UploadArrayBuffer(indexBuffer, scene.Indices);
+            }
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        }
+
+        private static void UploadArrayBuffer<T>(int handle, List<T> data) where T : struct
+        {
+            GL.BindBuffer(BufferTarget.ArrayBuffer, handle);
+            GL.BufferData(BufferTarget.ArrayBuffer, data.Count * Unsafe.SizeOf<T>(), data.ToArray(), BufferUsageHint.StaticDraw);
+        }
+
+        private void UploadTextures(SceneData scene)
+        {
+            for (var i = 0; i < scene.ImageTextures.Count; i++)
+            {
+                var image = scene.ImageTextures[i];
+                var handle = GL.GenTexture();
+                textureHandles[i] = handle;
+                GL.BindTexture(TextureTarget.Texture2D, handle);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+                GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+                GL.TexImage2D(
+                    TextureTarget.Texture2D,
+                    0,
+                    PixelInternalFormat.Rgba8,
+                    image.Width,
+                    image.Height,
+                    0,
+                    PixelFormat.Rgba,
+                    PixelType.UnsignedByte,
+                    image.Pixels);
+            }
+
+            GL.BindTexture(TextureTarget.Texture2D, 0);
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            disposed = true;
+
+            foreach (var buffer in indirectCommandBuffers.Values)
+                buffer.Dispose();
+            indirectCommandBuffers.Clear();
+
+            foreach (var handle in textureHandles)
+                if (handle > 0)
+                    GL.DeleteTexture(handle);
+
+            if (vertexBuffer > 0) GL.DeleteBuffer(vertexBuffer);
+            if (instanceBuffer > 0) GL.DeleteBuffer(instanceBuffer);
+            if (indexBuffer > 0) GL.DeleteBuffer(indexBuffer);
+            vertexBuffer = 0;
+            instanceBuffer = 0;
+            indexBuffer = 0;
+        }
+    }
+}

@@ -26,16 +26,21 @@ namespace CadViewer3D
     public class CADViewerControl : GLWpfControl
     {
         private SceneType testScene = new SceneType();
-        private SceneType axisScene = new SceneType();
-        private SceneType compassScene = new SceneType();
+        private RenderScene? testRenderScene;
+        private RenderScene? axisScene;
+        private RenderScene? compassScene;
+        private RendererContext? rendererContext;
 
         private CameraType mainCamera = new CameraType();
-        private CameraController mainCameraController;
+        private CameraController mainCameraController = null!;
 
         private DpiScale dpiScale;
         private bool glReady;
-        private CancellationTokenSource? loadCts;
-        private int loadGeneration;
+        private readonly DxfLoadCoordinator loadCoordinator = new();
+        private bool initStarted;
+        private bool resourcesReleased;
+        private bool showGrid = true;
+        private VisualStyle visualStyle = VisualStyle.Shaded;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
@@ -43,24 +48,43 @@ namespace CadViewer3D
         /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
         public string? LastLoadedPath { get; private set; }
 
-        public bool ShowGrid { get; set; } = true;
+        public bool ShowGrid
+        {
+            get => showGrid;
+            set
+            {
+                VerifyDispatcherAccess();
+                showGrid = value;
+            }
+        }
 
         /// <summary>Viewport visual style (AutoCAD-like: wireframe, shaded, realistic, x-ray, …).</summary>
-        public VisualStyle VisualStyle { get; set; } = VisualStyle.Shaded;
+        public VisualStyle VisualStyle
+        {
+            get => visualStyle;
+            set
+            {
+                VerifyDispatcherAccess();
+                visualStyle = value;
+            }
+        }
 
         /// <summary>Whether the camera is in orthographic projection mode.</summary>
         public bool IsOrtho
         {
-            get => mainCamera.IsOrtho;
+            get
+            {
+                VerifyDispatcherAccess();
+                return mainCamera.IsOrtho;
+            }
             set
             {
+                VerifyDispatcherAccess();
                 if (mainCamera.IsOrtho == value)
                     return;
                 mainCamera.IsOrtho = value;
                 if (value && mainCameraController != null)
                     mainCameraController.Reset();
-                else
-                    mainCamera.UploadToGPU();
             }
         }
 
@@ -106,6 +130,13 @@ namespace CadViewer3D
 
         public void Init()
         {
+            VerifyDispatcherAccess();
+            if (resourcesReleased)
+                throw new ObjectDisposedException(nameof(CADViewerControl));
+            if (initStarted)
+                return;
+            initStarted = true;
+
             var settings = new GLWpfControlSettings
             {
                 MajorVersion = 4,
@@ -114,6 +145,9 @@ namespace CadViewer3D
                 Samples = 4,
             };
 
+            // Register before Start so our GL resources are released before GLWpfControl
+            // tears down its context from its own Unloaded handler.
+            Unloaded += OnControlUnloaded;
             base.Start(settings);
 
             dpiScale = VisualTreeHelper.GetDpi(this);
@@ -136,15 +170,16 @@ namespace CadViewer3D
             GL.Enable(EnableCap.DebugOutput);
             GL.DebugMessageCallback(OnDebugMessage, 0);
 
+            rendererContext = new RendererContext();
             mainCameraController = new CameraController(mainCamera);
 
-            SceneType.BuildAxis(axisScene);
-            axisScene.UploadToGPU();
-            SceneType.BuildCompass(compassScene);
-            compassScene.UploadToGPU();
-
-            Render += Draw;
-
+            var axisData = new SceneType();
+            SceneType.BuildAxis(axisData);
+            axisScene = rendererContext.UploadScene(axisData);
+            var compassData = new SceneType();
+            SceneType.BuildCompass(compassData);
+            compassScene = rendererContext.UploadScene(compassData);
+            testRenderScene = rendererContext.UploadScene(testScene);
 
             AABB aabb = new AABB();
             aabb.Reset();
@@ -153,11 +188,8 @@ namespace CadViewer3D
 
             Trace.WriteLine($"{aabb.Center()}");
 
-            //var textPath = FontLoader.GetFontPath("ABC", "Arial", 12);
-            //Scene.BuildTriangles(testScene, textPath);
-            //testScene.UploadToGPU();
-            //ShowGrid = false;
             glReady = true;
+            Render += Draw;
         }
 
         /// <summary>
@@ -167,14 +199,13 @@ namespace CadViewer3D
         /// </summary>
         public DxfLoadResult LoadDxf(string path)
         {
-            LastLoadedPath = path;
-
             if (!Dispatcher.CheckAccess())
-                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread."));
+                return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread.");
+            LastLoadedPath = path;
             if (!glReady)
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
-            CancelPendingLoad();
+            loadCoordinator.CancelPending();
             var outcome = DXFLoader.Load(path, CancellationToken.None);
             return ApplyLoadOutcome(outcome);
         }
@@ -195,52 +226,34 @@ namespace CadViewer3D
             if (!glReady)
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
-            CancelPendingLoad();
-            loadCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var token = loadCts.Token;
-            var generation = loadGeneration;
+            var request = loadCoordinator.Begin(cancellationToken);
 
             DxfLoadOutcome outcome;
             try
             {
-                outcome = await Task.Run(() => DXFLoader.Load(path, token), token).ConfigureAwait(true);
+                outcome = await Task.Run(() => DXFLoader.Load(path, request.Token), request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {
+                if (!loadCoordinator.IsCurrent(request))
+                    return LastDxfLoadResult ?? new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+                loadCoordinator.Complete(request);
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
             }
 
-            if (token.IsCancellationRequested || generation != loadGeneration)
+            if (!loadCoordinator.CanCommit(request))
             {
-                try
-                {
-                    outcome.Scene?.Dispose();
-                }
-                catch (Exception disposeError)
-                {
-                    Trace.WriteLine($"Failed to release superseded DXF scene: {disposeError.Message}");
-                }
-                return LastDxfLoadResult
-                    ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
+                outcome.Scene?.Dispose();
+                if (!loadCoordinator.IsCurrent(request))
+                    return LastDxfLoadResult
+                        ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
+
+                loadCoordinator.Complete(request);
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
             }
 
+            loadCoordinator.Complete(request);
             return ApplyLoadOutcome(outcome);
-        }
-
-        private void CancelPendingLoad()
-        {
-            loadGeneration++;
-            if (loadCts == null)
-                return;
-            try
-            {
-                loadCts.Cancel();
-            }
-            catch (ObjectDisposedException)
-            {
-            }
-            loadCts.Dispose();
-            loadCts = null;
         }
 
         private DxfLoadResult ApplyLoadOutcome(DxfLoadOutcome outcome)
@@ -248,21 +261,24 @@ namespace CadViewer3D
             if (outcome.Scene == null)
                 return SetLoadResult(outcome.Result);
 
-            var candidate = outcome.Scene;
+            var candidateData = outcome.Scene;
+            RenderScene? candidate = null;
             var previousCamera = (CameraType)mainCamera.Clone();
             try
             {
+                if (!glReady || rendererContext == null)
+                    throw new InvalidOperationException("The viewer control is no longer initialized.");
                 MakeControlContextCurrent();
 
-                candidate.UploadToGPU();
+                candidate = rendererContext.UploadScene(candidateData);
 
-                if (candidate.AABB.IsValid)
+                if (candidateData.AABB.IsValid)
                 {
                     mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
                     mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
-                    mainCamera.ParentTransform.Translation = candidate.AABB.Center();
+                    mainCamera.ParentTransform.Translation = candidateData.AABB.Center();
 
-                    var size = candidate.AABB.Size();
+                    var size = candidateData.AABB.Size();
                     var maxSize = Math.Max(size.X, size.Y);
                     var viewportSize = Math.Min(mainCamera.Width, mainCamera.Height);
                     if (maxSize > 0 && viewportSize > 0)
@@ -288,7 +304,10 @@ namespace CadViewer3D
                 }
                 try
                 {
-                    candidate.Dispose();
+                    if (candidate != null)
+                        candidate.Dispose();
+                    else
+                        candidateData.Dispose();
                 }
                 catch (Exception disposeError)
                 {
@@ -298,11 +317,16 @@ namespace CadViewer3D
             }
 
             var previousScene = testScene;
-            testScene = candidate;
+            var previousRenderScene = testRenderScene;
+            testScene = candidateData;
+            testRenderScene = candidate;
             var result = SetLoadResult(outcome.Result);
             try
             {
-                previousScene.Dispose();
+                if (previousRenderScene != null)
+                    previousRenderScene.Dispose();
+                else
+                    previousScene.Dispose();
             }
             catch (Exception e)
             {
@@ -317,6 +341,8 @@ namespace CadViewer3D
             return result;
         }
 
+        private void VerifyDispatcherAccess() => Dispatcher.VerifyAccess();
+
         private void MakeControlContextCurrent()
         {
             // GLWpfControl exposes a context from its own OpenTK dependency version.
@@ -329,6 +355,69 @@ namespace CadViewer3D
                     ?? throw new InvalidOperationException("The OpenGL context cannot be made current.");
                 makeCurrent.Invoke(context, null);
             }
+        }
+
+        private void OnControlUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (!initStarted || resourcesReleased)
+                return;
+
+            glReady = false;
+            resourcesReleased = true;
+            Render -= Draw;
+            loadCoordinator.Dispose();
+
+            var contextCurrent = false;
+            try
+            {
+                MakeControlContextCurrent();
+                contextCurrent = true;
+            }
+            catch (Exception contextError)
+            {
+                Trace.WriteLine($"Unable to make the viewer context current during unload: {contextError.Message}");
+            }
+
+            void Release(Action dispose, string resourceName)
+            {
+                try
+                {
+                    dispose();
+                }
+                catch (Exception disposeError)
+                {
+                    Trace.WriteLine($"Failed to release {resourceName}: {disposeError.Message}");
+                }
+            }
+
+            if (contextCurrent)
+            {
+                if (testRenderScene != null)
+                    Release(testRenderScene.Dispose, "DXF render scene");
+                else
+                    Release(testScene.Dispose, "CPU scene");
+                if (axisScene != null) Release(axisScene.Dispose, "axis render scene");
+                if (compassScene != null) Release(compassScene.Dispose, "compass render scene");
+                if (mainCamera.GPUBuffer != null) Release(mainCamera.GPUBuffer.Dispose, "camera buffer");
+                if (rendererContext != null) Release(rendererContext.Dispose, "renderer pipelines");
+            }
+            else
+            {
+                // The base control will destroy the context; release CPU-owned arrays here.
+                testRenderScene?.Data.Dispose();
+                axisScene?.Data.Dispose();
+                compassScene?.Data.Dispose();
+                if (testRenderScene == null)
+                    testScene.Dispose();
+            }
+
+            testRenderScene = null;
+            axisScene = null;
+            compassScene = null;
+            testScene = new SceneType();
+            mainCamera.GPUBuffer = null;
+            rendererContext = null;
+            Unloaded -= OnControlUnloaded;
         }
 
         protected override void OnDrop(DragEventArgs e)
@@ -355,7 +444,7 @@ namespace CadViewer3D
         }
         protected override void OnKeyUp(KeyEventArgs e)
         {
-            mainCameraController.OnKeyUp(e);
+            mainCameraController?.OnKeyUp(e);
 
             if (e.Key == Key.D0)
             {
@@ -378,30 +467,36 @@ namespace CadViewer3D
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
+            if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonDown(pos);
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
+            if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonUp(pos);
         }
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
+            if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseRightButtonDown(pos);
         }
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
+            if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseRightButtonUp(pos);
         }
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
-            mainCameraController.OnMouseWheel(e.Delta);
+            if (resourcesReleased) return;
+            mainCameraController?.OnMouseWheel(e.Delta);
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseMove(pos);
         }
@@ -417,15 +512,17 @@ namespace CadViewer3D
             if (width == 0 || height == 0) return;
             mainCamera.Width = (int)width;
             mainCamera.Height = (int)height;
-            mainCamera.UploadToGPU();
         }
 
         private void Draw(TimeSpan dt)
         {
+            if (rendererContext == null || testRenderScene == null)
+                return;
             var descriptor = VisualStyleCatalog.Get(VisualStyle);
             FrameRenderer.Render(
+                rendererContext,
                 mainCamera,
-                testScene,
+                testRenderScene,
                 descriptor,
                 ShowGrid,
                 ucsScene: axisScene,
@@ -434,28 +531,33 @@ namespace CadViewer3D
 
         public void ShowAllLayers()
         {
+            VerifyDispatcherAccess();
             foreach (var layer in testScene.Layers)
                 layer.Enable = true;
         }
         public void HideAllLayers()
         {
+            VerifyDispatcherAccess();
             foreach (var layer in testScene.Layers)
                 layer.Enable = false;
         }
         public int GetLayerCount()
         {
+            VerifyDispatcherAccess();
             return testScene.Layers.Count;
         }
 
         public string GetLayerName(int index)
         {
+            VerifyDispatcherAccess();
             if (index >= testScene.Layers.Count || index < 0)
-                return null;
+                return null!;
             return testScene.Layers[(int)index].Name;
         }
 
         public void SetLayerVisibility(string name, bool isVisible)
         {
+            VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
             if (layer != null)
                 layer.Enable = isVisible;
@@ -468,6 +570,7 @@ namespace CadViewer3D
         /// <summary>Returns whether the named layer is visible, or false if not found.</summary>
         public bool GetLayerVisibility(string name)
         {
+            VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
             return layer != null && layer.Enable;
         }
@@ -475,18 +578,22 @@ namespace CadViewer3D
         /// <summary>Toggles orthographic and perspective projection (same as Space key).</summary>
         public void ToggleProjection()
         {
+            VerifyDispatcherAccess();
             mainCameraController?.ToggleProjection();
         }
         public void ResetView()
         {
-            mainCameraController.Reset();
+            VerifyDispatcherAccess();
+            mainCameraController?.Reset();
         }
         public void CenterAndFitContent()
         {
-            mainCameraController.Reset();
+            VerifyDispatcherAccess();
+            mainCameraController?.Reset();
         }
         public void CenterAndFitLayer(string name)
         {
+            VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
             if (layer == null) return;
 
@@ -496,6 +603,7 @@ namespace CadViewer3D
         /// <summary>Returns a snapshot of top-level model-space entities for UI listing.</summary>
         public IReadOnlyList<ViewerEntitySummary> GetEntitySummaries()
         {
+            VerifyDispatcherAccess();
             var summaries = new List<ViewerEntitySummary>(testScene.EntityMappings.Count);
             foreach (var mapping in testScene.EntityMappings.Values.OrderBy(m => m.Id))
             {
@@ -518,6 +626,7 @@ namespace CadViewer3D
         /// </summary>
         public bool CenterAndFitEntity(int entityId)
         {
+            VerifyDispatcherAccess();
             if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
             if (!entity.AABB.IsValid)
@@ -530,6 +639,7 @@ namespace CadViewer3D
         /// <summary>Returns the entity visibility flag, or false when the id is unknown.</summary>
         public bool GetEntityVisibility(int entityId)
         {
+            VerifyDispatcherAccess();
             if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
             return entity.Visible;
@@ -541,6 +651,7 @@ namespace CadViewer3D
         /// </summary>
         public bool SetEntityVisibility(int entityId, bool isVisible)
         {
+            VerifyDispatcherAccess();
             if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
             if (entity.MeshIds.Count == 0)
@@ -556,12 +667,17 @@ namespace CadViewer3D
                     mesh.Visible = isVisible;
             }
 
-            testScene.RebuildDrawBatches(uploadCommands: glReady);
+            if (glReady && testRenderScene != null)
+            {
+                MakeControlContextCurrent();
+                testRenderScene.RebuildDrawBatches();
+            }
             return true;
         }
 
         private void CenterAndFitBounds(AABB bounds)
         {
+            VerifyDispatcherAccess();
             if (!bounds.IsValid || mainCamera == null)
                 return;
 
@@ -578,15 +694,16 @@ namespace CadViewer3D
 
             mainCamera.ParentTransform.Translation = c;
             mainCamera.OrthoScale = smax / w * 1.2f;
-            mainCamera.UploadToGPU();
         }
         public void ZoomIn()
         {
-            mainCameraController.OnMouseWheel(120);
+            VerifyDispatcherAccess();
+            mainCameraController?.OnMouseWheel(120);
         }
         public void ZoomOut()
         {
-            mainCameraController.OnMouseWheel(-120);
+            VerifyDispatcherAccess();
+            mainCameraController?.OnMouseWheel(-120);
         }
         //public void GetLayerContent(string name)
         //{
@@ -600,14 +717,15 @@ namespace CadViewer3D
         //}
         public void RemoveLayer(string name)
         {
+            VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
             if (layer != null)
                 testScene.Layers.Remove(layer);
         }
         public void MoveToPoint(float x, float y, float z)
         {
+            VerifyDispatcherAccess();
             mainCamera.ParentTransform.Translation = (x, y, z);
-            mainCamera.UploadToGPU();
         }
     }
 }

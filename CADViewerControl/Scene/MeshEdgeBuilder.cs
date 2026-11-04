@@ -13,7 +13,7 @@ namespace CadViewer3D.Scene
                 mesh.edgeFirstIndex = 0;
                 mesh.edgeIndexCount = 0;
                 // Annotation fills (TEXT/MTEXT) stay shaded in wireframe; skip edge extraction.
-                if (mesh.KeepFilledInWireframe || !IsTriangleMesh(mesh.primitiveType))
+                if (!mesh.GenerateMeshEdges || mesh.KeepFilledInWireframe || !IsTriangleMesh(mesh.primitiveType))
                     continue;
 
                 var edges = CollectEdges(scene, mesh);

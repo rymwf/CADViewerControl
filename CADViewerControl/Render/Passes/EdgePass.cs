@@ -1,13 +1,13 @@
 using OpenTK.Graphics.OpenGL;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
-using SceneType = CadViewer3D.Scene.Scene;
+using SceneData = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Render.Passes
 {
     internal static class EdgePass
     {
-        public static void Execute(SceneType scene, ViewFrustum frustum, VisualStyleDescriptor descriptor)
+        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, VisualStyleDescriptor descriptor)
         {
             if (descriptor.EdgeMode == EdgeMode.Off)
                 return;
@@ -33,7 +33,7 @@ namespace CadViewer3D.Render.Passes
             // Sketchy: exaggerate edge jitter / overhang relative to faces.
             if (descriptor.SketchyEnabled)
             {
-                PipelineManager.ApplyDescriptor(new VisualStyleDescriptor
+                renderer.Pipelines.ApplyDescriptor(new VisualStyleDescriptor
                 {
                     FaceMode = descriptor.FaceMode,
                     LightingModel = descriptor.LightingModel,
@@ -53,15 +53,15 @@ namespace CadViewer3D.Render.Passes
             if (descriptor.FaceOpacity >= 0.999f)
             {
                 LineRasterState.DrawOpaque(() =>
-                    scene.Draw(frustum, SceneType.SceneDrawFilter.MeshEdgesOnly));
+                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly));
             }
             else
             {
-                scene.Draw(frustum, SceneType.SceneDrawFilter.MeshEdgesOnly);
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly);
             }
 
             if (descriptor.SketchyEnabled)
-                PipelineManager.ApplyDescriptor(descriptor);
+                renderer.Pipelines.ApplyDescriptor(descriptor);
 
             if (descriptor.FaceMode == FaceMode.Solid)
             {

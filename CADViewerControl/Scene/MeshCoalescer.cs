@@ -194,6 +194,7 @@ namespace CadViewer3D.Scene
                 LineWidthIsByBlock = mesh.LineWidthIsByBlock,
                 LineTypeIsByBlock = mesh.LineTypeIsByBlock,
                 KeepFilledInWireframe = mesh.KeepFilledInWireframe,
+                GenerateMeshEdges = mesh.GenerateMeshEdges,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,

@@ -112,8 +112,6 @@ namespace CadViewer3D.Load
             // Embedded images keep complex texture ownership across nested bakes; use Explode for those blocks.
             if (bakeScene.ImageTextures.Count > 0)
             {
-                foreach (var texture in bakeScene.ImageTextures)
-                    texture.Dispose();
                 bakeScene.ImageTextures.Clear();
                 bakeScene.Dispose();
                 return new BlockTemplate { RequiresExplode = true };

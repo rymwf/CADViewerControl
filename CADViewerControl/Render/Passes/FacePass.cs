@@ -1,18 +1,18 @@
 using OpenTK.Graphics.OpenGL;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
-using SceneType = CadViewer3D.Scene.Scene;
+using SceneData = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Render.Passes
 {
     internal static class FacePass
     {
-        public static void Execute(SceneType scene, ViewFrustum frustum, VisualStyleDescriptor descriptor, bool depthOnly)
+        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, VisualStyleDescriptor descriptor, bool depthOnly)
         {
             if (depthOnly)
             {
                 GL.ColorMask(false, false, false, false);
-                scene.Draw(frustum, SceneType.SceneDrawFilter.SolidFacesOnly);
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.SolidFacesOnly);
                 GL.ColorMask(true, true, true, true);
                 return;
             }
@@ -24,11 +24,11 @@ namespace CadViewer3D.Render.Passes
                 var width = descriptor.ShowLineweightAndLinetype ? 2f : 1f;
                 LineRasterState.SetWidth(width);
                 LineRasterState.DrawOpaque(() =>
-                    scene.Draw(frustum, SceneType.SceneDrawFilter.NativeLinesOnly));
+                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly));
                 LineRasterState.SetWidth(1f);
 
                 // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
-                DrawFilledAnnotations(scene, frustum, descriptor);
+                DrawFilledAnnotations(renderer, scene, frustum, descriptor);
                 return;
             }
 
@@ -43,14 +43,14 @@ namespace CadViewer3D.Render.Passes
             }
 
             // Style-affected geometry only; annotation fills are drawn stably below.
-            scene.Draw(frustum, SceneType.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations);
+            scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations);
 
             if (xray)
                 GL.DepthMask(true);
 
             LineRasterState.SetWidth(1f);
 
-            DrawFilledAnnotations(scene, frustum, descriptor);
+            DrawFilledAnnotations(renderer, scene, frustum, descriptor);
         }
 
         /// <summary>
@@ -59,11 +59,12 @@ namespace CadViewer3D.Render.Passes
         /// into the transparent/black clear does not darken ACI colors.
         /// </summary>
         private static void DrawFilledAnnotations(
-            SceneType scene,
+            RendererContext renderer,
+            RenderScene scene,
             ViewFrustum frustum,
             VisualStyleDescriptor descriptor)
         {
-            PipelineManager.ApplyDescriptor(new VisualStyleDescriptor
+            renderer.Pipelines.ApplyDescriptor(new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Off,
@@ -78,9 +79,9 @@ namespace CadViewer3D.Render.Passes
             });
 
             LineRasterState.DrawOpaque(() =>
-                scene.Draw(frustum, SceneType.SceneDrawFilter.FilledAnnotationsOnly));
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FilledAnnotationsOnly));
 
-            PipelineManager.ApplyDescriptor(descriptor);
+            renderer.Pipelines.ApplyDescriptor(descriptor);
         }
     }
 }

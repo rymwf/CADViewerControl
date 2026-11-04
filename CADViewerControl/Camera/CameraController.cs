@@ -32,7 +32,6 @@ namespace CadViewer3D.Camera
             camera.LocalTransform.Translation = (0f, 0, 300);
 
             InitCamera = (Camera)camera.Clone();
-            camera.UploadToGPU();
         }
         public void Reset()
         {
@@ -40,7 +39,6 @@ namespace CadViewer3D.Camera
             Camera.LocalTransform = InitCamera.LocalTransform;
             Camera.Fovy = InitCamera.Fovy;
             Camera.ParentTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
-            Camera.UploadToGPU();
         }
 
         public void SetInitCamera(Camera cam)
@@ -61,7 +59,6 @@ namespace CadViewer3D.Camera
                     Camera.ParentTransform.Translation +=
                         (-(float)dPos.X * Camera.OrthoScale, (float)dPos.Y * Camera.OrthoScale, 0f);
 
-                    Camera.UploadToGPU();
                     preMousePos = pos;
                 }
             } else
@@ -80,7 +77,6 @@ namespace CadViewer3D.Camera
                         Camera.LocalTransform.Translation +=
                             (-(float)dPos.X * MoveSpeed3D, (float)dPos.Y * MoveSpeed3D, 0f);
                     }
-                    Camera.UploadToGPU();
                     preMousePos = pos;
                 }
             }
@@ -119,7 +115,6 @@ namespace CadViewer3D.Camera
                     //Camera.Fovy *= (10f - k) / 10f;
                     //Camera.Fovy = Math.Clamp(Camera.Fovy, 1, 120);
                 }
-                Camera.UploadToGPU();
             }
         }
         public void ToggleProjection()
@@ -127,8 +122,6 @@ namespace CadViewer3D.Camera
             Camera.IsOrtho = !Camera.IsOrtho;
             if (Camera.IsOrtho)
                 Reset();
-            else
-                Camera.UploadToGPU();
         }
 
         public void OnKeyUp(KeyEventArgs e)

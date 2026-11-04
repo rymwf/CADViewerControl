@@ -3,9 +3,6 @@ using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 
 using CadViewer3D.Mathematics;
-using GpuBuffer = CadViewer3D.Render.Buffer;
-using GraphicsPipeline = CadViewer3D.Render.GraphicsPipeline;
-using PipelineManager = CadViewer3D.Render.PipelineManager;
 
 namespace CadViewer3D.Scene
 {
@@ -126,11 +123,10 @@ namespace CadViewer3D.Scene
         internal int CommandCount { get; init; }
     }
 
-    internal sealed class SpatialChunk : IDisposable
+    internal sealed class SpatialChunk
     {
-        private readonly List<ChunkDrawArraysCommand> arrayCommands = [];
-        private readonly List<ChunkDrawElementsCommand> elementCommands = [];
-        private readonly GpuBuffer indirectCommands = new();
+        internal List<ChunkDrawArraysCommand> ArrayCommands { get; } = [];
+        internal List<ChunkDrawElementsCommand> ElementCommands { get; } = [];
 
         internal int Id { get; init; }
         internal AABB Bounds { get; init; }
@@ -142,8 +138,8 @@ namespace CadViewer3D.Scene
         internal void ClearDrawData()
         {
             Batches.Clear();
-            arrayCommands.Clear();
-            elementCommands.Clear();
+            ArrayCommands.Clear();
+            ElementCommands.Clear();
         }
 
         internal void AddBatch(Layer layer, int layerOrder, DrawBatchKey key, IEnumerable<Mesh> meshes)
@@ -152,13 +148,13 @@ namespace CadViewer3D.Scene
             if (commands.Length == 0)
                 return;
 
-            var offset = key.UsesIndices ? elementCommands.Count : arrayCommands.Count;
+            var offset = key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count;
             foreach (var mesh in commands)
             {
                 if (key.UsesIndices)
                 {
                     var useEdges = key.Kind == DrawBatchKind.MeshEdges;
-                    elementCommands.Add(new ChunkDrawElementsCommand
+                    ElementCommands.Add(new ChunkDrawElementsCommand
                     {
                         IndexCount = useEdges ? mesh.edgeIndexCount : mesh.indexCount,
                         InstanceCount = mesh.instanceCount,
@@ -169,7 +165,7 @@ namespace CadViewer3D.Scene
                 }
                 else
                 {
-                    arrayCommands.Add(new ChunkDrawArraysCommand
+                    ArrayCommands.Add(new ChunkDrawArraysCommand
                     {
                         VertexCount = mesh.vertexCount,
                         InstanceCount = mesh.instanceCount,
@@ -186,56 +182,15 @@ namespace CadViewer3D.Scene
                 LayerOrder = layerOrder,
                 Key = key,
                 CommandOffsetBytes = key.UsesIndices
-                    ? arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>() + offset * Unsafe.SizeOf<ChunkDrawElementsCommand>()
+                    ? ArrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>() + offset * Unsafe.SizeOf<ChunkDrawElementsCommand>()
                     : offset * Unsafe.SizeOf<ChunkDrawArraysCommand>(),
                 CommandCount = commands.Length
             });
         }
 
-        internal void UploadCommands()
-        {
-            var elementOffset = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
-            var totalSize = elementOffset + elementCommands.Count * Unsafe.SizeOf<ChunkDrawElementsCommand>();
-            if (totalSize == 0)
-                return;
-
-            indirectCommands.Allocate(totalSize);
-            indirectCommands.Update(arrayCommands);
-            indirectCommands.Update(elementCommands, elementOffset);
-        }
-
-        internal void Draw(ChunkDrawBatch batch, int[] vbos, int ibo, int textureHandle, ref GraphicsPipeline? boundPipeline)
-        {
-            var pipeline = PipelineManager.GetPipeline(batch.Key.LineType, batch.Key.PrimitiveType, textureHandle != 0);
-            if (!ReferenceEquals(boundPipeline, pipeline))
-            {
-                boundPipeline = pipeline;
-                pipeline.Bind(vbos);
-            }
-
-            GL.ActiveTexture(TextureUnit.Texture0);
-            GL.BindTexture(TextureTarget.Texture2D, textureHandle);
-            GL.BindBuffer(BufferTarget.DrawIndirectBuffer, indirectCommands.Handle);
-            if (batch.Key.UsesIndices)
-            {
-                GL.BindBuffer(BufferTarget.ElementArrayBuffer, ibo);
-                GL.MultiDrawElementsIndirect(batch.Key.PrimitiveType, DrawElementsType.UnsignedShort,
-                    (IntPtr)batch.CommandOffsetBytes, batch.CommandCount, Unsafe.SizeOf<ChunkDrawElementsCommand>());
-            }
-            else
-            {
-                GL.MultiDrawArraysIndirect(batch.Key.PrimitiveType,
-                    (IntPtr)batch.CommandOffsetBytes, batch.CommandCount, Unsafe.SizeOf<ChunkDrawArraysCommand>());
-            }
-        }
-
-        public void Dispose()
-        {
-            indirectCommands.Dispose();
-        }
     }
 
-    internal sealed class SceneSpatialIndex : IDisposable
+    internal sealed class SceneSpatialIndex
     {
         internal const int DefaultMaxMeshesPerChunk = 64;
         internal const int DefaultMaxElementsPerChunk = 32768;
@@ -289,22 +244,13 @@ namespace CadViewer3D.Scene
             return index;
         }
 
-        /// <summary>
-        /// Rebuilds CPU-side indirect draw batches from current mesh Visible flags without rebuilding the BVH.
-        /// Call <see cref="UploadAllChunkCommands"/> when a GL context is available.
-        /// </summary>
+        /// <summary>Rebuilds CPU-side indirect draw batches from current mesh Visible flags without rebuilding the BVH.</summary>
         internal void RebuildDrawBatches(IReadOnlyList<Layer> layers)
         {
             var allMeshes = layers.SelectMany(layer => layer.Meshes).ToArray();
             foreach (var chunk in chunks)
                 chunk.ClearDrawData();
             BuildChunkBatches(layers, allMeshes);
-        }
-
-        internal void UploadAllChunkCommands()
-        {
-            foreach (var chunk in chunks)
-                chunk.UploadCommands();
         }
 
         internal void CollectVisibleBatches(
@@ -504,11 +450,6 @@ namespace CadViewer3D.Scene
             float.IsFinite(bounds.Min.X) && float.IsFinite(bounds.Min.Y) && float.IsFinite(bounds.Min.Z) &&
             float.IsFinite(bounds.Max.X) && float.IsFinite(bounds.Max.Y) && float.IsFinite(bounds.Max.Z);
 
-        public void Dispose()
-        {
-            foreach (var chunk in chunks)
-                chunk.Dispose();
-        }
     }
 }
 

@@ -410,6 +410,16 @@ public sealed class DxfLoaderTests
             var meshes = outcome.Scene.Layers.Single(layer => layer.Name == "0").Meshes;
             Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines && mesh.vertexCount == 4);
             Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles && mesh.vertexCount == 3);
+            var edgeMesh = Assert.Single(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            Assert.Equal(
+                new[]
+                {
+                    new OpenTK.Mathematics.Vector3(10, 0, 0),
+                    new OpenTK.Mathematics.Vector3(10, 10, 0),
+                    new OpenTK.Mathematics.Vector3(10, 10, 0),
+                    new OpenTK.Mathematics.Vector3(0, 0, 0),
+                },
+                outcome.Scene.Vertices.Skip(edgeMesh.vertexOffset).Take((int)edgeMesh.vertexCount).Select(vertex => vertex.Position));
             Assert.Equal(2, meshes.Count);
 
             outcome.Scene.Dispose();
@@ -509,7 +519,7 @@ public sealed class DxfLoaderTests
             }
 
             var meshCountBefore = scene.Layers.Sum(layer => layer.Meshes.Count);
-            scene.RebuildDrawBatches(uploadCommands: false);
+            scene.RebuildDrawBatches();
 
             Assert.Equal(meshCountBefore, scene.Layers.Sum(layer => layer.Meshes.Count));
             Assert.Equal(1, scene.Layers.SelectMany(layer => layer.Meshes).Count(mesh => mesh.Visible));

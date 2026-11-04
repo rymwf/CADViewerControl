@@ -29,18 +29,26 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 
 | 方法名 | 参数 | 描述 |
 | --- | --- | --- |
-| ShowAllLayers | `无` | 显示所有图层 |
-| HideAllLayers | `无` | 隐藏所有图层 |
-| SetLayerVisibility | `string layerName, bool isVisible` | 设置指定图层的可见性状态 |
-| ResetView | `无` | 还原视图到 100% 缩放比例并居中（平滑过渡动画） |
-| CenterAndFitContent | `无` | 将视图居中并适应内容（平滑过渡动画） |
-| CenterAndFitLayer | `string layerName` | 定位并适应指定图层到视图中心（平滑过渡动画） |
-| ZoomIn | `无` | 放大视图 |
-| ZoomOut | `无` | 缩小视图 |
-| GetLayerContent | `string layerName` | 获取指定图层的几何数据内容 |
-| SetLayerContent | `string layerName, 类型待定 content` | 设置指定图层的内容 |
-| RemoveLayer | `string layerName` | 移除指定图层 |
-| MoveToPoint | `Point3D point, Action? onCompleted = null` | 定位到指定坐标位置（平滑过渡动画） |
+| LoadDxf / LoadDxfAsync | `string path[, CancellationToken]` | 加载 DXF 并返回加载诊断 |
+| ShowAllLayers / HideAllLayers | `无` | 显示或隐藏所有图层 |
+| GetLayerCount / GetLayerName | `int index`（仅 GetLayerName） | 查询图层列表 |
+| SetLayerVisibility / GetLayerVisibility | `string layerName[, bool isVisible]` | 设置或查询图层可见性 |
+| GetEntitySummaries | `无` | 获取模型空间实体摘要快照 |
+| SetEntityVisibility / GetEntityVisibility | `int entityId[, bool isVisible]` | 设置或查询实体可见性 |
+| CenterAndFitEntity / CenterAndFitLayer | `int entityId` / `string layerName` | 将视图定位到实体或图层范围 |
+| ResetView / CenterAndFitContent | `无` | 重置相机或适配当前内容 |
+| ZoomIn / ZoomOut / ToggleProjection / MoveToPoint | 见方法签名 | 控制相机 |
+| RemoveLayer | `string layerName` | 从当前场景移除图层 |
+
+不存在的旧备忘方法 `GetLayerContent` 与 `SetLayerContent` 不属于当前公开 API。
+
+### 线程与资源生命周期
+
+- 除 `LoadDxfAsync` 外，公开的图层、实体、相机和渲染属性 API 必须在控件所属的 WPF Dispatcher 线程调用；跨线程调用会抛出 `InvalidOperationException`。
+- `LoadDxf` 在非 Dispatcher 线程调用时返回 `Failed`，不会修改控件的最近加载路径或结果。`LoadDxfAsync` 可从任意线程调用，控件会将场景提交切回 Dispatcher。
+- 相机输入和公开相机操作只更新 CPU 相机状态；`FrameRenderer` 在控件自己的 GL 帧回调中上传相机数据并刷新视锥。
+- DXF 解析阶段只创建 CPU 场景数据。上传后的 `RenderScene` 由控件的渲染上下文持有 OpenGL 资源；显示状态重建绘制批次时只更新该上下文的命令缓冲。
+- 控件卸载会取消进行中的解析、解绑帧回调，并在 GL 上下文仍可用时释放场景、相机和 Pipeline 资源。卸载后的控件不支持重新初始化。
 
 ## 加载流程
 
@@ -63,7 +71,7 @@ flowchart TD
   J --> K[BuildSpatialIndex]
   K --> L[返回 DxfLoadOutcome]
   L --> M[ApplyLoadOutcome]
-  M --> N[UploadToGPU + 适配相机]
+  M --> N[RendererContext 上传 GPU + 适配相机]
   N --> O[替换当前 Scene 并 Dispose 旧景]
 ```
 
@@ -71,23 +79,23 @@ flowchart TD
 
 | API | 线程 | 行为 |
 | --- | --- | --- |
-| `LoadDxf(path)` | 必须在 Dispatcher | 同线程完成 `DXFLoader.Load` + GPU 上传 |
-| `LoadDxfAsync(path, ct)` | Dispatcher 发起；解析在 `Task.Run` | 解析不堵 UI；上传仍回 Dispatcher |
+| `LoadDxf(path)` | 必须在 Dispatcher | 同线程完成 `DXFLoader.Load` + 渲染资源上传 |
+| `LoadDxfAsync(path, ct)` | 可从任意线程发起 | 解析在 `Task.Run`；过期/取消结果不提交；上传切回 Dispatcher |
 | 拖放 `.dxf` | 同上 | 内部调用 `LoadDxfAsync` |
 
 并发与取消：
 
-- 新加载会 `CancelPendingLoad`（`loadGeneration++` + 取消 CTS）。
-- 异步解析完成后若已被更新的 generation 取代，会 `Dispose` 候选 Scene，保留上一份有效结果。
+- `DxfLoadCoordinator` 为每次解析维护取消令牌和 generation；新加载会取消前一个请求。
+- 异步解析完成后若已被更新的 generation 取代，会释放 CPU 候选 Scene，保留上一份有效渲染场景。
 - 取消抛出 `OperationCanceledException` 时返回 `Failed`（“Load cancelled.”）。
 
 `ApplyLoadOutcome`（仅当 `outcome.Scene != null`）：
 
-1. `MakeControlContextCurrent` 确保 OpenGL 上下文当前。
-2. `candidate.UploadToGPU()`（若尚无空间索引则先提边、建索引，再传 VBO/IBO/纹理/Indirect 命令）。
+1. `MakeControlContextCurrent` 确保控件所属 OpenGL 上下文当前。
+2. `RendererContext.UploadScene` 准备 CPU 空间索引，并创建该上下文自己的 `SceneGpuResources` 与 `RenderScene`。
 3. 按 AABB 居中并设置 `OrthoScale`，更新 `CameraController.InitCamera`。
-4. 上传失败则回滚相机、丢弃候选 Scene，结果标为 `Failed`。
-5. 成功则原子替换 `testScene`，再 Dispose 旧 Scene；结果写入 `LastDxfLoadResult` / `LastLoadedPath`。
+4. 上传失败则回滚相机、释放候选资源并保留旧场景，结果标为 `Failed`。
+5. 成功则提交新的 `RenderScene`，再释放旧渲染场景；结果写入 `LastDxfLoadResult` / `LastLoadedPath`。
 
 ### CPU 侧（`DXFLoader.Load`）
 
@@ -144,7 +152,9 @@ flowchart TD
 | `Load/DxfLoadResult.cs` | 状态、Issue、Profile、Outcome |
 | `Load/FontLoader.cs` | 文字轮廓字体路径 |
 | `Scene/MeshCoalescer.cs` | 线网合并 |
-| `Scene/Scene.cs` | `UploadToGPU` / 空间索引触发 |
+| `Scene/Scene.cs` | CPU 场景数据、空间索引与实体映射 |
+| `Render/RendererContext.cs` | 每控件 Pipeline 状态、RenderScene 与绘制提交 |
+| `Render/SceneGpuResources.cs` | 场景 GPU 缓冲、纹理与间接命令资源 |
 
 ## 渲染流程
 
@@ -172,7 +182,7 @@ flowchart TD
 ### 帧内步骤（`FrameRenderer.Render`）
 
 1. **清屏与视口**：清空颜色/深度缓冲，按相机宽高设置 `Viewport`，绑定相机 UBO（binding 0）。
-2. **应用视觉样式**：`PipelineManager.ApplyDescriptor`，后续 shader uniform（光照、透明度、草图抖动等）据此写入。
+2. **应用视觉样式**：控件所属 `RendererContext.Pipelines.ApplyDescriptor`，后续 shader uniform（光照、透明度、草图抖动等）据此写入。
 3. **可选网格**：`ShowGrid` 时用 `GraphicsPipelineGrid3D` 画全屏三角形，在片元里按射线与 XY 平面求交生成无限网格。
 4. **Hidden 深度预填**：`EdgeMode == HiddenLines` 时，`FacePass(depthOnly: true)` 只写深度、不写颜色，用实体面遮挡背面边。
 5. **FacePass**：按 `FaceMode` / 透明度绘制实体面与原生线实体（LINE、ARC 等）。
@@ -187,20 +197,20 @@ DXF 加载与每帧绘制分离：
 | --- | --- | --- |
 | 解析 / 几何化 | `Load/DXFLoader` | DXF → `Scene`（顶点、索引、图层、纹理） |
 | 合并细碎线网 | `MeshCoalescer` | 把大量小线段打成更少 mesh，便于空间索引与 MultiDraw |
-| 提取网格边 | `MeshEdgeBuilder`（在 `UploadToGPU`） | 三角面 → 唯一边索引，供线框 / Hidden / Sketchy |
-| 空间索引 | `Scene.BuildSpatialIndex` | 按 AABB 分块，按 `LineType` / 图元 / 纹理 / 边种类建 `ChunkDrawBatch` |
-| 上传 | `Scene.UploadToGPU` | VBO / 实例属性 / IBO / 纹理 / Indirect 命令缓冲 |
+| 提取网格边 | `MeshEdgeBuilder`（CPU 加载阶段） | 三角面 → 唯一边索引，供线框 / Hidden / Sketchy；保留 DXF 明确的边可见语义 |
+| 空间索引 | `Scene.BuildSpatialIndex` | CPU 侧按 AABB 分块，并按 `LineType` / 图元 / 纹理 / 边种类生成批次和间接命令数据 |
+| 上传 | `RendererContext` / `SceneGpuResources` | 为当前 GL 上下文创建 VBO / IBO / 纹理 / 间接命令缓冲 |
 
-加载路径：`LoadDxf` / `LoadDxfAsync` → `UploadToGPU` → 按 AABB 适配正交相机。
+加载路径：`LoadDxf` / `LoadDxfAsync` → CPU `Scene` → `RendererContext.UploadScene` → `RenderScene` → 按 AABB 适配正交相机。
 
-### 场景提交（`Scene.Draw`）
+### 场景提交（`RenderScene.Draw`）
 
-每个 Pass 调用 `scene.Draw(frustum, SceneDrawFilter)`：
+每个 Pass 将 `RenderScene`、视锥和 `SceneDrawFilter` 交给 `RendererContext`：
 
 1. 空间索引按视锥收集可见 `ChunkDrawBatch`。
 2. `SceneDrawFilter` 过滤批次种类：
    - `SolidFacesOnly` / `FacesAndNativeLines` / `NativeLinesOnly` / `MeshEdgesOnly`
-3. 按批次选择 `Continuous` 或 `Texture` Pipeline，切换时绑定 VAO/VBO。
+3. 由当前 RendererContext 的 Pipeline 缓存按批次选择 `Continuous` 或 `Texture` Pipeline，切换时绑定 VAO/VBO。
 4. `MultiDrawArraysIndirect` / `MultiDrawElementsIndirect` 一次提交同 key 的多条间接绘制命令。
 
 ### 视觉样式如何映射到 Pass

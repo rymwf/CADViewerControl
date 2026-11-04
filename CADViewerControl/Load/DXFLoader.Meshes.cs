@@ -103,7 +103,7 @@ namespace CadViewer3D.Load
                     var triangles = new List<GpuVector3> { faceVertices[0], faceVertices[1], faceVertices[2] };
                     if (faceVertices.Count >= 4)
                         triangles.AddRange([faceVertices[0], faceVertices[2], faceVertices[3]]);
-                    fillLoaded |= AddTriangles(scene, layer, triangles, polyFaceMesh);
+                    fillLoaded |= AddTriangles(scene, layer, triangles, polyFaceMesh, generateMeshEdges: false);
                 }
             }
 

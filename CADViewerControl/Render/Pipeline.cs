@@ -23,16 +23,19 @@ namespace CadViewer3D.Render
         public VertexInputAttributeDescription() { }
     }
 
-    internal class Pipeline
+    internal class Pipeline : IDisposable
     {
         protected int Program = 0;
 
         protected int _id = 0;
 
-        ~Pipeline()
+        public virtual void Dispose()
         {
             if (Program > 0)
+            {
                 GL.DeleteProgram(Program);
+                Program = 0;
+            }
         }
 
         virtual public void Bind()
@@ -90,10 +93,10 @@ namespace CadViewer3D.Render
         Phong,       // legacy
     }
 
-    class PipelineManager
+    internal sealed class PipelineManager : IDisposable
     {
-        static readonly Dictionary<PipelineKind, Pipeline> pipelines = [];
-        static readonly Dictionary<Type, PipelineKind> typeToKind = new()
+        private readonly Dictionary<PipelineKind, Pipeline> pipelines = [];
+        private static readonly Dictionary<Type, PipelineKind> typeToKind = new()
         {
             [typeof(GraphicsPipelineContinuous)] = PipelineKind.Continuous,
             [typeof(GraphicsPipelineTexture)] = PipelineKind.Texture,
@@ -103,9 +106,9 @@ namespace CadViewer3D.Render
         };
 
         /// <summary>Active visual-style descriptor applied on the next pipeline bind.</summary>
-        public static VisualStyleDescriptor? ActiveDescriptor { get; private set; }
+        public VisualStyleDescriptor? ActiveDescriptor { get; private set; }
 
-        public static void ApplyDescriptor(VisualStyleDescriptor descriptor)
+        public void ApplyDescriptor(VisualStyleDescriptor descriptor)
         {
             ActiveDescriptor = descriptor;
         }
@@ -114,14 +117,14 @@ namespace CadViewer3D.Render
         /// Mesh draw-path selection. CPU tessellation currently owns dashed geometry,
         /// so all LineTypes share Continuous/Texture; future GPU linetypes branch here.
         /// </summary>
-        static PipelineKind SelectMeshPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
+        private static PipelineKind SelectMeshPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
         {
             _ = lineType;
             _ = primitiveType;
             return textured ? PipelineKind.Texture : PipelineKind.Continuous;
         }
 
-        static Pipeline GetOrCreate(PipelineKind kind)
+        private Pipeline GetOrCreate(PipelineKind kind)
         {
             if (pipelines.TryGetValue(kind, out var existing))
                 return existing;
@@ -139,22 +142,30 @@ namespace CadViewer3D.Render
             return created;
         }
 
-        public static T GetPipeline<T>() where T : Pipeline, new()
+        public T GetPipeline<T>() where T : Pipeline, new()
         {
             if (!typeToKind.TryGetValue(typeof(T), out var kind))
                 throw new InvalidOperationException($"No PipelineKind registered for {typeof(T).Name}.");
             return (T)GetOrCreate(kind);
         }
 
-        public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType)
+        public GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType)
         {
             return GetPipeline(lineType, primitiveType, false);
         }
 
-        public static GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
+        public GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
         {
             var kind = SelectMeshPipeline(lineType, primitiveType, textured);
             return (GraphicsPipeline)GetOrCreate(kind);
+        }
+
+        public void Dispose()
+        {
+            foreach (var pipeline in pipelines.Values)
+                pipeline.Dispose();
+            pipelines.Clear();
+            ActiveDescriptor = null;
         }
     }
     class GraphicsPipeline : Pipeline
@@ -166,15 +177,26 @@ namespace CadViewer3D.Render
         private int _faceOpacityLocation = int.MinValue;
         private int _sketchyAmountLocation = int.MinValue;
 
-        ~GraphicsPipeline()
+        public override void Dispose()
         {
-            GL.DeleteVertexArray(vao);
+            if (vao > 0)
+            {
+                GL.DeleteVertexArray(vao);
+                vao = 0;
+            }
+            base.Dispose();
         }
 
         public override void Bind()
         {
+            Bind(null);
+        }
+
+        public void Bind(VisualStyleDescriptor? descriptor)
+        {
             base.Bind();
             GL.BindVertexArray(vao);
+            ApplyStyleUniforms(descriptor);
         }
 
         public void ApplyStyleUniforms(VisualStyleDescriptor? descriptor)
@@ -202,7 +224,7 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_sketchyAmountLocation, sketchy);
         }
 
-        public void Bind(int[] vbos)
+        public void Bind(int[] vbos, VisualStyleDescriptor? descriptor)
         {
             base.Bind();
             GL.BindVertexArray(vao);
@@ -227,7 +249,7 @@ namespace CadViewer3D.Render
                 GL.VertexBindingDivisor(e.location, e.divisor);
             }
 
-            ApplyStyleUniforms(PipelineManager.ActiveDescriptor);
+            ApplyStyleUniforms(descriptor);
         }
     }
 

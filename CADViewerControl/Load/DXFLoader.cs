@@ -453,16 +453,10 @@ namespace CadViewer3D.Load
             scene.Indices.RemoveRange(indexCount, scene.Indices.Count - indexCount);
             scene.InstanceAttributes.RemoveRange(instanceCount, scene.InstanceAttributes.Count - instanceCount);
             for (var i = scene.ImageTextures.Count - 1; i >= textureCount; i--)
-            {
-                scene.ImageTextures[i].Dispose();
                 scene.ImageTextures.RemoveAt(i);
-            }
 
             for (var i = scene.Layers.Count - 1; i >= layers.Length; i--)
-            {
-                scene.Layers[i].Dispose();
                 scene.Layers.RemoveAt(i);
-            }
 
             for (var i = 0; i < layers.Length; i++)
             {
@@ -704,7 +698,8 @@ namespace CadViewer3D.Load
             IReadOnlyList<GpuVector3> points,
             EntityObject entity,
             uint? color = null,
-            bool keepFilledInWireframe = false)
+            bool keepFilledInWireframe = false,
+            bool generateMeshEdges = true)
         {
             if (points.Count < 3)
                 return false;
@@ -715,6 +710,7 @@ namespace CadViewer3D.Load
 
             var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Triangles, color);
             mesh.KeepFilledInWireframe = keepFilledInWireframe;
+            mesh.GenerateMeshEdges = generateMeshEdges;
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];

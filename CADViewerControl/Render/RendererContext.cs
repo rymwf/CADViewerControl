@@ -1,0 +1,149 @@
+using System.Runtime.CompilerServices;
+using OpenTK.Graphics.OpenGL;
+using CadViewer3D.Camera;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
+using CameraType = CadViewer3D.Camera.Camera;
+using SceneData = CadViewer3D.Scene.Scene;
+
+namespace CadViewer3D.Render
+{
+    /// <summary>Renderer-owned state and resources for one OpenGL context.</summary>
+    internal sealed class RendererContext : IDisposable
+    {
+        private bool disposed;
+
+        internal PipelineManager Pipelines { get; } = new();
+
+        internal RenderScene UploadScene(SceneData scene)
+        {
+            ThrowIfDisposed();
+            scene.PrepareForRendering();
+            var resources = SceneGpuResources.Upload(scene);
+            return new RenderScene(scene, resources);
+        }
+
+        internal void Draw(RenderScene scene, ViewFrustum frustum, SceneData.SceneDrawFilter filter)
+        {
+            ThrowIfDisposed();
+            SceneRenderer.Draw(this, scene, frustum, filter);
+        }
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            Pipelines.Dispose();
+            disposed = true;
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(RendererContext));
+        }
+    }
+
+    /// <summary>A CPU scene uploaded into the owning renderer's OpenGL context.</summary>
+    internal sealed class RenderScene : IDisposable
+    {
+        private readonly List<ChunkDrawBatch> visibleBatches = [];
+        private bool disposed;
+
+        internal SceneData Data { get; }
+        internal SceneGpuResources Resources { get; }
+
+        internal RenderScene(SceneData data, SceneGpuResources resources)
+        {
+            Data = data;
+            Resources = resources;
+        }
+
+        internal void RebuildDrawBatches()
+        {
+            ThrowIfDisposed();
+            Data.RebuildDrawBatches();
+            Resources.UploadDrawCommands(Data);
+        }
+
+        internal void Draw(RendererContext renderer, ViewFrustum frustum, SceneData.SceneDrawFilter filter) =>
+            renderer.Draw(this, frustum, filter);
+
+        internal List<ChunkDrawBatch> CollectVisibleBatches(ViewFrustum frustum) =>
+            Data.CollectVisibleBatches(frustum, visibleBatches);
+
+        internal void RecordSubmittedBatchCount(int count) => Data.RecordSubmittedBatchCount(count);
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+            disposed = true;
+            Resources.Dispose();
+            Data.Dispose();
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(RenderScene));
+        }
+    }
+
+    internal static class SceneRenderer
+    {
+        internal static void Draw(
+            RendererContext renderer,
+            RenderScene renderScene,
+            ViewFrustum frustum,
+            SceneData.SceneDrawFilter filter)
+        {
+            var scene = renderScene.Data;
+            var resources = renderScene.Resources;
+            var batches = renderScene.CollectVisibleBatches(frustum);
+            var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
+            var pipelines = renderer.Pipelines;
+            GraphicsPipeline? boundPipeline = null;
+            var submitted = 0;
+
+            foreach (var batch in batches)
+            {
+                if (!filter.Accepts(batch))
+                    continue;
+
+                var textureHandle = resources.GetTextureHandle(batch.Key.TextureIndex);
+                var pipeline = pipelines.GetPipeline(batch.Key.LineType, batch.Key.PrimitiveType, textureHandle != 0);
+                if (!ReferenceEquals(boundPipeline, pipeline))
+                {
+                    boundPipeline = pipeline;
+                    pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                }
+
+                GL.ActiveTexture(TextureUnit.Texture0);
+                GL.BindTexture(TextureTarget.Texture2D, textureHandle);
+                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, resources.GetIndirectCommandHandle(batch.Chunk.Id));
+                if (batch.Key.UsesIndices)
+                {
+                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                    GL.MultiDrawElementsIndirect(
+                        batch.Key.PrimitiveType,
+                        DrawElementsType.UnsignedShort,
+                        (IntPtr)batch.CommandOffsetBytes,
+                        batch.CommandCount,
+                        Unsafe.SizeOf<ChunkDrawElementsCommand>());
+                }
+                else
+                {
+                    GL.MultiDrawArraysIndirect(
+                        batch.Key.PrimitiveType,
+                        (IntPtr)batch.CommandOffsetBytes,
+                        batch.CommandCount,
+                        Unsafe.SizeOf<ChunkDrawArraysCommand>());
+                }
+                submitted++;
+            }
+
+            scene.RecordSubmittedBatchCount(submitted);
+        }
+    }
+}
