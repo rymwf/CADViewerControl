@@ -885,6 +885,61 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData("25A")]
+    [InlineData("266")]
+    [InlineData("277")]
+    [InlineData("248")]
+    [InlineData("293")]
+    public void SolidOuterHatchFillsOnlyTheOutermostAreaInHatches1(string hatchHandle)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "hatches_1.dxf");
+        var document = DxfDocument.Load(path);
+        var hatch = Assert.Single(document.Entities.All.OfType<Hatch>(), entity => entity.Handle == hatchHandle);
+        var contours = hatch.BoundaryPaths
+            .Select(boundary => Assert.Single(boundary.Entities.OfType<Polyline2D>()))
+            .ToArray();
+        var expectedArea = Math.Abs(SignedArea(contours[0]));
+        if (contours.Length > 1)
+            expectedArea -= Math.Abs(SignedArea(contours[1]));
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(
+                outcome.Scene!.Layers.SelectMany(layer => layer.Meshes),
+                candidate => candidate.EntityHandle == hatchHandle && candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var area = 0.0;
+            for (var index = mesh.vertexOffset; index < mesh.vertexOffset + mesh.vertexCount; index += 3)
+            {
+                var a = outcome.Scene.Vertices[index].Position;
+                var b = outcome.Scene.Vertices[index + 1].Position;
+                var c = outcome.Scene.Vertices[index + 2].Position;
+                area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+            }
+
+            Assert.InRange(Math.Abs(area - expectedArea), 0, 0.05);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static double SignedArea(Polyline2D contour)
+        {
+            var vertices = contour.Vertexes.Select(vertex => vertex.Position).ToArray();
+            var area = 0.0;
+            for (var index = 0; index < vertices.Length; index++)
+            {
+                var current = vertices[index];
+                var next = vertices[(index + 1) % vertices.Length];
+                area += current.X * next.Y - next.X * current.Y;
+            }
+            return area / 2.0;
+        }
+    }
+
     [Fact]
     public void HatchTextboxInsideAnExistingHoleDoesNotRefillTheHole()
     {

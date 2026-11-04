@@ -58,14 +58,20 @@ namespace CadViewer3D.Load
             var fill = hatch.Pattern?.Fill ?? HatchFillType.PatternFill;
             if (fill == HatchFillType.SolidFill)
             {
+                var solidContours = contours;
                 LibTessDotNet.WindingRule windingRule;
                 if (hatch.Pattern?.Style == HatchStyle.Outer)
-                    windingRule = LibTessDotNet.WindingRule.Positive;
+                {
+                    // Outer fills only the first region inside each external contour. Keep its
+                    // immediate island boundary, but discard any deeper nested boundaries.
+                    solidContours = SelectOutermostAreaContours(contours);
+                    windingRule = LibTessDotNet.WindingRule.EvenOdd;
+                }
                 else if (hatch.Pattern?.Style == HatchStyle.Ignore)
                     windingRule = LibTessDotNet.WindingRule.AbsGeqTwo;
                 else
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
-                Common.Triangulate(contours, windingRule, out var tessellated);
+                Common.Triangulate(solidContours, windingRule, out var tessellated);
                 var triangles = tessellated.Chunk(2)
                     .Select(pair => Map(new netDxf.Vector2(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
                     .ToList();
@@ -463,6 +469,33 @@ namespace CadViewer3D.Load
                 HatchStyle.Ignore => containingContours > 0,
                 _ => containingContours % 2 == 1,
             };
+        }
+
+        private static List<List<PointF>> SelectOutermostAreaContours(IReadOnlyList<List<PointF>> contours)
+        {
+            var result = new List<List<PointF>>();
+            for (var index = 0; index < contours.Count; index++)
+            {
+                var contour = contours[index];
+                if (contour.Count < 3)
+                    continue;
+
+                // HATCH boundary loops are nested without crossing. A vertex of this loop lies
+                // inside each enclosing loop and on none of its own nested loops, so it reveals
+                // the loop's containment depth without depending on its winding direction.
+                var depth = 0;
+                var probe = contour[0];
+                for (var otherIndex = 0; otherIndex < contours.Count; otherIndex++)
+                {
+                    if (otherIndex != index && IsInsideContour(probe, contours[otherIndex]))
+                        depth++;
+                }
+
+                if (depth <= 1)
+                    result.Add(contour);
+            }
+
+            return result;
         }
 
         private static bool IsInsideContour(PointF point, IReadOnlyList<PointF> contour)
