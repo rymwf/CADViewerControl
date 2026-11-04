@@ -26,6 +26,8 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
+        private const int MaxHatchPatternSegments = 1024;
+
         private static bool AddEntity(SceneGraph scene, Hatch hatch, LoadContext context)
         {
             var contours = new List<List<PointF>>();
@@ -66,9 +68,11 @@ namespace CadViewer3D.Load
                 AddTriangles(scene, layer, triangles, hatch);
             }
 
-            var lineCount = fill == HatchFillType.PatternFill ? AddHatchPatternLines(scene, layer, hatch, contours) : 0;
+            var lineCount = 0;
             if (fill == HatchFillType.PatternFill)
             {
+                var hasDefinitions = hatch.Pattern?.LineDefinitions.Count > 0;
+                lineCount = AddHatchPatternLines(scene, layer, hatch, contours, out var truncated, out var unsupported);
                 if (lineCount == 0)
                 {
                     foreach (var contour in contours)
@@ -77,38 +81,101 @@ namespace CadViewer3D.Load
                         AddLineStrip(scene, layer, points, hatch, true);
                     }
                 }
-                AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
-                    lineCount == 0
-                        ? "HATCH pattern definition is unavailable; only its boundary was rendered."
-                        : "HATCH pattern is approximated by clipped pattern lines; dash segments are not preserved.");
+
+                var reasons = new List<string>();
+                if (!hasDefinitions)
+                    reasons.Add("line definitions are unavailable");
+                if (unsupported)
+                    reasons.Add("some line definitions could not be interpreted");
+                if (truncated)
+                    reasons.Add($"generation reached the {MaxHatchPatternSegments}-segment limit");
+                if (lineCount == 0)
+                    reasons.Add("only the boundary was rendered");
+                if (reasons.Count > 0)
+                {
+                    var patternName = string.IsNullOrWhiteSpace(hatch.Pattern?.Name) ? "(unnamed)" : hatch.Pattern.Name;
+                    AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                        $"HATCH pattern '{patternName}' was degraded: {string.Join("; ", reasons)}.");
+                }
             }
             return true;
         }
 
-        private static int AddHatchPatternLines(SceneGraph scene, ViewerLayer layer, Hatch hatch, List<List<PointF>> contours)
+        private static int AddHatchPatternLines(
+            SceneGraph scene,
+            ViewerLayer layer,
+            Hatch hatch,
+            List<List<PointF>> contours,
+            out bool truncated,
+            out bool unsupported)
         {
-            if (hatch.Pattern == null || hatch.Pattern.LineDefinitions.Count == 0)
+            truncated = false;
+            unsupported = false;
+            var pattern = hatch.Pattern;
+            if (pattern == null || pattern.LineDefinitions.Count == 0)
                 return 0;
+
+            var scale = Math.Abs(pattern.Scale);
+            if (!double.IsFinite(scale) || scale <= Epsilon ||
+                !double.IsFinite(pattern.Angle) ||
+                !double.IsFinite(pattern.Origin.X) || !double.IsFinite(pattern.Origin.Y))
+            {
+                unsupported = true;
+                return 0;
+            }
 
             var minX = contours.SelectMany(c => c).Min(p => p.X);
             var maxX = contours.SelectMany(c => c).Max(p => p.X);
             var minY = contours.SelectMany(c => c).Min(p => p.Y);
             var maxY = contours.SelectMany(c => c).Max(p => p.Y);
-            var diagonal = Math.Sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY));
+            var patternRotation = Common.Deg2Rad(pattern.Angle);
+            var patternCos = Math.Cos(patternRotation);
+            var patternSin = Math.Sin(patternRotation);
+            var lineSegments = new List<(PointF Start, PointF End)>();
+            var dots = new List<PointF>();
             var count = 0;
-            foreach (var definition in hatch.Pattern.LineDefinitions)
+            var inspectedLines = 0;
+
+            foreach (var definition in pattern.LineDefinitions)
             {
-                if (count >= 1024)
+                if (truncated)
                     break;
-                var angle = Common.Deg2Rad(definition.Angle + hatch.Pattern.Angle);
+
+                if (!double.IsFinite(definition.Angle) ||
+                    !double.IsFinite(definition.Origin.X) || !double.IsFinite(definition.Origin.Y) ||
+                    !double.IsFinite(definition.Delta.X) || !double.IsFinite(definition.Delta.Y))
+                {
+                    unsupported = true;
+                    continue;
+                }
+
+                var lineAngle = definition.Angle + pattern.Angle;
+                if (!double.IsFinite(lineAngle))
+                {
+                    unsupported = true;
+                    continue;
+                }
+                var angle = Common.Deg2Rad(lineAngle);
                 var direction = new PointF((float)Math.Cos(angle), (float)Math.Sin(angle));
                 var normal = new PointF(-direction.Y, direction.X);
-                var spacing = (float)(Math.Sqrt(definition.Delta.X * definition.Delta.X + definition.Delta.Y * definition.Delta.Y) * Math.Abs(hatch.Pattern.Scale));
-                if (spacing < 1e-4f)
-                    spacing = (float)Math.Max(diagonal / 16.0, 1.0);
-                var anchor = new PointF(
-                    (float)(hatch.Pattern.Origin.X + definition.Origin.X),
-                    (float)(hatch.Pattern.Origin.Y + definition.Origin.Y));
+                var normalStep = definition.Delta.Y * scale;
+                if (!double.IsFinite(normalStep) || Math.Abs(normalStep) <= Epsilon)
+                {
+                    unsupported = true;
+                    continue;
+                }
+
+                var localOriginX = definition.Origin.X * scale;
+                var localOriginY = definition.Origin.Y * scale;
+                var anchorX = pattern.Origin.X + localOriginX * patternCos - localOriginY * patternSin;
+                var anchorY = pattern.Origin.Y + localOriginX * patternSin + localOriginY * patternCos;
+                if (!double.IsFinite(anchorX) || !double.IsFinite(anchorY) ||
+                    Math.Abs(anchorX) > float.MaxValue || Math.Abs(anchorY) > float.MaxValue)
+                {
+                    unsupported = true;
+                    continue;
+                }
+                var anchor = new PointF((float)anchorX, (float)anchorY);
                 var minOffset = float.PositiveInfinity;
                 var maxOffset = float.NegativeInfinity;
                 foreach (var corner in new[] { new PointF(minX, minY), new PointF(minX, maxY), new PointF(maxX, minY), new PointF(maxX, maxY) })
@@ -117,30 +184,220 @@ namespace CadViewer3D.Load
                     minOffset = Math.Min(minOffset, projection);
                     maxOffset = Math.Max(maxOffset, projection);
                 }
-                var firstOffset = Math.Floor(minOffset / spacing) * spacing;
-                for (var offset = firstOffset; offset <= maxOffset && count < 1024; offset += spacing)
+
+                var firstLine = Math.Ceiling(Math.Min(minOffset / normalStep, maxOffset / normalStep));
+                var lastLine = Math.Floor(Math.Max(minOffset / normalStep, maxOffset / normalStep));
+                if (!double.IsFinite(firstLine) || !double.IsFinite(lastLine) ||
+                    Math.Abs(firstLine) > 9_000_000_000_000_000d || Math.Abs(lastLine) > 9_000_000_000_000_000d)
                 {
-                    var c = new PointF((float)(anchor.X + normal.X * offset), (float)(anchor.Y + normal.Y * offset));
-                    foreach (var (start, end) in ClipLineToContours(c, direction, contours))
+                    unsupported = true;
+                    continue;
+                }
+
+                var dashPattern = definition.DashPattern ?? [];
+                var scaledDashPattern = new double[dashPattern.Count];
+                var dashPeriod = 0.0;
+                var hasVisibleDash = false;
+                var invalidDashPattern = false;
+                for (var i = 0; i < dashPattern.Count; i++)
+                {
+                    var value = dashPattern[i] * scale;
+                    if (!double.IsFinite(value))
                     {
-                        AddLineStrip(
-                            scene,
-                            layer,
-                            [Map(new netDxf.Vector2(start.X, start.Y), hatch.Normal, hatch.Elevation), Map(new netDxf.Vector2(end.X, end.Y), hatch.Normal, hatch.Elevation)],
-                            hatch);
-                        count++;
-                        if (count >= 1024)
-                            break;
+                        invalidDashPattern = true;
+                        break;
                     }
+                    scaledDashPattern[i] = value;
+                    if (Math.Abs(value) > Epsilon)
+                        dashPeriod += Math.Abs(value);
+                    if (value > Epsilon || Math.Abs(value) <= Epsilon)
+                        hasVisibleDash = true;
+                }
+                if (invalidDashPattern || dashPattern.Count > 0 &&
+                    (!double.IsFinite(dashPeriod) || dashPeriod <= Epsilon || !hasVisibleDash))
+                {
+                    unsupported = true;
+                    continue;
+                }
+
+                var lineIndex = (long)firstLine;
+                var lastLineIndex = (long)lastLine;
+                for (; lineIndex <= lastLineIndex; lineIndex++)
+                {
+                    if (inspectedLines >= MaxHatchPatternSegments)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    inspectedLines++;
+
+                    var alongStep = definition.Delta.X * scale * lineIndex;
+                    var acrossStep = normalStep * lineIndex;
+                    if (!double.IsFinite(alongStep) || !double.IsFinite(acrossStep))
+                    {
+                        unsupported = true;
+                        break;
+                    }
+                    var lineOrigin = new PointF(
+                        (float)(anchor.X + direction.X * alongStep + normal.X * acrossStep),
+                        (float)(anchor.Y + direction.Y * alongStep + normal.Y * acrossStep));
+                    if (!float.IsFinite(lineOrigin.X) || !float.IsFinite(lineOrigin.Y))
+                    {
+                        unsupported = true;
+                        break;
+                    }
+                    foreach (var (start, end) in ClipLineToContours(lineOrigin, direction, contours, pattern.Style))
+                    {
+                        if (dashPattern.Count == 0)
+                        {
+                            if (!TryAddHatchPatternSegment(start, end, lineSegments, ref count))
+                            {
+                                truncated = true;
+                                break;
+                            }
+                            continue;
+                        }
+
+                        var startParameter = (start.X - lineOrigin.X) * direction.X + (start.Y - lineOrigin.Y) * direction.Y;
+                        var endParameter = (end.X - lineOrigin.X) * direction.X + (end.Y - lineOrigin.Y) * direction.Y;
+                        if (!AddDashedHatchPatternInterval(
+                                lineOrigin,
+                                direction,
+                                startParameter,
+                                endParameter,
+                                scaledDashPattern,
+                                dashPeriod,
+                                lineSegments,
+                                dots,
+                                ref count,
+                                out var invalidInterval))
+                        {
+                            truncated = true;
+                            break;
+                        }
+                        unsupported |= invalidInterval;
+                    }
+                    if (truncated || lineIndex == long.MaxValue)
+                        break;
                 }
             }
+
+            if (lineSegments.Count > 0)
+            {
+                var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Lines);
+                foreach (var (start, end) in lineSegments)
+                {
+                    scene.Vertices.Add(new ViewerVertex(Map(new netDxf.Vector2(start.X, start.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(Map(new netDxf.Vector2(end.X, end.Y), hatch.Normal, hatch.Elevation)));
+                }
+                mesh.vertexCount = (uint)(lineSegments.Count * 2);
+                mesh.LineType = LineType.Continuous;
+            }
+
+            if (dots.Count > 0)
+            {
+                var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Points);
+                foreach (var point in dots)
+                    scene.Vertices.Add(new ViewerVertex(Map(new netDxf.Vector2(point.X, point.Y), hatch.Normal, hatch.Elevation)));
+                mesh.vertexCount = (uint)dots.Count;
+                mesh.LineType = LineType.Continuous;
+            }
+
             return count;
+        }
+
+        private static bool TryAddHatchPatternSegment(
+            PointF start,
+            PointF end,
+            List<(PointF Start, PointF End)> output,
+            ref int count)
+        {
+            if (count >= MaxHatchPatternSegments)
+                return false;
+            var dx = start.X - end.X;
+            var dy = start.Y - end.Y;
+            if (dx * dx + dy * dy <= Epsilon * Epsilon)
+                return true;
+            output.Add((start, end));
+            count++;
+            return true;
+        }
+
+        private static bool AddDashedHatchPatternInterval(
+            PointF lineOrigin,
+            PointF direction,
+            double start,
+            double end,
+            IReadOnlyList<double> dashPattern,
+            double period,
+            List<(PointF Start, PointF End)> lineSegments,
+            List<PointF> dots,
+            ref int count,
+            out bool unsupported)
+        {
+            unsupported = false;
+            var cycleStart = Math.Floor(start / period) * period;
+            if (!double.IsFinite(cycleStart) || Math.Abs(cycleStart) > 9_000_000_000_000_000d)
+            {
+                unsupported = true;
+                return true;
+            }
+
+            while (cycleStart <= end + Epsilon)
+            {
+                var cursor = cycleStart;
+                foreach (var dash in dashPattern)
+                {
+                    var length = Math.Abs(dash);
+                    if (length <= Epsilon)
+                    {
+                        if (cursor >= start - Epsilon && cursor <= end + Epsilon)
+                        {
+                            if (count >= MaxHatchPatternSegments)
+                                return false;
+                            dots.Add(new PointF(
+                                (float)(lineOrigin.X + direction.X * cursor),
+                                (float)(lineOrigin.Y + direction.Y * cursor)));
+                            count++;
+                        }
+                        continue;
+                    }
+
+                    var next = cursor + length;
+                    if (dash > Epsilon)
+                    {
+                        var clippedStart = Math.Max(cursor, start);
+                        var clippedEnd = Math.Min(next, end);
+                        if (clippedEnd - clippedStart > Epsilon)
+                        {
+                            if (count >= MaxHatchPatternSegments)
+                                return false;
+                            lineSegments.Add((
+                                new PointF((float)(lineOrigin.X + direction.X * clippedStart), (float)(lineOrigin.Y + direction.Y * clippedStart)),
+                                new PointF((float)(lineOrigin.X + direction.X * clippedEnd), (float)(lineOrigin.Y + direction.Y * clippedEnd))));
+                            count++;
+                        }
+                    }
+                    cursor = next;
+                }
+
+                var nextCycle = cycleStart + period;
+                if (nextCycle <= cycleStart)
+                {
+                    unsupported = true;
+                    return true;
+                }
+                cycleStart = nextCycle;
+            }
+
+            return true;
         }
 
         private static IEnumerable<(PointF Start, PointF End)> ClipLineToContours(
             PointF origin,
             PointF direction,
-            IReadOnlyList<List<PointF>> contours)
+            IReadOnlyList<List<PointF>> contours,
+            HatchStyle style)
         {
             var intersections = new List<double>();
             foreach (var contour in contours)
@@ -180,7 +437,7 @@ namespace CadViewer3D.Load
                 var middle = new PointF(
                     (float)(origin.X + middleT * direction.X),
                     (float)(origin.Y + middleT * direction.Y));
-                if (!IsInsideContours(middle, contours))
+                if (!IsInsideContours(middle, contours, style))
                     continue;
                 yield return (
                     new PointF((float)(origin.X + startT * direction.X), (float)(origin.Y + startT * direction.Y)),
@@ -188,9 +445,9 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours)
+        private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours, HatchStyle style)
         {
-            var inside = false;
+            var containingContours = 0;
             foreach (var contour in contours)
             {
                 var contourInside = false;
@@ -203,9 +460,14 @@ namespace CadViewer3D.Load
                         contourInside = !contourInside;
                 }
                 if (contourInside)
-                    inside = !inside;
+                    containingContours++;
             }
-            return inside;
+            return style switch
+            {
+                HatchStyle.Outer => containingContours == 1,
+                HatchStyle.Ignore => containingContours > 0,
+                _ => containingContours % 2 == 1,
+            };
         }
 
         private static bool ClipLineToBounds(

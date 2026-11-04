@@ -922,11 +922,260 @@ public sealed class DxfLoaderTests
                 return false;
             });
             Assert.True(hasClippedPatternSpan);
-            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
             outcome.Scene.Dispose();
         }
         finally
         {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchUsesDeltaYForSpacingAndDeltaXForDashPhase()
+    {
+        var boundary = Rectangle(0, 0, 20, 12);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(2, 4)
+        };
+        line.DashPattern.AddRange([3, -2]);
+        var hatch = new Hatch(
+            new HatchPattern("DELTA_TEST", [line]),
+            [new HatchBoundaryPath(new EntityObject[] { boundary })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetLineSegments(outcome.Scene!);
+            Assert.Contains(segments, segment => SegmentMatches(segment, 2, 4, 5, 4));
+            Assert.Contains(segments, segment => SegmentMatches(segment, 7, 4, 10, 4));
+            Assert.DoesNotContain(segments, segment => Math.Abs(segment.Start.Y - 5) < 1e-4);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchRendersMultipleLineFamilies()
+    {
+        static HatchPatternLineDefinition Family(double angle) => new()
+        {
+            Angle = angle,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 5)
+        };
+
+        var hatch = new Hatch(
+            new HatchPattern("CROSS_TEST", [Family(0), Family(90)]),
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 10) })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetLineSegments(outcome.Scene!);
+            Assert.Contains(segments, segment => SegmentMatches(segment, 0, 5, 10, 5));
+            Assert.Contains(segments, segment => SegmentMatches(segment, 5, 0, 5, 10));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchAppliesPatternScaleRotationAndOrigin()
+    {
+        var boundary = Rectangle(0, 0, 20, 20);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(2, 0),
+            Delta = new netDxf.Vector2(0, 5)
+        };
+        line.DashPattern.AddRange([3, -2]);
+        var pattern = new HatchPattern("TRANSFORM_TEST", [line])
+        {
+            Origin = new netDxf.Vector2(10, 0),
+            Angle = 90,
+            Scale = 2
+        };
+        var hatch = new Hatch(pattern, [new HatchBoundaryPath(new EntityObject[] { boundary })], false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetLineSegments(outcome.Scene!);
+            Assert.Contains(segments, segment => SegmentMatches(segment, 10, 4, 10, 10));
+            Assert.Contains(segments, segment => SegmentMatches(segment, 10, 14, 10, 20));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchClipsDashSegmentsAroundInteriorHoles()
+    {
+        var outer = Rectangle(0, 0, 10, 10);
+        var inner = Rectangle(3, 3, 7, 7);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 5)
+        };
+        line.DashPattern.AddRange([20]);
+        var hatch = new Hatch(
+            new HatchPattern("HOLE_TEST", [line]),
+            [
+                new HatchBoundaryPath(new EntityObject[] { outer }),
+                new HatchBoundaryPath(new EntityObject[] { inner })
+            ],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetLineSegments(outcome.Scene!);
+            Assert.Contains(segments, segment => SegmentMatches(segment, 0, 5, 3, 5));
+            Assert.Contains(segments, segment => SegmentMatches(segment, 7, 5, 10, 5));
+            Assert.DoesNotContain(segments, segment =>
+                Math.Abs(segment.Start.Y - 5) < 1e-4 &&
+                Math.Min(segment.Start.X, segment.End.X) < 7 &&
+                Math.Max(segment.Start.X, segment.End.X) > 3);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ZeroLengthPatternDashesProducePointGeometry()
+    {
+        var boundary = Rectangle(0, 0, 10, 10);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 5)
+        };
+        line.DashPattern.AddRange([0, -5]);
+        var hatch = new Hatch(
+            new HatchPattern("DOT_TEST", [line]),
+            [new HatchBoundaryPath(new EntityObject[] { boundary })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var pointMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points)
+                .ToArray();
+            Assert.NotEmpty(pointMeshes);
+            Assert.Contains(pointMeshes.SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                    .Select(index => outcome.Scene.Vertices[mesh.vertexOffset + index].Position)),
+                point => Math.Abs(point.X - 5) < 1e-4 && Math.Abs(point.Y - 5) < 1e-4);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchReportsMissingDefinitionsAndGenerationLimit()
+    {
+        var missing = new Hatch(
+            new HatchPattern("MISSING_TEST", Array.Empty<HatchPatternLineDefinition>()),
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 10) })],
+            false);
+        var missingOutcome = LoadHatch(missing, out var missingPath);
+        try
+        {
+            var issue = Assert.Single(missingOutcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("MISSING_TEST", issue.Message);
+            Assert.False(string.IsNullOrWhiteSpace(issue.EntityHandle));
+        }
+        finally
+        {
+            missingOutcome.Scene?.Dispose();
+            File.Delete(missingPath);
+        }
+
+        var denseLine = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 1)
+        };
+        var dense = new Hatch(
+            new HatchPattern("DENSE_TEST", [denseLine]),
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 2000) })],
+            false);
+        var denseOutcome = LoadHatch(dense, out var densePath);
+        try
+        {
+            var issue = Assert.Single(denseOutcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("DENSE_TEST", issue.Message);
+            Assert.Contains("1024", issue.Message);
+            Assert.False(string.IsNullOrWhiteSpace(issue.EntityHandle));
+            var generatedLineVertices = denseOutcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Sum(mesh => (int)mesh.vertexCount);
+            Assert.InRange(generatedLineVertices, 1, 2048);
+        }
+        finally
+        {
+            denseOutcome.Scene?.Dispose();
+            File.Delete(densePath);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchReportsUnsupportedLineDefinitions()
+    {
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(1, 0)
+        };
+        var hatch = new Hatch(
+            new HatchPattern("ZERO_SPACING_TEST", [line]),
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 10) })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("ZERO_SPACING_TEST", issue.Message);
+            Assert.Contains("could not be interpreted", issue.Message);
+            Assert.False(string.IsNullOrWhiteSpace(issue.EntityHandle));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
             File.Delete(path);
         }
     }
@@ -1157,6 +1406,51 @@ public sealed class DxfLoaderTests
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
         document.Save(path);
         return path;
+    }
+
+    private static DxfLoadOutcome LoadHatch(Hatch hatch, out string path)
+    {
+        path = Save(document => document.Entities.Add(hatch));
+        return DXFLoader.Load(path);
+    }
+
+    private static Polyline2D Rectangle(double minX, double minY, double maxX, double maxY) => new(
+        [
+            new netDxf.Vector2(minX, minY),
+            new netDxf.Vector2(maxX, minY),
+            new netDxf.Vector2(maxX, maxY),
+            new netDxf.Vector2(minX, maxY)
+        ],
+        true);
+
+    private static List<(GpuVector3 Start, GpuVector3 End)> GetLineSegments(SceneGraph scene)
+    {
+        var segments = new List<(GpuVector3 Start, GpuVector3 End)>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Meshes)
+                     .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines))
+        {
+            for (var i = 0; i + 1 < (int)mesh.vertexCount; i += 2)
+            {
+                segments.Add((
+                    scene.Vertices[mesh.vertexOffset + i].Position,
+                    scene.Vertices[mesh.vertexOffset + i + 1].Position));
+            }
+        }
+        return segments;
+    }
+
+    private static bool SegmentMatches(
+        (GpuVector3 Start, GpuVector3 End) segment,
+        float startX,
+        float startY,
+        float endX,
+        float endY)
+    {
+        static bool Near(GpuVector3 point, float x, float y) =>
+            Math.Abs(point.X - x) < 1e-4f && Math.Abs(point.Y - y) < 1e-4f;
+
+        return Near(segment.Start, startX, startY) && Near(segment.End, endX, endY) ||
+               Near(segment.Start, endX, endY) && Near(segment.End, startX, startY);
     }
 
     private static bool PointInTriangle(

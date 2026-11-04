@@ -31,10 +31,12 @@ public sealed class VisualStyleTests
     {
         var face = CreateBatch(PrimitiveType.Triangles);
         var nativeLine = CreateBatch(PrimitiveType.Lines);
+        var nativePoint = CreateBatch(PrimitiveType.Points);
         var meshEdge = CreateBatch(PrimitiveType.Lines, DrawBatchKind.MeshEdges);
 
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(face));
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(nativeLine));
+        Assert.True(Scene.SceneDrawFilter.NativeLinesOnly.Accepts(nativePoint));
         Assert.True(Scene.SceneDrawFilter.MeshEdgesOnly.Accepts(meshEdge));
     }
 

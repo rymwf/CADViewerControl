@@ -310,7 +310,7 @@ namespace CadViewer3D.Scene
             }
 
             private static bool IsLinePrimitive(PrimitiveType type) =>
-                type is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop or
+                type is PrimitiveType.Points or PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop or
                         PrimitiveType.LinesAdjacency or PrimitiveType.LineStripAdjacency;
         }
 
