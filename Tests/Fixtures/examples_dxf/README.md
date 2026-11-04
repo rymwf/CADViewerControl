@@ -1,0 +1,23 @@
+DXF Example Files
+=================
+
+This directory contains the DXF corpus used by `ExampleDxfCorpusTests` to check
+the loader's expected status and entity counts for every model. The `image/`
+subdirectory is kept because `images.dxf` references those raster files.
+
+The original example collection and its `create_*.py` scripts live outside this
+test fixture set; generated scripts are not required to run the regression tests.
+`Minimal_DXF_AC1006.dxf` and `Minimal_DXF_AC1009.dxf` are expected to be rejected
+because the current loader requires AutoCAD 2000 or later.
+
+Some models currently produce `PartialSuccess` as a recorded baseline: the
+`3dface.dxf` and MTEXT column samples include unsupported entities, while
+`image/images.dxf` references an `image4.jpg` that is not part of the source
+collection. The corpus test records their loaded/skipped counts and diagnostic
+counts so changes to these behaviors are visible.
+
+The example files in this folder show various DXF features as ready-to-use DXF 
+files to validate DXF viewers, such as the `drawing` add-on supplied.
+
+The scripts `"create_*.py"` are used to create additional DXF sample files by 
+*ezdxf* in order not to unnecessarily enlarge the repository.

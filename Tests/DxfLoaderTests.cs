@@ -50,7 +50,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void CirclesWithNonPositiveRadiusAreSkipped()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "circle_radius_le_0.dxf");
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "circle_radius_le_0.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1015,7 +1015,7 @@ public sealed class DxfLoaderTests
     [InlineData("293")]
     public void SolidOuterHatchFillsOnlyTheOutermostAreaInHatches1(string hatchHandle)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "hatches_1.dxf");
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatches_1.dxf");
         var document = DxfDocument.Load(path);
         var hatch = Assert.Single(document.Entities.All.OfType<Hatch>(), entity => entity.Handle == hatchHandle);
         var contours = hatch.BoundaryPaths
