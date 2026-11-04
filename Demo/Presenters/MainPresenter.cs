@@ -281,24 +281,36 @@ namespace Demo.Presenters
 
             _viewer.SetLayerVisibility(node.Name, isVisible);
             node.IsVisible = isVisible;
+            // Visual cascade only: keep entity.Visible; restore when layer is shown again.
+            ApplyLayerChildrenEyeVisual(node, isVisible);
         }
 
         public void OnEntityEyeToggled(EntityItemNode node, bool isVisible)
         {
             if (!node.CanToggleVisibility)
             {
-                node.IsVisible = node.HasGeometry && _viewer.GetEntityVisibility(node.Id);
+                node.IsVisible = EffectiveEntityEyeVisible(node);
+                return;
+            }
+
+            var parent = FindParentLayer(node);
+            // Real layer off: child eyes are visually cascaded shut; ignore clicks so we don't
+            // silently flip entity.Visible underneath a closed parent.
+            if (parent != null && parent.Name != UnspecifiedLayerLabel && !parent.IsVisible)
+            {
+                node.IsVisible = false;
                 return;
             }
 
             if (!_viewer.SetEntityVisibility(node.Id, isVisible))
             {
-                node.IsVisible = _viewer.GetEntityVisibility(node.Id);
+                node.IsVisible = EffectiveEntityEyeVisible(node);
                 return;
             }
 
             node.IsVisible = isVisible;
-            SyncUnspecifiedLayerEyeFromChildren();
+            if (parent?.Name == UnspecifiedLayerLabel)
+                SyncUnspecifiedLayerEyeFromChildren();
         }
 
         private async void LoadPath(string path)
@@ -357,12 +369,16 @@ namespace Demo.Presenters
 
             foreach (var group in groups)
             {
-                var children = group.OrderBy(s => s.Id).Select(CreateEntityItemNode).ToList();
                 bool isUnspecified = group.Key == UnspecifiedLayerLabel;
+                bool layerGateVisible = isUnspecified || _viewer.GetLayerVisibility(group.Key);
+                var children = group
+                    .OrderBy(s => s.Id)
+                    .Select(summary => CreateEntityItemNode(summary, layerGateVisible))
+                    .ToList();
                 bool canToggleLayer = !isUnspecified || children.Any(child => child.CanToggleVisibility);
                 bool layerVisible = isUnspecified
                     ? children.Where(child => child.CanToggleVisibility).All(child => child.IsVisible)
-                    : _viewer.GetLayerVisibility(group.Key);
+                    : layerGateVisible;
 
                 var layerNode = new EntityLayerNode(group.Key, canToggleLayer, layerVisible);
                 foreach (var child in children)
@@ -371,7 +387,7 @@ namespace Demo.Presenters
             }
         }
 
-        private EntityItemNode CreateEntityItemNode(ViewerEntitySummary summary)
+        private EntityItemNode CreateEntityItemNode(ViewerEntitySummary summary, bool layerGateVisible)
         {
             var type = string.IsNullOrWhiteSpace(summary.EntityType) ? "Entity" : summary.EntityType;
             var handle = string.IsNullOrWhiteSpace(summary.Handle)
@@ -380,8 +396,48 @@ namespace Demo.Presenters
             var label = summary.HasGeometry
                 ? $"{type}  {handle}"
                 : $"{type}  {handle}（跳过）";
-            bool isVisible = summary.HasGeometry && _viewer.GetEntityVisibility(summary.Id);
+            bool isVisible = summary.HasGeometry
+                && layerGateVisible
+                && _viewer.GetEntityVisibility(summary.Id);
             return new EntityItemNode(summary.Id, label, summary.HasGeometry, isVisible);
+        }
+
+        private void ApplyLayerChildrenEyeVisual(EntityLayerNode layerNode, bool layerVisible)
+        {
+            foreach (var child in layerNode.Children)
+            {
+                if (!child.CanToggleVisibility)
+                    continue;
+
+                child.IsVisible = layerVisible && _viewer.GetEntityVisibility(child.Id);
+            }
+        }
+
+        private EntityLayerNode? FindParentLayer(EntityItemNode item)
+        {
+            foreach (var layer in EntityTree)
+            {
+                if (layer.Children.Contains(item))
+                    return layer;
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Eye UI for an entity: AND of layer gate (real layers) and entity.Visible.
+        /// </summary>
+        private bool EffectiveEntityEyeVisible(EntityItemNode node)
+        {
+            if (!node.HasGeometry)
+                return false;
+
+            bool entityVisible = _viewer.GetEntityVisibility(node.Id);
+            var parent = FindParentLayer(node);
+            if (parent == null || parent.Name == UnspecifiedLayerLabel)
+                return entityVisible;
+
+            return parent.IsVisible && entityVisible;
         }
 
         private void SyncUnspecifiedLayerEyeFromChildren()
@@ -411,7 +467,12 @@ namespace Demo.Presenters
                     continue;
                 }
 
-                layerNode.IsVisible = _viewer.GetLayerVisibility(layerNode.Name);
+                bool layerVisible = _viewer.GetLayerVisibility(layerNode.Name);
+                if (layerNode.IsVisible == layerVisible)
+                    continue;
+
+                layerNode.IsVisible = layerVisible;
+                ApplyLayerChildrenEyeVisual(layerNode, layerVisible);
             }
         }
 
