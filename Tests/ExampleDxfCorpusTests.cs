@@ -1,6 +1,7 @@
 using System.IO;
 using CadViewer3D;
 using CadViewer3D.Load;
+using CadViewer3D.Scene;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -185,6 +186,37 @@ public sealed class ExampleDxfCorpusTests
                 mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFFFF0000u);
             Assert.Contains(scene.Layers.Single(layer => layer.Name == "RED").Meshes,
                 mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFF0000FFu);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void NestedDimensionKeepsRedArrowheadsAndDimensionLine()
+    {
+        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var path = Path.Combine(examplesDirectory, "dimension_in_nested_blocks.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var redMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFF0000FFu)
+                .ToArray();
+
+            bool ContainsPoint(Mesh mesh, float x, float y) =>
+                Enumerable.Range(0, (int)mesh.vertexCount)
+                    .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
+                    .Any(point => MathF.Abs(point.X - x) < 0.01f && MathF.Abs(point.Y - y) < 0.01f);
+
+            Assert.Contains(redMeshes, mesh =>
+                ContainsPoint(mesh, 31f, 33.838764f) && ContainsPoint(mesh, 39f, 33.838764f));
+            Assert.Contains(redMeshes, mesh => ContainsPoint(mesh, 30f, 33.838764f));
+            Assert.Contains(redMeshes, mesh => ContainsPoint(mesh, 40f, 33.838764f));
         }
         finally
         {

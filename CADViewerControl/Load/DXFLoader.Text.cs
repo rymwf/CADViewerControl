@@ -530,7 +530,11 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Dimension dimension, LoadContext context)
         {
-            dimension.Update();
+            var blockHasExplicitColors = dimension.Block?.Entities.Any(entity =>
+                !entity.Color.IsByBlock && !entity.Color.IsByLayer) == true;
+            if (!blockHasExplicitColors)
+                dimension.Update();
+
             if (dimension.Block != null && dimension.Block.Entities.Count > 0)
             {
                 var loaded = false;
