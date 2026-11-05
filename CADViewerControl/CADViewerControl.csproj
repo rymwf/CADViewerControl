@@ -19,4 +19,8 @@
     <InternalsVisibleTo Include="CADViewerControl.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Fonts\simplex.shx" LogicalName="CadViewer3D.Load.simplex.shx" />
+  </ItemGroup>
+
 </Project>

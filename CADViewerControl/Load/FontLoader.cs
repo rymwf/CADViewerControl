@@ -174,7 +174,8 @@ namespace CadViewer3D.Load
                 return path;
 
             using var fonts = new InstalledFontCollection();
-            using var latinFont = CreateFont(fonts, latinFontName, size, "Arial");
+            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial");
             using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong");
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
@@ -183,14 +184,17 @@ namespace CadViewer3D.Load
 
             var run = new StringBuilder();
             Font? runFont = null;
+            var runUsesShx = false;
             var offsetX = 0f;
             foreach (var rune in text.EnumerateRunes())
             {
                 var isCjk = IsCjkRune(rune);
                 var font = isCjk ? cjkFont : latinFont;
-                if (run.Length > 0 && !SameFont(runFont!, font))
+                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
                     FlushRun();
                 runFont ??= font;
+                runUsesShx = usesShx;
                 run.Append(rune.ToString());
             }
             FlushRun();
@@ -203,16 +207,33 @@ namespace CadViewer3D.Load
                     return;
 
                 var value = run.ToString();
-                using var segment = new GraphicsPath();
-                segment.AddString(
+                if (runUsesShx)
+                {
+                    using var shxSegment = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    if (shxSegment.PointCount > 0)
+                    {
+                        using var transform = new Matrix();
+                        transform.Translate(offsetX, 0);
+                        shxSegment.Transform(transform);
+                        path.AddPath(shxSegment, false);
+                    }
+                    offsetX += shxAdvance;
+                    run.Clear();
+                    runFont = null;
+                    runUsesShx = false;
+                    return;
+                }
+
+                using var systemFontSegment = new GraphicsPath();
+                systemFontSegment.AddString(
                     value,
                     runFont.FontFamily,
                     (int)runFont.Style,
                     runFont.Size,
                     new PointF(offsetX, 0),
                     format);
-                NormalizeToBaseline(segment, runFont.FontFamily, runFont.Style, runFont.Size);
-                path.AddPath(segment, false);
+                NormalizeToBaseline(systemFontSegment, runFont.FontFamily, runFont.Style, runFont.Size);
+                path.AddPath(systemFontSegment, false);
                 offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width;
                 run.Clear();
                 runFont = null;

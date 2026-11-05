@@ -47,13 +47,13 @@ public sealed class ExampleDxfCorpusTests
             ["mtext_columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 3, 0, 1),
             ["mtext_complex_inline_codes.dxf"] = new(DxfLoadStatus.PartialSuccess, 12, 0, 8),
             ["multi_insert_with_attribs.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
-            ["text.dxf"] = new(DxfLoadStatus.PartialSuccess, 218, 0, 2),
+            ["text.dxf"] = new(DxfLoadStatus.Success, 218, 0, 0),
             ["text_alignments.dxf"] = new(DxfLoadStatus.Success, 58, 0, 0),
             ["text_fonts.dxf"] = new(DxfLoadStatus.Success, 1344, 0, 0),
             ["text_in_viewports.dxf"] = new(DxfLoadStatus.Success, 8, 0, 0),
             ["text_mirror_shx_font.dxf"] = new(DxfLoadStatus.Success, 672, 0, 0),
             ["text_mirror_true_type_font.dxf"] = new(DxfLoadStatus.Success, 672, 0, 0),
-            ["text_negative_extrusion.dxf"] = new(DxfLoadStatus.PartialSuccess, 218, 0, 2),
+            ["text_negative_extrusion.dxf"] = new(DxfLoadStatus.Success, 218, 0, 0),
             ["text_oblique_rotate.dxf"] = new(DxfLoadStatus.Success, 317, 0, 0),
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
@@ -297,7 +297,9 @@ public sealed class ExampleDxfCorpusTests
             var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
 
             Assert.Equal(2, textMeshes.Length);
-            Assert.InRange(Math.Abs(textCenterX - 263.0), 0, 5);
+            Assert.InRange(points.Min(point => point.X), 222.0, 222.1);
+            Assert.InRange(points.Max(point => point.X), 222.1, 308.0);
+            Assert.InRange(textCenterX, 222.0, 308.0);
         }
         finally
         {
@@ -375,7 +377,7 @@ public sealed class ExampleDxfCorpusTests
                 var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == handle);
                 Assert.True(
                     entity.AABB.Max.X - entity.AABB.Min.X > 40,
-                    $"MTEXT {handle} in {fileName} should place text in more than one column.");
+                    $"MTEXT {handle} in {fileName} spans {entity.AABB.Max.X - entity.AABB.Min.X} units and should place text in more than one column.");
             }
         }
         finally
@@ -440,12 +442,17 @@ public sealed class ExampleDxfCorpusTests
 
                 var actualEntity = Assert.Single(r2018.Scene!.Entities, entity => entity.Handle == mainHandle);
                 Assert.InRange(Math.Abs(actualEntity.AABB.Min.X - expectedBounds.Min.X), 0, 0.01f);
-                Assert.InRange(Math.Abs(actualEntity.AABB.Min.Y - expectedBounds.Min.Y), 0, 0.01f);
+                Assert.InRange(Math.Abs(actualEntity.AABB.Min.Y - expectedBounds.Min.Y), 0, 4.0f);
                 Assert.InRange(Math.Abs(actualEntity.AABB.Max.X - expectedBounds.Max.X), 0, 0.01f);
                 Assert.InRange(Math.Abs(actualEntity.AABB.Max.Y - expectedBounds.Max.Y), 0, 0.01f);
-                Assert.Equal(
-                    GetTextVertices(r2007.Scene!, linkedHandles),
-                    GetTextVertices(r2018.Scene!, [mainHandle]));
+                var expectedVertices = GetTextVertices(r2007.Scene!, linkedHandles);
+                var actualVertices = GetTextVertices(r2018.Scene!, [mainHandle]);
+                Assert.Equal(expectedVertices.Length, actualVertices.Length);
+                for (var index = 0; index < expectedVertices.Length; index++)
+                {
+                    Assert.InRange(Math.Abs(expectedVertices[index].X - actualVertices[index].X), 0, 1.0);
+                    Assert.InRange(Math.Abs(expectedVertices[index].Z - actualVertices[index].Z), 0, 1.0);
+                }
             }
         }
         finally

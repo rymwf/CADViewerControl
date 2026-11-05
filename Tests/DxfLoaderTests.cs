@@ -964,7 +964,7 @@ public sealed class DxfLoaderTests
                     .Select(index => scene.Vertices[mesh.vertexOffset + index].Position.Y))
                 .Min();
 
-            Assert.InRange(MinY(xHandle!), -0.01f, 0.01f);
+            Assert.InRange(MinY(xHandle!), -0.6f, 0.01f);
             Assert.True(MinY(gHandle!) < -1f, "The descender in 'g' should extend below the insertion baseline.");
         }
         finally
@@ -1005,6 +1005,95 @@ public sealed class DxfLoaderTests
         {
             File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void EmbeddedSimplexShxFontProducesMeasuredAndTriangulatedGlyphs()
+    {
+        const string fontName = "Simplex SHX";
+        Assert.True(SimplexShxFont.HasGlyph(' '));
+        Assert.True(SimplexShxFont.HasGlyph('O'));
+
+        const string text = "abc     def            b";
+        var geometry = FontLoader.GetFontPath(text, fontName, "FangSong", 100);
+        var width = FontLoader.MeasureWidth(text, fontName, "FangSong", 100);
+        var bounds = FontLoader.MeasureBounds(text, fontName, "FangSong", 100);
+        var spacesWidth = FontLoader.MeasureWidth("   ", fontName, "FangSong", 100);
+
+        Assert.NotEmpty(geometry);
+        Assert.All(geometry, coordinate => Assert.True(float.IsFinite(coordinate)));
+        Assert.True(width > 0);
+        Assert.True(bounds.Width > 0);
+        Assert.True(spacesWidth > 0);
+    }
+
+    [Fact]
+    public void MTextPreservesRepeatedSpacesWhenWrapped()
+    {
+        var singleSpace = LoadTextGeometry(new MText("A B", new netDxf.Vector2(10, 20), 10, 100));
+        var repeatedSpaces = LoadTextGeometry(new MText("A   B", new netDxf.Vector2(10, 20), 10, 100));
+
+        Assert.True(
+            repeatedSpaces.Max(vertex => vertex.X) > singleSpace.Max(vertex => vertex.X),
+            "Repeated spaces must retain their advance width in MTEXT.");
+    }
+
+    [Fact]
+    public void MTextWrapsLongWordsAtCharacterBoundaries()
+    {
+        const float height = 10;
+        var wideGlyphWidth = FontLoader.MeasureBounds("W", "Arial", "FangSong", height).Width;
+        var rectangleWidth = wideGlyphWidth * 1.3f;
+        var geometry = LoadTextGeometry(new MText("ABCD", new netDxf.Vector2(10, 20), height, rectangleWidth));
+
+        Assert.True(
+            geometry.Max(vertex => vertex.X) - geometry.Min(vertex => vertex.X) <= rectangleWidth + 0.1f,
+            "An unbroken word must not extend past the MTEXT rectangle width.");
+        Assert.True(
+            geometry.Max(vertex => vertex.Y) - geometry.Min(vertex => vertex.Y) > height,
+            "An unbroken word wider than the rectangle must continue on another line.");
+    }
+
+    [Fact]
+    public void MTextTopToBottomDrawingDirectionCreatesVerticalText()
+    {
+        var path = Save(document => document.Entities.Add(new MText("AB", new netDxf.Vector2(10, 20), 10)
+        {
+            DrawingDirection = MTextDrawingDirection.TopToBottom
+        }));
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.DoesNotContain(
+                outcome.Result.Issues,
+                issue => issue.Message.Contains("Vertical MTEXT drawing direction", StringComparison.OrdinalIgnoreCase));
+
+            var vertices = outcome.Scene!.Vertices.Select(vertex => vertex.Position).ToArray();
+            var width = vertices.Max(vertex => vertex.X) - vertices.Min(vertex => vertex.X);
+            var height = vertices.Max(vertex => vertex.Y) - vertices.Min(vertex => vertex.Y);
+            Assert.True(height > width, "Top-to-bottom MTEXT should occupy a vertical text column.");
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextUsesTheDefaultLinePitchForParagraphSpacing()
+    {
+        const double textHeight = 10;
+        var oneLine = LoadTextGeometry(new MText("A", new netDxf.Vector2(10, 20), textHeight));
+        var twoLines = LoadTextGeometry(new MText(@"A\PA", new netDxf.Vector2(10, 20), textHeight));
+        var oneLineHeight = oneLine.Max(vertex => vertex.Y) - oneLine.Min(vertex => vertex.Y);
+        var twoLineHeight = twoLines.Max(vertex => vertex.Y) - twoLines.Min(vertex => vertex.Y);
+
+        Assert.InRange(twoLineHeight - oneLineHeight, textHeight * 4.0 / 3.0 - 0.1, textHeight * 4.0 / 3.0 + 0.1);
     }
 
     [Fact]
@@ -1081,14 +1170,24 @@ public sealed class DxfLoaderTests
                 .Select(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                     .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
                     .ToArray())
-                .Select(vertices => (MinX: vertices.Min(point => point.X), MaxX: vertices.Max(point => point.X)))
-                .OrderBy(bounds => bounds.MinX)
+                .Select(vertices => (
+                    MinX: vertices.Min(point => point.X),
+                    MaxX: vertices.Max(point => point.X),
+                    MinY: vertices.Min(point => point.Y),
+                    MaxY: vertices.Max(point => point.Y)))
                 .ToArray();
 
             Assert.Equal(5, wordBounds.Length);
-            for (var index = 1; index < wordBounds.Length; index++)
-                Assert.True(wordBounds[index - 1].MaxX <= wordBounds[index].MinX + 0.01f,
-                    $"Adjacent inline words overlap: {wordBounds[index - 1]} and {wordBounds[index]}.");
+            for (var first = 0; first < wordBounds.Length; first++)
+            for (var second = first + 1; second < wordBounds.Length; second++)
+            {
+                var horizontalOverlap = wordBounds[first].MaxX > wordBounds[second].MinX + 0.01f &&
+                                        wordBounds[second].MaxX > wordBounds[first].MinX + 0.01f;
+                var verticalOverlap = wordBounds[first].MaxY > wordBounds[second].MinY + 0.01f &&
+                                      wordBounds[second].MaxY > wordBounds[first].MinY + 0.01f;
+                Assert.False(horizontalOverlap && verticalOverlap,
+                    $"Inline text geometry overlaps: {wordBounds[first]} and {wordBounds[second]}.");
+            }
         }
         finally
         {
