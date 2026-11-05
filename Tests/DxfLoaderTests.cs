@@ -920,6 +920,143 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void MTextInlineColorsAndParagraphAlignmentAreApplied()
+    {
+        var path = Save(document => document.Entities.Add(new MText(
+            @"{\C1;Left}\P\pxqr;{\C3;Right}\P\pxqc;{\C5;Center}\P{\C2;\H2x;Large}",
+            new netDxf.Vector2(10, 20),
+            5,
+            80)));
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
+            var meshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.SceneEntityId == entity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .ToArray();
+
+            (float MinX, float MaxX, float MinY, float MaxY) BoundsForAci(short index)
+            {
+                var color = netDxf.AciColor.FromCadIndex(index).ToColor();
+                var expected = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
+                var vertices = meshes
+                    .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == expected)
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(vertexIndex => scene.Vertices[mesh.vertexOffset + vertexIndex].Position))
+                    .ToArray();
+                Assert.NotEmpty(vertices);
+                return (vertices.Min(vertex => vertex.X), vertices.Max(vertex => vertex.X),
+                    vertices.Min(vertex => vertex.Y), vertices.Max(vertex => vertex.Y));
+            }
+
+            var left = BoundsForAci(1);
+            var right = BoundsForAci(3);
+            var center = BoundsForAci(5);
+            var large = BoundsForAci(2);
+
+            Assert.True(left.MinX < center.MinX, "Center-aligned text should begin right of the left-aligned text.");
+            Assert.True(center.MinX < right.MinX, "Right-aligned text should begin right of the center-aligned text.");
+            Assert.True(large.MaxY - large.MinY > (left.MaxY - left.MinY) * 1.7,
+                "Inline height scaling should enlarge the matching text run.");
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextInlineWordsHaveNonOverlappingGeometry()
+    {
+        var path = Save(document => document.Entities.Add(new MText(
+            @"{\C1;first second third fourth fifth}",
+            new netDxf.Vector2(10, 20),
+            5,
+            100)));
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
+            var wordBounds = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.SceneEntityId == entity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Select(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                    .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
+                    .ToArray())
+                .Select(vertices => (MinX: vertices.Min(point => point.X), MaxX: vertices.Max(point => point.X)))
+                .OrderBy(bounds => bounds.MinX)
+                .ToArray();
+
+            Assert.Equal(5, wordBounds.Length);
+            for (var index = 1; index < wordBounds.Length; index++)
+                Assert.True(wordBounds[index - 1].MaxX <= wordBounds[index].MinX + 0.01f,
+                    $"Adjacent inline words overlap: {wordBounds[index - 1]} and {wordBounds[index]}.");
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ComplexMTextFixtureRendersInlineAciColors()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "mtext_complex_inline_codes.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.Handle == "9A");
+            var textMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.SceneEntityId == entity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .ToArray();
+
+            foreach (short aciIndex in new short[] { 1, 2, 3, 4, 5 })
+            {
+                var color = netDxf.AciColor.FromCadIndex(aciIndex).ToColor();
+                var expected = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
+                Assert.Contains(textMeshes, mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == expected);
+            }
+
+            var wordBounds = textMeshes.Select(mesh =>
+            {
+                var vertices = Enumerable.Range(0, (int)mesh.vertexCount)
+                    .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
+                    .ToArray();
+                return (MinX: vertices.Min(vertex => vertex.X), MaxX: vertices.Max(vertex => vertex.X),
+                    MinY: vertices.Min(vertex => vertex.Y), MaxY: vertices.Max(vertex => vertex.Y));
+            }).ToArray();
+            var overlaps = new List<string>();
+            for (var left = 0; left < wordBounds.Length; left++)
+            for (var right = left + 1; right < wordBounds.Length; right++)
+            {
+                var overlapX = Math.Min(wordBounds[left].MaxX, wordBounds[right].MaxX) - Math.Max(wordBounds[left].MinX, wordBounds[right].MinX);
+                var overlapY = Math.Min(wordBounds[left].MaxY, wordBounds[right].MaxY) - Math.Max(wordBounds[left].MinY, wordBounds[right].MinY);
+                if (overlapX > 0.1f && overlapY > 0.1f)
+                    overlaps.Add($"{left}/{right}: dx={overlapX:F2}, dy={overlapY:F2}");
+            }
+            Assert.Empty(overlaps);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

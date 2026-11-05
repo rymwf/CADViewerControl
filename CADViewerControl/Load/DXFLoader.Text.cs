@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,7 +28,47 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private static bool AddEntity(SceneGraph scene, Text text)
+        private enum MTextParagraphAlignment
+        {
+            Left,
+            Center,
+            Right,
+            Justified
+        }
+
+        private sealed record MTextInlineStyle(
+            uint Color,
+            string FontName,
+            double HeightScale,
+            double WidthFactor,
+            MTextParagraphAlignment Alignment,
+            double FirstLineIndent,
+            double LeftIndent,
+            double RightIndent);
+
+        private sealed record MTextInlineRun(string Text, uint Color, string FontName, double HeightScale, double WidthFactor);
+
+        private sealed class MTextInlineParagraph(MTextInlineStyle style)
+        {
+            internal List<MTextInlineRun> Runs { get; } = [];
+            internal MTextParagraphAlignment Alignment { get; set; } = style.Alignment;
+            internal double FirstLineIndent { get; set; } = style.FirstLineIndent;
+            internal double LeftIndent { get; set; } = style.LeftIndent;
+            internal double RightIndent { get; set; } = style.RightIndent;
+        }
+
+        private sealed class MTextLayoutLine(MTextInlineParagraph paragraph, bool firstInParagraph)
+        {
+            internal List<MTextInlineRun> Runs { get; } = [];
+            internal MTextParagraphAlignment Alignment { get; } = paragraph.Alignment;
+            internal double FirstLineIndent { get; } = paragraph.FirstLineIndent;
+            internal double LeftIndent { get; } = paragraph.LeftIndent;
+            internal double RightIndent { get; } = paragraph.RightIndent;
+            internal bool FirstInParagraph { get; } = firstInParagraph;
+            internal bool LastInParagraph { get; set; }
+        }
+
+        private static bool AddEntity(SceneGraph scene, Text text, LoadContext context)
         {
             var layer = GetLayer(scene, text.Layer?.Name);
             var fontName = GetFontName(text.Style);
@@ -35,6 +76,16 @@ namespace CadViewer3D.Load
             var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
             var height = (float)text.Height;
             var widthFactor = text.WidthFactor;
+            var rotation = text.Rotation;
+            if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
+                context.TextAlignmentPoints.TryGetValue(text.Handle, out var alignmentPoint))
+            {
+                var directionX = alignmentPoint.X - text.Position.X;
+                var directionY = alignmentPoint.Y - text.Position.Y;
+                if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
+                    rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI;
+            }
+
             var glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
             var width = glyphBounds.Width * widthFactor;
             if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && text.Width > 0 && width > Epsilon)
@@ -64,14 +115,14 @@ namespace CadViewer3D.Load
             };
 
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
-            var angle = Common.Deg2Rad(text.Rotation);
+            var angle = Common.Deg2Rad(rotation);
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             var position = new netDxf.Vector3(
                 text.Position.X + horizontalOffset * cos - verticalOffset * sin,
                 text.Position.Y + horizontalOffset * sin + verticalOffset * cos,
                 text.Position.Z);
-            return AddTextPath(scene, layer, value, position, height, text.Rotation, widthFactor,
+            return AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
                 GetColor(text.Color, text.Layer, text.Transparency), text.Style);
         }
 
@@ -111,7 +162,10 @@ namespace CadViewer3D.Load
             }
 
             if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
-                AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT inline formatting was reduced to plain text.");
+                AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
+
+            if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
+                return AddRichMText(scene, layer, mtext);
 
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
             var fontName = GetFontName(mtext.Style);
@@ -176,6 +230,479 @@ namespace CadViewer3D.Load
                 }
             }
             return loaded;
+        }
+
+        private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext)
+        {
+            var baseColor = GetColor(mtext.Color, mtext.Layer, mtext.Transparency);
+            var paragraphs = ParseMTextInlineContent(mtext.Value, baseColor, GetFontName(mtext.Style), mtext);
+            var cjkFontName = GetCjkFontName(mtext.Style);
+            var baseWidthFactor = mtext.Style?.WidthFactor ?? 1.0;
+            var rectangleWidth = (float)mtext.RectangleWidth;
+            var linesByParagraph = paragraphs
+                .Select(paragraph => WrapMTextParagraph(paragraph, rectangleWidth, mtext.Height, baseWidthFactor, cjkFontName))
+                .ToList();
+            var lines = linesByParagraph.SelectMany(paragraphLines => paragraphLines).ToList();
+            for (var paragraphIndex = 0; paragraphIndex < linesByParagraph.Count; paragraphIndex++)
+            {
+                if (linesByParagraph[paragraphIndex].Count > 0)
+                    linesByParagraph[paragraphIndex][^1].LastInParagraph = true;
+            }
+
+            if (lines.Count == 0)
+                return false;
+
+            var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
+            var lineHeights = lines.Select(line => line.Runs
+                .Select(run => (float)(mtext.Height * run.HeightScale))
+                .DefaultIfEmpty((float)mtext.Height)
+                .Max()).ToArray();
+            var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
+                .Select(index => Math.Max(lineSpacing, Math.Max(lineHeights[index], lineHeights[index + 1])))
+                .ToArray();
+            var totalLineHeight = lineHeights.DefaultIfEmpty((float)mtext.Height).Max();
+            var totalPitch = linePitch.Sum();
+            var anchor = mtext.AttachmentPoint.ToString();
+            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineHeights[0]
+                : anchor.StartsWith("Middle", StringComparison.Ordinal) ? (totalPitch - totalLineHeight) / 2.0
+                : totalPitch;
+            var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -mtext.RectangleWidth / 2.0
+                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -mtext.RectangleWidth
+                : 0.0;
+            var angle = Common.Deg2Rad(mtext.Rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var loaded = false;
+
+            for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+            {
+                var line = lines[lineIndex];
+                var lineWidth = MeasureMTextLine(line, mtext.Height, baseWidthFactor, cjkFontName);
+                var leftIndent = line.LeftIndent * mtext.Height;
+                var rightIndent = line.RightIndent * mtext.Height;
+                var firstIndent = line.FirstInParagraph ? line.FirstLineIndent * mtext.Height : 0.0;
+                var availableWidth = Math.Max(0, mtext.RectangleWidth - leftIndent - rightIndent);
+                var paragraphOffset = line.Alignment switch
+                {
+                    MTextParagraphAlignment.Center => leftIndent + (availableWidth - lineWidth) / 2.0 + firstIndent,
+                    MTextParagraphAlignment.Right => mtext.RectangleWidth - rightIndent - lineWidth,
+                    _ => leftIndent + firstIndent
+                };
+                var spaces = line.Runs.Sum(run => run.Text.Count(character => character == ' '));
+                var justificationGap = line.Alignment == MTextParagraphAlignment.Justified && !line.LastInParagraph && spaces > 0
+                    ? Math.Max(0, availableWidth - lineWidth) / spaces
+                    : 0;
+                var localY = verticalOffset - linePitch.Take(lineIndex).Sum();
+                var localX = horizontalAnchorOffset + paragraphOffset;
+                var cursorX = 0.0;
+
+                foreach (var run in line.Runs)
+                {
+                    foreach (var token in SplitMTextRunIntoWords(run))
+                    {
+                        var runHeight = mtext.Height * token.HeightScale;
+                        var runWidthFactor = baseWidthFactor * token.WidthFactor;
+                        var position = new netDxf.Vector3(
+                            mtext.Position.X + (localX + cursorX) * cos - localY * sin,
+                            mtext.Position.Y + (localX + cursorX) * sin + localY * cos,
+                            mtext.Position.Z);
+                        loaded |= AddTextPath(scene, layer, token.Text, position, runHeight, mtext.Rotation, runWidthFactor,
+                            token.Color, mtext.Style, token.FontName);
+                        cursorX += MeasureMTextRun(token, mtext.Height, baseWidthFactor, cjkFontName);
+                        if (justificationGap > 0 && token.Text.All(char.IsWhiteSpace))
+                            cursorX += justificationGap;
+                    }
+                }
+            }
+
+            return loaded;
+        }
+
+        private static List<MTextLayoutLine> WrapMTextParagraph(
+            MTextInlineParagraph paragraph,
+            float rectangleWidth,
+            double textHeight,
+            double baseWidthFactor,
+            string cjkFontName)
+        {
+            var lines = new List<MTextLayoutLine>();
+            var currentLine = new MTextLayoutLine(paragraph, firstInParagraph: true);
+            lines.Add(currentLine);
+
+            foreach (var run in paragraph.Runs)
+            {
+                foreach (var token in SplitMTextRunIntoWords(run))
+                {
+                    var isWhitespace = token.Text.All(char.IsWhiteSpace);
+                    var tokenWidth = MeasureMTextRun(token, textHeight, baseWidthFactor, cjkFontName);
+                    var availableWidth = Math.Max(0, rectangleWidth -
+                        (currentLine.LeftIndent + (currentLine.FirstInParagraph ? currentLine.FirstLineIndent : 0) + currentLine.RightIndent) * textHeight);
+                    var currentWidth = MeasureMTextLine(currentLine, textHeight, baseWidthFactor, cjkFontName);
+
+                    if (!isWhitespace && currentLine.Runs.Count > 0 && rectangleWidth > 0 && currentWidth + tokenWidth > availableWidth)
+                    {
+                        TrimMTextTrailingWhitespace(currentLine.Runs);
+                        currentLine = new MTextLayoutLine(paragraph, firstInParagraph: false);
+                        lines.Add(currentLine);
+                    }
+
+                    AppendMTextRun(currentLine.Runs, token);
+                }
+            }
+
+            TrimMTextTrailingWhitespace(currentLine.Runs);
+            return lines;
+        }
+
+        private static IEnumerable<MTextInlineRun> SplitMTextRunIntoWords(MTextInlineRun run)
+        {
+            var start = 0;
+            var whitespace = false;
+            for (var index = 0; index < run.Text.Length; index++)
+            {
+                var currentWhitespace = char.IsWhiteSpace(run.Text[index]);
+                if (index > start && currentWhitespace != whitespace)
+                {
+                    yield return run with { Text = run.Text[start..index] };
+                    start = index;
+                }
+                whitespace = currentWhitespace;
+            }
+
+            if (start < run.Text.Length)
+                yield return run with { Text = run.Text[start..] };
+        }
+
+        private static void TrimMTextTrailingWhitespace(List<MTextInlineRun> runs)
+        {
+            while (runs.Count > 0 && string.IsNullOrWhiteSpace(runs[^1].Text))
+                runs.RemoveAt(runs.Count - 1);
+
+            if (runs.Count == 0)
+                return;
+
+            var last = runs[^1];
+            var trimmed = last.Text.TrimEnd();
+            if (trimmed.Length == 0)
+                runs.RemoveAt(runs.Count - 1);
+            else if (trimmed.Length != last.Text.Length)
+                runs[^1] = last with { Text = trimmed };
+        }
+
+        private static double MeasureMTextLine(
+            MTextLayoutLine line,
+            double textHeight,
+            double baseWidthFactor,
+            string cjkFontName) =>
+            line.Runs.Sum(run => MeasureMTextRun(run, textHeight, baseWidthFactor, cjkFontName));
+
+        private static double MeasureMTextRun(
+            MTextInlineRun run,
+            double textHeight,
+            double baseWidthFactor,
+            string cjkFontName)
+        {
+            var runHeight = (float)(textHeight * run.HeightScale);
+            double width;
+            if (run.Text.All(char.IsWhiteSpace))
+            {
+                var spaceWidth = FontLoader.MeasureWidth("a a", run.FontName, cjkFontName, runHeight) -
+                                 FontLoader.MeasureWidth("aa", run.FontName, cjkFontName, runHeight);
+                width = spaceWidth * run.Text.Length;
+            }
+            else
+            {
+                width = FontLoader.MeasureWidth(run.Text, run.FontName, cjkFontName, runHeight);
+            }
+
+            return width * baseWidthFactor * run.WidthFactor;
+        }
+
+        private static List<MTextInlineParagraph> ParseMTextInlineContent(
+            string value,
+            uint defaultColor,
+            string defaultFontName,
+            MText mtext)
+        {
+            var style = new MTextInlineStyle(defaultColor, defaultFontName, 1, 1, MTextParagraphAlignment.Left, 0, 0, 0);
+            var stack = new Stack<MTextInlineStyle>();
+            var paragraphs = new List<MTextInlineParagraph> { new(style) };
+            var index = 0;
+
+            void BeginParagraph()
+            {
+                paragraphs.Add(new MTextInlineParagraph(style));
+            }
+
+            void Append(string text)
+            {
+                if (string.IsNullOrEmpty(text))
+                    return;
+
+                var paragraph = paragraphs[^1];
+                paragraph.Alignment = style.Alignment;
+                paragraph.FirstLineIndent = style.FirstLineIndent;
+                paragraph.LeftIndent = style.LeftIndent;
+                paragraph.RightIndent = style.RightIndent;
+                AppendMTextRun(paragraph.Runs, new MTextInlineRun(text, style.Color, style.FontName, style.HeightScale, style.WidthFactor));
+            }
+
+            while (index < value.Length)
+            {
+                var current = value[index];
+                if (current == '{')
+                {
+                    stack.Push(style);
+                    index++;
+                    continue;
+                }
+                if (current == '}')
+                {
+                    if (stack.Count > 0)
+                        style = stack.Pop();
+                    index++;
+                    continue;
+                }
+                if (current == '^' && index + 1 < value.Length && value[index + 1] == 'I')
+                {
+                    Append(" ");
+                    index += 2;
+                    continue;
+                }
+                if (current != '\\' || index + 1 >= value.Length)
+                {
+                    if (!char.IsControl(current))
+                        Append(current.ToString());
+                    index++;
+                    continue;
+                }
+
+                var command = value[index + 1];
+                index += 2;
+                switch (command)
+                {
+                    case '\\':
+                    case '{':
+                    case '}':
+                        Append(command.ToString());
+                        break;
+                    case '~':
+                        Append("\u00A0");
+                        break;
+                    case 'P':
+                    case 'N':
+                        BeginParagraph();
+                        break;
+                    case 'C':
+                    case 'c':
+                        if (TryReadMTextInteger(value, ref index, out var colorValue))
+                        {
+                            if (command == 'C')
+                            {
+                                style = style with
+                                {
+                                    Color = colorValue is 0 or 256
+                                        ? defaultColor
+                                        : GetColor(netDxf.AciColor.FromCadIndex((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
+                                };
+                            }
+                            else
+                            {
+                                var trueColor = netDxf.AciColor.FromTrueColor(colorValue);
+                                style = style with { Color = PackMTextTrueColor(trueColor.ToColor(), GetAlpha(mtext.Layer, mtext.Transparency)) };
+                            }
+                        }
+                        ConsumeOptionalMTextTerminator(value, ref index);
+                        break;
+                    case 'H':
+                        if (TryReadMTextNumber(value, ref index, out var heightValue, out var relativeHeight))
+                            style = style with { HeightScale = relativeHeight ? style.HeightScale * heightValue : heightValue };
+                        ConsumeOptionalMTextTerminator(value, ref index);
+                        break;
+                    case 'W':
+                        if (TryReadMTextNumber(value, ref index, out var widthValue, out var relativeWidth))
+                            style = style with { WidthFactor = relativeWidth ? style.WidthFactor * widthValue : widthValue };
+                        ConsumeOptionalMTextTerminator(value, ref index);
+                        break;
+                    case 'A':
+                        while (index < value.Length && char.IsDigit(value[index]))
+                            index++;
+                        ConsumeOptionalMTextTerminator(value, ref index);
+                        break;
+                    case 'f':
+                    case 'F':
+                        var fontExpression = ReadMTextExpression(value, ref index);
+                        var fontName = fontExpression.Split('|')[0];
+                        if (!string.IsNullOrWhiteSpace(fontName))
+                            style = style with { FontName = fontName };
+                        break;
+                    case 'p':
+                        style = ApplyMTextParagraphProperties(style, ReadMTextExpression(value, ref index));
+                        break;
+                    case 'S':
+                        Append(FlattenMTextStacking(ReadMTextExpression(value, ref index)));
+                        break;
+                    case 'L':
+                    case 'l':
+                    case 'O':
+                    case 'o':
+                    case 'K':
+                    case 'k':
+                        break;
+                    default:
+                        if (TryReadMTextNumber(value, ref index, out _, out _))
+                            ConsumeOptionalMTextTerminator(value, ref index);
+                        else if (index < value.Length && value[index] != '{' && value[index] != '}')
+                            Append(value[index++].ToString());
+                        break;
+                }
+            }
+
+            return paragraphs;
+        }
+
+        private static bool HasRichMTextFormatting(string value)
+        {
+            for (var index = 0; index + 1 < value.Length; index++)
+            {
+                if (value[index] != '\\')
+                    continue;
+
+                if (value[index + 1] is 'C' or 'c' or 'H' or 'W' or 'f' or 'F' or 'p' or 'Q' or 'T')
+                    return true;
+                index++;
+            }
+
+            return false;
+        }
+
+        private static void AppendMTextRun(List<MTextInlineRun> runs, MTextInlineRun run)
+        {
+            if (run.Text.Length == 0)
+                return;
+
+            if (runs.Count > 0)
+            {
+                var previous = runs[^1];
+                if (previous.Color == run.Color && previous.FontName == run.FontName &&
+                    Math.Abs(previous.HeightScale - run.HeightScale) <= Epsilon &&
+                    Math.Abs(previous.WidthFactor - run.WidthFactor) <= Epsilon)
+                {
+                    runs[^1] = previous with { Text = previous.Text + run.Text };
+                    return;
+                }
+            }
+
+            runs.Add(run);
+        }
+
+        private static uint PackMTextTrueColor(System.Drawing.Color color, int alpha) =>
+            Common.PackUnorm4x8(color.R, color.G, color.B, alpha);
+
+        private static bool TryReadMTextInteger(string value, ref int index, out int result)
+        {
+            var start = index;
+            while (index < value.Length && char.IsDigit(value[index]))
+                index++;
+            return int.TryParse(value.AsSpan(start, index - start), NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+        }
+
+        private static bool TryReadMTextNumber(string value, ref int index, out double result, out bool relative)
+        {
+            var start = index;
+            if (index < value.Length && value[index] is '+' or '-')
+                index++;
+            while (index < value.Length && (char.IsDigit(value[index]) || value[index] == '.'))
+                index++;
+            relative = index < value.Length && (value[index] is 'x' or 'X');
+            if (relative)
+                index++;
+            return double.TryParse(value.AsSpan(start, index - start - (relative ? 1 : 0)), NumberStyles.Float, CultureInfo.InvariantCulture, out result);
+        }
+
+        private static string ReadMTextExpression(string value, ref int index)
+        {
+            var start = index;
+            while (index < value.Length && value[index] != ';' && value[index] != '\\' && value[index] is not ('{' or '}'))
+                index++;
+            var expression = value[start..index];
+            ConsumeOptionalMTextTerminator(value, ref index);
+            return expression;
+        }
+
+        private static void ConsumeOptionalMTextTerminator(string value, ref int index)
+        {
+            if (index < value.Length && value[index] == ';')
+                index++;
+        }
+
+        private static MTextInlineStyle ApplyMTextParagraphProperties(MTextInlineStyle style, string expression)
+        {
+            var index = 0;
+            while (index < expression.Length)
+            {
+                while (index < expression.Length && (expression[index] == ',' || char.IsWhiteSpace(expression[index])))
+                    index++;
+                if (index >= expression.Length)
+                    break;
+
+                var property = expression[index++];
+                if (property == 'x')
+                    continue;
+                if (property == 'q')
+                {
+                    if (index < expression.Length)
+                    {
+                        var alignment = expression[index++];
+                        style = style with
+                        {
+                            Alignment = alignment switch
+                            {
+                                'c' => MTextParagraphAlignment.Center,
+                                'r' => MTextParagraphAlignment.Right,
+                                'j' or 'd' => MTextParagraphAlignment.Justified,
+                                _ => MTextParagraphAlignment.Left
+                            }
+                        };
+                    }
+                    continue;
+                }
+
+                var numberStart = index;
+                if (index < expression.Length && expression[index] is '+' or '-')
+                    index++;
+                while (index < expression.Length && (char.IsDigit(expression[index]) || expression[index] == '.'))
+                    index++;
+                var hasValue = double.TryParse(expression.AsSpan(numberStart, index - numberStart), NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
+                var reset = !hasValue && index < expression.Length && expression[index] == '*';
+                if (reset)
+                    index++;
+
+                if (!hasValue && !reset)
+                    continue;
+
+                style = property switch
+                {
+                    'i' => style with { FirstLineIndent = reset ? 0 : number },
+                    'l' => style with { LeftIndent = reset ? 0 : number },
+                    'r' => style with { RightIndent = reset ? 0 : number },
+                    _ => style
+                };
+            }
+
+            return style;
+        }
+
+        private static string FlattenMTextStacking(string expression)
+        {
+            var separatorIndex = expression.IndexOfAny(['/', '#', '^']);
+            if (separatorIndex < 0)
+                return expression.Replace("\\", string.Empty, StringComparison.Ordinal);
+
+            var separator = expression[separatorIndex];
+            var numerator = expression[..separatorIndex].Replace("\\", string.Empty, StringComparison.Ordinal);
+            var denominator = expression[(separatorIndex + 1)..].Replace("\\", string.Empty, StringComparison.Ordinal).Trim();
+            return separator == '^' ? $"{numerator} {denominator}" : $"{numerator}/{denominator}";
         }
 
         private static List<List<string>> DistributeMTextColumnLines(
@@ -275,12 +802,13 @@ namespace CadViewer3D.Load
             double rotation,
             double widthFactor,
             uint color,
-            TextStyle? style)
+            TextStyle? style,
+            string? fontNameOverride = null)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
 
-            var path = FontLoader.GetFontPath(value, GetFontName(style), GetCjkFontName(style), (float)height);
+            var path = FontLoader.GetFontPath(value, fontNameOverride ?? GetFontName(style), GetCjkFontName(style), (float)height);
             if (path.Length < 6)
                 return false;
 

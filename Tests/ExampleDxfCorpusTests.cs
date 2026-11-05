@@ -221,6 +221,29 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void AlignedAndFittedTextFollowTheirAlignmentPoints()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_alignments.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var aligned = Assert.Single(outcome.Scene!.Entities, entity => entity.Handle == "43");
+            var fitted = Assert.Single(outcome.Scene.Entities, entity => entity.Handle == "45");
+
+            Assert.True(aligned.AABB.Max.Y - aligned.AABB.Min.Y > 4.5f,
+                "Aligned text should rise along the vector between its two alignment points.");
+            Assert.True(fitted.AABB.Max.Y - fitted.AABB.Min.Y > 4.5f,
+                "Fit text should rise along the vector between its two alignment points.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void NestedDimensionKeepsRedArrowheadsAndDimensionLine()
     {
         var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");

@@ -11,6 +11,124 @@ namespace CadViewer3D.Load
     {
         private const string BinaryDxfSignature = "AutoCAD Binary DXF\r\n\x1A\0";
 
+        private static Dictionary<string, netDxf.Vector3> ReadTextAlignmentPoints(
+            string file,
+            CancellationToken cancellationToken)
+        {
+            var alignmentPoints = new Dictionary<string, netDxf.Vector3>(StringComparer.OrdinalIgnoreCase);
+            using var stream = File.OpenRead(file);
+            var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
+            var header = new byte[signature.Length];
+            var headerLength = 0;
+            while (headerLength < header.Length)
+            {
+                var read = stream.Read(header, headerLength, header.Length - headerLength);
+                if (read == 0)
+                    break;
+                headerLength += read;
+            }
+
+            if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == BinaryDxfSignature)
+                return alignmentPoints;
+
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            var section = string.Empty;
+            var expectingSectionName = false;
+            var entityType = string.Empty;
+            string? handle = null;
+            var horizontalAlignment = 0;
+            double alignmentX = 0;
+            double alignmentY = 0;
+            double alignmentZ = 0;
+            var hasPosition = false;
+            var hasAlignmentPoint = false;
+
+            void CaptureAlignmentPoint()
+            {
+                if ((section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                     section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)) &&
+                    entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase) &&
+                    horizontalAlignment is 3 or 5 &&
+                    hasPosition && hasAlignmentPoint &&
+                    !string.IsNullOrWhiteSpace(handle))
+                {
+                    alignmentPoints[handle] = new netDxf.Vector3(alignmentX, alignmentY, alignmentZ);
+                }
+            }
+
+            while (reader.ReadLine() is { } codeLine)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var valueLine = reader.ReadLine();
+                if (valueLine is null ||
+                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var groupCode))
+                    break;
+
+                var value = valueLine.Trim();
+                if (groupCode == 0)
+                {
+                    CaptureAlignmentPoint();
+                    handle = null;
+                    horizontalAlignment = 0;
+                    alignmentX = alignmentY = alignmentZ = 0;
+                    hasPosition = false;
+                    hasAlignmentPoint = false;
+
+                    if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entityType = string.Empty;
+                        expectingSectionName = true;
+                    }
+                    else if (value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        section = string.Empty;
+                        entityType = string.Empty;
+                        expectingSectionName = false;
+                    }
+                    else
+                    {
+                        expectingSectionName = false;
+                        entityType = section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                                     section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)
+                            ? value
+                            : string.Empty;
+                    }
+
+                    continue;
+                }
+
+                if (expectingSectionName && groupCode == 2)
+                {
+                    section = value;
+                    expectingSectionName = false;
+                    continue;
+                }
+
+                if (!entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (groupCode == 5)
+                    handle = value;
+                else if (groupCode == 72 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAlignment))
+                    horizontalAlignment = parsedAlignment;
+                else if (groupCode is 10 or 20 or 30 &&
+                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+                    hasPosition = true;
+                else if (groupCode is 11 or 21 or 31 &&
+                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var alignmentCoordinate))
+                {
+                    hasAlignmentPoint = true;
+                    if (groupCode == 11) alignmentX = alignmentCoordinate;
+                    else if (groupCode == 21) alignmentY = alignmentCoordinate;
+                    else alignmentZ = alignmentCoordinate;
+                }
+            }
+
+            CaptureAlignmentPoint();
+            return alignmentPoints;
+        }
+
         private static bool ContainsUnitRadiusCircle(DxfDocument document)
         {
             // netDxf leaves invalid radii at its default value of 1, so these entities may need raw-file validation.

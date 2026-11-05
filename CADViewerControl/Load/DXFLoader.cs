@@ -51,7 +51,8 @@ namespace CadViewer3D.Load
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null,
                 HashSet<string>? invalidCircleHandles = null,
-                Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null)
+                Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null,
+                Dictionary<string, netDxf.Vector3>? textAlignmentPoints = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
@@ -60,6 +61,7 @@ namespace CadViewer3D.Load
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 MTextColumnLayouts = mtextColumnLayouts ?? new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
+                TextAlignmentPoints = textAlignmentPoints ?? new Dictionary<string, netDxf.Vector3>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
@@ -70,6 +72,7 @@ namespace CadViewer3D.Load
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal HashSet<string> InvalidCircleHandles { get; }
             internal Dictionary<string, MTextColumnLayout> MTextColumnLayouts { get; }
+            internal Dictionary<string, netDxf.Vector3> TextAlignmentPoints { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -253,6 +256,7 @@ namespace CadViewer3D.Load
                     ? FindNonPositiveCircleHandles(file, cancellationToken)
                     : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var mtextColumnLayouts = ReadMTextColumnLayouts(file, cancellationToken);
+                var textAlignmentPoints = ReadTextAlignmentPoints(file, cancellationToken);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -277,7 +281,8 @@ namespace CadViewer3D.Load
                     issues,
                     cancellationToken,
                     invalidCircleHandles: invalidCircleHandles,
-                    mtextColumnLayouts: mtextColumnLayouts);
+                    mtextColumnLayouts: mtextColumnLayouts,
+                    textAlignmentPoints: textAlignmentPoints);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -562,7 +567,7 @@ namespace CadViewer3D.Load
                 EntityType.Shape => AddEntity(scene, (Shape)entity, context),
                 EntityType.Solid => AddEntity(scene, (Solid)entity),
                 EntityType.Spline => AddEntity(scene, (Spline)entity),
-                EntityType.Text => AddEntity(scene, (Text)entity),
+                EntityType.Text => AddEntity(scene, (Text)entity, context),
                 EntityType.Tolerance => AddEntity(scene, (Tolerance)entity),
                 EntityType.Trace => AddEntity(scene, (DxfTrace)entity),
                 EntityType.Underlay => AddEntity(scene, (Underlay)entity, context),
