@@ -558,7 +558,11 @@ namespace CadViewer3D.Load
                     AppendPoint(points, line.End);
                     break;
                 case HatchBoundaryPath.Arc arc:
-                    AppendArc(points, arc.Center, arc.Radius, arc.StartAngle, arc.EndAngle, arc.IsCounterclockwise);
+                    // Clockwise HATCH arcs encode their angles on the mirrored side of the axis.
+                    // Reflect both angles as well as reversing the sweep so their endpoints join adjacent edges.
+                    var startAngle = arc.IsCounterclockwise ? arc.StartAngle : -arc.StartAngle;
+                    var endAngle = arc.IsCounterclockwise ? arc.EndAngle : -arc.EndAngle;
+                    AppendArc(points, arc.Center, arc.Radius, startAngle, endAngle, arc.IsCounterclockwise);
                     break;
                 case HatchBoundaryPath.Ellipse ellipse:
                     AppendEllipse(points, ellipse.Center, ellipse.EndMajorAxis, ellipse.MinorRatio, ellipse.StartAngle, ellipse.EndAngle, ellipse.IsCounterclockwise);

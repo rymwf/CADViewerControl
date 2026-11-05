@@ -145,4 +145,27 @@ public sealed class ExampleDxfCorpusTests
             outcome.Scene?.Dispose();
         }
     }
+
+    [Fact]
+    public void ClockwiseHatchArcsStayOnTheirDeclaredBoundary()
+    {
+        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var path = Path.Combine(examplesDirectory, "clockwise_arcs_hatch.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var vertices = outcome.Scene!.Vertices.Select(vertex => vertex.Position).ToArray();
+
+            Assert.InRange(vertices.Min(vertex => vertex.X), -293f, -292f);
+            Assert.InRange(vertices.Max(vertex => vertex.X), -237f, -236f);
+            Assert.InRange(vertices.Min(vertex => vertex.Y), 536f, 537f);
+            Assert.InRange(vertices.Max(vertex => vertex.Y), 606f, 607f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
 }
