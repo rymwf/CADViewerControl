@@ -82,6 +82,7 @@ namespace CadViewer3D.Load
                 StringFormat.GenericDefault   // 格式
             );
 
+            NormalizeToBaseline(path, font.FontFamily, font.Style, font.Size);
             return TriangulatePath(path);
         }
 
@@ -93,17 +94,12 @@ namespace CadViewer3D.Load
 
         private static float[] TriangulatePath(GraphicsPath path)
         {
-            var bounds = path.GetBounds();
-
-            PointF[] points = path.PathPoints;
-
-
             List<List<PointF>> subPaths = [];
             List<PointF> temp = [];
             for (int i = 0; i < path.PathPoints.Length; i++)
             {
                 var p = path.PathPoints[i];
-                temp.Add(new PointF(p.X, bounds.Height - p.Y + bounds.Y));
+                temp.Add(p);
                 if ((path.PathTypes[i] & (byte)PathPointType.CloseSubpath) != 0)
                 {
                     subPaths.Add(temp);
@@ -114,6 +110,17 @@ namespace CadViewer3D.Load
             // Font outlines use both contour directions for glyphs and counters.
             Common.Triangulate(subPaths, LibTessDotNet.WindingRule.NonZero, out List<float> vertices);
             return vertices.ToArray();
+        }
+
+        private static void NormalizeToBaseline(GraphicsPath path, FontFamily fontFamily, FontStyle style, float fontSize)
+        {
+            var emHeight = fontFamily.GetEmHeight(style);
+            if (emHeight <= 0)
+                return;
+
+            var baseline = fontSize * fontFamily.GetCellAscent(style) / emHeight;
+            using var transform = new Matrix(1, 0, 0, -1, 0, baseline);
+            path.Transform(transform);
         }
 
         public static float MeasureWidth(string text, string fontName, float size)
@@ -141,6 +148,7 @@ namespace CadViewer3D.Load
                 font.Size,
                 new Point(0, 0),
                 StringFormat.GenericDefault);
+            NormalizeToBaseline(path, font.FontFamily, font.Style, font.Size);
             return path.GetBounds();
         }
 
@@ -203,6 +211,7 @@ namespace CadViewer3D.Load
                     runFont.Size,
                     new PointF(offsetX, 0),
                     format);
+                NormalizeToBaseline(segment, runFont.FontFamily, runFont.Style, runFont.Size);
                 path.AddPath(segment, false);
                 offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width;
                 run.Clear();

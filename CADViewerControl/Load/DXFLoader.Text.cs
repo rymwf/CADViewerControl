@@ -106,11 +106,12 @@ namespace CadViewer3D.Load
                 TextAlignment.TopLeft or TextAlignment.MiddleLeft or TextAlignment.BottomLeft => -glyphBounds.Left * widthFactor,
                 _ => 0.0
             };
-            var glyphHeight = glyphBounds.Height;
+            var glyphTop = glyphBounds.Bottom;
+            var glyphBottom = glyphBounds.Top;
             var verticalOffset = text.Alignment switch
             {
-                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -glyphHeight,
-                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight or TextAlignment.Middle => -glyphHeight / 2.0,
+                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -glyphTop,
+                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight or TextAlignment.Middle => -(glyphTop + glyphBottom) / 2.0,
                 _ => 0.0
             };
 
@@ -204,7 +205,8 @@ namespace CadViewer3D.Load
                 var lineBounds = lines
                     .Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height))
                     .ToArray();
-                var glyphHeight = lineBounds.Max(bounds => bounds.Height);
+                var glyphAscent = lineBounds.Max(bounds => bounds.Bottom);
+                var glyphDescent = lineBounds.Min(bounds => bounds.Top);
                 var minLeft = lineBounds.Min(bounds => bounds.Left * (float)widthFactor);
                 var maxRight = lineBounds.Max(bounds => bounds.Right * (float)widthFactor);
                 double horizontalOffset;
@@ -214,9 +216,10 @@ namespace CadViewer3D.Load
                     horizontalOffset = -maxRight;
                 else
                     horizontalOffset = -minLeft;
-                var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphHeight
-                    : anchor.StartsWith("Middle", StringComparison.Ordinal) ? ((lines.Count - 1) * lineSpacing - glyphHeight) / 2.0
-                    : (lines.Count - 1) * lineSpacing;
+                var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphAscent
+                    : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(
+                        glyphAscent + glyphDescent - (lines.Count - 1) * lineSpacing) / 2.0
+                    : (lines.Count - 1) * lineSpacing - glyphDescent;
 
                 for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
                 {
@@ -253,19 +256,30 @@ namespace CadViewer3D.Load
                 return false;
 
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
-            var lineHeights = lines.Select(line => line.Runs
-                .Select(run => (float)(mtext.Height * run.HeightScale))
-                .DefaultIfEmpty((float)mtext.Height)
+            var lineAscent = lines.Select(line => line.Runs
+                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
+                .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,
+                    (float)(mtext.Height * run.HeightScale)).Bottom)
+                .DefaultIfEmpty(0)
                 .Max()).ToArray();
+            var lineDescent = lines.Select(line => line.Runs
+                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
+                .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,
+                    (float)(mtext.Height * run.HeightScale)).Top)
+                .DefaultIfEmpty(0)
+                .Min()).ToArray();
+            var lineHeights = Enumerable.Range(0, lines.Count)
+                .Select(index => lineAscent[index] - lineDescent[index])
+                .ToArray();
             var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
                 .Select(index => Math.Max(lineSpacing, Math.Max(lineHeights[index], lineHeights[index + 1])))
                 .ToArray();
-            var totalLineHeight = lineHeights.DefaultIfEmpty((float)mtext.Height).Max();
             var totalPitch = linePitch.Sum();
             var anchor = mtext.AttachmentPoint.ToString();
-            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineHeights[0]
-                : anchor.StartsWith("Middle", StringComparison.Ordinal) ? (totalPitch - totalLineHeight) / 2.0
-                : totalPitch;
+            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineAscent[0]
+                : anchor.StartsWith("Middle", StringComparison.Ordinal)
+                    ? -(lineAscent[0] + lineDescent[^1] - totalPitch) / 2.0
+                    : totalPitch - lineDescent[^1];
             var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -mtext.RectangleWidth / 2.0
                 : anchor.EndsWith("Right", StringComparison.Ordinal) ? -mtext.RectangleWidth
                 : 0.0;

@@ -887,6 +887,40 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void TextDescendersExtendBelowTheBaseline()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Text("x", new DxfVector3(0, 0, 0), 20));
+            document.Entities.Add(new Text("g", new DxfVector3(30, 0, 0), 20));
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path)!;
+            var xHandle = source.Entities.All.OfType<Text>().Single(text => text.Value == "x").Handle;
+            var gHandle = source.Entities.All.OfType<Text>().Single(text => text.Value == "g").Handle;
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+
+            float MinY(string handle) => scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.EntityHandle == handle && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                    .Select(index => scene.Vertices[mesh.vertexOffset + index].Position.Y))
+                .Min();
+
+            Assert.InRange(MinY(xHandle!), -0.01f, 0.01f);
+            Assert.True(MinY(gHandle!) < -1f, "The descender in 'g' should extend below the insertion baseline.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void MTextCreatesSeparateTextGeometryForEachLine()
     {
         var path = Save(document =>
