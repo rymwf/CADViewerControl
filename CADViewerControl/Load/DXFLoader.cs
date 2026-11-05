@@ -156,19 +156,29 @@ namespace CadViewer3D.Load
             if (color.IsByLayer && layer != null)
                 value = System.Drawing.Color.FromArgb(layer.Color.R, layer.Color.G, layer.Color.B);
 
-            var effectiveTransparency = transparency == null || transparency.IsByLayer || transparency.IsByBlock
-                ? (int)(layer?.Transparency.Value ?? 0)
-                : transparency.Value;
-            var alpha = (int)Math.Round((100 - Math.Clamp(effectiveTransparency, 0, 90)) * 255.0 / 100.0);
+            var effectiveTransparency = GetEffectiveTransparency(layer, transparency);
+            var alpha = (int)Math.Round((100 - effectiveTransparency) * 255.0 / 100.0);
             return Common.PackUnorm4x8(value.R, value.G, value.B, alpha);
         }
 
         private static int GetAlpha(netDxf.Tables.Layer? layer, netDxf.Transparency? transparency)
         {
-            var effectiveTransparency = transparency == null || transparency.IsByLayer || transparency.IsByBlock
-                ? (int)(layer?.Transparency.Value ?? 0)
-                : transparency.Value;
-            return (int)Math.Round((100 - Math.Clamp(effectiveTransparency, 0, 90)) * 255.0 / 100.0);
+            var effectiveTransparency = GetEffectiveTransparency(layer, transparency);
+            return (int)Math.Round((100 - effectiveTransparency) * 255.0 / 100.0);
+        }
+
+        private static int GetEffectiveTransparency(
+            netDxf.Tables.Layer? layer,
+            netDxf.Transparency? transparency)
+        {
+            if (transparency != null && !transparency.IsByLayer && !transparency.IsByBlock)
+                return Math.Clamp((int)transparency.Value, 0, 90);
+
+            var layerTransparency = layer?.Transparency;
+            if (layerTransparency == null || layerTransparency.IsByLayer || layerTransparency.IsByBlock)
+                return 0;
+
+            return Math.Clamp((int)layerTransparency.Value, 0, 90);
         }
 
         private static float GetLineWidth(Lineweight lineweight)

@@ -168,4 +168,27 @@ public sealed class ExampleDxfCorpusTests
             outcome.Scene?.Dispose();
         }
     }
+
+    [Fact]
+    public void ColorsExampleKeepsBlueAndRedByLayerEntitiesOpaque()
+    {
+        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var path = Path.Combine(examplesDirectory, "colors.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+
+            Assert.Contains(scene.Layers.Single(layer => layer.Name == "BLUE").Meshes,
+                mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFFFF0000u);
+            Assert.Contains(scene.Layers.Single(layer => layer.Name == "RED").Meshes,
+                mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFF0000FFu);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
 }
