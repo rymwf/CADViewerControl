@@ -99,7 +99,8 @@ namespace CadViewer3D.Load
                 context.Cancellation,
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
-                context.InvalidCircleHandles);
+                context.InvalidCircleHandles,
+                context.MTextColumnLayouts);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             foreach (var entity in block.Entities)

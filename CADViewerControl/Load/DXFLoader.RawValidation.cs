@@ -120,5 +120,173 @@ namespace CadViewer3D.Load
             CaptureInvalidCircle();
             return invalidHandles;
         }
+
+        private static Dictionary<string, MTextColumnLayout> ReadMTextColumnLayouts(
+            string file,
+            CancellationToken cancellationToken)
+        {
+            var layouts = new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
+            using var stream = File.OpenRead(file);
+            var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
+            var header = new byte[signature.Length];
+            var headerLength = 0;
+            while (headerLength < header.Length)
+            {
+                var read = stream.Read(header, headerLength, header.Length - headerLength);
+                if (read == 0)
+                    break;
+                headerLength += read;
+            }
+
+            if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == BinaryDxfSignature)
+                return layouts;
+
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            var section = string.Empty;
+            var expectingSectionName = false;
+            var entityType = string.Empty;
+            string? handle = null;
+            var inEmbeddedObject = false;
+            var hasEmbeddedObject = false;
+            var columnType = 0;
+            var columnCount = 0;
+            var columnWidth = 0.0;
+            var gutterWidth = 0.0;
+            var totalWidth = 0.0;
+            var definedHeight = 0.0;
+            var automaticHeight = false;
+            var reversedColumnFlow = false;
+            var columnHeights = new List<double>();
+
+            void CaptureColumnLayout()
+            {
+                if ((section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                     section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)) &&
+                    entityType.Equals("MTEXT", StringComparison.OrdinalIgnoreCase) &&
+                    hasEmbeddedObject &&
+                    !string.IsNullOrWhiteSpace(handle) &&
+                    columnWidth > Epsilon)
+                {
+                    var count = columnCount;
+                    if (count <= 0 && totalWidth > 0)
+                    {
+                        var columnPitch = columnWidth + gutterWidth;
+                        if (columnPitch > Epsilon)
+                            count = Math.Max(1, (int)Math.Round((totalWidth + gutterWidth) / columnPitch));
+                    }
+
+                    if (count > 0)
+                        layouts[handle] = new MTextColumnLayout(
+                            columnType,
+                            count,
+                            columnWidth,
+                            gutterWidth,
+                            definedHeight,
+                            automaticHeight,
+                            columnHeights.ToArray(),
+                            reversedColumnFlow);
+                }
+            }
+
+            while (reader.ReadLine() is { } codeLine)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var valueLine = reader.ReadLine();
+                if (valueLine is null ||
+                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var groupCode))
+                {
+                    break;
+                }
+
+                var value = valueLine.Trim();
+                if (groupCode == 0)
+                {
+                    CaptureColumnLayout();
+                    handle = null;
+                    inEmbeddedObject = false;
+                    hasEmbeddedObject = false;
+                    columnType = 0;
+                    columnCount = 0;
+                    columnWidth = 0;
+                    gutterWidth = 0;
+                    totalWidth = 0;
+                    definedHeight = 0;
+                    automaticHeight = false;
+                    reversedColumnFlow = false;
+                    columnHeights.Clear();
+
+                    if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        entityType = string.Empty;
+                        expectingSectionName = true;
+                    }
+                    else if (value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        section = string.Empty;
+                        entityType = string.Empty;
+                        expectingSectionName = false;
+                    }
+                    else
+                    {
+                        expectingSectionName = false;
+                        entityType = section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                                     section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)
+                            ? value
+                            : string.Empty;
+                    }
+
+                    continue;
+                }
+
+                if (expectingSectionName && groupCode == 2)
+                {
+                    section = value;
+                    expectingSectionName = false;
+                    continue;
+                }
+
+                if (!entityType.Equals("MTEXT", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (groupCode == 5)
+                {
+                    handle = value;
+                    continue;
+                }
+
+                if (groupCode == 101)
+                {
+                    inEmbeddedObject = value.Equals("Embedded Object", StringComparison.OrdinalIgnoreCase);
+                    hasEmbeddedObject |= inEmbeddedObject;
+                    continue;
+                }
+
+                if (!inEmbeddedObject)
+                    continue;
+
+                if (groupCode == 42 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedTotalWidth))
+                    totalWidth = parsedTotalWidth;
+                else if (groupCode == 41 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDefinedHeight))
+                    definedHeight = parsedDefinedHeight;
+                else if (groupCode == 44 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedColumnWidth))
+                    columnWidth = parsedColumnWidth;
+                else if (groupCode == 45 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedGutterWidth))
+                    gutterWidth = parsedGutterWidth;
+                else if (groupCode == 72 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedColumnCount))
+                    columnCount = parsedColumnCount;
+                else if (groupCode == 71 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedColumnType))
+                    columnType = parsedColumnType;
+                else if (groupCode == 73 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAutomaticHeight))
+                    automaticHeight = parsedAutomaticHeight != 0;
+                else if (groupCode == 74 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedColumnFlow))
+                    reversedColumnFlow = parsedColumnFlow != 0;
+                else if (groupCode == 46 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedColumnHeight))
+                    columnHeights.Add(parsedColumnHeight);
+            }
+
+            CaptureColumnLayout();
+            return layouts;
+        }
     }
 }

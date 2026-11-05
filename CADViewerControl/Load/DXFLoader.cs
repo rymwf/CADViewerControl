@@ -32,6 +32,16 @@ namespace CadViewer3D.Load
         private const int Precision = 32;
         private const double Epsilon = 1e-8;
 
+        private sealed record MTextColumnLayout(
+            int ColumnType,
+            int ColumnCount,
+            double ColumnWidth,
+            double GutterWidth,
+            double DefinedHeight,
+            bool AutomaticHeight,
+            double[] ColumnHeights,
+            bool ReversedColumnFlow);
+
         private sealed class LoadContext
         {
             internal LoadContext(
@@ -40,7 +50,8 @@ namespace CadViewer3D.Load
                 CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null,
-                HashSet<string>? invalidCircleHandles = null)
+                HashSet<string>? invalidCircleHandles = null,
+                Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
@@ -48,6 +59,7 @@ namespace CadViewer3D.Load
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                MTextColumnLayouts = mtextColumnLayouts ?? new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
@@ -57,6 +69,7 @@ namespace CadViewer3D.Load
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal HashSet<string> InvalidCircleHandles { get; }
+            internal Dictionary<string, MTextColumnLayout> MTextColumnLayouts { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -239,6 +252,7 @@ namespace CadViewer3D.Load
                 var invalidCircleHandles = ContainsUnitRadiusCircle(document)
                     ? FindNonPositiveCircleHandles(file, cancellationToken)
                     : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var mtextColumnLayouts = ReadMTextColumnLayouts(file, cancellationToken);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -262,7 +276,8 @@ namespace CadViewer3D.Load
                     Path.GetDirectoryName(Path.GetFullPath(file))!,
                     issues,
                     cancellationToken,
-                    invalidCircleHandles: invalidCircleHandles);
+                    invalidCircleHandles: invalidCircleHandles,
+                    mtextColumnLayouts: mtextColumnLayouts);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();

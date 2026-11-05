@@ -961,6 +961,34 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void MTextColumnBreakPreservesTextAfterTheFirstColumn()
+    {
+        var path = Save(document => document.Entities.Add(new MText(@"First\NSecond", new netDxf.Vector2(10, 20), 5)));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("column breaks were preserved", issue.Message, StringComparison.Ordinal);
+
+            var columnBreakGeometry = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.Equal(LoadTextGeometry(@"First\PSecond", multiline: true), columnBreakGeometry);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void MTextWithCaretEncodedBackslashLoadsWithoutAStyleDegradation()
     {
         var path = Save(document => document.Entities.Add(new MText(@"\: abc^\def", new netDxf.Vector2(0, 0), 5)));

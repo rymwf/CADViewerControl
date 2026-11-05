@@ -78,7 +78,15 @@ namespace CadViewer3D.Load
         private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)
         {
             var layer = GetLayer(scene, mtext.Layer?.Name);
-            var plainText = mtext.PlainText();
+            var columnValues = SplitMTextColumns(mtext.Value, out var hasColumnBreaks);
+            var hasColumnLayout = context.MTextColumnLayouts.TryGetValue(mtext.Handle, out var columnLayout);
+            var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > Epsilon };
+            var parsedColumnTexts = hasColumnBreaks || hasUsableColumnLayout
+                ? columnValues.Select(value => new MText(value).PlainText()).ToList()
+                : [];
+            var plainText = hasColumnBreaks || hasUsableColumnLayout
+                ? string.Join("\n", parsedColumnTexts)
+                : mtext.PlainText();
             var usedRawTextFallback = false;
             if (string.IsNullOrEmpty(plainText) && !string.IsNullOrEmpty(mtext.Value))
             {
@@ -93,45 +101,138 @@ namespace CadViewer3D.Load
                 plainText = DecodeCaretEncoding(plainText);
             plainText = RemoveNonPrintableCharacters(plainText, preserveLineBreaks: true);
 
+            if (hasColumnBreaks)
+            {
+                var message = hasColumnLayout
+                    ? "MTEXT column positions use the embedded DXF layout; column wrapping and automatic height flow are approximated."
+                    : "MTEXT column breaks were preserved as line breaks because the embedded column layout was unavailable.";
+                AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded,
+                    message);
+            }
+
             if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT inline formatting was reduced to plain text.");
 
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
             var fontName = GetFontName(mtext.Style);
             var cjkFontName = GetCjkFontName(mtext.Style);
-            var lines = WrapMText(plainText, fontName, cjkFontName, (float)mtext.Height, (float)mtext.RectangleWidth);
+            var textColumns = hasUsableColumnLayout
+                ? parsedColumnTexts
+                : [plainText];
+            var linesByColumn = textColumns
+                .Select(column => WrapMText(column, fontName, cjkFontName, (float)mtext.Height, (float)mtext.RectangleWidth))
+                .ToList();
+            if (hasUsableColumnLayout)
+                linesByColumn = DistributeMTextColumnLines(linesByColumn, columnLayout!, mtext.Height, lineSpacing);
             if (mtext.DrawingDirection == MTextDrawingDirection.TopToBottom ||
                 mtext.DrawingDirection == MTextDrawingDirection.ByStyle && mtext.Style?.IsVertical == true)
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Vertical MTEXT drawing direction is rendered left to right.");
 
             var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
-            var lineBounds = lines.Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height)).ToArray();
-            var glyphHeight = lineBounds.Max(bounds => bounds.Height);
-            var minLeft = lineBounds.Min(bounds => bounds.Left * (float)widthFactor);
-            var maxRight = lineBounds.Max(bounds => bounds.Right * (float)widthFactor);
-            var lineCount = lines.Count;
             var anchor = mtext.AttachmentPoint.ToString();
-            var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -(minLeft + maxRight) / 2.0
-                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -maxRight
-                : -minLeft;
-            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphHeight
-                : anchor.StartsWith("Middle", StringComparison.Ordinal) ? ((lineCount - 1) * lineSpacing - glyphHeight) / 2.0
-                : (lineCount - 1) * lineSpacing;
             var angle = Common.Deg2Rad(mtext.Rotation);
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             var loaded = false;
-            for (var i = 0; i < lines.Count; i++)
+            var columnPitch = hasUsableColumnLayout ? columnLayout!.ColumnWidth + columnLayout.GutterWidth : 0.0;
+            for (var columnIndex = 0; columnIndex < linesByColumn.Count; columnIndex++)
             {
-                var localX = horizontalOffset;
-                var localY = verticalOffset - i * lineSpacing;
-                var position = new netDxf.Vector3(
-                    mtext.Position.X + localX * cos - localY * sin,
-                    mtext.Position.Y + localX * sin + localY * cos,
-                    mtext.Position.Z);
-                loaded |= AddTextPath(scene, layer, lines[i], position, mtext.Height, mtext.Rotation, widthFactor, GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style);
+                var lines = linesByColumn[columnIndex];
+                if (lines.Count == 0)
+                    continue;
+
+                var layoutColumn = hasUsableColumnLayout
+                    ? Math.Min(columnIndex, columnLayout!.ColumnCount - 1)
+                    : 0;
+                if (hasUsableColumnLayout && columnLayout!.ReversedColumnFlow)
+                    layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
+
+                var lineBounds = lines
+                    .Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height))
+                    .ToArray();
+                var glyphHeight = lineBounds.Max(bounds => bounds.Height);
+                var minLeft = lineBounds.Min(bounds => bounds.Left * (float)widthFactor);
+                var maxRight = lineBounds.Max(bounds => bounds.Right * (float)widthFactor);
+                double horizontalOffset;
+                if (anchor.EndsWith("Center", StringComparison.Ordinal))
+                    horizontalOffset = -(minLeft + maxRight) / 2.0;
+                else if (anchor.EndsWith("Right", StringComparison.Ordinal))
+                    horizontalOffset = -maxRight;
+                else
+                    horizontalOffset = -minLeft;
+                var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphHeight
+                    : anchor.StartsWith("Middle", StringComparison.Ordinal) ? ((lines.Count - 1) * lineSpacing - glyphHeight) / 2.0
+                    : (lines.Count - 1) * lineSpacing;
+
+                for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+                {
+                    var localX = horizontalOffset + layoutColumn * columnPitch;
+                    var localY = verticalOffset - lineIndex * lineSpacing;
+                    var position = new netDxf.Vector3(
+                        mtext.Position.X + localX * cos - localY * sin,
+                        mtext.Position.Y + localX * sin + localY * cos,
+                        mtext.Position.Z);
+                    loaded |= AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, mtext.Rotation, widthFactor, GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style);
+                }
             }
             return loaded;
+        }
+
+        private static List<List<string>> DistributeMTextColumnLines(
+            IReadOnlyList<List<string>> sourceColumns,
+            MTextColumnLayout layout,
+            double textHeight,
+            double lineSpacing)
+        {
+            var columns = Enumerable.Range(0, layout.ColumnCount)
+                .Select(_ => new List<string>())
+                .ToList();
+            var columnIndex = 0;
+
+            for (var sourceColumnIndex = 0; sourceColumnIndex < sourceColumns.Count; sourceColumnIndex++)
+            {
+                foreach (var line in sourceColumns[sourceColumnIndex])
+                {
+                    while (columnIndex < layout.ColumnCount - 1 &&
+                           columns[columnIndex].Count >= GetMTextColumnLineCapacity(layout, columnIndex, textHeight, lineSpacing))
+                    {
+                        if (columns[columnIndex].Count > 0 && columns[columnIndex][^1].Length > 0)
+                            columns[columnIndex].Add(string.Empty);
+                        columnIndex++;
+                    }
+
+                    columns[columnIndex].Add(line);
+                }
+
+                // \N starts the next column. Once the last physical column is reached,
+                // extra breaks stay there, matching linked-column MTEXT in older DXF files.
+                if (sourceColumnIndex + 1 < sourceColumns.Count && columnIndex < layout.ColumnCount - 1)
+                {
+                    if (columns[columnIndex].Count > 0 && columns[columnIndex][^1].Length > 0)
+                        columns[columnIndex].Add(string.Empty);
+                    columnIndex++;
+                }
+            }
+
+            return columns;
+        }
+
+        private static int GetMTextColumnLineCapacity(
+            MTextColumnLayout layout,
+            int columnIndex,
+            double textHeight,
+            double lineSpacing)
+        {
+            var columnHeight = layout.ColumnType == 2 && !layout.AutomaticHeight &&
+                               columnIndex < layout.ColumnHeights.Length && layout.ColumnHeights[columnIndex] > 0
+                ? layout.ColumnHeights[columnIndex]
+                : layout.DefinedHeight;
+            if (columnHeight <= 0)
+                return int.MaxValue;
+
+            // DXF's default MText line pitch is 4/3 of character height; group 44 scales it.
+            var defaultLinePitch = Math.Max(lineSpacing, Epsilon) * 4.0 / 3.0;
+            return Math.Max(1, (int)Math.Floor((columnHeight + Epsilon) / defaultLinePitch));
         }
 
         private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth)
@@ -326,6 +427,42 @@ namespace CadViewer3D.Load
             return plainText.ToString();
         }
 
+        private static List<string> SplitMTextColumns(string value, out bool foundColumnBreak)
+        {
+            var columns = new List<string>();
+            var currentColumn = new StringBuilder(value.Length);
+            foundColumnBreak = false;
+            for (var index = 0; index < value.Length; index++)
+            {
+                if (value[index] != '\\' || index + 1 >= value.Length)
+                {
+                    currentColumn.Append(value[index]);
+                    continue;
+                }
+
+                var next = value[index + 1];
+                if (next == '\\')
+                {
+                    currentColumn.Append("\\\\");
+                    index++;
+                }
+                else if (next == 'N')
+                {
+                    columns.Add(currentColumn.ToString());
+                    currentColumn.Clear();
+                    foundColumnBreak = true;
+                    index++;
+                }
+                else
+                {
+                    currentColumn.Append(value[index]);
+                }
+            }
+
+            columns.Add(currentColumn.ToString());
+            return columns;
+        }
+
         private static bool HasUnsupportedMTextFormatting(string value)
         {
             for (var index = 0; index < value.Length; index++)
@@ -337,7 +474,7 @@ namespace CadViewer3D.Load
                     continue;
 
                 var next = value[index + 1];
-                if (next is '\\' or 'P' or 'p' or ':')
+                if (next is '\\' or 'P' or 'p' or 'N' or ':')
                 {
                     index++;
                     continue;

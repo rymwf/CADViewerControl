@@ -25,7 +25,7 @@ public sealed class ExampleDxfCorpusTests
             ["circle_radius_le_0.dxf"] = new(DxfLoadStatus.PartialSuccess, 0, 2, 2),
             ["clockwise_arcs_hatch.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["colors.dxf"] = new(DxfLoadStatus.Success, 28, 0, 0),
-            ["columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 69, 0, 7),
+            ["columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 68, 1, 7),
             ["columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 52, 0, 4),
             ["dimension_in_block.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["dimension_in_nested_blocks.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
@@ -189,6 +189,77 @@ public sealed class ExampleDxfCorpusTests
         finally
         {
             outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ColumnsR2018MTextColumnFlowMatchesItsR2007LinkedColumns()
+    {
+        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var r2007 = DXFLoader.Load(Path.Combine(examplesDirectory, "columns_R2007.dxf"));
+        var r2018 = DXFLoader.Load(Path.Combine(examplesDirectory, "columns_R2018.dxf"));
+
+        try
+        {
+            Assert.NotNull(r2007.Scene);
+            Assert.NotNull(r2018.Scene);
+            var referenceColumns = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["95"] = ["95", "180"],
+                ["A7"] = ["A7", "181"],
+                ["B3"] = ["B3", "182"],
+                ["DE"] = ["DE", "183", "184"],
+                ["FA"] = ["FA", "185"],
+                ["115"] = ["115", "186", "187"],
+                ["137"] = ["137", "188", "189"],
+                ["144"] = ["144", "18A", "18B"],
+                ["150"] = ["150", "18C", "18D"],
+                ["165"] = ["165", "18E", "18F", "190"]
+            };
+
+            static (double X, double Y, double Z)[] GetTextVertices(
+                CadViewer3D.Scene.Scene scene,
+                IEnumerable<string> handles)
+            {
+                var handleSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
+                return scene.Layers.SelectMany(layer => layer.Meshes)
+                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles &&
+                                   mesh.EntityHandle != null && handleSet.Contains(mesh.EntityHandle))
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
+                    .Select(position => (
+                        X: Math.Round(position.X, 4),
+                        Y: Math.Round(position.Y, 4),
+                        Z: Math.Round(position.Z, 4)))
+                    .OrderBy(position => position.X)
+                    .ThenBy(position => position.Y)
+                    .ThenBy(position => position.Z)
+                    .ToArray();
+            }
+
+            foreach (var (mainHandle, linkedHandles) in referenceColumns)
+            {
+                var expectedBounds = new CadViewer3D.Scene.AABB();
+                foreach (var handle in linkedHandles)
+                {
+                    var linkedEntity = Assert.Single(r2007.Scene!.Entities, entity => entity.Handle == handle);
+                    expectedBounds.Merge(linkedEntity.AABB);
+                }
+
+                var actualEntity = Assert.Single(r2018.Scene!.Entities, entity => entity.Handle == mainHandle);
+                Assert.InRange(Math.Abs(actualEntity.AABB.Min.X - expectedBounds.Min.X), 0, 0.01f);
+                Assert.InRange(Math.Abs(actualEntity.AABB.Min.Y - expectedBounds.Min.Y), 0, 0.01f);
+                Assert.InRange(Math.Abs(actualEntity.AABB.Max.X - expectedBounds.Max.X), 0, 0.01f);
+                Assert.InRange(Math.Abs(actualEntity.AABB.Max.Y - expectedBounds.Max.Y), 0, 0.01f);
+                Assert.Equal(
+                    GetTextVertices(r2007.Scene!, linkedHandles),
+                    GetTextVertices(r2018.Scene!, [mainHandle]));
+            }
+        }
+        finally
+        {
+            r2007.Scene?.Dispose();
+            r2018.Scene?.Dispose();
         }
     }
 }
