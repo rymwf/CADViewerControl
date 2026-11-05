@@ -250,7 +250,8 @@ namespace CadViewer3D.Load
                 foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 {
                     var candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
-                    if (current.Length > 0 && FontLoader.MeasureWidth(candidate, fontName, cjkFontName, height) > rectangleWidth)
+                    var candidateWidth = FontLoader.MeasureBounds(candidate, fontName, cjkFontName, height).Width;
+                    if (current.Length > 0 && candidateWidth > rectangleWidth)
                     {
                         wrapped.Add(current);
                         current = word;

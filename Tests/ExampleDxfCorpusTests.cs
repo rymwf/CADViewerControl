@@ -194,6 +194,33 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void MTextWrappingUsesGlyphBoundsInHatchTextBoxHole()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatch_text_box_in_hole.dxf");
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.Handle == "A1");
+            var textMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.SceneEntityId == entity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .ToArray();
+            var points = textMeshes.SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
+
+            Assert.Equal(2, textMeshes.Length);
+            Assert.InRange(Math.Abs(textCenterX - 263.0), 0, 5);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void NestedDimensionKeepsRedArrowheadsAndDimensionLine()
     {
         var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
