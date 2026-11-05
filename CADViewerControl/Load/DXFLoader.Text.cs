@@ -104,7 +104,7 @@ namespace CadViewer3D.Load
             if (hasColumnBreaks)
             {
                 var message = hasColumnLayout
-                    ? "MTEXT column positions use the embedded DXF layout; column wrapping and automatic height flow are approximated."
+                    ? "MTEXT column positions use the DXF column layout; column wrapping and automatic height flow are approximated."
                     : "MTEXT column breaks were preserved as line breaks because the embedded column layout was unavailable.";
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded,
                     message);

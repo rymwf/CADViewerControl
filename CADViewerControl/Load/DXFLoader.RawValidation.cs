@@ -149,6 +149,12 @@ namespace CadViewer3D.Load
             string? handle = null;
             var inEmbeddedObject = false;
             var hasEmbeddedObject = false;
+            var inAcadXData = false;
+            var xdataSection = string.Empty;
+            var hasColumnInfo = false;
+            int? pendingColumnInfoCode = null;
+            var pendingColumnHeightCount = 0;
+            var pendingDefinedHeight = false;
             var columnType = 0;
             var columnCount = 0;
             var columnWidth = 0.0;
@@ -164,7 +170,7 @@ namespace CadViewer3D.Load
                 if ((section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
                      section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)) &&
                     entityType.Equals("MTEXT", StringComparison.OrdinalIgnoreCase) &&
-                    hasEmbeddedObject &&
+                    (hasEmbeddedObject || hasColumnInfo) &&
                     !string.IsNullOrWhiteSpace(handle) &&
                     columnWidth > Epsilon)
                 {
@@ -206,6 +212,12 @@ namespace CadViewer3D.Load
                     handle = null;
                     inEmbeddedObject = false;
                     hasEmbeddedObject = false;
+                    inAcadXData = false;
+                    xdataSection = string.Empty;
+                    hasColumnInfo = false;
+                    pendingColumnInfoCode = null;
+                    pendingColumnHeightCount = 0;
+                    pendingDefinedHeight = false;
                     columnType = 0;
                     columnCount = 0;
                     columnWidth = 0;
@@ -259,6 +271,119 @@ namespace CadViewer3D.Load
                 {
                     inEmbeddedObject = value.Equals("Embedded Object", StringComparison.OrdinalIgnoreCase);
                     hasEmbeddedObject |= inEmbeddedObject;
+                    continue;
+                }
+
+                if (groupCode == 1001)
+                {
+                    inAcadXData = value.Equals("ACAD", StringComparison.OrdinalIgnoreCase);
+                    xdataSection = string.Empty;
+                    pendingColumnInfoCode = null;
+                    pendingColumnHeightCount = 0;
+                    pendingDefinedHeight = false;
+                    continue;
+                }
+
+                if (inAcadXData && groupCode == 1000)
+                {
+                    if (value.Equals("ACAD_MTEXT_COLUMN_INFO_BEGIN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        xdataSection = "ColumnInfo";
+                        hasColumnInfo = true;
+                        pendingColumnInfoCode = null;
+                        pendingColumnHeightCount = 0;
+                    }
+                    else if (value.Equals("ACAD_MTEXT_COLUMN_INFO_END", StringComparison.OrdinalIgnoreCase))
+                    {
+                        xdataSection = string.Empty;
+                        pendingColumnInfoCode = null;
+                        pendingColumnHeightCount = 0;
+                    }
+                    else if (value.Equals("ACAD_MTEXT_DEFINED_HEIGHT_BEGIN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        xdataSection = "DefinedHeight";
+                        pendingDefinedHeight = false;
+                    }
+                    else if (value.Equals("ACAD_MTEXT_DEFINED_HEIGHT_END", StringComparison.OrdinalIgnoreCase))
+                    {
+                        xdataSection = string.Empty;
+                        pendingDefinedHeight = false;
+                    }
+                    else if (value.Equals("ACAD_MTEXT_COLUMNS_BEGIN", StringComparison.OrdinalIgnoreCase) ||
+                             value.Equals("ACAD_MTEXT_COLUMNS_END", StringComparison.OrdinalIgnoreCase))
+                    {
+                        xdataSection = string.Empty;
+                    }
+
+                    continue;
+                }
+
+                if (inAcadXData && xdataSection.Equals("ColumnInfo", StringComparison.Ordinal))
+                {
+                    if (pendingColumnHeightCount > 0 && groupCode == 1040 &&
+                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedHeight))
+                    {
+                        columnHeights.Add(parsedHeight);
+                        pendingColumnHeightCount--;
+                        continue;
+                    }
+
+                    if (groupCode == 1070 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedColumnInfoValue))
+                    {
+                        if (pendingColumnInfoCode is null)
+                        {
+                            pendingColumnInfoCode = parsedColumnInfoValue;
+                            continue;
+                        }
+
+                        var infoCode = pendingColumnInfoCode.Value;
+                        pendingColumnInfoCode = null;
+                        switch (infoCode)
+                        {
+                            case 75:
+                                columnType = parsedColumnInfoValue;
+                                break;
+                            case 76:
+                                columnCount = parsedColumnInfoValue;
+                                break;
+                            case 78:
+                                reversedColumnFlow = parsedColumnInfoValue != 0;
+                                break;
+                            case 79:
+                                automaticHeight = parsedColumnInfoValue != 0;
+                                break;
+                            case 50:
+                                pendingColumnHeightCount = Math.Max(0, parsedColumnInfoValue);
+                                break;
+                        }
+
+                        continue;
+                    }
+
+                    if (groupCode == 1040 && pendingColumnInfoCode is { } realInfoCode &&
+                        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedColumnInfoReal))
+                    {
+                        if (realInfoCode == 48)
+                            columnWidth = parsedColumnInfoReal;
+                        else if (realInfoCode == 49)
+                            gutterWidth = parsedColumnInfoReal;
+                        pendingColumnInfoCode = null;
+                    }
+
+                    continue;
+                }
+
+                if (inAcadXData && xdataSection.Equals("DefinedHeight", StringComparison.Ordinal))
+                {
+                    if (groupCode == 1070 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var definedHeightCode))
+                        pendingDefinedHeight = definedHeightCode == 46;
+                    else if (groupCode == 1040 && pendingDefinedHeight &&
+                             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDefinedHeight))
+                    {
+                        definedHeight = parsedDefinedHeight;
+                        pendingDefinedHeight = false;
+                    }
+
                     continue;
                 }
 

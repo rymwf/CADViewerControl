@@ -251,6 +251,31 @@ public sealed class ExampleDxfCorpusTests
         }
     }
 
+    [Theory]
+    [InlineData("mtext_columns_R2000.dxf")]
+    [InlineData("mtext_columns_R2007.dxf")]
+    public void LegacyMTextColumnXDataDistributesTextAcrossColumns(string fileName)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            foreach (var handle in new[] { "30", "33" })
+            {
+                var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == handle);
+                Assert.True(
+                    entity.AABB.Max.X - entity.AABB.Min.X > 40,
+                    $"MTEXT {handle} in {fileName} should place text in more than one column.");
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Fact]
     public void ColumnsR2018MTextColumnFlowMatchesItsR2007LinkedColumns()
     {
