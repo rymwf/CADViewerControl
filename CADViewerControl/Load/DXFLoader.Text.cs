@@ -82,8 +82,9 @@ namespace CadViewer3D.Load
             var mirrorX = text.IsBackward || text.Style?.IsBackward == true;
             var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
             var insertionPoint = text.Position;
+            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                context.TextAlignmentPoints.TryGetValue(text.Handle, out var alignmentPoint))
+                textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
             {
                 var directionX = alignmentPoint.X - text.Position.X;
                 var directionY = alignmentPoint.Y - text.Position.Y;
@@ -139,6 +140,28 @@ namespace CadViewer3D.Load
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
                 mirrorOriginY: -verticalOffset);
+        }
+
+        private static Text CreateAttributeText(AttributeDefinition definition)
+        {
+            return new Text(definition.Value, definition.Position, definition.Height, definition.Style ?? TextStyle.Default)
+            {
+                Width = definition.Width,
+                WidthFactor = definition.WidthFactor,
+                ObliqueAngle = definition.ObliqueAngle,
+                Rotation = definition.Rotation,
+                Alignment = definition.Alignment,
+                IsBackward = definition.IsBackward,
+                IsUpsideDown = definition.IsUpsideDown,
+                IsVisible = definition.IsVisible,
+                Color = definition.Color,
+                Layer = definition.Layer,
+                Linetype = definition.Linetype,
+                Lineweight = definition.Lineweight,
+                Transparency = definition.Transparency,
+                LinetypeScale = definition.LinetypeScale,
+                Normal = definition.Normal
+            };
         }
 
         private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)

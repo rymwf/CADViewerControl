@@ -47,13 +47,13 @@ public sealed class ExampleDxfCorpusTests
             ["mtext_columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 3, 0, 1),
             ["mtext_complex_inline_codes.dxf"] = new(DxfLoadStatus.PartialSuccess, 12, 0, 8),
             ["multi_insert_with_attribs.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
-            ["text.dxf"] = new(DxfLoadStatus.Success, 218, 0, 0),
+            ["text.dxf"] = new(DxfLoadStatus.Success, 222, 0, 0),
             ["text_alignments.dxf"] = new(DxfLoadStatus.Success, 58, 0, 0),
             ["text_fonts.dxf"] = new(DxfLoadStatus.Success, 1344, 0, 0),
             ["text_in_viewports.dxf"] = new(DxfLoadStatus.Success, 8, 0, 0),
             ["text_mirror_shx_font.dxf"] = new(DxfLoadStatus.Success, 672, 0, 0),
             ["text_mirror_true_type_font.dxf"] = new(DxfLoadStatus.Success, 672, 0, 0),
-            ["text_negative_extrusion.dxf"] = new(DxfLoadStatus.Success, 218, 0, 0),
+            ["text_negative_extrusion.dxf"] = new(DxfLoadStatus.Success, 222, 0, 0),
             ["text_oblique_rotate.dxf"] = new(DxfLoadStatus.Success, 317, 0, 0),
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
@@ -230,6 +230,34 @@ public sealed class ExampleDxfCorpusTests
             .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
             .Select(vertex => vertex.Position)
             .ToArray();
+    }
+
+    [Theory]
+    [InlineData("text.dxf")]
+    [InlineData("text_negative_extrusion.dxf")]
+    public void TextExamplesRenderRawModelSpaceAttributeDefinitions(string fileName)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+
+            foreach (var handle in new[] { "747", "748", "749", "74A" })
+            {
+                var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
+                Assert.Equal("AttributeDefinition", entity.EntityType);
+                Assert.NotEmpty(GetEntityTextVertices(scene, handle));
+            }
+
+            Assert.NotEmpty(GetEntityTextVertices(scene, "756"));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
     }
 
     [Fact]

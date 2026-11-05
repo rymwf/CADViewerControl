@@ -310,6 +310,26 @@ namespace CadViewer3D.Load
                     for (var i = firstPendingLine; i < context.PendingInfiniteLines.Count; i++)
                         context.PendingInfiniteLines[i].RootHasFiniteGeometry = rootHasFiniteGeometry;
                 }
+
+                // Model-space ATTDEF records live on its block record, outside Entities.All.
+                var modelSpace = document.Layouts[Layout.ModelSpaceName].AssociatedBlock;
+                foreach (var attributeDefinition in modelSpace.AttributeDefinitions.Values)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    const string typeName = "AttributeDefinition";
+                    entityTypeCounts[typeName] = entityTypeCounts.TryGetValue(typeName, out var count)
+                        ? count + 1
+                        : 1;
+
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(attributeDefinition.Handle, typeName);
+                    context.CurrentEntityHandle = attributeDefinition.Handle;
+                    var text = CreateAttributeText(attributeDefinition);
+                    if (AddEntity(scene, text, text, context))
+                        loadedEntityCount++;
+                    else
+                        skippedEntityCount++;
+                }
                 var entityConversionMilliseconds = stageWatch.ElapsedMilliseconds;
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;

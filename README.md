@@ -1,0 +1,28 @@
+# Support Entities
+
+- [ ] 3dFace
+- [x] ArArc
+- [x] Circle
+- [ ] Dimensions (aligned, linear, radial, diametric, 3 point angular, 2 line angular, arc length, and ordinate)
+- [x] Ellipse
+- [ ] Hatch (including Gradient patterns)
+- [ ] Image
+- [ ] Insert (block references and attributes, dynamic blocks are not supported)
+- [ ] Leader
+- [x] Line
+- [ ] LwPolyline (light weight polyline)
+- [ ] Mesh
+- [ ] MLine
+- [ ] ~~MText~~
+- [ ] Point
+- [ ] Polyline (Polyline2D, Polyline3D, PolyfaceMesh, and PolygonMesh)
+- [ ] Ray
+- [ ] Shape
+- [ ] Solid
+- [ ] ~~Spline~~
+- [x] Text
+- [ ] Tolerance
+- [ ] Trace
+- [ ] Underlay (DGN, DWF, and PDF underlays)
+- [ ] Wipeout
+- [ ] XLine (aka construction line)
