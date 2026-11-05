@@ -613,6 +613,59 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData(TextAlignment.BaselineLeft, true, false, 0)]
+    [InlineData(TextAlignment.BaselineCenter, true, false, 0)]
+    [InlineData(TextAlignment.TopCenter, false, true, 0)]
+    [InlineData(TextAlignment.MiddleRight, true, true, 0)]
+    [InlineData(TextAlignment.BaselineLeft, true, false, 37)]
+    [InlineData(TextAlignment.BaselineCenter, true, false, 123)]
+    [InlineData(TextAlignment.TopCenter, false, true, -55)]
+    [InlineData(TextAlignment.MiddleRight, true, true, 60)]
+    public void TextGenerationFlagsMirrorShxFallbackGeometryAroundItsInsertionPoint(
+        TextAlignment alignment,
+        bool backward,
+        bool upsideDown,
+        double rotation)
+    {
+        var insertionPoint = new netDxf.Vector2(10, 20);
+        var style = new netDxf.Tables.TextStyle("ShxMirror", "txt.shx");
+        // One polygon keeps triangle correspondence stable when rotated geometry filters degenerate triangles.
+        var original = LoadTextGeometry(new Text("L", insertionPoint, 5)
+        {
+            Style = style,
+            Alignment = alignment,
+            Rotation = rotation
+        });
+        var mirrored = LoadTextGeometry(new Text("L", insertionPoint, 5)
+        {
+            Style = style,
+            Alignment = alignment,
+            Rotation = rotation,
+            IsBackward = backward,
+            IsUpsideDown = upsideDown
+        });
+
+        Assert.Equal(original.Length, mirrored.Length);
+        Assert.NotEmpty(original);
+        var angle = rotation * Math.PI / 180;
+        var baseline = new GpuVector3((float)Math.Cos(angle), (float)Math.Sin(angle), 0);
+        var vertical = new GpuVector3(-baseline.Y, baseline.X, 0);
+        var anchor = new GpuVector3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
+        for (var index = 0; index < original.Length; index++)
+        {
+            var relative = original[index] - anchor;
+            var expected = original[index];
+            if (backward)
+                expected -= 2 * GpuVector3.Dot(relative, baseline) * baseline;
+            if (upsideDown)
+                expected -= 2 * GpuVector3.Dot(relative, vertical) * vertical;
+            Assert.InRange(Math.Abs(expected.X - mirrored[index].X), 0, 1e-4f);
+            Assert.InRange(Math.Abs(expected.Y - mirrored[index].Y), 0, 1e-4f);
+            Assert.Equal(expected.Z, mirrored[index].Z);
+        }
+    }
+
     [Fact]
     public void TextTriangleMeshesStayFilledAcrossStylesInsteadOfMeshEdges()
     {
@@ -2117,9 +2170,22 @@ public sealed class DxfLoaderTests
 
     private static GpuVector3[] LoadTextGeometry(string value, bool multiline)
     {
-        var path = Save(document => document.Entities.Add(multiline
+        EntityObject text = multiline
             ? new MText(value, new netDxf.Vector2(10, 20), 5)
-            : new Text(value, new netDxf.Vector2(10, 20), 5)));
+            : new Text(value, new netDxf.Vector2(10, 20), 5);
+        return LoadTextGeometry(text);
+    }
+
+    private static GpuVector3[] LoadTextGeometry(Text text) => LoadTextGeometry((EntityObject)text);
+
+    private static GpuVector3[] LoadTextGeometry(EntityObject text)
+    {
+        var path = Save(document =>
+        {
+            if (text is Text singleLineText && singleLineText.Style != null)
+                document.TextStyles.Add(singleLineText.Style);
+            document.Entities.Add(text);
+        });
         var outcome = DXFLoader.Load(path);
 
         try

@@ -139,12 +139,97 @@ public sealed class ExampleDxfCorpusTests
             else
             {
                 Assert.NotNull(outcome.Scene);
+                if (relativePath.Equals("text_mirror_shx_font.dxf", StringComparison.OrdinalIgnoreCase))
+                    AssertShxMirrorGeometry(outcome.Scene!);
             }
         }
         finally
         {
             outcome.Scene?.Dispose();
         }
+    }
+
+    private static void AssertShxMirrorGeometry(Scene scene)
+    {
+        var normal = GetEntityTextVertices(scene, "36");
+        AssertMirroredEntity("6C8", normal, 20.766720648153, -1, backward: true, upsideDown: false);
+        AssertMirroredEntity("770", normal, 40.333324263542, -1, backward: false, upsideDown: true);
+        AssertMirroredEntity("81B", normal, 62.380583822702, -1, backward: true, upsideDown: true);
+        foreach (var (originalHandle, backwardHandle, upsideDownHandle, bothHandle, startY) in new[]
+        {
+            ("2D", "6BF", "767", "812", -5.231006269827),
+            ("2F", "6C1", "769", "814", -2.731006269827)
+        })
+        {
+            var original = GetEntityTextVertices(scene, originalHandle);
+            AssertAlignedMirror(backwardHandle, original, startY, 20.766720648153, backward: true, upsideDown: false);
+            AssertAlignedMirror(upsideDownHandle, original, startY, 40.333324263542, backward: false, upsideDown: true);
+            AssertAlignedMirror(bothHandle, original, startY, 62.380583822702, backward: true, upsideDown: true);
+        }
+
+        void AssertMirroredEntity(
+            string handle,
+            OpenTK.Mathematics.Vector3[] original,
+            double insertionX,
+            double insertionY,
+            bool backward,
+            bool upsideDown)
+        {
+            var actual = GetEntityTextVertices(scene, handle);
+            Assert.Equal(original.Length, actual.Length);
+            for (var index = 0; index < original.Length; index++)
+            {
+                var expected = new OpenTK.Mathematics.Vector3(
+                    backward ? (float)insertionX - original[index].X : original[index].X + (float)insertionX,
+                    upsideDown ? 2 * (float)insertionY - original[index].Y : original[index].Y,
+                    original[index].Z);
+                Assert.InRange(Math.Abs(expected.X - actual[index].X), 0, 1e-5f);
+                Assert.InRange(Math.Abs(expected.Y - actual[index].Y), 0, 1e-5f);
+                Assert.Equal(expected.Z, actual[index].Z);
+            }
+        }
+
+        void AssertAlignedMirror(
+            string handle,
+            OpenTK.Mathematics.Vector3[] original,
+            double startY,
+            double translationX,
+            bool backward,
+            bool upsideDown)
+        {
+            var actual = GetEntityTextVertices(scene, handle);
+            Assert.NotEmpty(original);
+            Assert.NotEmpty(actual);
+            var start = new OpenTK.Mathematics.Vector3(0.118849688059f, (float)startY, 0);
+            var end = new OpenTK.Mathematics.Vector3(5.118849688059f, -3.981006269827f, 0);
+            var center = (start + end) / 2;
+            var baseline = OpenTK.Mathematics.Vector3.Normalize(end - start);
+            var vertical = new OpenTK.Mathematics.Vector3(-baseline.Y, baseline.X, 0);
+            var expectedLocal = original.Select(point => new OpenTK.Mathematics.Vector2(
+                (backward ? -1 : 1) * OpenTK.Mathematics.Vector3.Dot(point - center, baseline),
+                (upsideDown ? -1 : 1) * OpenTK.Mathematics.Vector3.Dot(point - center, vertical))).ToArray();
+            var translation = new OpenTK.Mathematics.Vector3((float)translationX, 0, 0);
+            var actualLocal = actual.Select(point => new OpenTK.Mathematics.Vector2(
+                OpenTK.Mathematics.Vector3.Dot(point - translation - center, baseline),
+                OpenTK.Mathematics.Vector3.Dot(point - translation - center, vertical))).ToArray();
+
+            // Rotation can change which nearly degenerate triangles survive the loader's float-area cutoff.
+            Assert.InRange(Math.Abs(expectedLocal.Min(point => point.X) - actualLocal.Min(point => point.X)), 0, 1e-5f);
+            Assert.InRange(Math.Abs(expectedLocal.Max(point => point.X) - actualLocal.Max(point => point.X)), 0, 1e-5f);
+            Assert.InRange(Math.Abs(expectedLocal.Min(point => point.Y) - actualLocal.Min(point => point.Y)), 0, 1e-5f);
+            Assert.InRange(Math.Abs(expectedLocal.Max(point => point.Y) - actualLocal.Max(point => point.Y)), 0, 1e-5f);
+        }
+    }
+
+    private static OpenTK.Mathematics.Vector3[] GetEntityTextVertices(Scene scene, string handle)
+    {
+        var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
+        var meshIds = entity.MeshIds.ToHashSet();
+        return scene.Layers.SelectMany(layer => layer.Meshes)
+            .Where(mesh => meshIds.Contains(mesh.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+            .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+            .Select(vertex => vertex.Position)
+            .ToArray();
     }
 
     [Fact]

@@ -77,13 +77,21 @@ namespace CadViewer3D.Load
             var height = (float)text.Height;
             var widthFactor = text.WidthFactor;
             var rotation = text.Rotation;
+            var mirrorX = text.IsBackward || text.Style?.IsBackward == true;
+            var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
+            var insertionPoint = text.Position;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 context.TextAlignmentPoints.TryGetValue(text.Handle, out var alignmentPoint))
             {
                 var directionX = alignmentPoint.X - text.Position.X;
                 var directionY = alignmentPoint.Y - text.Position.Y;
                 if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
+                {
                     rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI;
+                    // Aligned/Fit text mirrors between its two endpoints, so backward text starts at the second point.
+                    if (mirrorX)
+                        insertionPoint = alignmentPoint;
+                }
             }
 
             var glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
@@ -120,11 +128,15 @@ namespace CadViewer3D.Load
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             var position = new netDxf.Vector3(
-                text.Position.X + horizontalOffset * cos - verticalOffset * sin,
-                text.Position.Y + horizontalOffset * sin + verticalOffset * cos,
-                text.Position.Z);
+                insertionPoint.X + horizontalOffset * cos - verticalOffset * sin,
+                insertionPoint.Y + horizontalOffset * sin + verticalOffset * cos,
+                insertionPoint.Z);
             return AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
-                GetColor(text.Color, text.Layer, text.Transparency), text.Style);
+                GetColor(text.Color, text.Layer, text.Transparency), text.Style,
+                mirrorX: mirrorX,
+                mirrorY: mirrorY,
+                mirrorOriginX: -horizontalOffset,
+                mirrorOriginY: -verticalOffset);
         }
 
         private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)
@@ -817,7 +829,11 @@ namespace CadViewer3D.Load
             double widthFactor,
             uint color,
             TextStyle? style,
-            string? fontNameOverride = null)
+            string? fontNameOverride = null,
+            bool mirrorX = false,
+            bool mirrorY = false,
+            double mirrorOriginX = 0,
+            double mirrorOriginY = 0)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -834,6 +850,11 @@ namespace CadViewer3D.Load
             {
                 var x = path[i] * (float)widthFactor;
                 var y = path[i + 1];
+                // TEXT alignment moves the outline origin away from the DXF insertion anchor.
+                if (mirrorX)
+                    x = (float)(2 * mirrorOriginX - x);
+                if (mirrorY)
+                    y = (float)(2 * mirrorOriginY - y);
                 points.Add(Map(new netDxf.Vector3(
                     position.X + x * cos - y * sin,
                     position.Y + x * sin + y * cos,
