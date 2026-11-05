@@ -2,6 +2,7 @@ using System;
 using System.Drawing.Text;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Text;
 
 using CadViewer3D.Mathematics;
 
@@ -30,8 +31,13 @@ namespace CadViewer3D.Load
 
         public static Font GetFont(string font, float size)
         {
+            return GetFont(font, size, "FangSong");
+        }
+
+        public static Font GetFont(string font, float size, string fallbackFont)
+        {
             using var fonts = new InstalledFontCollection();
-            var family = FindFontFamily(fonts, font);
+            var family = FindFontFamily(fonts, font) ?? FindFontFamily(fonts, fallbackFont) ?? FindFontFamily(fonts, "FangSong");
             return family == null
                 ? new Font(FontFamily.GenericSansSerif, size)
                 : new Font(family, size);
@@ -76,6 +82,17 @@ namespace CadViewer3D.Load
                 StringFormat.GenericDefault   // 格式
             );
 
+            return TriangulatePath(path);
+        }
+
+        public static float[] GetFontPath(string text, string latinFontName, string cjkFontName, float size)
+        {
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _);
+            return TriangulatePath(path);
+        }
+
+        private static float[] TriangulatePath(GraphicsPath path)
+        {
             var bounds = path.GetBounds();
 
             PointF[] points = path.PathPoints;
@@ -104,6 +121,12 @@ namespace CadViewer3D.Load
             return MeasureBounds(text, fontName, size).Width;
         }
 
+        public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size)
+        {
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out var advanceWidth);
+            return advanceWidth;
+        }
+
         public static RectangleF MeasureBounds(string text, string fontName, float size)
         {
             if (string.IsNullOrEmpty(text) || size <= 0)
@@ -119,6 +142,108 @@ namespace CadViewer3D.Load
                 new Point(0, 0),
                 StringFormat.GenericDefault);
             return path.GetBounds();
+        }
+
+        public static RectangleF MeasureBounds(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return RectangleF.Empty;
+
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _);
+            return path.GetBounds();
+        }
+
+        private static GraphicsPath BuildMixedTextPath(
+            string text,
+            string latinFontName,
+            string cjkFontName,
+            float size,
+            out float advanceWidth)
+        {
+            var path = new GraphicsPath();
+            advanceWidth = 0;
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return path;
+
+            using var fonts = new InstalledFontCollection();
+            using var latinFont = CreateFont(fonts, latinFontName, size, "Arial");
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong");
+            using var bitmap = new Bitmap(1, 1);
+            using var graphics = Graphics.FromImage(bitmap);
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+
+            var run = new StringBuilder();
+            Font? runFont = null;
+            var offsetX = 0f;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var isCjk = IsCjkRune(rune);
+                var font = isCjk ? cjkFont : latinFont;
+                if (run.Length > 0 && !SameFont(runFont!, font))
+                    FlushRun();
+                runFont ??= font;
+                run.Append(rune.ToString());
+            }
+            FlushRun();
+            advanceWidth = offsetX;
+            return path;
+
+            void FlushRun()
+            {
+                if (run.Length == 0 || runFont == null)
+                    return;
+
+                var value = run.ToString();
+                using var segment = new GraphicsPath();
+                segment.AddString(
+                    value,
+                    runFont.FontFamily,
+                    (int)runFont.Style,
+                    runFont.Size,
+                    new PointF(offsetX, 0),
+                    format);
+                path.AddPath(segment, false);
+                offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width;
+                run.Clear();
+                runFont = null;
+            }
+        }
+
+        private static Font CreateFont(InstalledFontCollection fonts, string fontName, float size, string fallbackFont)
+        {
+            var family = FindFontFamily(fonts, fontName) ?? FindFontFamily(fonts, fallbackFont) ?? FindFontFamily(fonts, "FangSong");
+            return family == null
+                ? new Font(FontFamily.GenericSansSerif, size)
+                : new Font(family, size);
+        }
+
+        private static bool SameFont(Font left, Font right) =>
+            string.Equals(left.FontFamily.Name, right.FontFamily.Name, StringComparison.OrdinalIgnoreCase) &&
+            left.Style == right.Style;
+
+        private static bool IsCjkRune(Rune rune)
+        {
+            var value = rune.Value;
+            return value is >= 0x2E80 and <= 0x2EFF or
+                   >= 0x2F00 and <= 0x2FDF or
+                   >= 0x3000 and <= 0x303F or
+                   >= 0x3040 and <= 0x30FF or
+                   >= 0x3100 and <= 0x312F or
+                   >= 0x3130 and <= 0x318F or
+                   >= 0x31A0 and <= 0x31BF or
+                   >= 0x31F0 and <= 0x31FF or
+                   >= 0x3200 and <= 0x33FF or
+                   >= 0x3400 and <= 0x4DBF or
+                   >= 0x4E00 and <= 0x9FFF or
+                   >= 0xA960 and <= 0xA97F or
+                   >= 0xAC00 and <= 0xD7FF or
+                   >= 0xF900 and <= 0xFAFF or
+                   >= 0xFE30 and <= 0xFE4F or
+                   >= 0xFF01 and <= 0xFF60 or
+                   >= 0xFF66 and <= 0xFF9D or
+                   >= 0xFFE0 and <= 0xFFE6 or
+                   >= 0x20000 and <= 0x3134F;
         }
     }
 }

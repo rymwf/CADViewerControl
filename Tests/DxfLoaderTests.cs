@@ -711,6 +711,156 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void UnspecifiedAndUnavailableFontsFallBackToFangSong()
+    {
+        if (!FontLoader.HasFont("仿宋") && !FontLoader.HasFont("FangSong"))
+            return;
+
+        using var expected = FontLoader.GetFont("FangSong", 10);
+        using var unspecified = FontLoader.GetFont(string.Empty, 10);
+        using var unavailable = FontLoader.GetFont("CADViewerMissingFont", 10);
+
+        Assert.Equal(expected.FontFamily.Name, unspecified.FontFamily.Name);
+        Assert.Equal(expected.FontFamily.Name, unavailable.FontFamily.Name);
+    }
+
+    [Theory]
+    [InlineData("HZTXT.SHX", null, null, "FangSong")]
+    [InlineData("txt.shx", "GBCBIG.SHX", null, "FangSong")]
+    [InlineData("Arial.ttf", null, null, "Arial")]
+    [InlineData("", null, "Arial", "Arial")]
+    public void DxfTextStylesUseTheSpecifiedFontOrFangSongFallback(
+        string fontFile,
+        string? bigFont,
+        string? fontFamilyName,
+        string expectedFontFamily)
+    {
+        if (!FontLoader.HasFont(expectedFontFamily))
+            return;
+
+        static GpuVector3[] LoadGeometry(string fontFile, string? bigFont, string? fontFamilyName)
+        {
+            var path = Save(document =>
+            {
+                var style = fontFamilyName == null
+                    ? new netDxf.Tables.TextStyle("FontFallback", fontFile)
+                    : new netDxf.Tables.TextStyle("FontFallback", fontFamilyName, netDxf.Tables.FontStyle.Regular);
+                if (bigFont != null)
+                    style.BigFont = bigFont;
+                document.TextStyles.Add(style);
+                document.Entities.Add(new Text("骑", new netDxf.Vector2(0, 0), 10) { Style = style });
+            });
+
+            try
+            {
+                var outcome = DXFLoader.Load(path);
+                try
+                {
+                    Assert.NotNull(outcome.Scene);
+                    return outcome.Scene!.Vertices.Select(vertex => vertex.Position).ToArray();
+                }
+                finally
+                {
+                    outcome.Scene?.Dispose();
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        var expected = LoadGeometry(string.Empty, null, expectedFontFamily);
+        var actual = LoadGeometry(fontFile, bigFont, fontFamilyName);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Theory]
+    [InlineData("HZTXT.SHX", null, "Arial", "FangSong")]
+    [InlineData("txt.shx", "GBCBIG.SHX", "Arial", "FangSong")]
+    [InlineData("Arial.ttf", null, "Arial", "Arial")]
+    public void MixedTextUsesThePrimaryAndAsianFontRuns(
+        string fontFile,
+        string? bigFont,
+        string latinFont,
+        string cjkFont)
+    {
+        if (!FontLoader.HasFont(latinFont) || !FontLoader.HasFont(cjkFont))
+            return;
+
+        var style = new netDxf.Tables.TextStyle("MixedFontRuns", fontFile);
+        if (bigFont != null)
+            style.BigFont = bigFont;
+        var value = "CAD骑";
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text(value, new netDxf.Vector2(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var expected = FontLoader.GetFontPath(value, latinFont, cjkFont, 10);
+                var expectedVertices = Enumerable.Range(0, expected.Length / 6)
+                    .SelectMany(index =>
+                    {
+                        var offset = index * 6;
+                        var ax = expected[offset];
+                        var ay = expected[offset + 1];
+                        var bx = expected[offset + 2];
+                        var by = expected[offset + 3];
+                        var cx = expected[offset + 4];
+                        var cy = expected[offset + 5];
+                        var area = Math.Abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+                        return area < 1e-6f
+                            ? Array.Empty<GpuVector3>()
+                            : new[]
+                            {
+                                new GpuVector3(ax, ay, 0),
+                                new GpuVector3(bx, by, 0),
+                                new GpuVector3(cx, cy, 0)
+                            };
+                    })
+                    .OrderBy(vertex => vertex.X)
+                    .ThenBy(vertex => vertex.Y)
+                    .ToArray();
+                var actual = outcome.Scene.Vertices.Select(vertex => vertex.Position)
+                    .OrderBy(vertex => vertex.X)
+                    .ThenBy(vertex => vertex.Y)
+                    .ToArray();
+
+                Assert.Equal(expectedVertices, actual);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MixedFontMetricsIncludeBothLatinAndCjkRuns()
+    {
+        if (!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"))
+            return;
+
+        var mixedWidth = FontLoader.MeasureWidth("A骑", "Arial", "FangSong", 10);
+        var latinWidth = FontLoader.MeasureWidth("A", "Arial", "FangSong", 10);
+        var cjkWidth = FontLoader.MeasureWidth("骑", "Arial", "FangSong", 10);
+
+        Assert.InRange(Math.Abs(mixedWidth - (latinWidth + cjkWidth)), 0, 1.0f);
+    }
+
+    [Fact]
     public void FontOutlinePreservesTheCounterInTheLetterO()
     {
         var path = Save(document => document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20)));

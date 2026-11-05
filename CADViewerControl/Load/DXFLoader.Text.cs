@@ -31,10 +31,11 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, text.Layer?.Name);
             var fontName = GetFontName(text.Style);
+            var cjkFontName = GetCjkFontName(text.Style);
             var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
             var height = (float)text.Height;
             var widthFactor = text.WidthFactor;
-            var glyphBounds = FontLoader.MeasureBounds(value, fontName, height);
+            var glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
             var width = glyphBounds.Width * widthFactor;
             if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && text.Width > 0 && width > Epsilon)
             {
@@ -44,7 +45,7 @@ namespace CadViewer3D.Load
                 else
                     widthFactor *= scale;
                 width = text.Width;
-                glyphBounds = FontLoader.MeasureBounds(value, fontName, height);
+                glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
             }
 
             var horizontalOffset = text.Alignment switch
@@ -70,7 +71,8 @@ namespace CadViewer3D.Load
                 text.Position.X + horizontalOffset * cos - verticalOffset * sin,
                 text.Position.Y + horizontalOffset * sin + verticalOffset * cos,
                 text.Position.Z);
-            return AddTextPath(scene, layer, value, position, height, text.Rotation, widthFactor, GetColor(text.Color, text.Layer, text.Transparency), text.Style);
+            return AddTextPath(scene, layer, value, position, height, text.Rotation, widthFactor,
+                GetColor(text.Color, text.Layer, text.Transparency), text.Style);
         }
 
         private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)
@@ -96,13 +98,14 @@ namespace CadViewer3D.Load
 
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
             var fontName = GetFontName(mtext.Style);
-            var lines = WrapMText(plainText, fontName, (float)mtext.Height, (float)mtext.RectangleWidth);
+            var cjkFontName = GetCjkFontName(mtext.Style);
+            var lines = WrapMText(plainText, fontName, cjkFontName, (float)mtext.Height, (float)mtext.RectangleWidth);
             if (mtext.DrawingDirection == MTextDrawingDirection.TopToBottom ||
                 mtext.DrawingDirection == MTextDrawingDirection.ByStyle && mtext.Style?.IsVertical == true)
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Vertical MTEXT drawing direction is rendered left to right.");
 
             var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
-            var lineBounds = lines.Select(line => FontLoader.MeasureBounds(line, fontName, (float)mtext.Height)).ToArray();
+            var lineBounds = lines.Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height)).ToArray();
             var glyphHeight = lineBounds.Max(bounds => bounds.Height);
             var minLeft = lineBounds.Min(bounds => bounds.Left * (float)widthFactor);
             var maxRight = lineBounds.Max(bounds => bounds.Right * (float)widthFactor);
@@ -131,7 +134,7 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private static List<string> WrapMText(string value, string fontName, float height, float rectangleWidth)
+        private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth)
         {
             var wrapped = new List<string>();
             foreach (var paragraph in value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
@@ -146,7 +149,7 @@ namespace CadViewer3D.Load
                 foreach (var word in paragraph.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 {
                     var candidate = string.IsNullOrEmpty(current) ? word : $"{current} {word}";
-                    if (current.Length > 0 && FontLoader.MeasureWidth(candidate, fontName, height) > rectangleWidth)
+                    if (current.Length > 0 && FontLoader.MeasureWidth(candidate, fontName, cjkFontName, height) > rectangleWidth)
                     {
                         wrapped.Add(current);
                         current = word;
@@ -175,7 +178,7 @@ namespace CadViewer3D.Load
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
 
-            var path = FontLoader.GetFontPath(value, GetFontName(style), (float)height);
+            var path = FontLoader.GetFontPath(value, GetFontName(style), GetCjkFontName(style), (float)height);
             if (path.Length < 6)
                 return false;
 
@@ -197,12 +200,39 @@ namespace CadViewer3D.Load
 
         private static string GetFontName(TextStyle? style)
         {
+            if (!string.IsNullOrWhiteSpace(style?.FontFamilyName))
+                return style.FontFamilyName;
+
             var font = style?.FontFile;
-            if (string.Equals(font, "simplex.shx", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(font, "txt.shx", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(font, "romans.shx", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
                 return "Arial";
-            return string.IsNullOrWhiteSpace(style?.FontFamilyName) ? "Arial" : style.FontFamilyName;
+
+            var fontFamily = Path.GetFileNameWithoutExtension(font);
+            return string.IsNullOrWhiteSpace(fontFamily) ? "Arial" : fontFamily;
+        }
+
+        private static string GetCjkFontName(TextStyle? style)
+        {
+            if (!string.IsNullOrWhiteSpace(style?.FontFamilyName))
+                return style.FontFamilyName;
+
+            var bigFont = style?.BigFont;
+            if (!string.IsNullOrWhiteSpace(bigFont))
+            {
+                if (string.Equals(Path.GetExtension(bigFont), ".shx", StringComparison.OrdinalIgnoreCase))
+                    return "FangSong";
+
+                var bigFontFamily = Path.GetFileNameWithoutExtension(bigFont);
+                if (!string.IsNullOrWhiteSpace(bigFontFamily))
+                    return bigFontFamily;
+            }
+
+            var font = style?.FontFile;
+            if (!string.IsNullOrWhiteSpace(font) &&
+                !string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
+                return Path.GetFileNameWithoutExtension(font);
+
+            return "FangSong";
         }
 
         private static string DecodeCaretEncoding(string value)
