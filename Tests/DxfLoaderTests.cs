@@ -1249,12 +1249,25 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
-    public void MTextUsesTheDefaultLinePitchForParagraphSpacing()
+    [Theory]
+    [InlineData("simplex.shx", false)]
+    [InlineData("txt.shx", false)]
+    [InlineData("simplex.shx", true)]
+    [InlineData("txt.shx", true)]
+    public void MTextUsesFiveThirdsDefaultPitchForAllFontsAndFormattingPaths(string fontFile, bool richFormatting)
     {
         const double textHeight = 10;
-        var oneLine = LoadTextGeometry(new MText("A", new netDxf.Vector2(10, 20), textHeight));
-        var twoLines = LoadTextGeometry(new MText(@"A\PA", new netDxf.Vector2(10, 20), textHeight));
+        var style = new netDxf.Tables.TextStyle("LinePitch", fontFile);
+        var oneLineValue = richFormatting ? @"{\C1;A}" : "A";
+        var twoLinesValue = richFormatting ? @"{\C1;A}\P{\C1;A}" : @"A\PA";
+        var oneLine = LoadTextGeometry(new MText(oneLineValue, new netDxf.Vector2(10, 20), textHeight)
+        {
+            Style = style
+        });
+        var twoLines = LoadTextGeometry(new MText(twoLinesValue, new netDxf.Vector2(10, 20), textHeight)
+        {
+            Style = style
+        });
         var oneLineHeight = oneLine.Max(vertex => vertex.Y) - oneLine.Min(vertex => vertex.Y);
         var twoLineHeight = twoLines.Max(vertex => vertex.Y) - twoLines.Min(vertex => vertex.Y);
 
@@ -2448,6 +2461,8 @@ public sealed class DxfLoaderTests
         {
             if (text is Text singleLineText && singleLineText.Style != null)
                 document.TextStyles.Add(singleLineText.Style);
+            if (text is MText multiLineText && multiLineText.Style != null)
+                document.TextStyles.Add(multiLineText.Style);
             document.Entities.Add(text);
         });
         var outcome = DXFLoader.Load(path);

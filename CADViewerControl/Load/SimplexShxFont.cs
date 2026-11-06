@@ -23,12 +23,6 @@ internal static class SimplexShxFont
         return height;
     }
 
-    internal static double GetDefaultLinePitchScale()
-    {
-        var font = Font.Value;
-        return (font.Above + 2.0 * font.Below) / font.Above;
-    }
-
     internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth)
     {
         var path = new GraphicsPath(FillMode.Winding);
@@ -80,7 +74,7 @@ internal static class SimplexShxFont
         reader.Skip(6);
         _ = reader.ReadNullTerminatedBytes();
         var above = reader.ReadByte();
-        var below = reader.ReadByte();
+        _ = reader.ReadByte();
         _ = reader.ReadByte(); // Font mode.
         _ = reader.ReadByte(); // Character encoding.
         _ = reader.ReadByte(); // Embedding flag.
@@ -102,7 +96,7 @@ internal static class SimplexShxFont
 
         if (shapes.Count == 0)
             throw new InvalidDataException("The embedded Simplex font contains no glyphs.");
-        return new FontData(above, below, shapes);
+        return new FontData(above, shapes);
     }
 
     private static int[] ReadShapeCodes(byte[] data)
@@ -185,7 +179,7 @@ internal static class SimplexShxFont
         }
     }
 
-    private sealed record FontData(int Above, int Below, Dictionary<int, int[]> Shapes);
+    private sealed record FontData(int Above, Dictionary<int, int[]> Shapes);
 
     private sealed class ByteReader(byte[] data, int offset = 0)
     {

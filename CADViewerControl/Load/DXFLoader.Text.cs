@@ -28,12 +28,7 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private const double MTextDefaultLinePitchScale = 4.0 / 3.0;
-
-        private static double GetMTextDefaultLinePitchScale(string fontName) =>
-            string.Equals(fontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase)
-                ? SimplexShxFont.GetDefaultLinePitchScale()
-                : MTextDefaultLinePitchScale;
+        private const double MTextDefaultLinePitchScale = 5.0 / 3.0;
 
         private enum MTextParagraphAlignment
         {
@@ -210,7 +205,7 @@ namespace CadViewer3D.Load
             var fontName = GetFontName(mtext.Style);
             var cjkFontName = GetCjkFontName(mtext.Style);
             var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
-            var linePitch = lineSpacing * GetMTextDefaultLinePitchScale(fontName);
+            var linePitch = lineSpacing * MTextDefaultLinePitchScale;
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
                 : [plainText];
@@ -373,7 +368,7 @@ namespace CadViewer3D.Load
 
             var defaultLinePitch = mtext.Height *
                                    (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0) *
-                                   GetMTextDefaultLinePitchScale(GetFontName(mtext.Style));
+                                   MTextDefaultLinePitchScale;
             var lineAscent = lines.Select(line => line.Runs
                 .Where(run => !string.IsNullOrWhiteSpace(run.Text))
                 .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,
