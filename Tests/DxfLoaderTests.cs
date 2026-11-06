@@ -1193,6 +1193,28 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void SimplexPBowlStaysOnTheStemAndDoesNotReachTheStemEnds()
+    {
+        var geometry = FontLoader.GetFontPath("pxX", SimplexShxFont.FontName, "FangSong", 58.397495f);
+        for (var i = 0; i + 5 < geometry.Length; i += 6)
+        {
+            var reachesDescender = false;
+            var reachesBowl = false;
+            for (var corner = 0; corner < 6; corner += 2)
+            {
+                if (geometry[i + corner + 1] < -8f)
+                    reachesDescender = true;
+                if (geometry[i + corner] > 6f)
+                    reachesBowl = true;
+            }
+
+            Assert.False(
+                reachesDescender && reachesBowl,
+                "The p bowl must not be tied to the descender end of the stem.");
+        }
+    }
+
+    [Fact]
     public void MTextPreservesRepeatedSpacesWhenWrapped()
     {
         var singleSpace = LoadTextGeometry(new MText("A B", new netDxf.Vector2(10, 20), 10, 100));

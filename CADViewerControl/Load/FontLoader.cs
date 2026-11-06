@@ -94,6 +94,10 @@ namespace CadViewer3D.Load
 
         private static float[] TriangulatePath(GraphicsPath path)
         {
+            // Round caps and TrueType outlines are cubics. PathPoints holds the control
+            // polygon, so tessellating it directly pulls a cap toward a distant endpoint
+            // (the Simplex "p" bowl then meets the stem ends). Flatten samples the curve.
+            path.Flatten(null, 0.05f);
             List<List<PointF>> subPaths = [];
             List<PointF> temp = [];
             for (int i = 0; i < path.PathPoints.Length; i++)
@@ -184,16 +188,16 @@ namespace CadViewer3D.Load
             if (!usesLatinFont && !usesCjkFont)
                 return ascent;
 
-            using var fonts = new InstalledFontCollection();
+            // TrueType text height is the capital height. Top attachment sits on that
+            // cap line, so the baseline is one text height below the insertion point.
             if (usesLatinFont)
-            {
-                using var font = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial");
-                ascent = Math.Max(ascent, GetFontBaselineAscent(font));
-            }
+                ascent = Math.Max(ascent, size);
+
+            using var fonts = new InstalledFontCollection();
 
             if (usesCjkFont)
             {
-                using var font = CreateFont(fonts, cjkFontName, size, "FangSong");
+                using var font = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
                 ascent = Math.Max(ascent, GetFontBaselineAscent(font));
             }
 
@@ -222,8 +226,8 @@ namespace CadViewer3D.Load
 
             using var fonts = new InstalledFontCollection();
             var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
-            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial");
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong");
+            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
@@ -287,12 +291,50 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static Font CreateFont(InstalledFontCollection fonts, string fontName, float size, string fallbackFont)
+        private static Font CreateFont(
+            InstalledFontCollection fonts,
+            string fontName,
+            float size,
+            string fallbackFont,
+            bool scaleToCapHeight)
         {
             var family = FindFontFamily(fonts, fontName) ?? FindFontFamily(fonts, fallbackFont) ?? FindFontFamily(fonts, "FangSong");
-            return family == null
-                ? new Font(FontFamily.GenericSansSerif, size)
-                : new Font(family, size);
+            if (family == null)
+                return new Font(FontFamily.GenericSansSerif, size);
+
+            var emSize = scaleToCapHeight ? EmSizeForCapHeight(family, size) : size;
+            return new Font(family, emSize);
+        }
+
+        // DXF text height is the capital height. GDI font size is the em square, so Latin
+        // TrueType glyphs are scaled until "H" is one text height tall.
+        private static float EmSizeForCapHeight(FontFamily family, float capHeight)
+        {
+            var fraction = CapHeightFraction(family);
+            return fraction > 0 ? capHeight / fraction : capHeight;
+        }
+
+        private static readonly Dictionary<string, float> CapHeightFractions = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly object CapHeightFractionLock = new();
+
+        private static float CapHeightFraction(FontFamily family)
+        {
+            lock (CapHeightFractionLock)
+            {
+                if (CapHeightFractions.TryGetValue(family.Name, out var cached))
+                    return cached;
+
+                using var path = new GraphicsPath();
+                using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+                format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                path.AddString("H", family, (int)FontStyle.Regular, 100f, PointF.Empty, format);
+                NormalizeToBaseline(path, family, FontStyle.Regular, 100f);
+                var fraction = path.PointCount == 0 ? 0f : path.GetBounds().Bottom / 100f;
+                if (fraction < 0.2f || fraction > 1.2f)
+                    fraction = 0.7f;
+                CapHeightFractions[family.Name] = fraction;
+                return fraction;
+            }
         }
 
         private static bool SameFont(Font left, Font right) =>

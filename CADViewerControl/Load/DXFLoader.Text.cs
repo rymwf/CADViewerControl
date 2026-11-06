@@ -209,8 +209,12 @@ namespace CadViewer3D.Load
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
                 : [plainText];
+            // Column layouts wrap to the per-column width, not the overall MTEXT rectangle.
+            var wrapWidth = hasUsableColumnLayout
+                ? (float)columnLayout!.ColumnWidth
+                : (float)mtext.RectangleWidth;
             var linesByColumn = textColumns
-                .Select(column => WrapMText(column, fontName, cjkFontName, (float)mtext.Height, (float)mtext.RectangleWidth))
+                .Select(column => WrapMText(column, fontName, cjkFontName, (float)mtext.Height, wrapWidth))
                 .ToList();
             if (hasUsableColumnLayout)
                 linesByColumn = DistributeMTextColumnLines(linesByColumn, columnLayout!, mtext.Height, linePitch);
@@ -220,12 +224,29 @@ namespace CadViewer3D.Load
                 if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
                     AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Inline formatting in vertical MTEXT uses the base text style.");
 
+                // Top-to-bottom MTEXT stacks characters in each paragraph; \P starts a new column.
+                var verticalSource = hasUsableColumnLayout
+                    ? string.Join("\n", parsedColumnTexts)
+                    : plainText;
+                var verticalParagraphs = verticalSource
+                    .Replace("\r\n", "\n", StringComparison.Ordinal)
+                    .Replace('\r', '\n')
+                    .Split('\n')
+                    .ToList();
+                // Top-to-bottom: glyphs stack in an em column; \P starts a new column to the right.
+                // Those columns are the successive "lines" when reading TTB, so LineSpacingFactor
+                // (sample label "line stretch") scales inter-column pitch. Default single spacing
+                // between vertical columns is one em cell (= Height), not the horizontal 5/3
+                // baseline rule — that 5/3 clearance is for ascender/descender rows, not side-by-side
+                // em columns. In-column pitch stays Height (LSF does not stretch glyph stack).
+                var lineFactor = mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0;
+                var verticalColumnPitch = mtext.Height * lineFactor;
                 return AddVerticalMText(
                     scene,
                     layer,
                     mtext,
-                    linesByColumn.SelectMany(lines => lines).ToArray(),
-                    linePitch,
+                    verticalParagraphs,
+                    verticalColumnPitch,
                     fontName,
                     cjkFontName,
                     GetColor(mtext.Color, mtext.Layer, mtext.Transparency));
@@ -297,57 +318,93 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             MText mtext,
-            IReadOnlyList<string> columns,
+            IReadOnlyList<string> paragraphs,
             double columnPitch,
             string fontName,
             string cjkFontName,
             uint color)
         {
-            if (columns.Count == 0)
+            if (paragraphs.Count == 0)
                 return false;
 
             var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
-            var blockWidth = (columns.Count - 1) * columnPitch + mtext.Height;
+            // In-column advance is one em (= Height). LineSpacingFactor is applied to columnPitch
+            // by the caller (same 5/3 single-spacing rule as horizontal MTEXT lines).
+            var charPitch = mtext.Height;
+            var columns = paragraphs
+                .Select(SplitVerticalMTextCharacters)
+                .ToArray();
+            var glyphAscent = FontLoader.GetBaselineAscent(
+                string.Concat(columns.SelectMany(column => column)),
+                fontName,
+                cjkFontName,
+                (float)mtext.Height);
+            var blockWidth = Math.Max(0, columns.Length - 1) * columnPitch + mtext.Height;
+            var blockHeight = columns.DefaultIfEmpty([])
+                .Max(column => Math.Max(0, column.Length - 1) * charPitch) + glyphAscent;
             var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -blockWidth / 2.0
                 : anchor.EndsWith("Right", StringComparison.Ordinal) ? -blockWidth
                 : 0.0;
+            // Keep glyphs upright; reading order is top-to-bottom, next paragraph to the right.
+            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphAscent
+                : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(blockHeight - glyphAscent) / 2.0
+                : blockHeight - glyphAscent;
             var angle = Common.Deg2Rad(mtext.Rotation);
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
-            var advances = columns
-                .Select(column => FontLoader.MeasureWidth(column, fontName, cjkFontName, (float)mtext.Height) * widthFactor)
-                .ToArray();
-            var maximumAdvance = advances.DefaultIfEmpty(0).Max();
             var loaded = false;
 
-            for (var columnIndex = 0; columnIndex < columns.Count; columnIndex++)
+            for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
             {
-                if (string.IsNullOrWhiteSpace(columns[columnIndex]))
+                var characters = columns[columnIndex];
+                if (characters.Length == 0)
                     continue;
 
-                var localX = horizontalOffset + columnIndex * columnPitch;
-                var localY = anchor.StartsWith("Top", StringComparison.Ordinal) ? 0
-                    : anchor.StartsWith("Middle", StringComparison.Ordinal)
-                        ? (maximumAdvance + advances[columnIndex]) / 2.0
-                        : advances[columnIndex];
-                var position = new netDxf.Vector3(
-                    mtext.Position.X + localX * cos - localY * sin,
-                    mtext.Position.Y + localX * sin + localY * cos,
-                    mtext.Position.Z);
-                loaded |= AddTextPath(
-                    scene,
-                    layer,
-                    columns[columnIndex],
-                    position,
-                    mtext.Height,
-                    mtext.Rotation - 90.0,
-                    widthFactor,
-                    color,
-                    mtext.Style);
+                for (var charIndex = 0; charIndex < characters.Length; charIndex++)
+                {
+                    if (string.IsNullOrWhiteSpace(characters[charIndex]))
+                        continue;
+
+                    var bounds = FontLoader.MeasureBounds(
+                        characters[charIndex], fontName, cjkFontName, (float)mtext.Height);
+                    // Each upright glyph sits in a Height×Height em cell; center it in that cell.
+                    // (Attachment TopLeft/etc. still positions the em-column block via horizontalOffset.)
+                    var left = bounds.Left * widthFactor;
+                    var right = bounds.Right * widthFactor;
+                    var charOffset = mtext.Height / 2.0 - (left + right) / 2.0;
+                    var localX = horizontalOffset + columnIndex * columnPitch + charOffset;
+                    var localY = verticalOffset - charIndex * charPitch;
+                    var position = new netDxf.Vector3(
+                        mtext.Position.X + localX * cos - localY * sin,
+                        mtext.Position.Y + localX * sin + localY * cos,
+                        mtext.Position.Z);
+                    loaded |= AddTextPath(
+                        scene,
+                        layer,
+                        characters[charIndex],
+                        position,
+                        mtext.Height,
+                        mtext.Rotation,
+                        widthFactor,
+                        color,
+                        mtext.Style);
+                }
             }
 
             return loaded;
+        }
+
+        private static string[] SplitVerticalMTextCharacters(string paragraph)
+        {
+            if (string.IsNullOrEmpty(paragraph))
+                return [];
+
+            var characters = new List<string>();
+            var elements = StringInfo.GetTextElementEnumerator(paragraph);
+            while (elements.MoveNext())
+                characters.Add((string)elements.Current!);
+            return characters.ToArray();
         }
 
         private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext)

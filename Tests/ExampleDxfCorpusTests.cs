@@ -245,6 +245,138 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
     }
 
+    [Theory]
+    [InlineData("49C", "49F", "4A0", 1.0)]
+    [InlineData("49E", "4A1", "4A2", 2.0)]
+    public void MTextTopToBottomColumnsRespectLineStretch(
+        string mtextHandle,
+        string firstBoxHandle,
+        string secondBoxHandle,
+        double expectedLineSpacingFactor)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == mtextHandle);
+        Assert.Equal(netDxf.Entities.MTextDrawingDirection.TopToBottom, source.DrawingDirection);
+        Assert.Equal(expectedLineSpacingFactor, source.LineSpacingFactor);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == firstBoxHandle);
+            var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == secondBoxHandle);
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, mtextHandle);
+            // "vertical" + "Text" => 8 + 4 character glyphs.
+            Assert.Equal(12, meshes.Length);
+
+            var centers = meshes
+                .Select(mesh => (
+                    X: mesh.Average(point => point.X),
+                    Y: mesh.Average(point => point.Y),
+                    MinX: mesh.Min(point => point.X),
+                    MaxX: mesh.Max(point => point.X),
+                    MinY: mesh.Min(point => point.Y),
+                    MaxY: mesh.Max(point => point.Y)))
+                .ToArray();
+
+            var orderedByX = centers.OrderBy(center => center.X).ToArray();
+            var splitIndex = 1;
+            var largestGap = 0f;
+            for (var index = 1; index < orderedByX.Length; index++)
+            {
+                var gap = orderedByX[index].X - orderedByX[index - 1].X;
+                if (gap > largestGap)
+                {
+                    largestGap = gap;
+                    splitIndex = index;
+                }
+            }
+
+            var leftColumn = orderedByX.Take(splitIndex).OrderByDescending(center => center.Y).ToArray();
+            var rightColumn = orderedByX.Skip(splitIndex).OrderByDescending(center => center.Y).ToArray();
+            Assert.Equal(8, leftColumn.Length);
+            Assert.Equal(4, rightColumn.Length);
+            Assert.True(
+                leftColumn.Zip(leftColumn.Skip(1), (above, below) => above.Y > below.Y + source.Height * 0.5).All(v => v),
+                "Left column characters must stack from top to bottom.");
+            Assert.True(
+                rightColumn.Zip(rightColumn.Skip(1), (above, below) => above.Y > below.Y + source.Height * 0.5).All(v => v),
+                "Right column characters must stack from top to bottom.");
+
+            // Line stretch opens horizontal column pitch (default 1 em × LSF); in-column pitch stays Height.
+            var expectedColumnPitch = source.Height * expectedLineSpacingFactor;
+            Assert.InRange(rightColumn[0].X - leftColumn[0].X, expectedColumnPitch - source.Height * 0.75, expectedColumnPitch + source.Height * 0.75);
+
+            // "vertical" -> first box, "Text" -> second box (49C: 49F/4A0, 49E: 4A1/4A2)
+            AssertMeshColumnInsideBox(leftColumn, firstBox, "vertical", source.Handle!);
+            AssertMeshColumnInsideBox(rightColumn, secondBox, "Text", source.Handle!);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static void AssertMeshColumnInsideBox(
+            (float X, float Y, float MinX, float MaxX, float MinY, float MaxY)[] column,
+            netDxf.Entities.Polyline2D box,
+            string label,
+            string handle)
+        {
+            var minX = column.Min(c => c.MinX);
+            var maxX = column.Max(c => c.MaxX);
+            var minY = column.Min(c => c.MinY);
+            var maxY = column.Max(c => c.MaxY);
+            var centerX = (minX + maxX) / 2f;
+            var centerY = (minY + maxY) / 2f;
+            var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
+            var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
+            var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
+            var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
+            // Hand-drawn reference polylines in text.dxf are slightly loose; allow a tiny edge slack.
+            const float edgeSlack = 2f;
+            Assert.True(
+                centerX >= boxMinX - edgeSlack && centerX <= boxMaxX + edgeSlack &&
+                centerY >= boxMinY - edgeSlack && centerY <= boxMaxY + edgeSlack,
+                $"MTEXT {handle} '{label}' center ({centerX:F1},{centerY:F1}) should lie inside box X=[{boxMinX:F1},{boxMaxX:F1}] Y=[{boxMinY:F1},{boxMaxY:F1}] (glyph X=[{minX:F1},{maxX:F1}] Y=[{minY:F1},{maxY:F1}]).");
+        }
+    }
+
+    [Fact]
+    public void MTextEntity534PlacesSecondWordInSecondColumnBox()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "534");
+        var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "536");
+        var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "537");
+        Assert.Equal("Xxp     pxX", source.Value);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, "534");
+            Assert.Equal(2, meshes.Length);
+
+            var ordered = meshes
+                .Select(mesh => (
+                    Mesh: mesh,
+                    CenterX: mesh.Average(point => point.X),
+                    CenterY: mesh.Average(point => point.Y)))
+                .OrderBy(item => item.CenterX)
+                .ToArray();
+
+            AssertTextMeshInsideBox(ordered[0].Mesh, firstBox, "Xxp", source.Handle!);
+            AssertTextMeshInsideBox(ordered[1].Mesh, secondBox, "pxX", source.Handle!);
+            Assert.True(
+                ordered[1].CenterX > ordered[0].CenterX + source.Height,
+                "534's second column word must sit to the right of the first (column gutter), not only after inter-word spaces.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Fact]
     public void MTextEntity567PlacesParagraphsInsideReferenceBoxes()
     {
@@ -262,35 +394,35 @@ public sealed class ExampleDxfCorpusTests
             // Leading space wraps alone, then whole words "abc" and "abcd" each occupy one line.
             Assert.Equal(2, meshes.Length);
 
-            AssertMeshInsideBox(meshes[0], firstBox, "abc", source.Handle!);
-            AssertMeshInsideBox(meshes[1], secondBox, "abcd", source.Handle!);
+            AssertTextMeshInsideBox(meshes[0], firstBox, "abc", source.Handle!);
+            AssertTextMeshInsideBox(meshes[1], secondBox, "abcd", source.Handle!);
         }
         finally
         {
             outcome.Scene?.Dispose();
         }
+    }
 
-        static void AssertMeshInsideBox(
-            OpenTK.Mathematics.Vector3[] mesh,
-            netDxf.Entities.Polyline2D box,
-            string label,
-            string handle)
-        {
-            var minX = mesh.Min(point => point.X);
-            var maxX = mesh.Max(point => point.X);
-            var minY = mesh.Min(point => point.Y);
-            var maxY = mesh.Max(point => point.Y);
-            var centerX = (minX + maxX) / 2f;
-            var centerY = (minY + maxY) / 2f;
-            var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
-            var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
-            var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
-            var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
-            // Sample boxes are shorter/narrower than full SHX ink; require the paragraph center inside the box.
-            Assert.True(
-                centerX >= boxMinX && centerX <= boxMaxX && centerY >= boxMinY && centerY <= boxMaxY,
-                $"MTEXT {handle} paragraph '{label}' center ({centerX:F3},{centerY:F3}) should lie inside box X=[{boxMinX:F3},{boxMaxX:F3}] Y=[{boxMinY:F3},{boxMaxY:F3}] (glyph X=[{minX:F3},{maxX:F3}] Y=[{minY:F3},{maxY:F3}]).");
-        }
+    private static void AssertTextMeshInsideBox(
+        OpenTK.Mathematics.Vector3[] mesh,
+        netDxf.Entities.Polyline2D box,
+        string label,
+        string handle)
+    {
+        var minX = mesh.Min(point => point.X);
+        var maxX = mesh.Max(point => point.X);
+        var minY = mesh.Min(point => point.Y);
+        var maxY = mesh.Max(point => point.Y);
+        var centerX = (minX + maxX) / 2f;
+        var centerY = (minY + maxY) / 2f;
+        var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
+        var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
+        var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
+        var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
+        // Sample boxes are shorter/narrower than full SHX ink; require the paragraph center inside the box.
+        Assert.True(
+            centerX >= boxMinX && centerX <= boxMaxX && centerY >= boxMinY && centerY <= boxMaxY,
+            $"MTEXT {handle} paragraph '{label}' center ({centerX:F3},{centerY:F3}) should lie inside box X=[{boxMinX:F3},{boxMaxX:F3}] Y=[{boxMinY:F3},{boxMaxY:F3}] (glyph X=[{minX:F3},{maxX:F3}] Y=[{minY:F3},{maxY:F3}]).");
     }
 
     [Theory]
@@ -413,6 +545,39 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void MText506TrueTypeBaselineIsOneCapHeightBelowTheInsertion()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        var source = Assert.Single(document!.Entities.All.OfType<netDxf.Entities.MText>(), entity => entity.Handle == "506");
+        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "518");
+        Assert.Equal(netDxf.Entities.MTextAttachmentPoint.TopLeft, source.AttachmentPoint);
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var vertices = GetEntityTextVertices(outcome.Scene!, "506");
+            Assert.NotEmpty(vertices);
+            var glyphBounds = FontLoader.MeasureBounds(source.PlainText(), "Arial", "FangSong", (float)source.Height);
+            var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
+            var capHeightBaseline = source.Position.Y - source.Height;
+            Assert.True(
+                Math.Abs(renderedBaseline - capHeightBaseline) <= 0.5,
+                $"506 baseline {renderedBaseline} should be one capital height below the top insertion {capHeightBaseline}.");
+
+            var boxWidth = box.Vertexes.Max(vertex => vertex.Position.X) - box.Vertexes.Min(vertex => vertex.Position.X);
+            var inkWidth = vertices.Max(vertex => vertex.X) - vertices.Min(vertex => vertex.X);
+            Assert.True(
+                Math.Abs(inkWidth - boxWidth) <= 1.0,
+                $"506 ink width {inkWidth} should match box 518 width {boxWidth}.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void TextExampleFirstXxpMTextBaselineMatchesReferenceLine()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
@@ -436,8 +601,9 @@ public sealed class ExampleDxfCorpusTests
             {
                 var renderedBaseline = lineVertices[index].Max(vertex => vertex.Y) - glyphBounds.Bottom;
                 var referenceBaseline = referenceLines[index].StartPoint.Y;
+                // MeasureBounds reports the bezier control polygon. The mesh is the flattened stroke, so its top sits slightly inside that box.
                 Assert.True(
-                    Math.Abs(renderedBaseline - referenceBaseline) <= 0.2,
+                    Math.Abs(renderedBaseline - referenceBaseline) <= 0.4,
                     $"39E line {index + 1} baseline {renderedBaseline} does not match {referenceLines[index].Handle} at {referenceBaseline}.");
             }
         }
