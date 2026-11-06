@@ -258,15 +258,6 @@ namespace CadViewer3D.Load
                     .ToArray();
                 var glyphAscent = lineBounds.Max(bounds => bounds.Bottom);
                 var glyphDescent = lineBounds.Min(bounds => bounds.Top);
-                var minLeft = lineBounds.Min(bounds => bounds.Left * (float)widthFactor);
-                var maxRight = lineBounds.Max(bounds => bounds.Right * (float)widthFactor);
-                double horizontalOffset;
-                if (anchor.EndsWith("Center", StringComparison.Ordinal))
-                    horizontalOffset = -(minLeft + maxRight) / 2.0;
-                else if (anchor.EndsWith("Right", StringComparison.Ordinal))
-                    horizontalOffset = -maxRight;
-                else
-                    horizontalOffset = -minLeft;
                 var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphAscent
                     : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(
                         glyphAscent + glyphDescent - (lines.Count - 1) * linePitch) / 2.0
@@ -274,6 +265,13 @@ namespace CadViewer3D.Load
 
                 for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
                 {
+                    var bounds = lineBounds[lineIndex];
+                    var left = bounds.Left * widthFactor;
+                    var right = bounds.Right * widthFactor;
+                    // Apply the attachment point to each line so shorter lines remain centered or right-aligned.
+                    var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -(left + right) / 2.0
+                        : anchor.EndsWith("Right", StringComparison.Ordinal) ? -right
+                        : -left;
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
                     var position = new netDxf.Vector3(

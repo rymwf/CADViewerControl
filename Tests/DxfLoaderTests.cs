@@ -825,6 +825,71 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void ModelSpaceAttributeDefinitionsPreserveLeftCenterAndRightAlignment()
+    {
+        var alignments = new[]
+        {
+            (Tag: "LEFT", AnchorX: 100.0, Alignment: TextAlignment.BaselineLeft),
+            (Tag: "CENTER", AnchorX: 300.0, Alignment: TextAlignment.BaselineCenter),
+            (Tag: "RIGHT", AnchorX: 500.0, Alignment: TextAlignment.BaselineRight)
+        };
+        var path = Save(document =>
+        {
+            var modelSpace = document.Layouts[Layout.ModelSpaceName].AssociatedBlock;
+            foreach (var (tag, anchorX, alignment) in alignments)
+            {
+                modelSpace.AttributeDefinitions.Add(new AttributeDefinition(tag, 10, netDxf.Tables.TextStyle.Default)
+                {
+                    Value = tag,
+                    Position = new DxfVector3(anchorX, 20, 0),
+                    Alignment = alignment
+                });
+            }
+        });
+
+        try
+        {
+            var document = DxfDocument.Load(path);
+            Assert.NotNull(document);
+            var definitions = document!.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Values
+                .ToDictionary(definition => definition.Tag, StringComparer.OrdinalIgnoreCase);
+            var outcome = DXFLoader.Load(path);
+
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                foreach (var (tag, anchorX, alignment) in alignments)
+                {
+                    var definition = definitions[tag];
+                    Assert.Equal(alignment, definition.Alignment);
+                    var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == definition.Handle);
+                    var bounds = entity.AABB;
+                    Assert.True(bounds.IsValid);
+
+                    var horizontalAnchor = alignment switch
+                    {
+                        TextAlignment.BaselineLeft => bounds.Min.X,
+                        TextAlignment.BaselineCenter => (bounds.Min.X + bounds.Max.X) / 2.0,
+                        TextAlignment.BaselineRight => bounds.Max.X,
+                        _ => throw new InvalidOperationException($"Unexpected alignment {alignment}.")
+                    };
+                    Assert.True(
+                        Math.Abs(horizontalAnchor - anchorX) <= 1.0,
+                        $"{tag} ({alignment}) bounds {bounds.Min.X}..{bounds.Max.X}, expected anchor {anchorX}.");
+                }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void TopRightTextUsesItsAlignmentPointAsTheUpperRightCorner()
     {
         var text = new Text("TOP", new netDxf.Vector2(100, 50), 10)

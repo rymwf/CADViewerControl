@@ -232,6 +232,19 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
     }
 
+    private static OpenTK.Mathematics.Vector3[][] GetEntityTextMeshVertices(Scene scene, string handle)
+    {
+        var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
+        var meshIds = entity.MeshIds.ToHashSet();
+        return scene.Layers.SelectMany(layer => layer.Meshes)
+            .Where(mesh => meshIds.Contains(mesh.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+            .Select(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray())
+            .Where(vertices => vertices.Length > 0)
+            .ToArray();
+    }
+
     [Theory]
     [InlineData("text.dxf")]
     [InlineData("text_negative_extrusion.dxf")]
@@ -257,6 +270,97 @@ public sealed class ExampleDxfCorpusTests
         finally
         {
             outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void TextExampleAlignmentGridsUseTheirLeftCenterAndRightAnchors()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var sourceMTexts = document.Entities.All.OfType<netDxf.Entities.MText>()
+            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
+        var sourceTexts = document.Entities.All.OfType<netDxf.Entities.Text>()
+            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
+        var sourceBoxes = document.Entities.All.OfType<netDxf.Entities.Polyline2D>()
+            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            foreach (var (handle, boxHandle, alignment) in new[]
+            {
+                ("43F", "440", "TopLeft"), ("441", "442", "TopCenter"), ("443", "444", "TopRight"),
+                ("48C", "48D", "MiddleLeft"), ("445", "446", "MiddleCenter"), ("48E", "48F", "MiddleRight"),
+                ("490", "491", "BottomLeft"), ("492", "493", "BottomCenter"), ("494", "495", "BottomRight")
+            })
+            {
+                var source = sourceMTexts[handle];
+                Assert.Equal(alignment, source.AttachmentPoint.ToString());
+                AssertAnchorMatchesBox(outcome.Scene!, sourceBoxes[boxHandle], handle, source.Position.X, alignment);
+            }
+
+            foreach (var (handle, alignment) in new[] { ("441", "TopCenter"), ("443", "TopRight") })
+            {
+                var source = sourceMTexts[handle];
+                var lineMeshes = GetEntityTextMeshVertices(outcome.Scene!, handle);
+                Assert.Equal(4, lineMeshes.Length);
+                Assert.All(lineMeshes, vertices =>
+                {
+                    var anchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                        ? (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0
+                        : vertices.Max(vertex => vertex.X);
+                    Assert.InRange(Math.Abs(anchor - source.Position.X), 0, 2.0);
+                });
+            }
+
+            foreach (var (handle, boxHandle, alignment) in new[]
+            {
+                ("591", "4EB", "TopLeft"), ("4E3", "4EC", "TopCenter"), ("4E4", "4ED", "TopRight"),
+                ("4E5", "4F0", "MiddleLeft"), ("4E6", "4EF", "MiddleCenter"), ("4E7", "4EE", "MiddleRight"),
+                ("4E8", "4F1", "BottomLeft"), ("4E9", "4F2", "BottomCenter"), ("4EA", "4F3", "BottomRight")
+            })
+            {
+                var source = sourceTexts[handle];
+                Assert.Equal(alignment, source.Alignment.ToString());
+                AssertAnchorMatchesBox(outcome.Scene!, sourceBoxes[boxHandle], handle, source.Position.X, alignment);
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static void AssertAnchorMatchesBox(
+            Scene scene,
+            netDxf.Entities.Polyline2D box,
+            string handle,
+            double sourceAnchorX,
+            string alignment)
+        {
+            var boxXs = box.Vertexes.Select(vertex => vertex.Position.X).ToArray();
+            var boxAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                ? (boxXs.Min() + boxXs.Max()) / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal)
+                    ? boxXs.Max()
+                    : boxXs.Min();
+            Assert.True(
+                Math.Abs(sourceAnchorX - boxAnchor) <= 2.0,
+                $"{handle} ({alignment}) source anchor {sourceAnchorX} does not match box edge/center {boxAnchor}.");
+
+            var points = GetEntityTextVertices(scene, handle);
+            Assert.NotEmpty(points);
+            var actualAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                ? (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal)
+                    ? points.Max(point => point.X)
+                    : points.Min(point => point.X);
+            Assert.True(
+                Math.Abs(actualAnchor - boxAnchor) <= 2.0,
+                $"{handle} ({alignment}) rendered anchor {actualAnchor}; expected box edge/center {boxAnchor}.");
         }
     }
 
