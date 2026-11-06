@@ -245,6 +245,54 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
     }
 
+    [Fact]
+    public void MTextEntity567PlacesParagraphsInsideReferenceBoxes()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        document.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "567");
+        var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "572");
+        var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "57C");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, "567");
+            // Leading space wraps alone, then whole words "abc" and "abcd" each occupy one line.
+            Assert.Equal(2, meshes.Length);
+
+            AssertMeshInsideBox(meshes[0], firstBox, "abc", source.Handle!);
+            AssertMeshInsideBox(meshes[1], secondBox, "abcd", source.Handle!);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static void AssertMeshInsideBox(
+            OpenTK.Mathematics.Vector3[] mesh,
+            netDxf.Entities.Polyline2D box,
+            string label,
+            string handle)
+        {
+            var minX = mesh.Min(point => point.X);
+            var maxX = mesh.Max(point => point.X);
+            var minY = mesh.Min(point => point.Y);
+            var maxY = mesh.Max(point => point.Y);
+            var centerX = (minX + maxX) / 2f;
+            var centerY = (minY + maxY) / 2f;
+            var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
+            var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
+            var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
+            var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
+            // Sample boxes are shorter/narrower than full SHX ink; require the paragraph center inside the box.
+            Assert.True(
+                centerX >= boxMinX && centerX <= boxMaxX && centerY >= boxMinY && centerY <= boxMaxY,
+                $"MTEXT {handle} paragraph '{label}' center ({centerX:F3},{centerY:F3}) should lie inside box X=[{boxMinX:F3},{boxMaxX:F3}] Y=[{boxMinY:F3},{boxMaxY:F3}] (glyph X=[{minX:F3},{maxX:F3}] Y=[{minY:F3},{maxY:F3}]).");
+        }
+    }
+
     [Theory]
     [InlineData("text.dxf")]
     [InlineData("text_negative_extrusion.dxf")]

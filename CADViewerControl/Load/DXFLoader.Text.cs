@@ -269,10 +269,14 @@ namespace CadViewer3D.Load
                     var bounds = lineBounds[lineIndex];
                     var left = bounds.Left * widthFactor;
                     var right = bounds.Right * widthFactor;
+                    var line = lines[lineIndex];
+                    var leftAnchorOffset = line.Length > 0 && char.IsWhiteSpace(line[0])
+                        ? Math.Min(0, left)
+                        : left;
                     // Apply the attachment point to each line so shorter lines remain centered or right-aligned.
                     var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -(left + right) / 2.0
                         : anchor.EndsWith("Right", StringComparison.Ordinal) ? -right
-                        : -left;
+                        : -leftAnchorOffset;
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
                     var position = new netDxf.Vector3(
@@ -968,30 +972,15 @@ namespace CadViewer3D.Load
                     }
                     else
                     {
+                        // Wrap on word boundaries. An overlong word starts a new line by itself and may
+                        // overflow the defined width (AutoCAD does not break Latin words mid-glyph).
                         if (current.Length > 0 && candidateWidth > rectangleWidth)
                         {
                             wrapped.Add(current.ToString());
                             current.Clear();
                         }
 
-                        if (MeasureMTextWrappingWidth(token, fontName, cjkFontName, height) <= rectangleWidth)
-                        {
-                            current.Append(token);
-                        }
-                        else
-                        {
-                            var elements = StringInfo.GetTextElementEnumerator(token);
-                            while (elements.MoveNext())
-                            {
-                                var element = (string)elements.Current!;
-                                if (current.Length > 0 && MeasureMTextWrappingWidth(current + element, fontName, cjkFontName, height) > rectangleWidth)
-                                {
-                                    wrapped.Add(current.ToString());
-                                    current.Clear();
-                                }
-                                current.Append(element);
-                            }
-                        }
+                        current.Append(token);
                     }
 
                     index = end;

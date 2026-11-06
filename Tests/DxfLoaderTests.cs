@@ -1225,19 +1225,23 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void MTextWrapsLongWordsAtCharacterBoundaries()
+    public void MTextAllowsASingleOverlongWordToOverflowTheRectangleWidth()
     {
         const float height = 10;
         var wideGlyphWidth = FontLoader.MeasureBounds("W", "Arial", "FangSong", height).Width;
         var rectangleWidth = wideGlyphWidth * 1.3f;
-        var geometry = LoadTextGeometry(new MText("ABCD", new netDxf.Vector2(10, 20), height, rectangleWidth));
+        var style = new netDxf.Tables.TextStyle("ArialWrap", "Arial", netDxf.Tables.FontStyle.Regular);
+        var geometry = LoadTextGeometry(new MText("ABCD", new netDxf.Vector2(10, 20), height, rectangleWidth)
+        {
+            Style = style
+        });
 
         Assert.True(
-            geometry.Max(vertex => vertex.X) - geometry.Min(vertex => vertex.X) <= rectangleWidth + 0.1f,
-            "An unbroken word must not extend past the MTEXT rectangle width.");
+            geometry.Max(vertex => vertex.X) - geometry.Min(vertex => vertex.X) > rectangleWidth + 0.1f,
+            "A single word wider than the MTEXT rectangle may overflow instead of breaking mid-word.");
         Assert.True(
-            geometry.Max(vertex => vertex.Y) - geometry.Min(vertex => vertex.Y) > height,
-            "An unbroken word wider than the rectangle must continue on another line.");
+            geometry.Max(vertex => vertex.Y) - geometry.Min(vertex => vertex.Y) <= height * 1.5f,
+            "An overlong word should stay on one line when there is no word-break opportunity.");
     }
 
     [Fact]
