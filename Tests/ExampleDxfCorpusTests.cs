@@ -303,9 +303,22 @@ public sealed class ExampleDxfCorpusTests
                 rightColumn.Zip(rightColumn.Skip(1), (above, below) => above.Y > below.Y + source.Height * 0.5).All(v => v),
                 "Right column characters must stack from top to bottom.");
 
-            // Line stretch opens horizontal column pitch (default 1 em × LSF); in-column pitch stays Height.
-            var expectedColumnPitch = source.Height * expectedLineSpacingFactor;
-            Assert.InRange(rightColumn[0].X - leftColumn[0].X, expectedColumnPitch - source.Height * 0.75, expectedColumnPitch + source.Height * 0.75);
+            // SHX code 14 puts every glyph's top on its cell top, so the first character
+            // (including lowercase "v") meets the insertion. Round caps add half the stroke.
+            var stroke = source.Height * 0.05;
+            Assert.InRange(leftColumn.Max(item => item.MaxY), source.Position.Y, source.Position.Y + stroke + 0.5);
+            Assert.InRange(rightColumn.Max(item => item.MaxY), source.Position.Y, source.Position.Y + stroke + 0.5);
+            // The column axis is the vertical top-center. The first column is shifted so its
+            // leftmost centerline point is on the insertion; the stroke may cross that edge.
+            Assert.InRange(leftColumn.Min(item => item.MinX), source.Position.X - stroke, source.Position.X + 1);
+            // Column pitch is the SHX body (above + below) times LineSpacingFactor, measured
+            // between the two column centerlines.
+            var spacing = FontLoader.GetVerticalColumnSpacing(SimplexShxFont.FontName, (float)source.Height) * expectedLineSpacingFactor;
+            var leftCenterX = (leftColumn.Min(item => item.MinX) + leftColumn.Max(item => item.MaxX)) / 2.0;
+            var rightCenterX = (rightColumn.Min(item => item.MinX) + rightColumn.Max(item => item.MaxX)) / 2.0;
+            Assert.InRange(rightCenterX - leftCenterX, spacing - 1.5, spacing + 1.5);
+            // Chained vertical advances fill the column. A fixed Height step stays under 9 em.
+            Assert.True(leftColumn.Max(item => item.MaxY) - leftColumn.Min(item => item.MinY) > source.Height * 9);
 
             // "vertical" -> first box, "Text" -> second box (49C: 49F/4A0, 49E: 4A1/4A2)
             AssertMeshColumnInsideBox(leftColumn, firstBox, "vertical", source.Handle!);

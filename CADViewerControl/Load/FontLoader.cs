@@ -86,9 +86,9 @@ namespace CadViewer3D.Load
             return TriangulatePath(path);
         }
 
-        public static float[] GetFontPath(string text, string latinFontName, string cjkFontName, float size)
+        public static float[] GetFontPath(string text, string latinFontName, string cjkFontName, float size, bool vertical = false)
         {
-            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _);
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical);
             return TriangulatePath(path);
         }
 
@@ -204,6 +204,54 @@ namespace CadViewer3D.Load
             return ascent;
         }
 
+        public readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
+
+        // True when this font is drawn by an SHX shape engine. Outline fonts stay on their own metrics.
+        public static bool UsesShapeFont(string fontName) => SimplexShxFont.CanRender(fontName);
+
+        // Single spacing between top-to-bottom columns, before LineSpacingFactor.
+        // Shape fonts use the SHX header body (above + below). Outline fonts use one text height.
+        public static float GetVerticalColumnSpacing(string fontName, float size)
+        {
+            if (size <= 0)
+                return 0;
+
+            return UsesShapeFont(fontName) ? SimplexShxFont.GetLineSpacing(size) : size;
+        }
+
+        // Origin is the point the glyph is drawn from. Shape glyphs put the top center there
+        // and AdvanceY is the shape cursor. Outline glyphs keep a baseline origin; callers
+        // that stack them one em at a time do not use this method.
+        public static VerticalGlyphMetrics MeasureVerticalGlyph(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (UsesShapeGlyph(latinFontName, text))
+            {
+                var shape = SimplexShxFont.MeasureVerticalGlyph(text, size);
+                return new VerticalGlyphMetrics(shape.AdvanceY, shape.MinX, shape.MaxX, shape.MinY, shape.MaxY);
+            }
+
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical: true);
+            if (path.PointCount == 0)
+                return new VerticalGlyphMetrics(-size, 0, 0, -size, 0);
+
+            var bounds = path.GetBounds();
+            return new VerticalGlyphMetrics(-size, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+        }
+
+        private static bool UsesShapeGlyph(string fontName, string text)
+        {
+            if (!UsesShapeFont(fontName) || string.IsNullOrEmpty(text))
+                return false;
+
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (IsCjkRune(rune) || !SimplexShxFont.HasGlyph(rune.Value))
+                    return false;
+            }
+
+            return true;
+        }
+
         private static float GetFontBaselineAscent(Font font)
         {
             var emHeight = font.FontFamily.GetEmHeight(font.Style);
@@ -217,7 +265,8 @@ namespace CadViewer3D.Load
             string latinFontName,
             string cjkFontName,
             float size,
-            out float advanceWidth)
+            out float advanceWidth,
+            bool vertical = false)
         {
             var path = new GraphicsPath();
             advanceWidth = 0;
@@ -260,7 +309,7 @@ namespace CadViewer3D.Load
                 var value = run.ToString();
                 if (runUsesShx)
                 {
-                    using var shxSegment = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    using var shxSegment = SimplexShxFont.CreatePath(value, size, out var shxAdvance, vertical);
                     if (shxSegment.PointCount > 0)
                     {
                         using var transform = new Matrix();
@@ -284,6 +333,16 @@ namespace CadViewer3D.Load
                     new PointF(offsetX, 0),
                     format);
                 NormalizeToBaseline(systemFontSegment, runFont.FontFamily, runFont.Style, runFont.Size);
+                if (vertical)
+                {
+                    // Shape fonts hang from the top center. Outline glyphs have no code 14,
+                    // so the cap line (Latin) or cell top (CJK) is moved to y = 0 instead.
+                    var ascent = ReferenceEquals(runFont, cjkFont) ? GetFontBaselineAscent(runFont) : size;
+                    using var shift = new Matrix();
+                    shift.Translate(0, -ascent);
+                    systemFontSegment.Transform(shift);
+                }
+
                 path.AddPath(systemFontSegment, false);
                 offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width;
                 run.Clear();

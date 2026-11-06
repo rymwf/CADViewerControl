@@ -233,14 +233,10 @@ namespace CadViewer3D.Load
                     .Replace('\r', '\n')
                     .Split('\n')
                     .ToList();
-                // Top-to-bottom: glyphs stack in an em column; \P starts a new column to the right.
-                // Those columns are the successive "lines" when reading TTB, so LineSpacingFactor
-                // (sample label "line stretch") scales inter-column pitch. Default single spacing
-                // between vertical columns is one em cell (= Height), not the horizontal 5/3
-                // baseline rule — that 5/3 clearance is for ascender/descender rows, not side-by-side
-                // em columns. In-column pitch stays Height (LSF does not stretch glyph stack).
+                // Top-to-bottom: \P starts a column to the right. LineSpacingFactor scales the
+                // column pitch reported by the font (shape-font body, or one em for outlines).
                 var lineFactor = mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0;
-                var verticalColumnPitch = mtext.Height * lineFactor;
+                var verticalColumnPitch = FontLoader.GetVerticalColumnSpacing(fontName, (float)mtext.Height) * lineFactor;
                 return AddVerticalMText(
                     scene,
                     layer,
@@ -327,10 +323,12 @@ namespace CadViewer3D.Load
             if (paragraphs.Count == 0)
                 return false;
 
+            if (FontLoader.UsesShapeFont(fontName))
+                return AddVerticalShapeMText(scene, layer, mtext, paragraphs, columnPitch, fontName, cjkFontName, color);
+
             var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
-            // In-column advance is one em (= Height). LineSpacingFactor is applied to columnPitch
-            // by the caller (same 5/3 single-spacing rule as horizontal MTEXT lines).
+            // Outline fonts have no vertical shape program. Stack one em per character.
             var charPitch = mtext.Height;
             var columns = paragraphs
                 .Select(SplitVerticalMTextCharacters)
@@ -389,6 +387,94 @@ namespace CadViewer3D.Load
                         widthFactor,
                         color,
                         mtext.Style);
+                }
+            }
+
+            return loaded;
+        }
+
+        private static bool AddVerticalShapeMText(
+            SceneGraph scene,
+            ViewerLayer layer,
+            MText mtext,
+            IReadOnlyList<string> paragraphs,
+            double columnPitch,
+            string fontName,
+            string cjkFontName,
+            uint color)
+        {
+            var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
+            var anchor = mtext.AttachmentPoint.ToString();
+            var columns = paragraphs
+                .Select(SplitVerticalMTextCharacters)
+                .ToArray();
+            var metrics = columns
+                .Select(characters => characters
+                    .Select(character => FontLoader.MeasureVerticalGlyph(character, fontName, cjkFontName, (float)mtext.Height))
+                    .ToArray())
+                .ToArray();
+            // Code 14 centers each glyph on the column axis. Shift that axis so the first
+            // column's leftmost centerline point sits on the left attachment edge.
+            var firstColumn = metrics.FirstOrDefault(column => column.Length > 0);
+            var firstOverhang = (firstColumn is { Length: > 0 } ? firstColumn.Min(glyph => glyph.MinX) : 0f) * widthFactor;
+            var lastColumn = metrics.LastOrDefault(column => column.Length > 0);
+            var lastMaxX = (lastColumn is { Length: > 0 } ? lastColumn.Max(glyph => glyph.MaxX) : 0f) * widthFactor;
+            var blockWidth = -firstOverhang + Math.Max(0, metrics.Length - 1) * columnPitch + lastMaxX;
+            var lowest = 0.0;
+            foreach (var column in metrics)
+            {
+                var cursorY = 0.0;
+                foreach (var glyph in column)
+                {
+                    lowest = Math.Min(lowest, cursorY + glyph.MinY);
+                    cursorY += glyph.AdvanceY;
+                }
+            }
+
+            var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -blockWidth / 2.0
+                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -blockWidth
+                : 0.0;
+            // The shape origin is the top center. Top attachment leaves it on the insertion;
+            // middle and bottom move the ink block onto the insertion.
+            var verticalOffset = anchor.StartsWith("Middle", StringComparison.Ordinal) ? -lowest / 2.0
+                : anchor.StartsWith("Bottom", StringComparison.Ordinal) ? -lowest
+                : 0.0;
+            var angle = Common.Deg2Rad(mtext.Rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var loaded = false;
+
+            for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
+            {
+                var characters = columns[columnIndex];
+                if (characters.Length == 0)
+                    continue;
+
+                var localX = horizontalOffset - firstOverhang + columnIndex * columnPitch;
+                var localY = verticalOffset;
+                for (var charIndex = 0; charIndex < characters.Length; charIndex++)
+                {
+                    var glyph = metrics[columnIndex][charIndex];
+                    if (!string.IsNullOrWhiteSpace(characters[charIndex]))
+                    {
+                        var position = new netDxf.Vector3(
+                            mtext.Position.X + localX * cos - localY * sin,
+                            mtext.Position.Y + localX * sin + localY * cos,
+                            mtext.Position.Z);
+                        loaded |= AddTextPath(
+                            scene,
+                            layer,
+                            characters[charIndex],
+                            position,
+                            mtext.Height,
+                            mtext.Rotation,
+                            widthFactor,
+                            color,
+                            mtext.Style,
+                            vertical: true);
+                    }
+
+                    localY += glyph.AdvanceY;
                 }
             }
 
@@ -1063,12 +1149,13 @@ namespace CadViewer3D.Load
             bool mirrorX = false,
             bool mirrorY = false,
             double mirrorOriginX = 0,
-            double mirrorOriginY = 0)
+            double mirrorOriginY = 0,
+            bool vertical = false)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
 
-            var path = FontLoader.GetFontPath(value, fontNameOverride ?? GetFontName(style), GetCjkFontName(style), (float)height);
+            var path = FontLoader.GetFontPath(value, fontNameOverride ?? GetFontName(style), GetCjkFontName(style), (float)height, vertical);
             if (path.Length < 6)
                 return false;
 

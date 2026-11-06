@@ -9,6 +9,11 @@ namespace CadViewer3D.Load;
 internal static class SimplexShxFont
 {
     internal const string FontName = "Simplex SHX";
+
+    // This engine currently ships one shape file. Layout asks CanRender instead of naming the family.
+    internal static bool CanRender(string? fontName) =>
+        !string.IsNullOrEmpty(fontName) &&
+        string.Equals(fontName, FontName, StringComparison.OrdinalIgnoreCase);
     private const string ResourceName = "CadViewer3D.Load.simplex.shx";
     private static readonly Lazy<FontData> Font = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -23,15 +28,56 @@ internal static class SimplexShxFont
         return height;
     }
 
-    internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth)
+    // MTEXT single spacing for an SHX font is the header body (above + below), scaled so
+    // Above equals the text height. The caller multiplies by LineSpacingFactor. This is
+    // the side-by-side column pitch for top-to-bottom MTEXT. The shape file's line-feed
+    // character is a TEXT cursor move and is not this distance.
+    internal static float GetLineSpacing(float height)
+    {
+        if (height <= 0)
+            return 0;
+
+        var font = Font.Value;
+        return font.Above == 0 ? height : height * (font.Above + font.Below) / font.Above;
+    }
+
+    internal readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
+
+    // Vertical orientation executes code 14. The origin is the top center; AdvanceY is the
+    // pen-up move to the next character's top center (negative, in text-height units).
+    internal static VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height)
+    {
+        using var path = BuildCenterline(text, height, vertical: true, out _, out var advanceY);
+        if (path.PointCount == 0)
+            return new VerticalGlyphMetrics(advanceY, 0, 0, 0, 0);
+
+        var bounds = path.GetBounds();
+        return new VerticalGlyphMetrics(advanceY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+    }
+
+    internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false)
+    {
+        var path = BuildCenterline(text, height, vertical, out advanceWidth, out _);
+        if (path.PointCount > 0)
+            Widen(path, height);
+        return path;
+    }
+
+    private static GraphicsPath BuildCenterline(
+        string text,
+        float height,
+        bool vertical,
+        out float advanceX,
+        out float advanceY)
     {
         var path = new GraphicsPath(FillMode.Winding);
-        advanceWidth = 0;
+        advanceX = 0;
+        advanceY = 0;
         if (string.IsNullOrEmpty(text) || height <= 0)
             return path;
 
         var font = Font.Value;
-        var renderer = new ShapeRenderer(path, font.Shapes);
+        var renderer = new ShapeRenderer(path, font.Shapes, vertical);
         foreach (var rune in text.EnumerateRunes())
         {
             if (font.Shapes.ContainsKey(rune.Value))
@@ -41,19 +87,23 @@ internal static class SimplexShxFont
         var scale = height / font.Above;
         if (path.PointCount > 0)
         {
-            using (var transform = new Matrix(scale, 0, 0, scale, 0, 0))
-                path.Transform(transform);
-
-            // SHX glyphs are centerline strokes; widen them before triangulation.
-            using var pen = new Pen(Color.Black, Math.Max(height * 0.05f, 0.5f));
-            pen.StartCap = LineCap.Round;
-            pen.EndCap = LineCap.Round;
-            pen.LineJoin = LineJoin.Round;
-            path.Widen(pen);
+            using var transform = new Matrix(scale, 0, 0, scale, 0, 0);
+            path.Transform(transform);
         }
 
-        advanceWidth = renderer.CursorX * scale;
+        advanceX = renderer.CursorX * scale;
+        advanceY = renderer.CursorY * scale;
         return path;
+    }
+
+    private static void Widen(GraphicsPath path, float height)
+    {
+        // SHX glyphs are centerline strokes; widen them before triangulation.
+        using var pen = new Pen(Color.Black, Math.Max(height * 0.05f, 0.5f));
+        pen.StartCap = LineCap.Round;
+        pen.EndCap = LineCap.Round;
+        pen.LineJoin = LineJoin.Round;
+        path.Widen(pen);
     }
 
     private static FontData Load()
@@ -74,7 +124,7 @@ internal static class SimplexShxFont
         reader.Skip(6);
         _ = reader.ReadNullTerminatedBytes();
         var above = reader.ReadByte();
-        _ = reader.ReadByte();
+        var below = reader.ReadByte();
         _ = reader.ReadByte(); // Font mode.
         _ = reader.ReadByte(); // Character encoding.
         _ = reader.ReadByte(); // Embedding flag.
@@ -96,7 +146,7 @@ internal static class SimplexShxFont
 
         if (shapes.Count == 0)
             throw new InvalidDataException("The embedded Simplex font contains no glyphs.");
-        return new FontData(above, shapes);
+        return new FontData(above, below, shapes);
     }
 
     private static int[] ReadShapeCodes(byte[] data)
@@ -179,7 +229,7 @@ internal static class SimplexShxFont
         }
     }
 
-    private sealed record FontData(int Above, Dictionary<int, int[]> Shapes);
+    private sealed record FontData(int Above, int Below, Dictionary<int, int[]> Shapes);
 
     private sealed class ByteReader(byte[] data, int offset = 0)
     {
@@ -230,7 +280,7 @@ internal static class SimplexShxFont
         }
     }
 
-    private sealed class ShapeRenderer(GraphicsPath path, Dictionary<int, int[]> shapes)
+    private sealed class ShapeRenderer(GraphicsPath path, Dictionary<int, int[]> shapes, bool vertical = false)
     {
         private static readonly float[] VectorX = [1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f, 0, 0.5f, 1, 1];
         private static readonly float[] VectorY = [0, 0.5f, 1, 1, 1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f];
@@ -242,6 +292,8 @@ internal static class SimplexShxFont
         private bool startFigure = true;
 
         internal float CursorX => cursor.X;
+
+        internal float CursorY => cursor.Y;
 
         internal void Render(int codePoint) => Render(codePoint, 0);
 
@@ -380,8 +432,10 @@ internal static class SimplexShxFont
                                 DrawBulge(x, y, bulge);
                         }
                     }
-                    else if (code == 14)
+                    else if (code == 14 && !vertical)
                     {
+                        // Code 14 marks the next command as vertical-only (the top-center
+                        // shift and the move down to the next character). Horizontal text skips it.
                         skipNext = true;
                         continue;
                     }
@@ -389,7 +443,9 @@ internal static class SimplexShxFont
                     skipNext = false;
                 }
 
-                if (Math.Abs(cursor.Y) > 0.0001f)
+                // Horizontal glyphs must finish on the baseline. Vertical text ends at the
+                // next character's top center, and that cursor is the in-column advance.
+                if (!vertical && Math.Abs(cursor.Y) > 0.0001f)
                     MoveTo(new PointF(cursor.X, 0));
             }
             finally
