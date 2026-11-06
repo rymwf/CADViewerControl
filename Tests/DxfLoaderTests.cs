@@ -1258,7 +1258,7 @@ public sealed class DxfLoaderTests
         var oneLineHeight = oneLine.Max(vertex => vertex.Y) - oneLine.Min(vertex => vertex.Y);
         var twoLineHeight = twoLines.Max(vertex => vertex.Y) - twoLines.Min(vertex => vertex.Y);
 
-        Assert.InRange(twoLineHeight - oneLineHeight, textHeight * 4.0 / 3.0 - 0.1, textHeight * 4.0 / 3.0 + 0.1);
+        Assert.InRange(twoLineHeight - oneLineHeight, textHeight * 5.0 / 3.0 - 0.1, textHeight * 5.0 / 3.0 + 0.1);
     }
 
     [Fact]

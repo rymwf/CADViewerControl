@@ -365,6 +365,41 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void TextExampleFirstXxpMTextBaselineMatchesReferenceLine()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var sourceText = Assert.Single(document.Entities.All.OfType<netDxf.Entities.MText>(), entity => entity.Handle == "39E");
+        var referenceLines = new[] { "3A9", "3AA", "3B2" }
+            .Select(handle => Assert.Single(document.Entities.All.OfType<netDxf.Entities.Line>(), entity => entity.Handle == handle))
+            .ToArray();
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var lineVertices = GetEntityTextMeshVertices(outcome.Scene!, "39E");
+            Assert.Equal(referenceLines.Length, lineVertices.Length);
+            var glyphBounds = FontLoader.MeasureBounds("Xxp", SimplexShxFont.FontName, "FangSong", (float)sourceText.Height);
+
+            for (var index = 0; index < referenceLines.Length; index++)
+            {
+                var renderedBaseline = lineVertices[index].Max(vertex => vertex.Y) - glyphBounds.Bottom;
+                var referenceBaseline = referenceLines[index].StartPoint.Y;
+                Assert.True(
+                    Math.Abs(renderedBaseline - referenceBaseline) <= 0.2,
+                    $"39E line {index + 1} baseline {renderedBaseline} does not match {referenceLines[index].Handle} at {referenceBaseline}.");
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void ClockwiseHatchArcsStayOnTheirDeclaredBoundary()
     {
         var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");

@@ -30,6 +30,11 @@ namespace CadViewer3D.Load
     {
         private const double MTextDefaultLinePitchScale = 4.0 / 3.0;
 
+        private static double GetMTextDefaultLinePitchScale(string fontName) =>
+            string.Equals(fontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase)
+                ? SimplexShxFont.GetDefaultLinePitchScale()
+                : MTextDefaultLinePitchScale;
+
         private enum MTextParagraphAlignment
         {
             Left,
@@ -202,10 +207,10 @@ namespace CadViewer3D.Load
             if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
                 AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
 
-            var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
-            var linePitch = lineSpacing * MTextDefaultLinePitchScale;
             var fontName = GetFontName(mtext.Style);
             var cjkFontName = GetCjkFontName(mtext.Style);
+            var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
+            var linePitch = lineSpacing * GetMTextDefaultLinePitchScale(fontName);
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
                 : [plainText];
@@ -256,7 +261,8 @@ namespace CadViewer3D.Load
                 var lineBounds = lines
                     .Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height))
                     .ToArray();
-                var glyphAscent = lineBounds.Max(bounds => bounds.Bottom);
+                var glyphAscent = FontLoader.GetBaselineAscent(
+                    string.Concat(lines), fontName, cjkFontName, (float)mtext.Height);
                 var glyphDescent = lineBounds.Min(bounds => bounds.Top);
                 var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphAscent
                     : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(
@@ -367,7 +373,7 @@ namespace CadViewer3D.Load
 
             var defaultLinePitch = mtext.Height *
                                    (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0) *
-                                   MTextDefaultLinePitchScale;
+                                   GetMTextDefaultLinePitchScale(GetFontName(mtext.Style));
             var lineAscent = lines.Select(line => line.Runs
                 .Where(run => !string.IsNullOrWhiteSpace(run.Text))
                 .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,

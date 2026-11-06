@@ -161,6 +161,53 @@ namespace CadViewer3D.Load
             return path.GetBounds();
         }
 
+        public static float GetBaselineAscent(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return 0;
+
+            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            var usesSimplexGlyphs = false;
+            var usesLatinFont = false;
+            var usesCjkFont = false;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (IsCjkRune(rune))
+                    usesCjkFont = true;
+                else if (useSimplexShx && SimplexShxFont.HasGlyph(rune.Value))
+                    usesSimplexGlyphs = true;
+                else
+                    usesLatinFont = true;
+            }
+
+            var ascent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineAscent(size) : 0;
+            if (!usesLatinFont && !usesCjkFont)
+                return ascent;
+
+            using var fonts = new InstalledFontCollection();
+            if (usesLatinFont)
+            {
+                using var font = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial");
+                ascent = Math.Max(ascent, GetFontBaselineAscent(font));
+            }
+
+            if (usesCjkFont)
+            {
+                using var font = CreateFont(fonts, cjkFontName, size, "FangSong");
+                ascent = Math.Max(ascent, GetFontBaselineAscent(font));
+            }
+
+            return ascent;
+        }
+
+        private static float GetFontBaselineAscent(Font font)
+        {
+            var emHeight = font.FontFamily.GetEmHeight(font.Style);
+            return emHeight > 0
+                ? font.Size * font.FontFamily.GetCellAscent(font.Style) / emHeight
+                : 0;
+        }
+
         private static GraphicsPath BuildMixedTextPath(
             string text,
             string latinFontName,
