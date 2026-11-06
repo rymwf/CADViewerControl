@@ -558,6 +558,147 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void Text4C0MiddleBaselineSitsOnTheReferenceBottomEdge()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "4C0");
+        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "4E0");
+        Assert.Equal(netDxf.Entities.TextAlignment.Middle, source.Alignment);
+        var height = (float)source.Height;
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var vertices = GetEntityTextVertices(outcome.Scene!, "4C0");
+            Assert.NotEmpty(vertices);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var glyphCenter = (glyphBounds.Top + glyphBounds.Bottom) / 2.0;
+            var expectedBaseline = source.Position.Y - glyphCenter;
+            var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
+            Assert.True(
+                Math.Abs(renderedBaseline - expectedBaseline) <= 0.5,
+                $"4C0 baseline {renderedBaseline} should be the glyph-center offset below the middle point {expectedBaseline}.");
+
+            var boxBottom = box.Vertexes.Min(vertex => vertex.Position.Y);
+            Assert.True(
+                Math.Abs(boxBottom - expectedBaseline) <= 0.1,
+                $"4E0 bottom {boxBottom} should meet the baseline at {expectedBaseline}.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Text61BMiddleBaselineIsHalfATextHeightBelowTheAlignmentPoint()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "61B");
+        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "626");
+        Assert.Equal(netDxf.Entities.TextAlignment.MiddleLeft, source.Alignment);
+        var height = (float)source.Height;
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var vertices = GetEntityTextVertices(outcome.Scene!, "61B");
+            Assert.NotEmpty(vertices);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var angle = source.Rotation * Math.PI / 180.0;
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var anchor = source.Position;
+
+            double LocalY(double x, double y)
+            {
+                var dx = x - anchor.X;
+                var dy = y - anchor.Y;
+                return -dx * sin + dy * cos;
+            }
+
+            var expectedBaseline = -height / 2.0;
+            var renderedBaseline = vertices.Max(vertex => LocalY(vertex.X, vertex.Y)) - glyphBounds.Bottom;
+            Assert.True(
+                Math.Abs(renderedBaseline - expectedBaseline) <= 0.5,
+                $"61B baseline local Y {renderedBaseline} should be half the text height below the middle alignment point ({expectedBaseline}).");
+
+            var edgeLocalY = box.Vertexes
+                .Select(vertex => LocalY(vertex.Position.X, vertex.Position.Y))
+                .OrderBy(y => y)
+                .Take(2)
+                .ToArray();
+            Assert.All(edgeLocalY, y => Assert.True(
+                Math.Abs(y - expectedBaseline) <= 0.5,
+                $"626 bottom edge local Y {y} should meet the baseline at {expectedBaseline}."));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Text61EBottomBaselineSitsOneShapeDescentAboveTheAlignmentPoint()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path);
+        Assert.NotNull(document);
+        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
+        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "61E");
+        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "627");
+        Assert.Equal(netDxf.Entities.TextAlignment.BottomLeft, source.Alignment);
+        var height = (float)source.Height;
+        var headerDescent = height * 7f / 21f;
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var vertices = GetEntityTextVertices(outcome.Scene!, "61E");
+            Assert.NotEmpty(vertices);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var angle = source.Rotation * Math.PI / 180.0;
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var anchor = source.Position;
+
+            double LocalY(double x, double y)
+            {
+                var dx = x - anchor.X;
+                var dy = y - anchor.Y;
+                return -dx * sin + dy * cos;
+            }
+
+            var renderedBaseline = vertices.Max(vertex => LocalY(vertex.X, vertex.Y)) - glyphBounds.Bottom;
+            Assert.True(
+                Math.Abs(renderedBaseline - headerDescent) <= 0.5,
+                $"61E baseline local Y {renderedBaseline} should be the SHX descent {headerDescent} above the bottom alignment point.");
+
+            var edgeLocalY = box.Vertexes
+                .Select(vertex => LocalY(vertex.Position.X, vertex.Position.Y))
+                .OrderBy(y => y)
+                .Take(2)
+                .ToArray();
+            Assert.All(edgeLocalY, y => Assert.True(
+                Math.Abs(y - headerDescent) <= 0.25,
+                $"627 bottom edge local Y {y} should meet the baseline at the SHX descent {headerDescent}."));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void MText506TrueTypeBaselineIsOneCapHeightBelowTheInsertion()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");

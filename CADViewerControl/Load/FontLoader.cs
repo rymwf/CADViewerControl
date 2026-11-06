@@ -209,6 +209,37 @@ namespace CadViewer3D.Load
         // True when this font is drawn by an SHX shape engine. Outline fonts stay on their own metrics.
         public static bool UsesShapeFont(string fontName) => SimplexShxFont.CanRender(fontName);
 
+        // Distance from the baseline down to the font's descender line.
+        // Shape fonts use the SHX header below. Outline fonts use the cell descent at the
+        // em size used to draw the glyphs (Latin capitals scaled to the text height, CJK at one em).
+        public static float GetBaselineDescent(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (size <= 0)
+                return 0;
+
+            if (UsesShapeFont(latinFontName))
+                return SimplexShxFont.GetBaselineDescent(size);
+
+            var cjkOnly = !string.IsNullOrEmpty(text);
+            if (cjkOnly)
+            {
+                foreach (var rune in text.EnumerateRunes())
+                {
+                    if (!IsCjkRune(rune))
+                    {
+                        cjkOnly = false;
+                        break;
+                    }
+                }
+            }
+
+            using var fonts = new InstalledFontCollection();
+            using var font = cjkOnly
+                ? CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false)
+                : CreateFont(fonts, latinFontName, size, "Arial", scaleToCapHeight: true);
+            return CellDescent(font);
+        }
+
         // Single spacing between top-to-bottom columns, before LineSpacingFactor.
         // Shape fonts use the SHX header body (above + below). Outline fonts use one text height.
         public static float GetVerticalColumnSpacing(string fontName, float size)
@@ -257,6 +288,14 @@ namespace CadViewer3D.Load
             var emHeight = font.FontFamily.GetEmHeight(font.Style);
             return emHeight > 0
                 ? font.Size * font.FontFamily.GetCellAscent(font.Style) / emHeight
+                : 0;
+        }
+
+        private static float CellDescent(Font font)
+        {
+            var emHeight = font.FontFamily.GetEmHeight(font.Style);
+            return emHeight > 0
+                ? font.Size * font.FontFamily.GetCellDescent(font.Style) / emHeight
                 : 0;
         }
 

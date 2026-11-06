@@ -41,6 +41,17 @@ internal static class SimplexShxFont
         return font.Above == 0 ? height : height * (font.Above + font.Below) / font.Above;
     }
 
+    // Distance from the baseline down to the SHX header's below line, in text-height units.
+    // TEXT Bottom alignment sits on that line, so the baseline is this far above the alignment point.
+    internal static float GetBaselineDescent(float height)
+    {
+        if (height <= 0)
+            return 0;
+
+        var font = Font.Value;
+        return font.Above == 0 ? 0 : height * font.Below / font.Above;
+    }
+
     internal readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
 
     // Vertical orientation executes code 14. The origin is the top center; AdvanceY is the

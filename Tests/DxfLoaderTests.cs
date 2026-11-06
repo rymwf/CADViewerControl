@@ -916,6 +916,111 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void LegacyMiddleAlignmentUsesThisStringGlyphCenter()
+    {
+        const float height = 25f;
+        var style = new netDxf.Tables.TextStyle("LegacyMiddleSimplex", "simplex.shx");
+        var withDescender = LoadMiddleBaseline("Xxp middle", height, style);
+        var capitals = LoadMiddleBaseline("XXX", height, style);
+        var descenderBounds = FontLoader.MeasureBounds("Xxp middle", SimplexShxFont.FontName, "FangSong", height);
+        var capitalBounds = FontLoader.MeasureBounds("XXX", SimplexShxFont.FontName, "FangSong", height);
+
+        Assert.InRange(Math.Abs(withDescender - (-(descenderBounds.Top + descenderBounds.Bottom) / 2.0)), 0, 0.5);
+        Assert.InRange(Math.Abs(capitals - (-height / 2.0)), 0, 0.5);
+        Assert.True(
+            Math.Abs(withDescender - capitals) > 2.0,
+            $"Descender text baseline {withDescender} should sit above the capital baseline {capitals}.");
+
+        double LoadMiddleBaseline(string value, float height, netDxf.Tables.TextStyle style)
+        {
+            var text = new Text(value, netDxf.Vector2.Zero, height)
+            {
+                Alignment = TextAlignment.Middle,
+                Style = style
+            };
+            var vertices = LoadTextGeometry(text);
+            var bounds = FontLoader.MeasureBounds(value, SimplexShxFont.FontName, "FangSong", height);
+            return vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        }
+    }
+
+    [Fact]
+    public void MiddleAlignedTextPutsTheBaselineHalfATextHeightBelowTheAlignmentPoint()
+    {
+        const float height = 25f;
+        var style = new netDxf.Tables.TextStyle("MiddleSimplex", "simplex.shx");
+        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        {
+            Alignment = TextAlignment.MiddleLeft,
+            Style = style
+        };
+        var vertices = LoadTextGeometry(text);
+        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+
+        Assert.InRange(Math.Abs(renderedBaseline - (-height / 2.0)), 0, 0.5);
+    }
+
+    [Fact]
+    public void TopAlignedTextPutsTheBaselineOneTextHeightBelowTheAlignmentPoint()
+    {
+        const float height = 25f;
+        var style = new netDxf.Tables.TextStyle("TopSimplex", "simplex.shx");
+        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        {
+            Alignment = TextAlignment.TopLeft,
+            Style = style
+        };
+        var vertices = LoadTextGeometry(text);
+        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+
+        Assert.InRange(Math.Abs(renderedBaseline - (-height)), 0, 0.5);
+    }
+
+    [Fact]
+    public void BottomAlignedShapeTextRaisesTheBaselineByTheFontHeaderDescent()
+    {
+        const float height = 25f;
+        var style = new netDxf.Tables.TextStyle("BottomSimplex", "simplex.shx");
+        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        {
+            Alignment = TextAlignment.BottomLeft,
+            Style = style
+        };
+        var vertices = LoadTextGeometry(text);
+        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        // Simplex header: above 21, below 7. Height maps to above, so the descender line is 7/21 of the height.
+        var headerDescent = height * 7f / 21f;
+
+        Assert.InRange(
+            Math.Abs(FontLoader.GetBaselineDescent(text.Value, SimplexShxFont.FontName, "FangSong", height) - headerDescent),
+            0,
+            0.01);
+        Assert.InRange(Math.Abs(renderedBaseline - headerDescent), 0, 0.5);
+    }
+
+    [Fact]
+    public void BottomAlignedOutlineTextRaisesTheBaselineByTheCellDescent()
+    {
+        const float height = 25f;
+        var style = new netDxf.Tables.TextStyle("BottomArial", "Arial", netDxf.Tables.FontStyle.Regular);
+        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        {
+            Alignment = TextAlignment.BottomLeft,
+            Style = style
+        };
+        var vertices = LoadTextGeometry(text);
+        var bounds = FontLoader.MeasureBounds(text.Value, "Arial", "FangSong", height);
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        var cellDescent = FontLoader.GetBaselineDescent(text.Value, "Arial", "FangSong", height);
+
+        Assert.True(cellDescent > 1f, $"Arial cell descent {cellDescent} should sit below the baseline.");
+        Assert.InRange(Math.Abs(renderedBaseline - cellDescent), 0, 0.5);
+    }
+
+    [Fact]
     public void DxfSimSunAliasResolvesToTheInstalledLocalizedCjkFont()
     {
         if (!FontLoader.HasFont("宋体"))

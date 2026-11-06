@@ -117,12 +117,19 @@ namespace CadViewer3D.Load
                 TextAlignment.TopLeft or TextAlignment.MiddleLeft or TextAlignment.BottomLeft => -glyphBounds.Left * widthFactor,
                 _ => 0.0
             };
+            // The alignment point is on the font box, and the glyph origin stays on the baseline.
+            // Top is the cap line. MiddleLeft/Center/Right (group 73 = 2) is half the uppercase height,
+            // whether or not this string has descenders. Middle (group 72 = 4) is the midpoint of
+            // this string's own glyph extents, so descenders pull it down. Bottom is the descender line.
             var glyphTop = glyphBounds.Bottom;
             var glyphBottom = glyphBounds.Top;
+            var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height);
             var verticalOffset = text.Alignment switch
             {
-                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -glyphTop,
-                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight or TextAlignment.Middle => -(glyphTop + glyphBottom) / 2.0,
+                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -height,
+                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => -height / 2.0,
+                TextAlignment.Middle => -(glyphTop + glyphBottom) / 2.0,
+                TextAlignment.BottomLeft or TextAlignment.BottomCenter or TextAlignment.BottomRight => baselineDescent,
                 _ => 0.0
             };
 
