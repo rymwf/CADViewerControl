@@ -295,8 +295,10 @@ namespace CadViewer3D.Load
                         ? count + 1
                         : 1;
 
-                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle, typeName);
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(entity.Handle, typeName, entity.Layer?.Name);
                     context.CurrentEntityHandle = entity.Handle;
+                    // Preserve source metadata even when conversion skips an entity or it has no drawable mesh.
+                    scene.SetSceneEntityProperties(context.CurrentSceneEntityId, CaptureEntityProperties(entity));
                     var firstVertex = scene.Vertices.Count;
                     var firstPendingLine = context.PendingInfiniteLines.Count;
                     var firstTexture = scene.ImageTextures.Count;
@@ -322,8 +324,10 @@ namespace CadViewer3D.Load
                         ? count + 1
                         : 1;
 
-                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(attributeDefinition.Handle, typeName);
+                    context.CurrentSceneEntityId = scene.RegisterSceneEntity(
+                        attributeDefinition.Handle, typeName, attributeDefinition.Layer?.Name);
                     context.CurrentEntityHandle = attributeDefinition.Handle;
+                    scene.SetSceneEntityProperties(context.CurrentSceneEntityId, CaptureEntityProperties(attributeDefinition));
                     var text = CreateAttributeText(attributeDefinition);
                     if (AddEntity(scene, text, text, context))
                         loadedEntityCount++;

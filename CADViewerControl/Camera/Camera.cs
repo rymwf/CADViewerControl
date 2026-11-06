@@ -91,6 +91,32 @@ namespace CadViewer3D.Camera
 
             GPUBuffer.Update(uboCameraData);
         }
+
+        internal void CreatePickRay(float pixelX, float pixelY, out Vector3 origin, out Vector3 direction)
+        {
+            if (Width <= 0 || Height <= 0)
+                throw new InvalidOperationException("The camera viewport must have a non-zero size before picking.");
+
+            var ndcX = 2f * pixelX / Width - 1f;
+            var ndcY = 1f - 2f * pixelY / Height;
+            var cameraWorld = LocalTransform.GetMatrix() * ParentTransform.GetMatrix();
+
+            if (IsOrtho)
+            {
+                origin = Vector3.TransformPosition(
+                    new Vector3(ndcX * Width * OrthoScale * 0.5f, ndcY * Height * OrthoScale * 0.5f, 0f),
+                    cameraWorld);
+                direction = Vector3.Normalize(Vector3.TransformNormal(new Vector3(0f, 0f, -1f), cameraWorld));
+                return;
+            }
+
+            var tangent = MathF.Tan(Common.Deg2Rad(Fovy) * 0.5f);
+            var aspect = Width / (float)Height;
+            origin = Vector3.TransformPosition(Vector3.Zero, cameraWorld);
+            direction = Vector3.Normalize(Vector3.TransformNormal(
+                new Vector3(ndcX * aspect * tangent, ndcY * tangent, -1f),
+                cameraWorld));
+        }
     }
 }
 

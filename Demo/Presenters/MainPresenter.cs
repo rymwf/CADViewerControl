@@ -38,6 +38,12 @@ namespace Demo.Presenters
         private bool _showGrid = true;
         private bool _isOrtho = true;
         private string _selectedVisualStyleOption = StyleTwoDWireframe;
+        private ViewerEntityDetails? _selectedEntityDetails;
+        private bool _syncingTreeSelection;
+        private string _selectedEntityTypeText = string.Empty;
+        private string _selectedEntityHandleText = string.Empty;
+        private string _selectedEntityLayerText = string.Empty;
+        private string _selectedEntityBoundsText = string.Empty;
 
         public MainPresenter(CADViewerControl viewer)
         {
@@ -59,12 +65,49 @@ namespace Demo.Presenters
             _isOrtho = viewer.IsOrtho;
             _selectedVisualStyleOption = ToStyleOption(viewer.VisualStyle);
             EntityTree = new ObservableCollection<EntityLayerNode>();
+            _viewer.SelectionChanged += OnViewerSelectionChanged;
             UpdateProjectionText();
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
 
         public ObservableCollection<EntityLayerNode> EntityTree { get; }
+
+        public ViewerEntityDetails? SelectedEntityDetails
+        {
+            get => _selectedEntityDetails;
+            private set
+            {
+                if (ReferenceEquals(_selectedEntityDetails, value))
+                    return;
+                _selectedEntityDetails = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public string SelectedEntityTypeText
+        {
+            get => _selectedEntityTypeText;
+            private set => SetField(ref _selectedEntityTypeText, value);
+        }
+
+        public string SelectedEntityHandleText
+        {
+            get => _selectedEntityHandleText;
+            private set => SetField(ref _selectedEntityHandleText, value);
+        }
+
+        public string SelectedEntityLayerText
+        {
+            get => _selectedEntityLayerText;
+            private set => SetField(ref _selectedEntityLayerText, value);
+        }
+
+        public string SelectedEntityBoundsText
+        {
+            get => _selectedEntityBoundsText;
+            private set => SetField(ref _selectedEntityBoundsText, value);
+        }
 
         public string SelectedVisualStyleOption
         {
@@ -252,10 +295,19 @@ namespace Demo.Presenters
 
         public void OnEntityTreeSelectionChanged(object? selected)
         {
-            if (selected is not EntityItemNode item || !item.HasGeometry)
+            if (_syncingTreeSelection)
                 return;
 
-            _viewer.CenterAndFitEntity(item.Id);
+            if (selected is EntityItemNode item && item.HasGeometry)
+            {
+                _viewer.SelectEntity(item.Id);
+                _viewer.CenterAndFitEntity(item.Id);
+                SyncTreeSelection(item.Id);
+                return;
+            }
+
+            _viewer.ClearEntitySelection();
+            SyncTreeSelection(null);
         }
 
         public void OnLayerEyeToggled(EntityLayerNode node, bool isVisible)
@@ -352,6 +404,7 @@ namespace Demo.Presenters
             {
                 ClearEntityTree();
             }
+            SyncTreeSelection(_viewer.SelectedEntity?.Id);
         }
 
         private void ClearEntityTree() => EntityTree.Clear();
@@ -386,6 +439,38 @@ namespace Demo.Presenters
                 foreach (var child in children)
                     layerNode.Children.Add(child);
                 EntityTree.Add(layerNode);
+            }
+
+            SyncTreeSelection(_viewer.SelectedEntity?.Id);
+        }
+
+        private void OnViewerSelectionChanged(object? sender, ViewerEntitySelectionChangedEventArgs e)
+        {
+            SelectedEntityDetails = e.CurrentEntity;
+            SelectedEntityTypeText = e.CurrentEntity?.EntityType ?? string.Empty;
+            SelectedEntityHandleText = e.CurrentEntity?.Handle is { Length: > 0 } handle ? $"#{handle}" : string.Empty;
+            SelectedEntityLayerText = e.CurrentEntity?.LayerName ?? string.Empty;
+            SelectedEntityBoundsText = e.CurrentEntity?.Bounds is { } bounds
+                ? $"({bounds.MinX:G6}, {bounds.MinY:G6}, {bounds.MinZ:G6}) – ({bounds.MaxX:G6}, {bounds.MaxY:G6}, {bounds.MaxZ:G6})"
+                : string.Empty;
+            SyncTreeSelection(e.CurrentEntity?.Id);
+        }
+
+        private void SyncTreeSelection(int? selectedId)
+        {
+            _syncingTreeSelection = true;
+            try
+            {
+                foreach (var layer in EntityTree)
+                {
+                    layer.IsSelected = false;
+                    foreach (var item in layer.Children)
+                        item.IsSelected = item.Id == selectedId;
+                }
+            }
+            finally
+            {
+                _syncingTreeSelection = false;
             }
         }
 

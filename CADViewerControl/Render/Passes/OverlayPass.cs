@@ -12,8 +12,19 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor descriptor,
             RenderScene? ucsScene,
             RenderScene? compassScene,
-            ViewFrustum frustum)
+            ViewFrustum frustum,
+            RenderScene? selectionScene = null)
         {
+            if (selectionScene != null)
+            {
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(false);
+                LineRasterState.SetWidth(3f);
+                selectionScene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
+                LineRasterState.SetWidth(1f);
+                GL.DepthMask(true);
+            }
+
             if (!descriptor.ShowUcsIcon && !descriptor.ShowCompass)
                 return;
 

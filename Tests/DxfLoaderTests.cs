@@ -48,6 +48,106 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void LoadedEntitiesExposeSourcePropertiesAndCanBePickedByRay()
+    {
+        var path = Save(document =>
+        {
+            var layer = document.Layers.Add(new netDxf.Tables.Layer("PickLayer"));
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0))
+            {
+                Layer = layer
+            });
+            document.Entities.Add(new Face3D(
+                new DxfVector3(0, 10, 0),
+                new DxfVector3(10, 10, 0),
+                new DxfVector3(10, 20, 0),
+                new DxfVector3(0, 20, 0))
+            {
+                Layer = layer
+            });
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path)!;
+            var lineHandle = source.Entities.All.OfType<Line>().Single().Handle!;
+            var faceHandle = source.Entities.All.OfType<Face3D>().Single().Handle!;
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.True(scene.TryGetSceneEntityId(lineHandle, out var lineId));
+            Assert.True(scene.TryGetSceneEntityId(faceHandle, out var faceId));
+            Assert.True(scene.TryGetSceneEntity(lineId, out var lineEntity));
+            Assert.True(scene.TryGetSceneEntity(faceId, out var faceEntity));
+            Assert.Equal("PickLayer", lineEntity!.LayerName);
+            Assert.Contains(lineEntity.Properties, property => property.Name == "StartPoint" && property.Value == "(0, 0, 0)");
+            Assert.Contains(lineEntity.Properties, property => property.Name == "EndPoint" && property.Value == "(10, 0, 0)");
+            Assert.True(lineEntity.AABB.IsValid);
+
+            Assert.True(scene.TryPickEntity(
+                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out var pickedLineId));
+            Assert.Equal(lineId, pickedLineId);
+            Assert.True(scene.TryPickEntity(
+                new GpuVector3(5, 12, 10), -GpuVector3.UnitZ, _ => 0.1f, out var pickedFaceId));
+            Assert.Equal(faceId, pickedFaceId);
+            Assert.False(scene.TryPickEntity(
+                new GpuVector3(5, 5, 10), -GpuVector3.UnitZ, _ => 0.1f, out _));
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void CoalescedLinesKeepPerEntityPickingAndVisibilityRanges()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)));
+            document.Entities.Add(new Line(new DxfVector3(0, 10, 0), new DxfVector3(10, 10, 0)));
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path)!;
+            var handles = source.Entities.All.OfType<Line>().Select(line => line.Handle!).ToArray();
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.True(scene.TryGetSceneEntityId(handles[0], out var firstId));
+            Assert.True(scene.TryGetSceneEntityId(handles[1], out var secondId));
+            var packed = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes));
+            Assert.Equal(2, packed.PickRanges.Count);
+            Assert.Equal(-1, packed.SceneEntityId);
+
+            Assert.True(scene.TryPickEntity(
+                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out var firstPickedId));
+            Assert.Equal(firstId, firstPickedId);
+            Assert.True(scene.SetEntityVisibility(firstId, false));
+            scene.RebuildDrawBatches();
+            Assert.False(packed.PickRanges[0].Visible);
+            Assert.True(packed.Visible);
+            Assert.False(scene.TryPickEntity(
+                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out _));
+            Assert.True(scene.TryPickEntity(
+                new GpuVector3(5, 10, 10), -GpuVector3.UnitZ, _ => 0.1f, out var secondPickedId));
+            Assert.Equal(secondId, secondPickedId);
+
+            var visible = new List<ChunkDrawBatch>();
+            var frustum = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -5, 15, -5, 15, -20, 20));
+            scene.CollectVisibleBatches(frustum, visible);
+            Assert.Equal(1, visible.Sum(batch => batch.CommandCount));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CirclesWithNonPositiveRadiusAreSkipped()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "circle_radius_le_0.dxf");

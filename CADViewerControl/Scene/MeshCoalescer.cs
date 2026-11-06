@@ -140,7 +140,7 @@ namespace CadViewer3D.Scene
                 }
                 else
                 {
-                    // Merging strips as Lines drops per-entity mesh identity; picking is not shipped yet.
+                    // Keep per-entity vertex spans so coalescing retains picking and visibility behavior.
                     EmitPackedLines(layer, run, key, sourceVertices, newVertices, newInstances);
                 }
 
@@ -202,6 +202,12 @@ namespace CadViewer3D.Scene
                 AABB = mesh.AABB
             };
 
+            foreach (var range in mesh.PickRanges)
+                copy.PickRanges.Add(new MeshPickRange(range.SceneEntityId, range.FirstVertex, range.VertexCount, range.Bounds)
+                {
+                    Visible = range.Visible
+                });
+
             for (var i = 0; i < mesh.vertexCount; i++)
                 newVertices.Add(sourceVertices[mesh.vertexOffset + i]);
             copy.vertexCount = mesh.vertexCount;
@@ -240,7 +246,15 @@ namespace CadViewer3D.Scene
             };
 
             foreach (var mesh in meshes)
-                AppendAsLines(mesh, sourceVertices, newVertices, packed.AABB);
+            {
+                var firstVertex = (uint)(newVertices.Count - packed.vertexOffset);
+                var bounds = new AABB();
+                AppendAsLines(mesh, sourceVertices, newVertices, ref bounds);
+                var vertexCount = (uint)(newVertices.Count - packed.vertexOffset) - firstVertex;
+                packed.AABB.Merge(bounds);
+                if (mesh.SceneEntityId >= 0 && vertexCount > 0)
+                    packed.PickRanges.Add(new MeshPickRange(mesh.SceneEntityId, firstVertex, vertexCount, bounds));
+            }
 
             packed.vertexCount = (uint)(newVertices.Count - packed.vertexOffset);
             if (packed.vertexCount < 2)
@@ -255,7 +269,7 @@ namespace CadViewer3D.Scene
             layer.Meshes.Add(packed);
         }
 
-        private static void AppendAsLines(Mesh mesh, List<Vertex> sourceVertices, List<Vertex> destination, AABB bounds)
+        private static void AppendAsLines(Mesh mesh, List<Vertex> sourceVertices, List<Vertex> destination, ref AABB bounds)
         {
             var offset = mesh.vertexOffset;
             var count = (int)mesh.vertexCount;

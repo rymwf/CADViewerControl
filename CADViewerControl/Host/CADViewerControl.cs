@@ -27,6 +27,7 @@ namespace CadViewer3D
     {
         private SceneType testScene = new SceneType();
         private RenderScene? testRenderScene;
+        private RenderScene? selectionRenderScene;
         private RenderScene? axisScene;
         private RenderScene? compassScene;
         private RendererContext? rendererContext;
@@ -41,12 +42,28 @@ namespace CadViewer3D
         private bool resourcesReleased;
         private bool showGrid = true;
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
+        private ViewerEntityDetails? selectedEntity;
+        private Point? leftClickStart;
+        private bool leftClickMoved;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
 
         /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
         public string? LastLoadedPath { get; private set; }
+
+        /// <summary>Currently selected entity, or null when no entity is selected.</summary>
+        public ViewerEntityDetails? SelectedEntity
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return selectedEntity;
+            }
+        }
+
+        /// <summary>Fired when viewport picking or host interaction changes the selected entity.</summary>
+        public event EventHandler<ViewerEntitySelectionChangedEventArgs>? SelectionChanged;
 
         public bool ShowGrid
         {
@@ -316,6 +333,7 @@ namespace CadViewer3D
                 return SetLoadResult(outcome.Result.WithFailure(e.Message));
             }
 
+            SetSelectedEntity(null);
             var previousScene = testScene;
             var previousRenderScene = testRenderScene;
             testScene = candidateData;
@@ -362,6 +380,11 @@ namespace CadViewer3D
             if (!initStarted || resourcesReleased)
                 return;
 
+            var previousSelection = selectedEntity;
+            selectedEntity = null;
+            if (previousSelection != null)
+                SelectionChanged?.Invoke(this, new ViewerEntitySelectionChangedEventArgs(previousSelection, null));
+
             glReady = false;
             resourcesReleased = true;
             Render -= Draw;
@@ -392,6 +415,8 @@ namespace CadViewer3D
 
             if (contextCurrent)
             {
+                if (selectionRenderScene != null)
+                    Release(selectionRenderScene.Dispose, "selection render scene");
                 if (testRenderScene != null)
                     Release(testRenderScene.Dispose, "DXF render scene");
                 else
@@ -404,6 +429,7 @@ namespace CadViewer3D
             else
             {
                 // The base control will destroy the context; release CPU-owned arrays here.
+                selectionRenderScene?.Data.Dispose();
                 testRenderScene?.Data.Dispose();
                 axisScene?.Data.Dispose();
                 compassScene?.Data.Dispose();
@@ -412,11 +438,13 @@ namespace CadViewer3D
             }
 
             testRenderScene = null;
+            selectionRenderScene = null;
             axisScene = null;
             compassScene = null;
             testScene = new SceneType();
             mainCamera.GPUBuffer = null;
             rendererContext = null;
+            leftClickStart = null;
             Unloaded -= OnControlUnloaded;
         }
 
@@ -468,14 +496,21 @@ namespace CadViewer3D
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            leftClickStart = e.GetPosition(this);
+            leftClickMoved = false;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonDown(pos);
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            var position = e.GetPosition(this);
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonUp(pos);
+            if (leftClickStart is Point start && !leftClickMoved && (position - start).Length <= 4.0)
+                PickEntityAtPixel(pos);
+            leftClickStart = null;
+            leftClickMoved = false;
         }
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
@@ -497,6 +532,8 @@ namespace CadViewer3D
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            if (leftClickStart is Point start && (e.GetPosition(this) - start).Length > 4.0)
+                leftClickMoved = true;
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseMove(pos);
         }
@@ -526,7 +563,8 @@ namespace CadViewer3D
                 descriptor,
                 ShowGrid,
                 ucsScene: axisScene,
-                compassScene: compassScene);
+                compassScene: compassScene,
+                selectionScene: selectionRenderScene);
         }
 
         public void ShowAllLayers()
@@ -540,6 +578,7 @@ namespace CadViewer3D
             VerifyDispatcherAccess();
             foreach (var layer in testScene.Layers)
                 layer.Enable = false;
+            ClearSelectionIfHidden();
         }
         public int GetLayerCount()
         {
@@ -565,6 +604,9 @@ namespace CadViewer3D
             {
                 Trace.WriteLine($"failed to find layer {name}");
             }
+
+            if (!isVisible)
+                ClearSelectionIfHidden();
         }
 
         /// <summary>Returns whether the named layer is visible, or false if not found.</summary>
@@ -620,6 +662,44 @@ namespace CadViewer3D
             return summaries;
         }
 
+        /// <summary>Returns an immutable property snapshot for an entity, or null for an unknown id.</summary>
+        public ViewerEntityDetails? GetEntityDetails(int entityId)
+        {
+            VerifyDispatcherAccess();
+            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+                return null;
+
+            var bounds = entity.AABB.IsValid
+                ? new ViewerEntityBounds(
+                    entity.AABB.Min.X, entity.AABB.Min.Y, entity.AABB.Min.Z,
+                    entity.AABB.Max.X, entity.AABB.Max.Y, entity.AABB.Max.Z)
+                : null;
+            return new ViewerEntityDetails(
+                entity.Id,
+                entity.Handle,
+                entity.EntityType,
+                entity.LayerName,
+                bounds,
+                entity.Properties);
+        }
+
+        /// <summary>Selects a loaded entity and raises <see cref="SelectionChanged"/> when it changes.</summary>
+        public bool SelectEntity(int entityId)
+        {
+            VerifyDispatcherAccess();
+            if (GetEntityDetails(entityId) == null)
+                return false;
+            SetSelectedEntity(entityId);
+            return true;
+        }
+
+        /// <summary>Clears the current entity selection.</summary>
+        public void ClearEntitySelection()
+        {
+            VerifyDispatcherAccess();
+            SetSelectedEntity(null);
+        }
+
         /// <summary>
         /// Centers the camera on the entity AABB (same ortho fit as layers).
         /// Returns false when the id is unknown or the entity has no valid bounds.
@@ -654,25 +734,17 @@ namespace CadViewer3D
             VerifyDispatcherAccess();
             if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
-            if (entity.MeshIds.Count == 0)
-            {
-                entity.Visible = isVisible;
-                return false;
-            }
+            var hasGeometry = testScene.SetEntityVisibility(entityId, isVisible);
 
-            entity.Visible = isVisible;
-            foreach (var meshId in entity.MeshIds)
-            {
-                if (testScene.TryGetMesh(meshId, out var mesh) && mesh != null)
-                    mesh.Visible = isVisible;
-            }
+            if (!isVisible && selectedEntity?.Id == entityId)
+                SetSelectedEntity(null);
 
-            if (glReady && testRenderScene != null)
+            if (hasGeometry && glReady && testRenderScene != null)
             {
                 MakeControlContextCurrent();
                 testRenderScene.RebuildDrawBatches();
             }
-            return true;
+            return hasGeometry;
         }
 
         private void CenterAndFitBounds(AABB bounds)
@@ -719,6 +791,8 @@ namespace CadViewer3D
         {
             VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
+            if (layer != null && string.Equals(selectedEntity?.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
+                SetSelectedEntity(null);
             if (layer != null)
                 testScene.Layers.Remove(layer);
         }
@@ -726,6 +800,132 @@ namespace CadViewer3D
         {
             VerifyDispatcherAccess();
             mainCamera.ParentTransform.Translation = (x, y, z);
+        }
+
+        private void PickEntityAtPixel(Point pixel)
+        {
+            if (!glReady || testScene.SpatialIndex == null)
+            {
+                SetSelectedEntity(null);
+                return;
+            }
+
+            mainCamera.CreatePickRay((float)pixel.X, (float)pixel.Y, out var origin, out var direction);
+            var pixelTolerance = 6f * (float)Math.Max(dpiScale.DpiScaleX, 1.0);
+            var picked = testScene.TryPickEntity(
+                origin,
+                direction,
+                distance => mainCamera.IsOrtho
+                    ? mainCamera.OrthoScale * pixelTolerance
+                    : Math.Max(1e-6f, 2f * Math.Max(distance, 0f) * MathF.Tan(mainCamera.Fovy * MathF.PI / 360f)
+                        * pixelTolerance / Math.Max(mainCamera.Height, 1)),
+                out var entityId);
+
+            SetSelectedEntity(picked ? entityId : null);
+        }
+
+        private void SetSelectedEntity(int? entityId)
+        {
+            var current = entityId is int id ? GetEntityDetails(id) : null;
+            if (current?.Id == selectedEntity?.Id)
+                return;
+
+            var previous = selectedEntity;
+            selectedEntity = current;
+            RebuildSelectionOverlay();
+            SelectionChanged?.Invoke(this, new ViewerEntitySelectionChangedEventArgs(previous, current));
+        }
+
+        private void ClearSelectionIfHidden()
+        {
+            if (selectedEntity == null || !testScene.TryGetSceneEntity(selectedEntity.Id, out var entity) || entity == null)
+                return;
+
+            var layer = testScene.Layers.Find(candidate => string.Equals(candidate.Name, entity.LayerName, StringComparison.OrdinalIgnoreCase));
+            if (!entity.Visible || (layer != null && (!layer.Enable || layer.Frozen)))
+                SetSelectedEntity(null);
+        }
+
+        private void RebuildSelectionOverlay()
+        {
+            if (!glReady || rendererContext == null)
+                return;
+
+            RenderScene? next = null;
+            SceneType? data = null;
+            try
+            {
+                if (selectedEntity?.Bounds is { } bounds && HasFiniteBounds(bounds) && IsEntityVisible(selectedEntity.Id))
+                {
+                    MakeControlContextCurrent();
+                    data = CreateSelectionOutline(bounds);
+                    next = rendererContext.UploadScene(data);
+                    data = null;
+                }
+            }
+            catch (Exception exception)
+            {
+                next?.Dispose();
+                data?.Dispose();
+                Trace.WriteLine($"Failed to update the selection outline: {exception.Message}");
+            }
+
+            var previous = selectionRenderScene;
+            selectionRenderScene = next;
+            try
+            {
+                previous?.Dispose();
+            }
+            catch (Exception exception)
+            {
+                Trace.WriteLine($"Failed to release the previous selection outline: {exception.Message}");
+            }
+        }
+
+        private bool IsEntityVisible(int entityId)
+        {
+            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null || !entity.Visible)
+                return false;
+
+            var layer = testScene.Layers.Find(candidate => string.Equals(candidate.Name, entity.LayerName, StringComparison.OrdinalIgnoreCase));
+            return layer == null || (layer.Enable && !layer.Frozen);
+        }
+
+        private static bool HasFiniteBounds(ViewerEntityBounds bounds) =>
+            float.IsFinite(bounds.MinX) && float.IsFinite(bounds.MinY) && float.IsFinite(bounds.MinZ) &&
+            float.IsFinite(bounds.MaxX) && float.IsFinite(bounds.MaxY) && float.IsFinite(bounds.MaxZ);
+
+        private static SceneType CreateSelectionOutline(ViewerEntityBounds bounds)
+        {
+            var minimum = new Vector3(bounds.MinX, bounds.MinY, bounds.MinZ);
+            var maximum = new Vector3(bounds.MaxX, bounds.MaxY, bounds.MaxZ);
+            var corners = new[]
+            {
+                new Vector3(minimum.X, minimum.Y, minimum.Z),
+                new Vector3(maximum.X, minimum.Y, minimum.Z),
+                new Vector3(maximum.X, maximum.Y, minimum.Z),
+                new Vector3(minimum.X, maximum.Y, minimum.Z),
+                new Vector3(minimum.X, minimum.Y, maximum.Z),
+                new Vector3(maximum.X, minimum.Y, maximum.Z),
+                new Vector3(maximum.X, maximum.Y, maximum.Z),
+                new Vector3(minimum.X, maximum.Y, maximum.Z)
+            };
+            var edges = new (int Start, int End)[]
+            {
+                (0, 1), (1, 2), (2, 3), (3, 0),
+                (4, 5), (5, 6), (6, 7), (7, 4),
+                (0, 4), (1, 5), (2, 6), (3, 7)
+            };
+            var outline = new SceneType();
+            foreach (var (start, end) in edges)
+            {
+                SceneType.BuildLine(outline, corners[start], corners[end], new Vector3(1f, 0.82f, 0.12f));
+                var instance = outline.InstanceAttributes[^1];
+                instance.LineWidth = 2.5f;
+                outline.InstanceAttributes[^1] = instance;
+            }
+            outline.UpdateAABB();
+            return outline;
         }
     }
 }

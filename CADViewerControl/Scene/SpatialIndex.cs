@@ -151,6 +151,25 @@ namespace CadViewer3D.Scene
             var offset = key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count;
             foreach (var mesh in commands)
             {
+                if (!key.UsesIndices && key.Kind == DrawBatchKind.Geometry && mesh.PickRanges.Count > 0)
+                {
+                    // Preserve entity-sized commands so hiding one coalesced line does not hide its neighbors.
+                    foreach (var range in mesh.PickRanges)
+                    {
+                        if (!range.Visible)
+                            continue;
+
+                        ArrayCommands.Add(new ChunkDrawArraysCommand
+                        {
+                            VertexCount = range.VertexCount,
+                            InstanceCount = mesh.instanceCount,
+                            FirstVertex = (uint)mesh.vertexOffset + range.FirstVertex,
+                            FirstInstance = mesh.firstInstance
+                        });
+                    }
+                    continue;
+                }
+
                 if (key.UsesIndices)
                 {
                     var useEdges = key.Kind == DrawBatchKind.MeshEdges;
@@ -184,7 +203,7 @@ namespace CadViewer3D.Scene
                 CommandOffsetBytes = key.UsesIndices
                     ? ArrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>() + offset * Unsafe.SizeOf<ChunkDrawElementsCommand>()
                     : offset * Unsafe.SizeOf<ChunkDrawArraysCommand>(),
-                CommandCount = commands.Length
+                CommandCount = (key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count) - offset
             });
         }
 
@@ -207,6 +226,7 @@ namespace CadViewer3D.Scene
         private readonly List<SpatialChunk> chunks = [];
         private readonly List<SpatialChunk> visibleChunks = [];
         private readonly HashSet<Layer> activeLayers = new(ReferenceEqualityComparer.Instance);
+        private Dictionary<int, Mesh> meshById = [];
         private int[] visibleChunkGeneration = [];
         private int generation;
         private int root = -1;
@@ -229,6 +249,7 @@ namespace CadViewer3D.Scene
             var validMeshes = allMeshes.Where(mesh => HasFiniteBounds(mesh.AABB)).ToList();
             var invalidMeshes = allMeshes.Where(mesh => !HasFiniteBounds(mesh.AABB)).ToArray();
             var index = new SceneSpatialIndex();
+            index.meshById = allMeshes.ToDictionary(mesh => mesh.Id);
             if (validMeshes.Count > 0)
                 index.root = index.BuildNode(validMeshes, maxMeshesPerChunk, maxElementsPerChunk);
 
@@ -303,6 +324,31 @@ namespace CadViewer3D.Scene
                 }
             }
             output.Sort(CompareBatches);
+        }
+
+        internal void CollectRayCandidates(
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Func<AABB, float> toleranceForBounds,
+            IReadOnlyList<Layer> currentLayers,
+            List<Mesh> output)
+        {
+            output.Clear();
+            activeLayers.Clear();
+            foreach (var layer in currentLayers)
+                if (layer.Enable && !layer.Frozen)
+                    activeLayers.Add(layer);
+
+            if (root >= 0)
+                VisitRay(root, rayOrigin, rayDirection, toleranceForBounds, output);
+
+            foreach (var chunk in chunks)
+            {
+                if (!chunk.AlwaysVisible)
+                    continue;
+                foreach (var meshId in chunk.MeshIds)
+                    AddRayCandidate(meshId, rayOrigin, rayDirection, toleranceForBounds, output);
+            }
         }
 
         private int BuildNode(List<Mesh> meshes, int maxMeshesPerChunk, int maxElementsPerChunk)
@@ -421,6 +467,84 @@ namespace CadViewer3D.Scene
             }
             Visit(node.Left, frustum, ref visitedNodeCount);
             Visit(node.Right, frustum, ref visitedNodeCount);
+        }
+
+        private void VisitRay(
+            int nodeIndex,
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Func<AABB, float> toleranceForBounds,
+            List<Mesh> output)
+        {
+            var node = nodes[nodeIndex];
+            if (!RayIntersectsBounds(rayOrigin, rayDirection, node.Bounds, toleranceForBounds(node.Bounds)))
+                return;
+
+            if (node.Chunk != null)
+            {
+                foreach (var meshId in node.Chunk.MeshIds)
+                    AddRayCandidate(meshId, rayOrigin, rayDirection, toleranceForBounds, output);
+                return;
+            }
+
+            VisitRay(node.Left, rayOrigin, rayDirection, toleranceForBounds, output);
+            VisitRay(node.Right, rayOrigin, rayDirection, toleranceForBounds, output);
+        }
+
+        private void AddRayCandidate(
+            int meshId,
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Func<AABB, float> toleranceForBounds,
+            List<Mesh> output)
+        {
+            if (!meshById.TryGetValue(meshId, out var mesh) ||
+                !mesh.Visible ||
+                !activeLayers.Contains(mesh.Layer) ||
+                (mesh.SceneEntityId < 0 && mesh.PickRanges.Count == 0))
+                return;
+
+            if (HasFiniteBounds(mesh.AABB) &&
+                !RayIntersectsBounds(rayOrigin, rayDirection, mesh.AABB, toleranceForBounds(mesh.AABB)))
+                return;
+
+            output.Add(mesh);
+        }
+
+        private static bool RayIntersectsBounds(Vector3 origin, Vector3 direction, AABB bounds, float padding)
+        {
+            if (!HasFiniteBounds(bounds))
+                return true;
+
+            padding = float.IsFinite(padding) ? Math.Max(0f, padding) : 0f;
+            var min = bounds.Min - new Vector3(padding);
+            var max = bounds.Max + new Vector3(padding);
+            var minimumDistance = 0f;
+            var maximumDistance = float.PositiveInfinity;
+            for (var axis = 0; axis < 3; axis++)
+            {
+                var originComponent = axis == 0 ? origin.X : axis == 1 ? origin.Y : origin.Z;
+                var directionComponent = axis == 0 ? direction.X : axis == 1 ? direction.Y : direction.Z;
+                var minComponent = axis == 0 ? min.X : axis == 1 ? min.Y : min.Z;
+                var maxComponent = axis == 0 ? max.X : axis == 1 ? max.Y : max.Z;
+                if (MathF.Abs(directionComponent) <= 1e-20f)
+                {
+                    if (originComponent < minComponent || originComponent > maxComponent)
+                        return false;
+                    continue;
+                }
+
+                var first = (minComponent - originComponent) / directionComponent;
+                var second = (maxComponent - originComponent) / directionComponent;
+                if (first > second)
+                    (first, second) = (second, first);
+                minimumDistance = Math.Max(minimumDistance, first);
+                maximumDistance = Math.Min(maximumDistance, second);
+                if (maximumDistance < minimumDistance)
+                    return false;
+            }
+
+            return maximumDistance >= 0f;
         }
 
         private void MarkVisible(SpatialChunk chunk)

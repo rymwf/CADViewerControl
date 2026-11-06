@@ -15,7 +15,8 @@ namespace CadViewer3D.Render
             VisualStyleDescriptor descriptor,
             bool showGrid,
             RenderScene? ucsScene = null,
-            RenderScene? compassScene = null)
+            RenderScene? compassScene = null,
+            RenderScene? selectionScene = null)
         {
             GL.ClearColor(0, 0, 0, 0);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
@@ -46,7 +47,7 @@ namespace CadViewer3D.Render
                 GL.DepthMask(true);
             }
 
-            OverlayPass.Execute(renderer, descriptor, ucsScene, compassScene, frustum);
+            OverlayPass.Execute(renderer, descriptor, ucsScene, compassScene, frustum, selectionScene);
         }
     }
 }

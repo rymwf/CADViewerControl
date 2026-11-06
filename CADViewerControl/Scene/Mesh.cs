@@ -3,6 +3,23 @@ using OpenTK.Graphics.OpenGL;
 
 namespace CadViewer3D.Scene
 {
+    internal sealed class MeshPickRange
+    {
+        internal MeshPickRange(int sceneEntityId, uint firstVertex, uint vertexCount, AABB bounds)
+        {
+            SceneEntityId = sceneEntityId;
+            FirstVertex = firstVertex;
+            VertexCount = vertexCount;
+            Bounds = bounds;
+        }
+
+        internal int SceneEntityId { get; }
+        internal uint FirstVertex { get; }
+        internal uint VertexCount { get; }
+        internal AABB Bounds { get; }
+        internal bool Visible { get; set; } = true;
+    }
+
     internal class Mesh
     {
         public int Id = -1;
@@ -11,6 +28,7 @@ namespace CadViewer3D.Scene
 
         /// <summary>Per-mesh visibility for entity hide/show; layers still gate drawing via Layer.Enable.</summary>
         public bool Visible = true;
+        internal List<MeshPickRange> PickRanges { get; } = [];
         public UInt32 vertexCount = 0;
         public UInt32 indexCount = 0;
 

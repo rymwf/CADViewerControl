@@ -88,15 +88,26 @@
                 <ColumnDefinition Width="*" MinWidth="200"/>
             </Grid.ColumnDefinitions>
 
-            <DockPanel Grid.Column="0" Background="#FFF5F5F5">
-                <TextBlock DockPanel.Dock="Top"
-                           Text="实体"
-                           FontWeight="SemiBold"
-                           Margin="10,8,10,6"/>
-                <TreeView x:Name="EntityTreeView"
-                          Margin="4,0,4,4"
-                          ItemsSource="{Binding EntityTree}"
-                          SelectedItemChanged="EntityTree_SelectedItemChanged">
+            <Grid Grid.Column="0" Background="#FFF5F5F5">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="2*" MinHeight="120"/>
+                    <RowDefinition Height="4"/>
+                    <RowDefinition Height="*" MinHeight="100"/>
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0">
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="实体"
+                               FontWeight="SemiBold"
+                               Margin="10,8,10,6"/>
+                    <TreeView x:Name="EntityTreeView"
+                              Margin="4,0,4,4"
+                              ItemsSource="{Binding EntityTree}"
+                              SelectedItemChanged="EntityTree_SelectedItemChanged">
+                    <TreeView.ItemContainerStyle>
+                        <Style TargetType="TreeViewItem">
+                            <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                        </Style>
+                    </TreeView.ItemContainerStyle>
                     <TreeView.Resources>
                         <Style x:Key="EntityEyeToggleStyle" TargetType="ToggleButton">
                             <Setter Property="Width" Value="20"/>
@@ -147,8 +158,82 @@
                             </StackPanel>
                         </DataTemplate>
                     </TreeView.Resources>
-                </TreeView>
-            </DockPanel>
+                    </TreeView>
+                </DockPanel>
+
+                <GridSplitter Grid.Row="1"
+                              Height="4"
+                              HorizontalAlignment="Stretch"
+                              VerticalAlignment="Stretch"
+                              Background="#FFD0D0D0"
+                              ResizeBehavior="PreviousAndNext"/>
+
+                <DockPanel Grid.Row="2" MinHeight="100">
+                    <TextBlock DockPanel.Dock="Top"
+                               Text="拾取属性"
+                               FontWeight="SemiBold"
+                               Margin="10,8,10,6"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Margin="8,0,8,8">
+                        <StackPanel>
+                            <TextBlock Text="单击视口中的实体以查看属性"
+                                       Foreground="#FF777777"
+                                       TextWrapping="Wrap"
+                                       Margin="2,2,2,8">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SelectedEntityDetails}" Value="{x:Null}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Grid Margin="2,2,2,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="92"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="类型" Foreground="#FF666666"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SelectedEntityTypeText}" TextWrapping="Wrap"/>
+                                <TextBlock Grid.Row="1" Text="句柄" Foreground="#FF666666"/>
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedEntityHandleText}"/>
+                                <TextBlock Grid.Row="2" Text="图层" Foreground="#FF666666"/>
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedEntityLayerText}" TextWrapping="Wrap"/>
+                                <TextBlock Grid.Row="3" Text="边界框" Foreground="#FF666666"/>
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding SelectedEntityBoundsText}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding SelectedEntityDetails.Properties}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type cadViewerControl:ViewerEntityProperty}">
+                                        <Grid Margin="2,2,2,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="92"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}"
+                                                       Foreground="#FF666666"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Value}"
+                                                       TextWrapping="Wrap"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
+            </Grid>
 
             <GridSplitter Grid.Column="1"
                           Width="4"

@@ -7,6 +7,7 @@ namespace Demo.Presenters
     public sealed class EntityLayerNode : INotifyPropertyChanged
     {
         private bool _isVisible = true;
+        private bool _isSelected;
 
         public EntityLayerNode(string name, bool canToggleVisibility, bool isVisible = true)
         {
@@ -23,6 +24,18 @@ namespace Demo.Presenters
         public string DisplayName => $"{Name} ({Children.Count})";
 
         public bool CanToggleVisibility { get; }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value)
+                    return;
+                _isSelected = value;
+                OnPropertyChanged();
+            }
+        }
 
         public bool IsVisible
         {
@@ -45,6 +58,7 @@ namespace Demo.Presenters
     public sealed class EntityItemNode : INotifyPropertyChanged
     {
         private bool _isVisible = true;
+        private bool _isSelected;
 
         public EntityItemNode(int id, string displayName, bool hasGeometry, bool isVisible = true)
         {
@@ -62,6 +76,18 @@ namespace Demo.Presenters
         public bool HasGeometry { get; }
 
         public bool CanToggleVisibility { get; }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value)
+                    return;
+                _isSelected = value;
+                OnPropertyChanged();
+            }
+        }
 
         public bool IsVisible
         {

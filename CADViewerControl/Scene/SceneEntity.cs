@@ -1,3 +1,5 @@
+using CadViewer3D;
+
 namespace CadViewer3D.Scene
 {
     /// <summary>
@@ -5,11 +7,12 @@ namespace CadViewer3D.Scene
     /// </summary>
     internal sealed class SceneEntity
     {
-        internal SceneEntity(int id, string? handle, string? entityType = null)
+        internal SceneEntity(int id, string? handle, string? entityType = null, string? layerName = null)
         {
             Id = id;
             Handle = handle;
             EntityType = entityType;
+            LayerName = layerName;
         }
 
         internal int Id { get; }
@@ -18,6 +21,7 @@ namespace CadViewer3D.Scene
         internal string? LayerName { get; set; }
         internal bool Visible { get; set; } = true;
         internal List<int> MeshIds { get; } = [];
+        internal List<ViewerEntityProperty> Properties { get; } = [];
         internal AABB AABB { get; set; } = new AABB();
     }
 
@@ -31,8 +35,8 @@ namespace CadViewer3D.Scene
             this.entity = entity;
         }
 
-        internal SceneEntityMapping(int id, string? handle, string? entityType = null)
-            : this(new SceneEntity(id, handle, entityType))
+        internal SceneEntityMapping(int id, string? handle, string? entityType = null, string? layerName = null)
+            : this(new SceneEntity(id, handle, entityType, layerName))
         {
         }
 
@@ -54,6 +58,7 @@ namespace CadViewer3D.Scene
             set => entity.Visible = value;
         }
         internal List<int> MeshIds => entity.MeshIds;
+        internal List<ViewerEntityProperty> Properties => entity.Properties;
         internal AABB AABB
         {
             get => entity.AABB;

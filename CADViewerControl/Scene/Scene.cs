@@ -2,6 +2,7 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using System.Drawing;
 using CadViewer3D.Mathematics;
+using CadViewer3D;
 
 namespace CadViewer3D.Scene
 {
@@ -20,6 +21,7 @@ namespace CadViewer3D.Scene
         private SceneSpatialIndex? spatialIndex;
         private readonly Dictionary<int, SceneEntityMapping> entityMappings = [];
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<Mesh> pickCandidates = [];
         private int nextMeshId;
 
         internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
@@ -30,13 +32,14 @@ namespace CadViewer3D.Scene
         internal int LastVisitedSpatialNodeCount { get; private set; }
         internal int LastSubmittedBatchCount { get; private set; }
 
-        internal int RegisterSceneEntity(string? handle, string? entityType = null)
+        internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
             var id = entityMappings.Count;
             entityMappings.Add(id, new SceneEntityMapping(
                 id,
                 string.IsNullOrWhiteSpace(handle) ? null : handle,
-                string.IsNullOrWhiteSpace(entityType) ? null : entityType));
+                string.IsNullOrWhiteSpace(entityType) ? null : entityType,
+                string.IsNullOrWhiteSpace(layerName) ? null : layerName));
             if (!string.IsNullOrWhiteSpace(handle))
                 entityIdsByHandle.TryAdd(handle, id);
             return id;
@@ -54,6 +57,93 @@ namespace CadViewer3D.Scene
 
             entity = null;
             return false;
+        }
+
+        internal void SetSceneEntityProperties(int id, IEnumerable<ViewerEntityProperty> properties)
+        {
+            if (!entityMappings.TryGetValue(id, out var mapping))
+                return;
+
+            mapping.Properties.Clear();
+            mapping.Properties.AddRange(properties);
+        }
+
+        internal bool SetEntityVisibility(int id, bool visible)
+        {
+            if (!entityMappings.TryGetValue(id, out var mapping))
+                return false;
+
+            mapping.Visible = visible;
+            var foundGeometry = false;
+            foreach (var meshId in mapping.MeshIds)
+            {
+                if (!TryGetMesh(meshId, out var mesh) || mesh == null)
+                    continue;
+
+                if (mesh.PickRanges.Count == 0)
+                {
+                    if (mesh.SceneEntityId != id)
+                        continue;
+                    mesh.Visible = visible;
+                    foundGeometry = true;
+                    continue;
+                }
+
+                foreach (var range in mesh.PickRanges)
+                {
+                    if (range.SceneEntityId != id)
+                        continue;
+                    range.Visible = visible;
+                    foundGeometry = true;
+                }
+                mesh.Visible = mesh.PickRanges.Any(range => range.Visible);
+            }
+
+            return foundGeometry;
+        }
+
+        internal bool TryPickEntity(
+            Vector3 rayOrigin,
+            Vector3 rayDirection,
+            Func<float, float> worldToleranceAtDistance,
+            out int entityId)
+        {
+            entityId = -1;
+            if (spatialIndex == null || rayDirection.LengthSquared <= 1e-20f)
+                return false;
+
+            rayDirection.Normalize();
+            spatialIndex.CollectRayCandidates(
+                rayOrigin,
+                rayDirection,
+                bounds => worldToleranceAtDistance(MaxRayDistance(bounds, rayOrigin, rayDirection)),
+                Layers,
+                pickCandidates);
+
+            var closestDistance = float.PositiveInfinity;
+            foreach (var mesh in pickCandidates)
+            {
+                if (!EntityPicker.TryPickMesh(
+                        mesh,
+                        Vertices,
+                        Indices,
+                        rayOrigin,
+                        rayDirection,
+                        worldToleranceAtDistance,
+                        out var candidateEntityId,
+                        out var candidateDistance))
+                    continue;
+
+                if (candidateDistance >= closestDistance ||
+                    !entityMappings.TryGetValue(candidateEntityId, out var mapping) ||
+                    !mapping.Visible)
+                    continue;
+
+                closestDistance = candidateDistance;
+                entityId = candidateEntityId;
+            }
+
+            return entityId >= 0;
         }
 
         /// <summary>Rebuilds draw batches after mesh Visible changes without rebuilding the BVH.</summary>
@@ -88,7 +178,6 @@ namespace CadViewer3D.Scene
             {
                 mapping.MeshIds.Clear();
                 mapping.AABB = new AABB();
-                mapping.LayerName = null;
             }
 
             foreach (var layer in Layers)
@@ -98,15 +187,39 @@ namespace CadViewer3D.Scene
                     mesh.Id = nextMeshId++;
                 if (mesh.SceneEntityId >= 0 && entityMappings.TryGetValue(mesh.SceneEntityId, out var mapping))
                 {
-                    mapping.MeshIds.Add(mesh.Id);
-                    var bounds = mapping.AABB;
-                    bounds.Merge(mesh.AABB);
-                    mapping.AABB = bounds;
-                    mapping.LayerName ??= layer.Name;
+                    AddEntityMesh(mapping, mesh.Id, mesh.AABB, layer.Name);
                 }
+
+                foreach (var range in mesh.PickRanges)
+                    if (entityMappings.TryGetValue(range.SceneEntityId, out var rangeMapping))
+                        AddEntityMesh(rangeMapping, mesh.Id, range.Bounds, layer.Name);
             }
 
             spatialIndex = SceneSpatialIndex.Build(Layers);
+        }
+
+        private static void AddEntityMesh(SceneEntityMapping mapping, int meshId, AABB bounds, string layerName)
+        {
+            if (!mapping.MeshIds.Contains(meshId))
+                mapping.MeshIds.Add(meshId);
+            var entityBounds = mapping.AABB;
+            entityBounds.Merge(bounds);
+            mapping.AABB = entityBounds;
+            mapping.LayerName ??= layerName;
+        }
+
+        private static float MaxRayDistance(AABB bounds, Vector3 rayOrigin, Vector3 rayDirection)
+        {
+            var maxDistance = 0f;
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var point = new Vector3(
+                    (corner & 1) == 0 ? bounds.Min.X : bounds.Max.X,
+                    (corner & 2) == 0 ? bounds.Min.Y : bounds.Max.Y,
+                    (corner & 4) == 0 ? bounds.Min.Z : bounds.Max.Z);
+                maxDistance = Math.Max(maxDistance, Vector3.Dot(point - rayOrigin, rayDirection));
+            }
+            return maxDistance;
         }
 
         public void Reset()

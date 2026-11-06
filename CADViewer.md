@@ -10,6 +10,7 @@
 公开控件与加载结果类型位于根命名空间：
 
 - `CadViewer3D`（`CADViewerControl`、`DxfLoadResult`、`DxfLoadStatus`、`DxfLoadIssue`）
+- 实体选择快照：`ViewerEntitySummary`、`ViewerEntityDetails`、`ViewerEntityProperty`、`ViewerEntityBounds`、`ViewerEntitySelectionChangedEventArgs`
 
 内部模块按职责划分：
 
@@ -34,6 +35,9 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 | GetLayerCount / GetLayerName | `int index`（仅 GetLayerName） | 查询图层列表 |
 | SetLayerVisibility / GetLayerVisibility | `string layerName[, bool isVisible]` | 设置或查询图层可见性 |
 | GetEntitySummaries | `无` | 获取模型空间实体摘要快照 |
+| GetEntityDetails | `int entityId` | 获取实体属性与世界空间边界框快照 |
+| SelectedEntity / SelectionChanged | 属性 / 事件 | 查询或监听当前选中实体 |
+| SelectEntity / ClearEntitySelection | `int entityId` / `无` | 更新控件选择状态；不会改变相机 |
 | SetEntityVisibility / GetEntityVisibility | `int entityId[, bool isVisible]` | 设置或查询实体可见性 |
 | CenterAndFitEntity / CenterAndFitLayer | `int entityId` / `string layerName` | 将视图定位到实体或图层范围 |
 | ResetView / CenterAndFitContent | `无` | 重置相机或适配当前内容 |
@@ -41,6 +45,10 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 | RemoveLayer | `string layerName` | 从当前场景移除图层 |
 
 不存在的旧备忘方法 `GetLayerContent` 与 `SetLayerContent` 不属于当前公开 API。
+
+视口中的左键按下并释放位移不超过 4 DIP 时按拾取处理，长按拖动仍交给相机交互。拾取按相机射线选择最近的可见实体，选中实体会显示边界框描边并触发 `SelectionChanged`；点击空白清除选择。`SelectedEntity` 与 `GetEntityDetails` 返回当前加载场景的不可变快照。属性快照包含句柄、实体类型、图层、有效几何边界框和常见类型专属属性；未转换的实体仍可显示来源属性，但不可被视口拾取。控件 API 更新选择只改变选择状态，宿主可自行决定是否移动相机。
+
+实体树选择仍会适应到该实体；视口拾取会同步树项高亮和左侧属性区，不会适应视图。Demo 属性区显示实体类型、句柄、图层、边界框以及加载时采集的属性。
 
 ### 线程与资源生命周期
 
