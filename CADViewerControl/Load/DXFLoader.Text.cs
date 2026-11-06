@@ -932,6 +932,15 @@ namespace CadViewer3D.Load
             return Math.Max(1, (int)Math.Floor((columnHeight + Epsilon) / Math.Max(linePitch, Epsilon)));
         }
 
+        private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height)
+        {
+            var bounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
+            // Leading SHX spaces move glyphs without adding outline bounds, so measure from the line origin.
+            return value.Length > 0 && char.IsWhiteSpace(value[0])
+                ? Math.Max(0, bounds.Right) - Math.Min(0, bounds.Left)
+                : bounds.Width;
+        }
+
         private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth)
         {
             var wrapped = new List<string>();
@@ -951,7 +960,7 @@ namespace CadViewer3D.Load
                     while (end < paragraph.Length && char.IsWhiteSpace(paragraph[end]) == isWhitespace)
                         end++;
                     var token = paragraph[index..end];
-                    var candidateWidth = FontLoader.MeasureBounds(current + token, fontName, cjkFontName, height).Width;
+                    var candidateWidth = MeasureMTextWrappingWidth(current + token, fontName, cjkFontName, height);
 
                     if (isWhitespace)
                     {
@@ -965,7 +974,7 @@ namespace CadViewer3D.Load
                             current.Clear();
                         }
 
-                        if (FontLoader.MeasureBounds(token, fontName, cjkFontName, height).Width <= rectangleWidth)
+                        if (MeasureMTextWrappingWidth(token, fontName, cjkFontName, height) <= rectangleWidth)
                         {
                             current.Append(token);
                         }
@@ -975,7 +984,7 @@ namespace CadViewer3D.Load
                             while (elements.MoveNext())
                             {
                                 var element = (string)elements.Current!;
-                                if (current.Length > 0 && FontLoader.MeasureBounds(current + element, fontName, cjkFontName, height).Width > rectangleWidth)
+                                if (current.Length > 0 && MeasureMTextWrappingWidth(current + element, fontName, cjkFontName, height) > rectangleWidth)
                                 {
                                     wrapped.Add(current.ToString());
                                     current.Clear();

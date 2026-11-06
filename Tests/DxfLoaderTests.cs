@@ -1204,6 +1204,27 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void MTextLeadingSimplexSpacesAffectWrapping()
+    {
+        const double textHeight = 100;
+        const double rectangleWidth = 375.0425161308194;
+        var style = new netDxf.Tables.TextStyle("LeadingSpaces", "simplex.shx");
+        var insertionPoint = new netDxf.Vector2(295.9263634883281, 2547.839036974598);
+        var spacedText = new MText(new string(' ', 23) + "spc" + new string(' ', 23) + "def", insertionPoint, textHeight, rectangleWidth)
+        {
+            AttachmentPoint = MTextAttachmentPoint.TopLeft,
+            Style = style
+        };
+        var explicitLines = new MText(@"\Pspc\Pdef", insertionPoint, textHeight, rectangleWidth)
+        {
+            AttachmentPoint = MTextAttachmentPoint.TopLeft,
+            Style = style
+        };
+
+        Assert.Equal(LoadTextGeometry(explicitLines), LoadTextGeometry(spacedText));
+    }
+
+    [Fact]
     public void MTextWrapsLongWordsAtCharacterBoundaries()
     {
         const float height = 10;
