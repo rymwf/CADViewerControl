@@ -63,9 +63,24 @@ namespace CadViewer3D.Load
             foreach (var entity in insert.Explode())
             {
                 context.Cancellation.ThrowIfCancellationRequested();
-                loaded |= AddEntity(scene, entity, sourceEntity, context);
+                loaded |= AddEntity(scene, PlaceOnInsertLayer(entity, insert), sourceEntity, context);
             }
             return loaded;
+        }
+
+        private static EntityObject PlaceOnInsertLayer(EntityObject entity, Insert insert)
+        {
+            if (!IsLayerZero(entity.Layer?.Name))
+                return entity;
+
+            var target = insert.Layer;
+            if (target == null || IsLayerZero(target.Name))
+                return entity;
+
+            // Explode is expected to return clones. Copy first if this entity is still owned by the block.
+            var placed = entity.Owner == null ? entity : (EntityObject)entity.Clone();
+            placed.Layer = target;
+            return placed;
         }
 
         private static BlockTemplate GetOrBuildBlockTemplate(Block block, LoadContext context)
@@ -146,8 +161,11 @@ namespace CadViewer3D.Load
                         Color = instance.Color,
                         LineWidth = instance.LineWidth,
                         ColorIsByBlock = mesh.ColorIsByBlock,
+                        ColorIsByLayer = mesh.ColorIsByLayer,
                         LineWidthIsByBlock = mesh.LineWidthIsByBlock,
+                        LineWidthIsByLayer = mesh.LineWidthIsByLayer,
                         LineTypeIsByBlock = mesh.LineTypeIsByBlock,
+                        TransparencyFollowsLayer = mesh.TransparencyFollowsLayer,
                         KeepFilledInWireframe = mesh.KeepFilledInWireframe,
                         TextureIndex = mesh.TextureIndex
                     });
@@ -162,8 +180,13 @@ namespace CadViewer3D.Load
                     Origin = pending.Origin,
                     Direction = pending.Direction,
                     BothDirections = pending.BothDirections,
-                    ColorIsByBlock = pending.Source.Color.IsByBlock,
-                    LineWidthIsByBlock = pending.Source.Lineweight == Lineweight.ByBlock,
+                    ColorIsByBlock = pending.ColorOverride == null && pending.Source.Color.IsByBlock,
+                    ColorIsByLayer = pending.ColorOverride == null && pending.Source.Color.IsByLayer,
+                    LineWidthIsByBlock = pending.LineWidthOverride == null && pending.Source.Lineweight == Lineweight.ByBlock,
+                    LineWidthIsByLayer = pending.LineWidthOverride == null && pending.Source.Lineweight == Lineweight.ByLayer,
+                    TransparencyFollowsLayer = FollowsLayerTransparency(pending.Source.Transparency),
+                    ResolvedColor = pending.ColorOverride,
+                    ResolvedLineWidth = pending.LineWidthOverride,
                     StyleSource = pending.Source
                 });
             }
@@ -194,7 +217,9 @@ namespace CadViewer3D.Load
             var loaded = false;
             foreach (var piece in template.Meshes)
             {
-                var layer = GetLayer(scene, piece.LayerName);
+                var layerName = EffectiveBlockLayerName(piece.LayerName, insert);
+                var adoptsLayer = AdoptsInsertLayer(piece.LayerName, layerName);
+                var layer = GetLayer(scene, layerName);
                 var mesh = new ViewerMesh(layer)
                 {
                     vertexOffset = scene.Vertices.Count,
@@ -204,8 +229,11 @@ namespace CadViewer3D.Load
                     LineType = piece.LineTypeIsByBlock ? MapLineType(insert.Linetype) : piece.LineType,
                     TextureIndex = piece.TextureIndex,
                     ColorIsByBlock = piece.ColorIsByBlock,
+                    ColorIsByLayer = piece.ColorIsByLayer && !adoptsLayer,
                     LineWidthIsByBlock = piece.LineWidthIsByBlock,
+                    LineWidthIsByLayer = piece.LineWidthIsByLayer && !adoptsLayer,
                     LineTypeIsByBlock = piece.LineTypeIsByBlock,
+                    TransparencyFollowsLayer = piece.TransparencyFollowsLayer && !adoptsLayer,
                     KeepFilledInWireframe = piece.KeepFilledInWireframe
                 };
                 layer.Meshes.Add(mesh);
@@ -227,10 +255,14 @@ namespace CadViewer3D.Load
 
                 var color = piece.ColorIsByBlock
                     ? GetColor(insert.Color, insert.Layer, insert.Transparency)
-                    : piece.Color;
+                    : adoptsLayer && piece.ColorIsByLayer
+                        ? InheritByLayerColor(piece.Color, piece.TransparencyFollowsLayer, insert.Layer)
+                        : piece.Color;
                 var lineWidth = piece.LineWidthIsByBlock
                     ? GetLineWidth(insert.Lineweight, insert.Layer)
-                    : piece.LineWidth;
+                    : adoptsLayer && piece.LineWidthIsByLayer
+                        ? GetLineWidth(Lineweight.ByLayer, insert.Layer)
+                        : piece.LineWidth;
                 scene.InstanceAttributes.Add(new ViewerInstanceAttribute
                 {
                     Color = color,
@@ -242,10 +274,25 @@ namespace CadViewer3D.Load
 
             foreach (var infinite in template.InfiniteLines)
             {
-                var layer = GetLayer(scene, infinite.LayerName);
+                var layerName = EffectiveBlockLayerName(infinite.LayerName, insert);
+                var adoptsLayer = AdoptsInsertLayer(infinite.LayerName, layerName);
+                var layer = GetLayer(scene, layerName);
                 var styleSource = infinite.ColorIsByBlock || infinite.LineWidthIsByBlock
                     ? (EntityObject)insert
                     : infinite.StyleSource;
+                var colorOverride = infinite.ResolvedColor;
+                var lineWidthOverride = infinite.ResolvedLineWidth;
+                if (adoptsLayer && infinite.ColorIsByLayer && !infinite.ColorIsByBlock)
+                {
+                    colorOverride = GetColor(
+                        AciColor.ByLayer,
+                        insert.Layer,
+                        infinite.TransparencyFollowsLayer ? Transparency.ByLayer : infinite.StyleSource.Transparency);
+                }
+
+                if (adoptsLayer && infinite.LineWidthIsByLayer && !infinite.LineWidthIsByBlock)
+                    lineWidthOverride = GetLineWidth(Lineweight.ByLayer, insert.Layer);
+
                 context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                     styleSource,
                     sourceEntity,
@@ -254,7 +301,9 @@ namespace CadViewer3D.Load
                     layer,
                     TransformPoint(transform, translation, infinite.Origin),
                     TransformDirection(transform, infinite.Direction),
-                    infinite.BothDirections));
+                    infinite.BothDirections,
+                    colorOverride,
+                    lineWidthOverride));
                 loaded = true;
             }
 

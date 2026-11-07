@@ -98,8 +98,11 @@ namespace CadViewer3D.Load
             internal required uint Color { get; init; }
             internal required float LineWidth { get; init; }
             internal required bool ColorIsByBlock { get; init; }
+            internal bool ColorIsByLayer { get; init; }
             internal required bool LineWidthIsByBlock { get; init; }
+            internal bool LineWidthIsByLayer { get; init; }
             internal required bool LineTypeIsByBlock { get; init; }
+            internal bool TransparencyFollowsLayer { get; init; }
             internal bool KeepFilledInWireframe { get; init; }
             internal int TextureIndex { get; init; } = -1;
         }
@@ -111,7 +114,12 @@ namespace CadViewer3D.Load
             internal required netDxf.Vector3 Direction { get; init; }
             internal required bool BothDirections { get; init; }
             internal required bool ColorIsByBlock { get; init; }
+            internal bool ColorIsByLayer { get; init; }
             internal required bool LineWidthIsByBlock { get; init; }
+            internal bool LineWidthIsByLayer { get; init; }
+            internal bool TransparencyFollowsLayer { get; init; }
+            internal uint? ResolvedColor { get; init; }
+            internal float? ResolvedLineWidth { get; init; }
             internal required EntityObject StyleSource { get; init; }
         }
 
@@ -125,7 +133,9 @@ namespace CadViewer3D.Load
                 ViewerLayer layer,
                 netDxf.Vector3 origin,
                 netDxf.Vector3 direction,
-                bool bothDirections)
+                bool bothDirections,
+                uint? colorOverride = null,
+                float? lineWidthOverride = null)
             {
                 Source = source;
                 RootEntity = rootEntity;
@@ -135,6 +145,8 @@ namespace CadViewer3D.Load
                 Origin = origin;
                 Direction = direction;
                 BothDirections = bothDirections;
+                ColorOverride = colorOverride;
+                LineWidthOverride = lineWidthOverride;
             }
 
             internal EntityObject Source { get; }
@@ -143,6 +155,8 @@ namespace CadViewer3D.Load
             internal string? EntityHandle { get; }
             internal bool RootHasFiniteGeometry { get; set; }
             internal ViewerLayer Layer { get; }
+            internal uint? ColorOverride { get; }
+            internal float? LineWidthOverride { get; }
             internal netDxf.Vector3 Origin { get; }
             internal netDxf.Vector3 Direction { get; }
             internal bool BothDirections { get; }
@@ -195,6 +209,38 @@ namespace CadViewer3D.Load
                 return 0;
 
             return Math.Clamp((int)layerTransparency.Value, 0, 90);
+        }
+
+        private static bool FollowsLayerTransparency(netDxf.Transparency? transparency) =>
+            transparency == null || transparency.IsByLayer || transparency.IsByBlock;
+
+        private static bool IsLayerZero(string? name) =>
+            string.IsNullOrWhiteSpace(name) || name.Equals("0", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Entities drawn on layer 0 inside a block take the insert's layer.
+        /// A nested insert that is also on layer 0 keeps the piece on layer 0 so the outer insert can adopt it.
+        /// Named layers stay on those layers.
+        /// </summary>
+        private static string EffectiveBlockLayerName(string? definitionLayerName, Insert insert)
+        {
+            if (!IsLayerZero(definitionLayerName))
+                return definitionLayerName!;
+
+            var insertLayer = insert.Layer?.Name;
+            return string.IsNullOrWhiteSpace(insertLayer) ? "0" : insertLayer;
+        }
+
+        private static bool AdoptsInsertLayer(string? definitionLayerName, string effectiveLayerName) =>
+            IsLayerZero(definitionLayerName) && !IsLayerZero(effectiveLayerName);
+
+        private static uint InheritByLayerColor(uint bakedColor, bool transparencyFollowsLayer, netDxf.Tables.Layer? layer)
+        {
+            var inherited = GetColor(AciColor.ByLayer, layer, Transparency.ByLayer);
+            if (transparencyFollowsLayer)
+                return inherited;
+
+            return (bakedColor & 0xFF000000u) | (inherited & 0x00FFFFFFu);
         }
 
         private static float GetLineWidth(Lineweight lineweight, Layer? layer)
@@ -646,7 +692,8 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             EntityObject entity,
             PrimitiveType primitiveType,
-            uint? color = null)
+            uint? color = null,
+            float? lineWidth = null)
         {
             var mesh = new ViewerMesh(layer)
             {
@@ -655,15 +702,18 @@ namespace CadViewer3D.Load
                 firstInstance = (uint)scene.InstanceAttributes.Count,
                 LineType = MapLineType(entity.Linetype),
                 ColorIsByBlock = entity.Color.IsByBlock,
+                ColorIsByLayer = entity.Color.IsByLayer,
                 LineWidthIsByBlock = entity.Lineweight == Lineweight.ByBlock,
-                LineTypeIsByBlock = entity.Linetype?.IsByBlock == true
+                LineWidthIsByLayer = entity.Lineweight == Lineweight.ByLayer,
+                LineTypeIsByBlock = entity.Linetype?.IsByBlock == true,
+                TransparencyFollowsLayer = FollowsLayerTransparency(entity.Transparency)
             };
             layer.Meshes.Add(mesh);
 
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
             {
                 Color = color ?? GetColor(entity.Color, entity.Layer, entity.Transparency),
-                LineWidth = GetLineWidth(entity.Lineweight, entity.Layer),
+                LineWidth = lineWidth ?? GetLineWidth(entity.Lineweight, entity.Layer),
                 primitiveType = (int)primitiveType
             });
             return mesh;
@@ -675,7 +725,8 @@ namespace CadViewer3D.Load
             IReadOnlyList<GpuVector3> points,
             EntityObject entity,
             bool close = false,
-            uint? color = null)
+            uint? color = null,
+            float? lineWidth = null)
         {
             if (points.Count < 2)
                 return false;
@@ -688,10 +739,10 @@ namespace CadViewer3D.Load
                     .Select(segment => segment.Length * Math.Max(Math.Abs(entity.LinetypeScale), 1e-6))
                     .ToArray();
                 if (pattern.Length > 0 && pattern.Any(length => length < 0))
-                    return AddDashedLineStrip(scene, layer, points, entity, pattern, close, color);
+                    return AddDashedLineStrip(scene, layer, points, entity, pattern, close, color, lineWidth);
             }
 
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color);
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color, lineWidth);
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             if (close)
@@ -722,7 +773,8 @@ namespace CadViewer3D.Load
             EntityObject entity,
             double[] pattern,
             bool close,
-            uint? color)
+            uint? color,
+            float? lineWidth = null)
         {
             var path = points.ToList();
             if (close && path.Count > 2)
@@ -770,7 +822,7 @@ namespace CadViewer3D.Load
 
             if (drawnSegments.Count == 0)
                 return true;
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color);
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color, lineWidth);
             foreach (var (start, end) in drawnSegments)
             {
                 scene.Vertices.Add(new ViewerVertex(start));
@@ -788,7 +840,9 @@ namespace CadViewer3D.Load
             EntityObject entity,
             uint? color = null,
             bool keepFilledInWireframe = false,
-            bool generateMeshEdges = true)
+            bool generateMeshEdges = true,
+            EntityObject? styleEntity = null,
+            bool inheritLayerStyle = true)
         {
             if (points.Count < 3)
                 return false;
@@ -797,7 +851,14 @@ namespace CadViewer3D.Load
             if (validPointCount < 3)
                 return false;
 
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Triangles, color);
+            var mesh = BeginMesh(scene, layer, styleEntity ?? entity, PrimitiveType.Triangles, color);
+            // Glyphs built from a stand-in line have no real ByLayer source. Leave their baked color alone.
+            if (!inheritLayerStyle)
+            {
+                mesh.ColorIsByLayer = false;
+                mesh.LineWidthIsByLayer = false;
+                mesh.TransparencyFollowsLayer = false;
+            }
             mesh.KeepFilledInWireframe = keepFilledInWireframe;
             mesh.GenerateMeshEdges = generateMeshEdges;
             for (var i = 0; i < validPointCount; i += 3)
@@ -870,7 +931,7 @@ namespace CadViewer3D.Load
                     continue;
                 }
                 var firstMesh = pending.Layer.Meshes.Count;
-                if (AddLineStrip(scene, pending.Layer, [start, end], pending.Source))
+                if (AddLineStrip(scene, pending.Layer, [start, end], pending.Source, color: pending.ColorOverride, lineWidth: pending.LineWidthOverride))
                 {
                     for (var meshIndex = firstMesh; meshIndex < pending.Layer.Meshes.Count; meshIndex++)
                     {

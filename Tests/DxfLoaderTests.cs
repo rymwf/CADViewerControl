@@ -2633,6 +2633,209 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void LayerZeroBlockGeometryAdoptsTheInsertLayer()
+    {
+        const uint red = (255u << 24) | 255u;
+        const uint yellow = (255u << 24) | (255u << 8) | 255u;
+        const uint blue = (255u << 24) | (255u << 16);
+
+        var path = Save(document =>
+        {
+            var outer = new netDxf.Tables.Layer("Outer")
+            {
+                Color = new AciColor(1),
+                Lineweight = netDxf.Lineweight.W100
+            };
+            var kept = new netDxf.Tables.Layer("Kept") { Color = new AciColor(5) };
+            document.Layers.Add(outer);
+            document.Layers.Add(kept);
+
+            var block = new Block("AdoptLayer");
+            block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+            block.Entities.Add(new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0))
+            {
+                Color = new AciColor(2)
+            });
+            block.Entities.Add(new Line(new DxfVector3(0, 2, 0), new DxfVector3(1, 2, 0)) { Layer = kept });
+            document.Blocks.Add(block);
+            document.Entities.Add(new Line(new DxfVector3(0, 10, 0), new DxfVector3(1, 10, 0)));
+            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = outcome.Scene;
+            Assert.NotNull(scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+
+            var outerLayer = scene!.Layers.Single(layer => layer.Name == "Outer");
+            var keptLayer = scene.Layers.Single(layer => layer.Name == "Kept");
+            var zero = scene.Layers.Single(layer => layer.Name == "0");
+            Assert.Equal(2, zero.Meshes.Sum(mesh => (int)mesh.vertexCount));
+            Assert.Equal(2, keptLayer.Meshes.Sum(mesh => (int)mesh.vertexCount));
+            Assert.Equal(4, outerLayer.Meshes.Sum(mesh => (int)mesh.vertexCount));
+
+            Assert.Equal(blue, ColorAt(scene, keptLayer, 2));
+            Assert.Equal(red, ColorAt(scene, outerLayer, 0));
+            Assert.Equal(yellow, ColorAt(scene, outerLayer, 1));
+
+            var zeroWidth = scene.InstanceAttributes[(int)zero.Meshes[0].firstInstance].LineWidth;
+            var adoptedWidth = LineWidthAt(scene, outerLayer, 0);
+            Assert.True(adoptedWidth > zeroWidth);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NestedLayerZeroFollowsTheFirstNamedInsertLayer()
+    {
+        const uint red = (255u << 24) | 255u;
+        const uint green = (255u << 24) | (255u << 8);
+
+        var path = Save(document =>
+        {
+            var mid = new netDxf.Tables.Layer("Mid") { Color = new AciColor(3) };
+            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            document.Layers.Add(mid);
+            document.Layers.Add(outer);
+
+            var hole = new Block("Hole");
+            hole.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+            var through = new Block("Through");
+            through.Entities.Add(new Insert(hole, new DxfVector3(0, 0, 0)));
+            var stopped = new Block("Stopped");
+            stopped.Entities.Add(new Insert(hole, new DxfVector3(0, 5, 0)) { Layer = mid });
+            document.Blocks.Add(hole);
+            document.Blocks.Add(through);
+            document.Blocks.Add(stopped);
+            document.Entities.Add(new Insert(through, new DxfVector3(0, 0, 0)) { Layer = outer });
+            document.Entities.Add(new Insert(stopped, new DxfVector3(0, 0, 0)) { Layer = outer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = outcome.Scene;
+            Assert.NotNull(scene);
+            Assert.Equal(red, ColorAt(scene!, scene.Layers.Single(layer => layer.Name == "Outer"), 0));
+            Assert.Equal(green, ColorAt(scene, scene.Layers.Single(layer => layer.Name == "Mid"), 5));
+            Assert.Equal(0, scene.Layers.Single(layer => layer.Name == "0").Meshes.Sum(mesh => (int)mesh.vertexCount));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ExplodedInsertAlsoAdoptsLayerZero()
+    {
+        const uint red = (255u << 24) | 255u;
+
+        var path = Save(document =>
+        {
+            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            document.Layers.Add(outer);
+            var block = new Block("WithAttribute");
+            block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(2, 0, 0)));
+            var definition = new AttributeDefinition("TAG");
+            block.AttributeDefinitions.Add(definition);
+            document.Blocks.Add(block);
+            var insert = new Insert(block, new DxfVector3(4, 0, 0)) { Layer = outer };
+            document.Entities.Add(insert);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = outcome.Scene;
+            Assert.NotNull(scene);
+            Assert.Equal(1, outcome.Profile!.InsertExplodeFallbacks);
+            Assert.Equal(0, scene!.Layers.Single(layer => layer.Name == "0").Meshes.Sum(mesh => (int)mesh.vertexCount));
+            var line = scene.Layers.Single(layer => layer.Name == "Outer").Meshes.Single(mesh => mesh.vertexCount == 2);
+            Assert.Equal(red, scene.InstanceAttributes[(int)line.firstInstance].Color);
+            Assert.InRange(line.AABB.Min.X, 3.9f, 4.1f);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LayerZeroRayAdoptsTheInsertLayer()
+    {
+        const uint red = (255u << 24) | 255u;
+        var path = Save(document =>
+        {
+            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            document.Layers.Add(outer);
+            var block = new Block("RayAdopt");
+            block.Entities.Add(new Ray(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+            document.Blocks.Add(block);
+            document.Entities.Add(new Line(new DxfVector3(-5, -5, 0), new DxfVector3(5, 5, 0)));
+            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = outcome.Scene;
+            Assert.NotNull(scene);
+            Assert.Equal(2, scene!.Layers.Single(layer => layer.Name == "0").Meshes.Sum(mesh => (int)mesh.vertexCount));
+            var outerLayer = scene.Layers.Single(layer => layer.Name == "Outer");
+            Assert.True(outerLayer.Meshes.Sum(mesh => (int)mesh.vertexCount) > 0);
+            Assert.All(outerLayer.Meshes, mesh => Assert.Equal(red, scene.InstanceAttributes[(int)mesh.firstInstance].Color));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void VisibilityExamplePlacesLayerZeroTextOnTheInsertLayer()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "visibility.dxf");
+        var outcome = DXFLoader.Load(path);
+        var scene = outcome.Scene;
+        Assert.NotNull(scene);
+        try
+        {
+            long Verts(string name) => scene!.Layers.Single(layer => layer.Name == name).Meshes.Sum(mesh => (long)mesh.vertexCount);
+            Assert.True(Verts("Layer2") > 0);
+            Assert.Equal(Verts("0"), Verts("Layer2"));
+            Assert.True(Verts("Layer1") > 0);
+            Assert.True(Verts("text-layer") > 0);
+        }
+        finally
+        {
+            scene!.Dispose();
+        }
+    }
+
+    private static uint ColorAt(SceneGraph scene, Layer layer, float y)
+    {
+        var mesh = layer.Meshes.Single(candidate => Math.Abs(candidate.AABB.Min.Y - y) < 0.1f);
+        return scene.InstanceAttributes[(int)mesh.firstInstance].Color;
+    }
+
+    private static float LineWidthAt(SceneGraph scene, Layer layer, float y)
+    {
+        var mesh = layer.Meshes.Single(candidate => Math.Abs(candidate.AABB.Min.Y - y) < 0.1f);
+        return scene.InstanceAttributes[(int)mesh.firstInstance].LineWidth;
+    }
+
+    [Fact]
     public void ZeroLengthLinetypeFallsBackToContinuousWithAStyleDiagnostic()
     {
         var path = Save(document =>

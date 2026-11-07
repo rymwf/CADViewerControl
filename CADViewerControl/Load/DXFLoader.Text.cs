@@ -151,7 +151,8 @@ namespace CadViewer3D.Load
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
                 mirrorOriginY: -verticalOffset,
-                obliqueAngle: text.ObliqueAngle);
+                obliqueAngle: text.ObliqueAngle,
+                styleEntity: text);
         }
 
         private static bool AddStackedText(
@@ -271,7 +272,8 @@ namespace CadViewer3D.Load
                         mirrorX: mirrorX,
                         mirrorY: mirrorY,
                         vertical: true,
-                        obliqueAngle: text.ObliqueAngle);
+                        obliqueAngle: text.ObliqueAngle,
+                        styleEntity: text);
                 }
 
                 cursor += glyph.AdvanceY;
@@ -535,7 +537,7 @@ namespace CadViewer3D.Load
                         mtext.Position.X + localX * cos - localY * sin,
                         mtext.Position.Y + localX * sin + localY * cos,
                         mtext.Position.Z);
-                    loaded |= AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, mtext.Rotation, widthFactor, GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style);
+                    loaded |= AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, mtext.Rotation, widthFactor, GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style, styleEntity: mtext);
                 }
             }
             return loaded;
@@ -621,7 +623,8 @@ namespace CadViewer3D.Load
                         mtext.Rotation,
                         widthFactor,
                         color,
-                        mtext.Style);
+                        mtext.Style,
+                        styleEntity: mtext);
                 }
             }
 
@@ -706,7 +709,8 @@ namespace CadViewer3D.Load
                             widthFactor,
                             color,
                             mtext.Style,
-                            vertical: true);
+                            vertical: true,
+                            styleEntity: mtext);
                     }
 
                     localY += glyph.AdvanceY;
@@ -1386,7 +1390,8 @@ namespace CadViewer3D.Load
             double mirrorOriginX = 0,
             double mirrorOriginY = 0,
             bool vertical = false,
-            double obliqueAngle = 0)
+            double obliqueAngle = 0,
+            EntityObject? styleEntity = null)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1417,7 +1422,15 @@ namespace CadViewer3D.Load
                     position.Y + x * sin + y * cos,
                     position.Z)));
             }
-            return AddTriangles(scene, layer, points, new Line(), color, keepFilledInWireframe: true);
+            return AddTriangles(
+                scene,
+                layer,
+                points,
+                new Line(),
+                color,
+                keepFilledInWireframe: true,
+                styleEntity: styleEntity,
+                inheritLayerStyle: styleEntity != null);
         }
 
         private static string GetFontName(TextStyle? style)
@@ -1653,7 +1666,8 @@ namespace CadViewer3D.Load
                 tolerance.Rotation,
                 1.0,
                 GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency),
-                tolerance.Style?.TextStyle ?? TextStyle.Default);
+                tolerance.Style?.TextStyle ?? TextStyle.Default,
+                styleEntity: tolerance);
         }
 
         private static bool AddEntity(SceneGraph scene, Dimension dimension, LoadContext context)
@@ -1685,7 +1699,8 @@ namespace CadViewer3D.Load
                 dimension.TextRotation,
                 1.0,
                 GetColor(dimension.Color, dimension.Layer, dimension.Transparency),
-                dimension.Style?.TextStyle ?? TextStyle.Default);
+                dimension.Style?.TextStyle ?? TextStyle.Default,
+                styleEntity: dimension);
         }
 
 

@@ -56,8 +56,17 @@ namespace CadViewer3D.Scene
         /// <summary>Set during DXF load when the source entity color is ByBlock.</summary>
         internal bool ColorIsByBlock;
 
+        /// <summary>Set during DXF load when the source entity color is ByLayer.</summary>
+        internal bool ColorIsByLayer;
+
         /// <summary>Set during DXF load when the source entity lineweight is ByBlock.</summary>
         internal bool LineWidthIsByBlock;
+
+        /// <summary>Set during DXF load when the source entity lineweight is ByLayer.</summary>
+        internal bool LineWidthIsByLayer;
+
+        /// <summary>ByLayer/ByBlock transparency should be taken from the mesh layer when that layer changes.</summary>
+        internal bool TransparencyFollowsLayer;
 
         /// <summary>Set during DXF load when the source entity linetype is ByBlock.</summary>
         internal bool LineTypeIsByBlock;
