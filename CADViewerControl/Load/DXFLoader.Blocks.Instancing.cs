@@ -218,8 +218,14 @@ namespace CadViewer3D.Load
 
             var transform = insert.GetTransformation();
             var translation = insert.Position;
-            var clipBoundary = context.XClipFilters.TryGetValue(insert.Handle ?? string.Empty, out var xclip) && xclip.Enabled
-                ? xclip.Boundary.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray()
+            var clipFilter = context.XClipFilters.TryGetValue(insert.Handle ?? string.Empty, out var xclip) && xclip.Enabled
+                ? xclip
+                : null;
+            var clipBoundary = clipFilter is null
+                ? null
+                : clipFilter.Boundary.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray();
+            var excludedBoundary = clipFilter?.ExcludedBoundary is { } excluded
+                ? excluded.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray()
                 : null;
 
             var loaded = false;
@@ -230,7 +236,7 @@ namespace CadViewer3D.Load
                 var indices = piece.Indices;
                 if (clipBoundary is not null)
                 {
-                    var clipped = ClipBlockMesh(piece, clipBoundary);
+                    var clipped = ClipBlockMesh(piece, clipBoundary, excludedBoundary);
                     primitiveType = clipped.PrimitiveType;
                     vertices = clipped.Vertices;
                     indices = clipped.Indices;
@@ -342,7 +348,8 @@ namespace CadViewer3D.Load
 
         private static ClippedBlockMesh ClipBlockMesh(
             BlockMeshPiece piece,
-            IReadOnlyList<GpuVector2> boundary)
+            IReadOnlyList<GpuVector2> boundary,
+            IReadOnlyList<GpuVector2>? excludedBoundary)
         {
             var vertices = new List<ViewerVertex>();
             switch (piece.PrimitiveType)
@@ -350,7 +357,7 @@ namespace CadViewer3D.Load
                 case PrimitiveType.Points:
                     foreach (var vertex in piece.Vertices)
                     {
-                        if (IsInsideXClip(vertex.Position, boundary))
+                        if (IsInsideXClip(vertex.Position, boundary, excludedBoundary))
                             vertices.Add(vertex);
                     }
                     return new ClippedBlockMesh
@@ -362,7 +369,7 @@ namespace CadViewer3D.Load
 
                 case PrimitiveType.Lines:
                     for (var i = 0; i + 1 < piece.Vertices.Count; i += 2)
-                        AppendClippedSegment(vertices, piece.Vertices[i], piece.Vertices[i + 1], boundary);
+                        AppendClippedSegment(vertices, piece.Vertices[i], piece.Vertices[i + 1], boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
                         PrimitiveType = PrimitiveType.Lines,
@@ -375,9 +382,9 @@ namespace CadViewer3D.Load
                     if (piece.Vertices.Count >= 2)
                     {
                         for (var i = 1; i < piece.Vertices.Count; i++)
-                            AppendClippedSegment(vertices, piece.Vertices[i - 1], piece.Vertices[i], boundary);
+                            AppendClippedSegment(vertices, piece.Vertices[i - 1], piece.Vertices[i], boundary, excludedBoundary);
                         if (piece.PrimitiveType == PrimitiveType.LineLoop)
-                            AppendClippedSegment(vertices, piece.Vertices[^1], piece.Vertices[0], boundary);
+                            AppendClippedSegment(vertices, piece.Vertices[^1], piece.Vertices[0], boundary, excludedBoundary);
                     }
                     return new ClippedBlockMesh
                     {
@@ -390,7 +397,7 @@ namespace CadViewer3D.Load
                 case PrimitiveType.TriangleStrip:
                 case PrimitiveType.TriangleFan:
                     foreach (var (first, second, third) in EnumerateTriangles(piece))
-                        AppendClippedTriangle(vertices, first, second, third, boundary);
+                        AppendClippedTriangle(vertices, first, second, third, boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
                         PrimitiveType = PrimitiveType.Triangles,
@@ -401,7 +408,7 @@ namespace CadViewer3D.Load
                 default:
                     foreach (var vertex in piece.Vertices)
                     {
-                        if (IsInsideXClip(vertex.Position, boundary))
+                        if (IsInsideXClip(vertex.Position, boundary, excludedBoundary))
                             vertices.Add(vertex);
                     }
                     return new ClippedBlockMesh
@@ -468,25 +475,31 @@ namespace CadViewer3D.Load
             List<ViewerVertex> output,
             ViewerVertex first,
             ViewerVertex second,
-            IReadOnlyList<GpuVector2> boundary)
+            IReadOnlyList<GpuVector2> boundary,
+            IReadOnlyList<GpuVector2>? excludedBoundary)
         {
             var start = first.Position;
             var end = second.Position;
             var direction = end - start;
             var parameters = new List<double> { 0, 1 };
-            for (var i = 0; i < boundary.Count; i++)
+            var boundaryCount = excludedBoundary is null ? 1 : 2;
+            for (var boundaryIndex = 0; boundaryIndex < boundaryCount; boundaryIndex++)
             {
-                var a = boundary[i];
-                var b = boundary[(i + 1) % boundary.Count];
-                var edge = b - a;
-                var denominator = direction.X * edge.Y - direction.Y * edge.X;
-                if (Math.Abs(denominator) <= Epsilon)
-                    continue;
-                var offset = a - new GpuVector2(start.X, start.Y);
-                var t = (offset.X * edge.Y - offset.Y * edge.X) / denominator;
-                var u = (offset.X * direction.Y - offset.Y * direction.X) / denominator;
-                if (t > Epsilon && t < 1 - Epsilon && u >= -Epsilon && u <= 1 + Epsilon)
-                    parameters.Add(t);
+                var clipPath = boundaryIndex == 0 ? boundary : excludedBoundary!;
+                for (var i = 0; i < clipPath.Count; i++)
+                {
+                    var a = clipPath[i];
+                    var b = clipPath[(i + 1) % clipPath.Count];
+                    var edge = b - a;
+                    var denominator = direction.X * edge.Y - direction.Y * edge.X;
+                    if (Math.Abs(denominator) <= Epsilon)
+                        continue;
+                    var offset = a - new GpuVector2(start.X, start.Y);
+                    var t = (offset.X * edge.Y - offset.Y * edge.X) / denominator;
+                    var u = (offset.X * direction.Y - offset.Y * direction.X) / denominator;
+                    if (t > Epsilon && t < 1 - Epsilon && u >= -Epsilon && u <= 1 + Epsilon)
+                        parameters.Add(t);
+                }
             }
 
             parameters.Sort();
@@ -498,7 +511,7 @@ namespace CadViewer3D.Load
                     continue;
                 var middle = (low + high) * 0.5;
                 var middlePoint = start + direction * (float)middle;
-                if (!IsInsideXClip(middlePoint, boundary))
+                if (!IsInsideXClip(middlePoint, boundary, excludedBoundary))
                     continue;
                 output.Add(InterpolateVertex(first, second, (float)low));
                 output.Add(InterpolateVertex(first, second, (float)high));
@@ -510,7 +523,8 @@ namespace CadViewer3D.Load
             ViewerVertex first,
             ViewerVertex second,
             ViewerVertex third,
-            IReadOnlyList<GpuVector2> boundary)
+            IReadOnlyList<GpuVector2> boundary,
+            IReadOnlyList<GpuVector2>? excludedBoundary)
         {
             var a = new PointF(first.Position.X, first.Position.Y);
             var b = new PointF(second.Position.X, second.Position.Y);
@@ -533,8 +547,17 @@ namespace CadViewer3D.Load
                 new() { a, b, c },
                 contour
             };
+            if (excludedBoundary is not null)
+            {
+                var exclusionContour = excludedBoundary.Select(point => new PointF(point.X, point.Y)).ToList();
+                if (SignedArea(exclusionContour) > 0)
+                    exclusionContour.Reverse();
+                contours.Add(exclusionContour);
+            }
+
             try
             {
+                // The reversed exclusion contour cancels one winding count inside the original clip path.
                 Common.Triangulate(contours, LibTessDotNet.WindingRule.AbsGeqTwo, out var clipped);
                 for (var i = 0; i + 5 < clipped.Count; i += 6)
                 {
@@ -601,10 +624,19 @@ namespace CadViewer3D.Load
             return new ViewerVertex(position, normal, texCoord);
         }
 
-        private static bool IsInsideXClip(GpuVector3 point, IReadOnlyList<GpuVector2> boundary)
+        private static bool IsInsideXClip(
+            GpuVector3 point,
+            IReadOnlyList<GpuVector2> boundary,
+            IReadOnlyList<GpuVector2>? excludedBoundary)
+        {
+            var p = new GpuVector2(point.X, point.Y);
+            return IsInsideXClipPolygon(p, boundary) &&
+                   (excludedBoundary is null || !IsInsideXClipPolygon(p, excludedBoundary));
+        }
+
+        private static bool IsInsideXClipPolygon(GpuVector2 p, IReadOnlyList<GpuVector2> boundary)
         {
             var inside = false;
-            var p = new GpuVector2(point.X, point.Y);
             for (var i = 0; i < boundary.Count; i++)
             {
                 var a = boundary[i];

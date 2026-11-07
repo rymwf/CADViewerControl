@@ -129,6 +129,7 @@ namespace CadViewer3D.Load
         private sealed class XClipFilter
         {
             internal required List<netDxf.Vector2> Boundary { get; init; }
+            internal List<netDxf.Vector2>? ExcludedBoundary { get; init; }
             internal bool Enabled { get; init; }
         }
 

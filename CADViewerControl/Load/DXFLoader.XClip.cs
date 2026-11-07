@@ -14,6 +14,9 @@ namespace CadViewer3D.Load
             var insertExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var dictionaryChildren = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var filters = new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
+            var filterExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var filterTransforms = new Dictionary<string, List<double>>(StringComparer.OrdinalIgnoreCase);
+            var invertedClipBoundaries = new Dictionary<string, List<netDxf.Vector3>>(StringComparer.OrdinalIgnoreCase);
 
             using var stream = File.OpenRead(file);
             var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
@@ -39,11 +42,18 @@ namespace CadViewer3D.Load
             var objectType = string.Empty;
             string? handle = null;
             string? insertExtensionDictionary = null;
+            string? filterExtensionDictionary = null;
+            var insideFilterExtensionDictionary = false;
             var children = new List<string>();
             var boundary = new List<netDxf.Vector3>();
+            var invertedBoundary = new List<netDxf.Vector3>();
             double? pendingX = null;
             double? pendingY = null;
             double pendingZ = 0;
+            double? invertedPendingX = null;
+            double? invertedPendingY = null;
+            double invertedPendingZ = 0;
+            var xrecordSection = string.Empty;
             var clipEnabled = true;
             var transform = new List<double>(24);
 
@@ -54,6 +64,15 @@ namespace CadViewer3D.Load
                 pendingX = null;
                 pendingY = null;
                 pendingZ = 0;
+            }
+
+            void FlushInvertedBoundaryPoint()
+            {
+                if (invertedPendingX.HasValue && invertedPendingY.HasValue)
+                    invertedBoundary.Add(new netDxf.Vector3(invertedPendingX.Value, invertedPendingY.Value, invertedPendingZ));
+                invertedPendingX = null;
+                invertedPendingY = null;
+                invertedPendingZ = 0;
             }
 
             void FlushObject()
@@ -76,7 +95,18 @@ namespace CadViewer3D.Load
                     FlushBoundaryPoint();
                     var filter = CreateXClipFilter(boundary, transform, clipEnabled);
                     if (filter != null)
+                    {
                         filters[handle] = filter;
+                        filterTransforms[handle] = [.. transform];
+                        if (!string.IsNullOrWhiteSpace(filterExtensionDictionary))
+                            filterExtensionDictionaries[handle] = filterExtensionDictionary;
+                    }
+                }
+                else if (objectType.Equals("XRECORD", StringComparison.OrdinalIgnoreCase))
+                {
+                    FlushInvertedBoundaryPoint();
+                    if (invertedBoundary.Count >= 2)
+                        invertedClipBoundaries[handle] = [.. invertedBoundary];
                 }
             }
 
@@ -86,11 +116,18 @@ namespace CadViewer3D.Load
                 objectType = type;
                 handle = null;
                 insertExtensionDictionary = null;
+                filterExtensionDictionary = null;
+                insideFilterExtensionDictionary = false;
                 children.Clear();
                 boundary.Clear();
+                invertedBoundary.Clear();
                 pendingX = null;
                 pendingY = null;
                 pendingZ = 0;
+                invertedPendingX = null;
+                invertedPendingY = null;
+                invertedPendingZ = 0;
+                xrecordSection = string.Empty;
                 clipEnabled = true;
                 transform = new List<double>(24);
             }
@@ -145,6 +182,37 @@ namespace CadViewer3D.Load
                     continue;
                 }
 
+                if (objectType.Equals("XRECORD", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (groupCode == 5)
+                    {
+                        handle = value;
+                    }
+                    else if (groupCode == 102)
+                    {
+                        FlushInvertedBoundaryPoint();
+                        xrecordSection = value;
+                    }
+                    else if (xrecordSection.Equals("ACAD_INVERTEDCLIP_ROUNDTRIP", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (groupCode == 10 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var x))
+                        {
+                            FlushInvertedBoundaryPoint();
+                            invertedPendingX = x;
+                        }
+                        else if (groupCode == 20 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
+                        {
+                            invertedPendingY = y;
+                        }
+                        else if (groupCode == 30 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+                        {
+                            invertedPendingZ = z;
+                        }
+                    }
+
+                    continue;
+                }
+
                 if (objectType.Equals("DICTIONARY", StringComparison.OrdinalIgnoreCase))
                 {
                     if (groupCode == 5)
@@ -157,7 +225,15 @@ namespace CadViewer3D.Load
                 if (!objectType.Equals("SPATIAL_FILTER", StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                if (groupCode == 5)
+                if (groupCode == 102)
+                {
+                    insideFilterExtensionDictionary = value.Equals("{ACAD_XDICTIONARY", StringComparison.OrdinalIgnoreCase);
+                }
+                else if (groupCode == 360 && insideFilterExtensionDictionary && string.IsNullOrWhiteSpace(filterExtensionDictionary))
+                {
+                    filterExtensionDictionary = value;
+                }
+                else if (groupCode == 5)
                 {
                     handle = value;
                 }
@@ -192,6 +268,27 @@ namespace CadViewer3D.Load
 
             FlushObject();
 
+            // Inverted XCLIP paths are serialized as a synthetic outer loop plus a round-trip record.
+            // Keep the original exclusion contour so geometry clipping can subtract it explicitly.
+            foreach (var (filterHandle, extensionDictionary) in filterExtensionDictionaries)
+            {
+                if (!filters.TryGetValue(filterHandle, out var filter) ||
+                    !filterTransforms.TryGetValue(filterHandle, out var filterTransform) ||
+                    !TryFindInvertedClipBoundary(extensionDictionary, dictionaryChildren, invertedClipBoundaries, out var rawExcludedBoundary))
+                    continue;
+
+                var excludedBoundary = TransformXClipBoundary(rawExcludedBoundary, filterTransform);
+                if (excludedBoundary is not { Count: >= 3 })
+                    continue;
+
+                filters[filterHandle] = new XClipFilter
+                {
+                    Boundary = filter.Boundary,
+                    ExcludedBoundary = excludedBoundary,
+                    Enabled = filter.Enabled
+                };
+            }
+
             foreach (var (insertHandle, extensionDictionary) in insertExtensionDictionaries)
             {
                 if (TryFindSpatialFilter(extensionDictionary, dictionaryChildren, filters, out var filter))
@@ -199,6 +296,32 @@ namespace CadViewer3D.Load
             }
 
             return filters;
+        }
+
+        private static bool TryFindInvertedClipBoundary(
+            string start,
+            IReadOnlyDictionary<string, List<string>> dictionaryChildren,
+            IReadOnlyDictionary<string, List<netDxf.Vector3>> invertedClipBoundaries,
+            out List<netDxf.Vector3> boundary)
+        {
+            var pending = new Stack<string>();
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            pending.Push(start);
+            while (pending.Count > 0)
+            {
+                var current = pending.Pop();
+                if (!visited.Add(current))
+                    continue;
+                if (invertedClipBoundaries.TryGetValue(current, out boundary!))
+                    return true;
+                if (!dictionaryChildren.TryGetValue(current, out var children))
+                    continue;
+                foreach (var child in children)
+                    pending.Push(child);
+            }
+
+            boundary = null!;
+            return false;
         }
 
         private static bool TryFindSpatialFilter(
@@ -232,11 +355,21 @@ namespace CadViewer3D.Load
             IReadOnlyList<double> transform,
             bool enabled)
         {
+            var boundary = TransformXClipBoundary(rawBoundary, transform);
+            if (boundary is not { Count: >= 3 })
+                return null;
+
+            return new XClipFilter { Boundary = boundary, Enabled = enabled };
+        }
+
+        private static List<netDxf.Vector2>? TransformXClipBoundary(
+            IReadOnlyList<netDxf.Vector3> rawBoundary,
+            IReadOnlyList<double> transform)
+        {
             if (rawBoundary.Count < 2)
                 return null;
 
             var affine = transform.Count >= 12 ? transform : IdentityAffineTransform();
-
             var source = rawBoundary;
             if (rawBoundary.Count == 2)
             {
@@ -262,10 +395,7 @@ namespace CadViewer3D.Load
                 boundary.Add(new netDxf.Vector2(x, y));
             }
 
-            if (boundary.Count < 3)
-                return null;
-
-            return new XClipFilter { Boundary = boundary, Enabled = enabled };
+            return boundary;
         }
 
         private static List<double> IdentityAffineTransform() =>

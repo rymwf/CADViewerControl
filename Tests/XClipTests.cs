@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text;
 using CadViewer3D.Load;
@@ -110,6 +111,69 @@ public sealed class XClipTests
     }
 
     [Fact]
+    public void InvertedConcaveSpatialFilterExcludesItsOriginalClipPath()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var outcome = DXFLoader.Load(path);
+        const float insertOffsetY = -9.458689f;
+        Vector2[] originalClip =
+        [
+            new(34.938399f, 13.236809f + insertOffsetY),
+            new(42.313863f, 13.236809f + insertOffsetY),
+            new(42.313863f, 6.820809f + insertOffsetY),
+            new(34.940098f, 6.820809f + insertOffsetY),
+            new(34.940098f, 8.711822f + insertOffsetY),
+            new(40.922362f, 8.711822f + insertOffsetY),
+            new(40.922362f, 11.875405f + insertOffsetY),
+            new(34.940098f, 11.875405f + insertOffsetY)
+        ];
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            var points = EntityPoints(scene, "822");
+            Assert.NotEmpty(points);
+            Assert.Contains(points, point =>
+                point.X >= 35.50f && point.X <= 43.39f &&
+                point.Y >= -3.25f && point.Y <= 4.46f &&
+                !IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
+            Assert.DoesNotContain(points, point =>
+                IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void InvertedRectangularSpatialFilterExcludesItsOriginalClipPath()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var outcome = DXFLoader.Load(path);
+        Vector2[] originalClip =
+        [
+            new(27.565762f, 8.838387f),
+            new(31.012402f, 8.838387f),
+            new(31.012402f, 11.385904f),
+            new(27.565762f, 11.385904f)
+        ];
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            var points = EntityPoints(scene, "809");
+            Assert.NotEmpty(points);
+            Assert.Contains(points, point => !IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
+            Assert.DoesNotContain(points, point => IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void SpatialFilterClipsFilledTrianglesAtTheBoundary()
     {
         var path = CreateFixtureWithTriangle();
@@ -165,6 +229,72 @@ public sealed class XClipTests
                 var point = scene.Vertices[index].Position;
                 Assert.True(IsInside(new Vector2(point.X, point.Y), concaveBoundary));
             }
+
+            Assert.True(scene.TryGetSceneEntityId("822", out var invertedEntityId));
+            var invertedMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), candidate =>
+                candidate.SceneEntityId == invertedEntityId && candidate.primitiveType == PrimitiveType.Triangles);
+            Assert.True(invertedMesh.vertexCount >= 3);
+            const float invertedY = -9.458689f;
+            Vector2[] invertedBoundary =
+            [
+                new(34.938399f, 13.236809f + invertedY),
+                new(42.313863f, 13.236809f + invertedY),
+                new(42.313863f, 6.820809f + invertedY),
+                new(34.940098f, 6.820809f + invertedY),
+                new(34.940098f, 8.711822f + invertedY),
+                new(40.922362f, 8.711822f + invertedY),
+                new(40.922362f, 11.875405f + invertedY),
+                new(34.940098f, 11.875405f + invertedY)
+            ];
+            for (var index = invertedMesh.vertexOffset; index < invertedMesh.vertexOffset + invertedMesh.vertexCount; index++)
+            {
+                var point = scene.Vertices[index].Position;
+                Assert.False(IsStrictlyInside(new Vector2(point.X, point.Y), invertedBoundary));
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InvertedSpatialFilterClipsFilledTrianglesOutsideItsOriginalPath()
+    {
+        var path = CreateFixtureWithTriangle("A901", 5, 1, 7, 1, 5, 5);
+        var outcome = DXFLoader.Load(path);
+        const float invertedY = -9.458689f;
+        Vector2[] originalClip =
+        [
+            new(34.938399f, 13.236809f + invertedY),
+            new(42.313863f, 13.236809f + invertedY),
+            new(42.313863f, 6.820809f + invertedY),
+            new(34.940098f, 6.820809f + invertedY),
+            new(34.940098f, 8.711822f + invertedY),
+            new(40.922362f, 8.711822f + invertedY),
+            new(40.922362f, 11.875405f + invertedY),
+            new(34.940098f, 11.875405f + invertedY)
+        ];
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.True(scene.TryGetSceneEntityId("822", out var entityId));
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), candidate =>
+                candidate.SceneEntityId == entityId && candidate.primitiveType == PrimitiveType.Triangles);
+            Assert.True(mesh.vertexCount >= 3);
+            for (var index = mesh.vertexOffset; index < mesh.vertexOffset + mesh.vertexCount; index += 3)
+            {
+                var a = scene.Vertices[index].Position;
+                var b = scene.Vertices[index + 1].Position;
+                var c = scene.Vertices[index + 2].Position;
+                Assert.False(IsStrictlyInside(new Vector2(a.X, a.Y), originalClip));
+                Assert.False(IsStrictlyInside(new Vector2(b.X, b.Y), originalClip));
+                Assert.False(IsStrictlyInside(new Vector2(c.X, c.Y), originalClip));
+                var centroid = (a + b + c) / 3;
+                Assert.False(IsStrictlyInside(new Vector2(centroid.X, centroid.Y), originalClip));
+            }
         }
         finally
         {
@@ -174,6 +304,16 @@ public sealed class XClipTests
     }
 
     private static string CreateFixtureWithTriangle()
+        => CreateFixtureWithTriangle("A900", 0, 0, 7, 0, 0, 7);
+
+    private static string CreateFixtureWithTriangle(
+        string handle,
+        float firstX,
+        float firstY,
+        float secondX,
+        float secondY,
+        float thirdX,
+        float thirdY)
     {
         var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
         var lines = File.ReadAllLines(fixture).ToList();
@@ -191,11 +331,11 @@ public sealed class XClipTests
         Assert.True(endBlock >= 0);
         lines.InsertRange(endBlock,
         [
-            "  0", "3DFACE", "  5", "A900", "330", "A0", "100", "AcDbEntity", "  8", "0",
-            "100", "AcDbFace", " 10", "0.0", " 20", "0.0", " 30", "0.0",
-            " 11", "7.0", " 21", "0.0", " 31", "0.0",
-            " 12", "0.0", " 22", "7.0", " 32", "0.0",
-            " 13", "0.0", " 23", "7.0", " 33", "0.0"
+            "  0", "3DFACE", "  5", handle, "330", "A0", "100", "AcDbEntity", "  8", "0",
+            "100", "AcDbFace", " 10", firstX.ToString(CultureInfo.InvariantCulture), " 20", firstY.ToString(CultureInfo.InvariantCulture), " 30", "0.0",
+            " 11", secondX.ToString(CultureInfo.InvariantCulture), " 21", secondY.ToString(CultureInfo.InvariantCulture), " 31", "0.0",
+            " 12", thirdX.ToString(CultureInfo.InvariantCulture), " 22", thirdY.ToString(CultureInfo.InvariantCulture), " 32", "0.0",
+            " 13", thirdX.ToString(CultureInfo.InvariantCulture), " 23", thirdY.ToString(CultureInfo.InvariantCulture), " 33", "0.0"
         ]);
 
         var path = Path.Combine(Path.GetTempPath(), $"xclip-triangle-{Guid.NewGuid():N}.dxf");
@@ -245,5 +385,25 @@ public sealed class XClipTests
         }
 
         return inside;
+    }
+
+    private static bool IsStrictlyInside(Vector2 point, IReadOnlyList<Vector2> boundary)
+    {
+        for (var i = 0; i < boundary.Count; i++)
+        {
+            if (IsOnSegment(point, boundary[i], boundary[(i + 1) % boundary.Count]))
+                return false;
+        }
+
+        return IsInside(point, boundary);
+    }
+
+    private static bool IsOnSegment(Vector2 point, Vector2 first, Vector2 second)
+    {
+        var edge = second - first;
+        var offset = point - first;
+        var cross = edge.X * offset.Y - edge.Y * offset.X;
+        var dot = offset.X * edge.X + offset.Y * edge.Y;
+        return Math.Abs(cross) <= 1e-4f && dot >= -1e-4f && dot <= edge.LengthSquared + 1e-4f;
     }
 }
