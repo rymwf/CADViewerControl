@@ -229,7 +229,7 @@ namespace CadViewer3D.Load
                     ? GetColor(insert.Color, insert.Layer, insert.Transparency)
                     : piece.Color;
                 var lineWidth = piece.LineWidthIsByBlock
-                    ? GetLineWidth(insert.Lineweight)
+                    ? GetLineWidth(insert.Lineweight, insert.Layer)
                     : piece.LineWidth;
                 scene.InstanceAttributes.Add(new ViewerInstanceAttribute
                 {

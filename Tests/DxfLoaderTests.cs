@@ -1,10 +1,12 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
 using netDxf.Objects;
 using CadViewer3D;
+using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
 using Xunit;
@@ -2726,6 +2728,101 @@ public sealed class DxfLoaderTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void ScreenLineweightIncreasesAcrossTheStandardTable()
+    {
+        var weights = new[]
+        {
+            0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211
+        };
+        var pixels = weights.Select(LineweightMapping.ToScreenPixels).ToArray();
+
+        Assert.Equal(LineweightMapping.HairlinePixels, pixels[0]);
+        Assert.True(pixels[^1] < LineweightMapping.MaxPixels);
+        for (var i = 1; i < pixels.Length; i++)
+            Assert.True(pixels[i] > pixels[i - 1]);
+    }
+
+    [Fact]
+    public void ExplicitAndByLayerLineweightsBecomeDistinctScreenPixels()
+    {
+        var path = Save(document =>
+        {
+            var layer = new netDxf.Tables.Layer("thick") { Lineweight = Lineweight.W100 };
+            document.Layers.Add(layer);
+            document.Entities.Add(new Line(DxfVector3.Zero, new DxfVector3(10, 0, 0))
+            {
+                Lineweight = Lineweight.W0
+            });
+            document.Entities.Add(new Line(new DxfVector3(0, 2, 0), new DxfVector3(10, 2, 0))
+            {
+                Layer = layer,
+                Lineweight = Lineweight.ByLayer
+            });
+            document.Entities.Add(new Line(new DxfVector3(0, 4, 0), new DxfVector3(10, 4, 0))
+            {
+                Lineweight = Lineweight.W211
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var widths = LineWidths(outcome.Scene!).OrderBy(width => width).ToArray();
+            Assert.Equal(
+            [
+                LineweightMapping.ToScreenPixels(0),
+                LineweightMapping.ToScreenPixels(100),
+                LineweightMapping.ToScreenPixels(211)
+            ],
+            widths);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ValidLineweightsSampleKeepsTheStandardTable()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "valid_lineweights.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var widths = LineWidths(outcome.Scene!).Distinct().OrderBy(width => width).ToArray();
+            Assert.Contains(LineweightMapping.ToScreenPixels(0), widths);
+            Assert.Contains(LineweightMapping.ToScreenPixels(5), widths);
+            Assert.Contains(LineweightMapping.ToScreenPixels(25), widths);
+            Assert.Contains(LineweightMapping.ToScreenPixels(211), widths);
+            Assert.True(widths.Length >= 20);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void CameraUniformAppendsViewportHeightAfterTheGridPrefix()
+    {
+        Assert.Equal(128, Marshal.OffsetOf<UBOCameraData>(nameof(UBOCameraData.eyePos)).ToInt32());
+        Assert.Equal(140, Marshal.OffsetOf<UBOCameraData>(nameof(UBOCameraData.viewportWidth)).ToInt32());
+        Assert.Equal(160, Marshal.OffsetOf<UBOCameraData>(nameof(UBOCameraData.viewportHeight)).ToInt32());
+    }
+
+    private static IEnumerable<float> LineWidths(SceneGraph scene) =>
+        scene.Layers.SelectMany(layer => layer.Meshes)
+            .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines
+                or OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip
+                or OpenTK.Graphics.OpenGL.PrimitiveType.LineLoop)
+            .Select(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].LineWidth);
 
     private static string Save(Action<DxfDocument> configure)
     {

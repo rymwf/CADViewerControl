@@ -16,6 +16,13 @@ namespace CadViewer3D.Camera
         public float zFar;
         public int isOrtho = 0;
         public float orthoScale = 1;
+
+        /// <summary>
+        /// Appended after the grid shader's uniform prefix so existing members keep their
+        /// std140 offsets. The wide-line pass reads it to expand strokes in pixels.
+        /// </summary>
+        public float viewportHeight;
+
         public UBOCameraData() { }
     };
 
@@ -83,6 +90,7 @@ namespace CadViewer3D.Camera
 
             uboCameraData.eyePos = -view.Row3.Xyz;
             uboCameraData.viewportWidth = Width;
+            uboCameraData.viewportHeight = Height;
             uboCameraData.zNear = ZNear;
             uboCameraData.zFar = ZFar;
             uboCameraData.isOrtho = IsOrtho ? 1 : 0;

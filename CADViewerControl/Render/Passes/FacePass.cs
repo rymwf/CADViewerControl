@@ -21,8 +21,8 @@ namespace CadViewer3D.Render.Passes
             {
                 // Wireframe / Hidden: CAD curves as native lines. Skip blend so thin
                 // coverage does not darken into the transparent/black clear color.
-                var width = descriptor.ShowLineweightAndLinetype ? 2f : 1f;
-                LineRasterState.SetWidth(width);
+                // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
+                LineRasterState.SetWidth(1f);
                 LineRasterState.DrawOpaque(() =>
                     scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly));
                 LineRasterState.SetWidth(1f);
@@ -31,9 +31,6 @@ namespace CadViewer3D.Render.Passes
                 DrawFilledAnnotations(renderer, scene, frustum, descriptor);
                 return;
             }
-
-            if (descriptor.ShowLineweightAndLinetype)
-                LineRasterState.SetWidth(2f);
 
             var xray = descriptor.FaceOpacity < 0.999f;
             if (xray)

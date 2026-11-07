@@ -112,7 +112,12 @@ namespace CadViewer3D.Render
                     continue;
 
                 var textureHandle = resources.GetTextureHandle(batch.Key.TextureIndex);
-                var pipeline = pipelines.GetPipeline(batch.Key.LineType, batch.Key.PrimitiveType, textureHandle != 0);
+                var widenLines = pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true;
+                var pipeline = pipelines.GetPipeline(
+                    batch.Key.LineType,
+                    batch.Key.PrimitiveType,
+                    textureHandle != 0,
+                    widenLines);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;

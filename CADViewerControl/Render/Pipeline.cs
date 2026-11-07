@@ -52,7 +52,7 @@ namespace CadViewer3D.Render
             if (success == 0)
             {
                 string log = GL.GetShaderInfoLog(shader);
-                Debug.WriteLine($"Vertex shader compile error: {log}");
+                Debug.WriteLine($"{shaderType} compile error: {log}");
             }
             return shader;
         }
@@ -87,6 +87,7 @@ namespace CadViewer3D.Render
     enum PipelineKind
     {
         Continuous,
+        WideLine,
         Texture,
         Grid3D,
         VertexColor, // legacy, reachable via GetPipeline<T> only
@@ -116,13 +117,25 @@ namespace CadViewer3D.Render
         /// <summary>
         /// Mesh draw-path selection. CPU tessellation currently owns dashed geometry,
         /// so all LineTypes share Continuous/Texture; future GPU linetypes branch here.
+        /// Shown DXF lineweights use <see cref="PipelineKind.WideLine"/> because core-profile
+        /// <c>GL.LineWidth</c> is often clamped to 1.
         /// </summary>
-        private static PipelineKind SelectMeshPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
+        private static PipelineKind SelectMeshPipeline(
+            LineType lineType,
+            PrimitiveType primitiveType,
+            bool textured,
+            bool widenLines)
         {
             _ = lineType;
-            _ = primitiveType;
-            return textured ? PipelineKind.Texture : PipelineKind.Continuous;
+            if (textured)
+                return PipelineKind.Texture;
+            if (widenLines && IsScreenSpaceLine(primitiveType))
+                return PipelineKind.WideLine;
+            return PipelineKind.Continuous;
         }
+
+        private static bool IsScreenSpaceLine(PrimitiveType primitiveType) =>
+            primitiveType is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop;
 
         private Pipeline GetOrCreate(PipelineKind kind)
         {
@@ -132,6 +145,7 @@ namespace CadViewer3D.Render
             Pipeline created = kind switch
             {
                 PipelineKind.Continuous => new GraphicsPipelineContinuous(),
+                PipelineKind.WideLine => new GraphicsPipelineWideLine(),
                 PipelineKind.Texture => new GraphicsPipelineTexture(),
                 PipelineKind.Grid3D => new GraphicsPipelineGrid3D(),
                 PipelineKind.VertexColor => new GraphicsPipelineVertexColor(),
@@ -154,9 +168,13 @@ namespace CadViewer3D.Render
             return GetPipeline(lineType, primitiveType, false);
         }
 
-        public GraphicsPipeline GetPipeline(LineType lineType, PrimitiveType primitiveType, bool textured)
+        public GraphicsPipeline GetPipeline(
+            LineType lineType,
+            PrimitiveType primitiveType,
+            bool textured,
+            bool widenLines = false)
         {
-            var kind = SelectMeshPipeline(lineType, primitiveType, textured);
+            var kind = SelectMeshPipeline(lineType, primitiveType, textured, widenLines);
             return (GraphicsPipeline)GetOrCreate(kind);
         }
 
@@ -650,6 +668,200 @@ void main()
             vi2.location = 1;
             vi2.binding = 2;
             vertexInputAttributes.Add(vi2);
+        }
+    }
+
+    class GraphicsPipelineWideLine : GraphicsPipeline
+    {
+        // Shared by the vertex and geometry stages. Member order matches UBOCameraData,
+        // including viewportHeight appended after the grid shader's prefix.
+        private const string CameraBlock =
+@"layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
+};
+";
+
+        private static readonly string VertexShaderSource =
+@"#version 450 core
+
+layout(location=0) in vec3 vPosition;
+layout(location=1) in vec3 vNormal;
+layout(location=3) in uvec4 vInstanceAttribute;
+
+layout(location=0) out vec4 vsColor;
+layout(location=1) out vec3 vsNormal;
+layout(location=2) out float vsLineWidth;
+" + CameraBlock +
+@"
+uniform float uSketchyAmount;
+
+float sketchHash(float n)
+{
+    return fract(sin(n) * 43758.5453);
+}
+
+void main()
+{
+    vec3 pos = vPosition;
+    if (uSketchyAmount > 0.001)
+    {
+        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
+        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
+        float nLen = length(vNormal);
+        if (nLen > 1e-4)
+            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
+        pos += jitter;
+    }
+    gl_Position = viewProj * vec4(pos, 1);
+    vsColor = unpackUnorm4x8(vInstanceAttribute.x);
+    vsNormal = vNormal;
+    vsLineWidth = uintBitsToFloat(vInstanceAttribute.y);
+}
+";
+
+        private static readonly string GeometryShaderSource =
+@"#version 450 core
+
+layout(lines) in;
+layout(triangle_strip, max_vertices = 4) out;
+
+layout(location=0) in vec4 vsColor[];
+layout(location=1) in vec3 vsNormal[];
+layout(location=2) in float vsLineWidth[];
+
+layout(location=0) out vec4 gsColor;
+layout(location=1) out vec3 gsNormal;
+" + CameraBlock +
+@"
+void EmitCorner(vec4 clip, vec2 ndcOffset)
+{
+    vec2 ndc = clip.xy / clip.w + ndcOffset;
+    gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
+    // Quads ignore polygon-offset-line. A clip-space bias keeps the stroke
+    // in front of a coplanar hatch without changing its pixel width.
+    gl_Position.z -= 1e-4 * gl_Position.w;
+    EmitVertex();
+}
+
+void main()
+{
+    vec4 p0 = gl_in[0].gl_Position;
+    vec4 p1 = gl_in[1].gl_Position;
+    // Perspective divide is undefined behind the camera. Ortho drawings keep w = 1.
+    if (p0.w <= 1e-4 || p1.w <= 1e-4)
+        return;
+
+    float width = max(vsLineWidth[0], 1.0);
+    vec2 viewSize = max(vec2(viewportWidth, viewportHeight), vec2(1.0));
+    vec2 pixelDelta = (p1.xy / p1.w - p0.xy / p0.w) * viewSize * 0.5;
+    float len = length(pixelDelta);
+    vec2 tangent = len > 1e-3 ? pixelDelta / len : vec2(1.0, 0.0);
+    vec2 side = vec2(-tangent.y, tangent.x) * (width * 0.5);
+    // Half a stroke past each end so separate segments meet at a joint.
+    vec2 along = tangent * (width * 0.5);
+    vec2 ndcPerPixel = 2.0 / viewSize;
+
+    gsColor = vsColor[0];
+    gsNormal = vsNormal[0];
+    EmitCorner(p0, (-along + side) * ndcPerPixel);
+    EmitCorner(p0, (-along - side) * ndcPerPixel);
+    EmitCorner(p1, (along + side) * ndcPerPixel);
+    EmitCorner(p1, (along - side) * ndcPerPixel);
+    EndPrimitive();
+}
+";
+
+        private static readonly string FragmentShaderSource =
+@"#version 450 core
+
+layout(location=0) out vec4 oColor;
+
+layout(location=0) in vec4 gsColor;
+layout(location=1) in vec3 gsNormal;
+
+uniform int uLightingModel;
+uniform int uColorMode;
+uniform float uFaceOpacity;
+
+vec3 applyLighting(vec3 color, vec3 normal)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+    vec3 N = normal / nLen;
+    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel == 2 || uLightingModel == 4)
+        return color * (0.35 + 0.65 * ndotl);
+    if (uLightingModel == 3)
+    {
+        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
+        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
+        float t = ndotl * 0.5 + 0.5;
+        return mix(cool, warm, t);
+    }
+    return color;
+}
+
+void main()
+{
+    vec3 color = applyLighting(gsColor.rgb, gsNormal);
+    if (uColorMode == 1)
+    {
+        float g = dot(color, vec3(0.299, 0.587, 0.114));
+        color = vec3(g);
+    }
+    oColor = vec4(color, gsColor.a * uFaceOpacity);
+}
+";
+
+        public GraphicsPipelineWideLine()
+        {
+            Program = CreateProgram(
+                [ShaderType.VertexShader, ShaderType.GeometryShader, ShaderType.FragmentShader],
+                [VertexShaderSource, GeometryShaderSource, FragmentShaderSource]);
+
+            var vi = new VertexInputAttributeDescription();
+            vi.location = 0;
+            vi.componentCount = 3;
+            vi.type = VertexAttribPointerType.Float;
+            vi.normalized = false;
+            vi.stride = sizeof(float) * 8;
+            vi.offset = 0;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 1;
+            vi.offset = sizeof(float) * 3;
+            vertexInputAttributes.Add(vi);
+
+            // Keep list index equal to location. Bind() enables attribute i, and the
+            // continuous layout uses location 2 for the texcoord this stroke does not read.
+            vi.location = 2;
+            vi.binding = 0;
+            vi.componentCount = 2;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 8;
+            vi.offset = sizeof(float) * 6;
+            vi.divisor = 0;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 3;
+            vi.binding = 1;
+            vi.componentCount = 4;
+            vi.type = VertexAttribPointerType.UnsignedInt;
+            vi.stride = Unsafe.SizeOf<InstanceAttribute>();
+            vi.offset = 0;
+            vi.divisor = 1;
+            vertexInputAttributes.Add(vi);
         }
     }
 

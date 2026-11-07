@@ -197,10 +197,37 @@ namespace CadViewer3D.Load
             return Math.Clamp((int)layerTransparency.Value, 0, 90);
         }
 
-        private static float GetLineWidth(Lineweight lineweight)
+        private static float GetLineWidth(Lineweight lineweight, Layer? layer)
         {
-            return lineweight > 0 ? (float)lineweight * 10f : 1f;
+            return LineweightMapping.ToScreenPixels((int)ResolveLineweight(lineweight, layer));
         }
+
+        /// <summary>
+        /// ByLayer uses the layer weight. Default, and a layer that itself has no explicit
+        /// weight, follow AutoCAD's 0.25 mm default. ByBlock is resolved by the insert;
+        /// an unresolved one falls back to that same default.
+        /// </summary>
+        private static Lineweight ResolveLineweight(Lineweight lineweight, Layer? layer)
+        {
+            if (lineweight == Lineweight.ByLayer)
+            {
+                var layerWeight = layer?.Lineweight ?? Lineweight.Default;
+                if (IsExplicitLineweight(layerWeight))
+                    return layerWeight;
+
+                return Lineweight.W25;
+            }
+
+            if (lineweight == Lineweight.ByBlock || lineweight == Lineweight.Default)
+                return Lineweight.W25;
+
+            return lineweight;
+        }
+
+        private static bool IsExplicitLineweight(Lineweight lineweight) =>
+            lineweight != Lineweight.ByLayer &&
+            lineweight != Lineweight.ByBlock &&
+            lineweight != Lineweight.Default;
 
         private static LineType MapLineType(Linetype? lineType)
         {
@@ -636,7 +663,7 @@ namespace CadViewer3D.Load
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
             {
                 Color = color ?? GetColor(entity.Color, entity.Layer, entity.Transparency),
-                LineWidth = GetLineWidth(entity.Lineweight),
+                LineWidth = GetLineWidth(entity.Lineweight, entity.Layer),
                 primitiveType = (int)primitiveType
             });
             return mesh;

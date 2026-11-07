@@ -12,17 +12,20 @@ namespace CadViewer3D.Render.Passes
             if (descriptor.EdgeMode == EdgeMode.Off)
                 return;
 
-            float width;
-            if (descriptor.ShowLineweightAndLinetype)
-                width = descriptor.SketchyEnabled ? 2.5f : 2f;
-            else
-                width = descriptor.SketchyEnabled ? 2f : 1f;
+            // Shown DXF weights are expanded to quads. Hardware width remains for styles
+            // that still rasterize lines, including the sketchy exaggeration.
+            var width = descriptor.ShowLineweightAndLinetype
+                ? 1f
+                : descriptor.SketchyEnabled ? 2f : 1f;
             LineRasterState.SetWidth(width);
 
             // Keep edges slightly in front of shaded faces when both are drawn.
-            if (descriptor.FaceMode == FaceMode.Solid)
+            // Wide edges are triangles, so they need fill offset rather than line offset.
+            var offsetFill = descriptor.FaceMode == FaceMode.Solid && descriptor.ShowLineweightAndLinetype;
+            var offsetLine = descriptor.FaceMode == FaceMode.Solid && !descriptor.ShowLineweightAndLinetype;
+            if (offsetFill || offsetLine)
             {
-                GL.Enable(EnableCap.PolygonOffsetLine);
+                GL.Enable(offsetFill ? EnableCap.PolygonOffsetFill : EnableCap.PolygonOffsetLine);
                 GL.PolygonOffset(-1f, -1f);
             }
 
@@ -63,10 +66,10 @@ namespace CadViewer3D.Render.Passes
             if (descriptor.SketchyEnabled)
                 renderer.Pipelines.ApplyDescriptor(descriptor);
 
-            if (descriptor.FaceMode == FaceMode.Solid)
+            if (offsetFill || offsetLine)
             {
                 GL.PolygonOffset(0f, 0f);
-                GL.Disable(EnableCap.PolygonOffsetLine);
+                GL.Disable(offsetFill ? EnableCap.PolygonOffsetFill : EnableCap.PolygonOffsetLine);
             }
 
             LineRasterState.SetWidth(1f);
