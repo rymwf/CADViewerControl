@@ -52,7 +52,8 @@ namespace CadViewer3D.Load
                 HashSet<string>? blockTemplatesInProgress = null,
                 HashSet<string>? invalidCircleHandles = null,
                 Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null,
-                Dictionary<string, netDxf.Vector3>? textAlignmentPoints = null)
+                Dictionary<string, netDxf.Vector3>? textAlignmentPoints = null,
+                Dictionary<string, XClipFilter>? xclipFilters = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
@@ -62,6 +63,7 @@ namespace CadViewer3D.Load
                 InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 MTextColumnLayouts = mtextColumnLayouts ?? new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
                 TextAlignmentPoints = textAlignmentPoints ?? new Dictionary<string, netDxf.Vector3>(StringComparer.OrdinalIgnoreCase);
+                XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             }
 
             internal string BaseDirectory { get; }
@@ -73,6 +75,7 @@ namespace CadViewer3D.Load
             internal HashSet<string> InvalidCircleHandles { get; }
             internal Dictionary<string, MTextColumnLayout> MTextColumnLayouts { get; }
             internal Dictionary<string, netDxf.Vector3> TextAlignmentPoints { get; }
+            internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -121,6 +124,12 @@ namespace CadViewer3D.Load
             internal uint? ResolvedColor { get; init; }
             internal float? ResolvedLineWidth { get; init; }
             internal required EntityObject StyleSource { get; init; }
+        }
+
+        private sealed class XClipFilter
+        {
+            internal required List<netDxf.Vector2> Boundary { get; init; }
+            internal bool Enabled { get; init; }
         }
 
         private sealed class PendingInfiniteLine
@@ -330,6 +339,7 @@ namespace CadViewer3D.Load
                     : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var mtextColumnLayouts = ReadMTextColumnLayouts(file, cancellationToken);
                 var textAlignmentPoints = ReadTextAlignmentPoints(file, cancellationToken);
+                var xclipFilters = ReadXClipFilters(file, cancellationToken);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -355,7 +365,8 @@ namespace CadViewer3D.Load
                     cancellationToken,
                     invalidCircleHandles: invalidCircleHandles,
                     mtextColumnLayouts: mtextColumnLayouts,
-                    textAlignmentPoints: textAlignmentPoints);
+                    textAlignmentPoints: textAlignmentPoints,
+                    xclipFilters: xclipFilters);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();

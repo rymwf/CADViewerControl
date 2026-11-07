@@ -1,8 +1,12 @@
+using System.Drawing;
 using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
 using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
+using CadViewer3D.Mathematics;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
+using GpuVector2 = OpenTK.Mathematics.Vector2;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerMesh = CadViewer3D.Scene.Mesh;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
@@ -116,7 +120,8 @@ namespace CadViewer3D.Load
                 context.BlockTemplatesInProgress,
                 context.InvalidCircleHandles,
                 context.MTextColumnLayouts,
-                context.TextAlignmentPoints);
+                context.TextAlignmentPoints,
+                context.XClipFilters);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             foreach (var entity in block.Entities)
@@ -213,10 +218,26 @@ namespace CadViewer3D.Load
 
             var transform = insert.GetTransformation();
             var translation = insert.Position;
+            var clipBoundary = context.XClipFilters.TryGetValue(insert.Handle ?? string.Empty, out var xclip) && xclip.Enabled
+                ? xclip.Boundary.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray()
+                : null;
 
             var loaded = false;
             foreach (var piece in template.Meshes)
             {
+                var primitiveType = piece.PrimitiveType;
+                var vertices = piece.Vertices;
+                var indices = piece.Indices;
+                if (clipBoundary is not null)
+                {
+                    var clipped = ClipBlockMesh(piece, clipBoundary);
+                    primitiveType = clipped.PrimitiveType;
+                    vertices = clipped.Vertices;
+                    indices = clipped.Indices;
+                    if (vertices.Count == 0)
+                        continue;
+                }
+
                 var layerName = EffectiveBlockLayerName(piece.LayerName, insert);
                 var adoptsLayer = AdoptsInsertLayer(piece.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
@@ -224,7 +245,7 @@ namespace CadViewer3D.Load
                 {
                     vertexOffset = scene.Vertices.Count,
                     firstIndex = (uint)scene.Indices.Count,
-                    primitiveType = piece.PrimitiveType,
+                    primitiveType = primitiveType,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                     LineType = piece.LineTypeIsByBlock ? MapLineType(insert.Linetype) : piece.LineType,
                     TextureIndex = piece.TextureIndex,
@@ -238,7 +259,7 @@ namespace CadViewer3D.Load
                 };
                 layer.Meshes.Add(mesh);
 
-                foreach (var vertex in piece.Vertices)
+                foreach (var vertex in vertices)
                 {
                     scene.Vertices.Add(new ViewerVertex(
                         TransformPoint(transform, translation, vertex.Position),
@@ -246,11 +267,11 @@ namespace CadViewer3D.Load
                         vertex.TexCoord));
                 }
 
-                mesh.vertexCount = (uint)piece.Vertices.Count;
-                if (piece.Indices.Count > 0)
+                mesh.vertexCount = (uint)vertices.Count;
+                if (indices.Count > 0)
                 {
-                    scene.Indices.AddRange(piece.Indices);
-                    mesh.indexCount = (uint)piece.Indices.Count;
+                    scene.Indices.AddRange(indices);
+                    mesh.indexCount = (uint)indices.Count;
                 }
 
                 var color = piece.ColorIsByBlock
@@ -307,8 +328,322 @@ namespace CadViewer3D.Load
                 loaded = true;
             }
 
-            return loaded;
+            // A valid filter may remove every drawable child; the INSERT was still
+            // handled successfully and should not be reported as an unsupported entity.
+            return loaded || clipBoundary is not null;
         }
+
+        private sealed class ClippedBlockMesh
+        {
+            internal required PrimitiveType PrimitiveType { get; init; }
+            internal required List<ViewerVertex> Vertices { get; init; }
+            internal required List<ushort> Indices { get; init; }
+        }
+
+        private static ClippedBlockMesh ClipBlockMesh(
+            BlockMeshPiece piece,
+            IReadOnlyList<GpuVector2> boundary)
+        {
+            var vertices = new List<ViewerVertex>();
+            switch (piece.PrimitiveType)
+            {
+                case PrimitiveType.Points:
+                    foreach (var vertex in piece.Vertices)
+                    {
+                        if (IsInsideXClip(vertex.Position, boundary))
+                            vertices.Add(vertex);
+                    }
+                    return new ClippedBlockMesh
+                    {
+                        PrimitiveType = PrimitiveType.Points,
+                        Vertices = vertices,
+                        Indices = []
+                    };
+
+                case PrimitiveType.Lines:
+                    for (var i = 0; i + 1 < piece.Vertices.Count; i += 2)
+                        AppendClippedSegment(vertices, piece.Vertices[i], piece.Vertices[i + 1], boundary);
+                    return new ClippedBlockMesh
+                    {
+                        PrimitiveType = PrimitiveType.Lines,
+                        Vertices = vertices,
+                        Indices = []
+                    };
+
+                case PrimitiveType.LineStrip:
+                case PrimitiveType.LineLoop:
+                    if (piece.Vertices.Count >= 2)
+                    {
+                        for (var i = 1; i < piece.Vertices.Count; i++)
+                            AppendClippedSegment(vertices, piece.Vertices[i - 1], piece.Vertices[i], boundary);
+                        if (piece.PrimitiveType == PrimitiveType.LineLoop)
+                            AppendClippedSegment(vertices, piece.Vertices[^1], piece.Vertices[0], boundary);
+                    }
+                    return new ClippedBlockMesh
+                    {
+                        PrimitiveType = PrimitiveType.Lines,
+                        Vertices = vertices,
+                        Indices = []
+                    };
+
+                case PrimitiveType.Triangles:
+                case PrimitiveType.TriangleStrip:
+                case PrimitiveType.TriangleFan:
+                    foreach (var (first, second, third) in EnumerateTriangles(piece))
+                        AppendClippedTriangle(vertices, first, second, third, boundary);
+                    return new ClippedBlockMesh
+                    {
+                        PrimitiveType = PrimitiveType.Triangles,
+                        Vertices = vertices,
+                        Indices = []
+                    };
+
+                default:
+                    foreach (var vertex in piece.Vertices)
+                    {
+                        if (IsInsideXClip(vertex.Position, boundary))
+                            vertices.Add(vertex);
+                    }
+                    return new ClippedBlockMesh
+                    {
+                        PrimitiveType = piece.PrimitiveType,
+                        Vertices = vertices,
+                        Indices = []
+                    };
+            }
+        }
+
+        private static IEnumerable<(ViewerVertex First, ViewerVertex Second, ViewerVertex Third)> EnumerateTriangles(
+            BlockMeshPiece piece)
+        {
+            ViewerVertex GetVertex(int index) =>
+                index >= 0 && index < piece.Vertices.Count
+                    ? piece.Vertices[index]
+                    : default;
+
+            if (piece.Indices.Count > 0)
+            {
+                switch (piece.PrimitiveType)
+                {
+                    case PrimitiveType.Triangles:
+                        for (var i = 0; i + 2 < piece.Indices.Count; i += 3)
+                            yield return (GetVertex(piece.Indices[i]), GetVertex(piece.Indices[i + 1]), GetVertex(piece.Indices[i + 2]));
+                        yield break;
+                    case PrimitiveType.TriangleStrip:
+                        for (var i = 2; i < piece.Indices.Count; i++)
+                        {
+                            var a = GetVertex(piece.Indices[i - 2]);
+                            var b = GetVertex(piece.Indices[i - 1]);
+                            var c = GetVertex(piece.Indices[i]);
+                            yield return (i % 2 == 0 ? a : b, i % 2 == 0 ? b : a, c);
+                        }
+                        yield break;
+                    case PrimitiveType.TriangleFan:
+                        for (var i = 2; i < piece.Indices.Count; i++)
+                            yield return (GetVertex(piece.Indices[0]), GetVertex(piece.Indices[i - 1]), GetVertex(piece.Indices[i]));
+                        yield break;
+                }
+            }
+
+            switch (piece.PrimitiveType)
+            {
+                case PrimitiveType.Triangles:
+                    for (var i = 0; i + 2 < piece.Vertices.Count; i += 3)
+                        yield return (piece.Vertices[i], piece.Vertices[i + 1], piece.Vertices[i + 2]);
+                    break;
+                case PrimitiveType.TriangleStrip:
+                    for (var i = 2; i < piece.Vertices.Count; i++)
+                        yield return (i % 2 == 0
+                            ? (piece.Vertices[i - 2], piece.Vertices[i - 1], piece.Vertices[i])
+                            : (piece.Vertices[i - 1], piece.Vertices[i - 2], piece.Vertices[i]));
+                    break;
+                case PrimitiveType.TriangleFan:
+                    for (var i = 2; i < piece.Vertices.Count; i++)
+                        yield return (piece.Vertices[0], piece.Vertices[i - 1], piece.Vertices[i]);
+                    break;
+            }
+        }
+
+        private static void AppendClippedSegment(
+            List<ViewerVertex> output,
+            ViewerVertex first,
+            ViewerVertex second,
+            IReadOnlyList<GpuVector2> boundary)
+        {
+            var start = first.Position;
+            var end = second.Position;
+            var direction = end - start;
+            var parameters = new List<double> { 0, 1 };
+            for (var i = 0; i < boundary.Count; i++)
+            {
+                var a = boundary[i];
+                var b = boundary[(i + 1) % boundary.Count];
+                var edge = b - a;
+                var denominator = direction.X * edge.Y - direction.Y * edge.X;
+                if (Math.Abs(denominator) <= Epsilon)
+                    continue;
+                var offset = a - new GpuVector2(start.X, start.Y);
+                var t = (offset.X * edge.Y - offset.Y * edge.X) / denominator;
+                var u = (offset.X * direction.Y - offset.Y * direction.X) / denominator;
+                if (t > Epsilon && t < 1 - Epsilon && u >= -Epsilon && u <= 1 + Epsilon)
+                    parameters.Add(t);
+            }
+
+            parameters.Sort();
+            for (var i = 1; i < parameters.Count; i++)
+            {
+                var low = parameters[i - 1];
+                var high = parameters[i];
+                if (high - low <= Epsilon)
+                    continue;
+                var middle = (low + high) * 0.5;
+                var middlePoint = start + direction * (float)middle;
+                if (!IsInsideXClip(middlePoint, boundary))
+                    continue;
+                output.Add(InterpolateVertex(first, second, (float)low));
+                output.Add(InterpolateVertex(first, second, (float)high));
+            }
+        }
+
+        private static void AppendClippedTriangle(
+            List<ViewerVertex> output,
+            ViewerVertex first,
+            ViewerVertex second,
+            ViewerVertex third,
+            IReadOnlyList<GpuVector2> boundary)
+        {
+            var a = new PointF(first.Position.X, first.Position.Y);
+            var b = new PointF(second.Position.X, second.Position.Y);
+            var c = new PointF(third.Position.X, third.Position.Y);
+            var triangleArea = Cross(b, c, a);
+            if (Math.Abs(triangleArea) <= Epsilon)
+                return;
+            if (triangleArea < 0)
+            {
+                (second, third) = (third, second);
+                (b, c) = (c, b);
+            }
+
+            var contour = boundary.Select(point => new PointF(point.X, point.Y)).ToList();
+            if (SignedArea(contour) < 0)
+                contour.Reverse();
+
+            var contours = new List<List<PointF>>
+            {
+                new() { a, b, c },
+                contour
+            };
+            try
+            {
+                Common.Triangulate(contours, LibTessDotNet.WindingRule.AbsGeqTwo, out var clipped);
+                for (var i = 0; i + 5 < clipped.Count; i += 6)
+                {
+                    var one = new PointF(clipped[i], clipped[i + 1]);
+                    var two = new PointF(clipped[i + 2], clipped[i + 3]);
+                    var three = new PointF(clipped[i + 4], clipped[i + 5]);
+                    output.Add(InterpolateTriangle(first, second, third, one));
+                    output.Add(InterpolateTriangle(first, second, third, two));
+                    output.Add(InterpolateTriangle(first, second, third, three));
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Malformed/self-intersecting clip paths are still useful for linework;
+                // omit the affected fill rather than aborting the complete DXF load.
+            }
+        }
+
+        private static ViewerVertex InterpolateVertex(ViewerVertex first, ViewerVertex second, float amount)
+        {
+            var position = first.Position + (second.Position - first.Position) * amount;
+            var normal = first.Normal + (second.Normal - first.Normal) * amount;
+            if (normal.LengthSquared > 1e-12f)
+                normal.Normalize();
+            else
+                normal = GpuVector3.UnitZ;
+            var texCoord = first.TexCoord + (second.TexCoord - first.TexCoord) * amount;
+            return new ViewerVertex(position, normal, texCoord);
+        }
+
+        private static ViewerVertex InterpolateTriangle(
+            ViewerVertex first,
+            ViewerVertex second,
+            ViewerVertex third,
+            PointF point)
+        {
+            var denominator = Cross(
+                new PointF(second.Position.X, second.Position.Y),
+                new PointF(third.Position.X, third.Position.Y),
+                new PointF(first.Position.X, first.Position.Y));
+            if (Math.Abs(denominator) <= Epsilon)
+                return first;
+
+            var p = new PointF(point.X, point.Y);
+            var firstWeight = Cross(
+                new PointF(second.Position.X, second.Position.Y),
+                new PointF(third.Position.X, third.Position.Y),
+                p) / denominator;
+            var secondWeight = Cross(
+                new PointF(third.Position.X, third.Position.Y),
+                new PointF(first.Position.X, first.Position.Y),
+                p) / denominator;
+            var thirdWeight = 1 - firstWeight - secondWeight;
+            var firstAmount = (float)firstWeight;
+            var secondAmount = (float)secondWeight;
+            var thirdAmount = (float)thirdWeight;
+            var position = first.Position * firstAmount + second.Position * secondAmount + third.Position * thirdAmount;
+            var normal = first.Normal * firstAmount + second.Normal * secondAmount + third.Normal * thirdAmount;
+            if (normal.LengthSquared > 1e-12f)
+                normal.Normalize();
+            else
+                normal = GpuVector3.UnitZ;
+            var texCoord = first.TexCoord * firstAmount + second.TexCoord * secondAmount + third.TexCoord * thirdAmount;
+            return new ViewerVertex(position, normal, texCoord);
+        }
+
+        private static bool IsInsideXClip(GpuVector3 point, IReadOnlyList<GpuVector2> boundary)
+        {
+            var inside = false;
+            var p = new GpuVector2(point.X, point.Y);
+            for (var i = 0; i < boundary.Count; i++)
+            {
+                var a = boundary[i];
+                var b = boundary[(i + 1) % boundary.Count];
+                if (PointOnSegment(p, a, b))
+                    return true;
+                if ((a.Y > p.Y) != (b.Y > p.Y) &&
+                    p.X < (b.X - a.X) * (p.Y - a.Y) / (b.Y - a.Y) + a.X)
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        private static bool PointOnSegment(GpuVector2 point, GpuVector2 first, GpuVector2 second)
+        {
+            var direction = second - first;
+            var offset = point - first;
+            var cross = direction.X * offset.Y - direction.Y * offset.X;
+            if (Math.Abs(cross) > Epsilon)
+                return false;
+            var dot = offset.X * direction.X + offset.Y * direction.Y;
+            return dot >= -Epsilon && dot <= direction.LengthSquared + Epsilon;
+        }
+
+        private static double SignedArea(IReadOnlyList<PointF> points)
+        {
+            var area = 0.0;
+            for (var i = 0; i < points.Count; i++)
+            {
+                var current = points[i];
+                var next = points[(i + 1) % points.Count];
+                area += current.X * next.Y - next.X * current.Y;
+            }
+            return area / 2;
+        }
+
+        private static double Cross(PointF first, PointF second, PointF third) =>
+            (second.X - first.X) * (third.Y - first.Y) -
+            (second.Y - first.Y) * (third.X - first.X);
 
         private static GpuVector3 TransformPoint(netDxf.Matrix3 matrix, netDxf.Vector3 translation, GpuVector3 point)
         {
