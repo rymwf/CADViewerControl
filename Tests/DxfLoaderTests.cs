@@ -3027,6 +3027,230 @@ public sealed class DxfLoaderTests
                 or OpenTK.Graphics.OpenGL.PrimitiveType.LineLoop)
             .Select(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].LineWidth);
 
+    [Fact]
+    public void ZeroWidthPolylineStaysOnTheCenterline()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Polyline2D(
+            [
+                new Polyline2DVertex(0, -10, 1),
+                new Polyline2DVertex(0, 10)
+            ]));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes));
+            var vertices = MeshPoints(scene, line);
+            Assert.Contains(vertices, point => point.X > 9);
+            Assert.InRange(vertices.Max(point => point.Y), 9.9, 10.1);
+            Assert.InRange(vertices.Min(point => point.Y), -10.1, -9.9);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WidePolylineTaperIsAFilledTrapezoid()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Polyline2D(
+            [
+                new Polyline2DVertex(0, 0) { StartWidth = 6, EndWidth = 2 },
+                new Polyline2DVertex(10, 0)
+            ]));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes));
+            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, mesh.primitiveType);
+            Assert.True(mesh.KeepFilledInWireframe);
+            Assert.False(mesh.GenerateMeshEdges);
+            var vertices = MeshPoints(scene, mesh);
+            Assert.All(vertices, point => Assert.True(point.Z == 0));
+            Assert.Contains(vertices, point => Nearly(point, 0, 3));
+            Assert.Contains(vertices, point => Nearly(point, 0, -3));
+            Assert.Contains(vertices, point => Nearly(point, 10, 1));
+            Assert.Contains(vertices, point => Nearly(point, 10, -1));
+            Assert.Equal(40, TriangleArea(vertices), 3);
+            Assert.All(
+                scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount),
+                vertex => Assert.True(vertex.Normal.Z > 0.9f));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WidePolylineBulgeOffsetsAlongTheArc()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Polyline2D(
+            [
+                new Polyline2DVertex(0, -10, 1) { StartWidth = 4, EndWidth = 4 },
+                new Polyline2DVertex(0, 10)
+            ]));
+            document.Entities.Add(new Polyline2D(
+            [
+                new Polyline2DVertex(0, -10, -1) { StartWidth = 4, EndWidth = 4 },
+                new Polyline2DVertex(0, 10)
+            ]));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var fills = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Select(mesh => MeshPoints(scene, mesh))
+                .ToArray();
+            Assert.Equal(2, fills.Length);
+            var positive = fills.Single(points => points.Max(point => point.X) > 1);
+            var negative = fills.Single(points => points.Min(point => point.X) < -1);
+            AssertBand(positive, outerX: 12);
+            AssertBand(negative, outerX: -12);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        static void AssertBand(GpuVector3[] points, float outerX)
+        {
+            // The apex is between samples, so it falls a fraction inside the true outer radius.
+            // The butt caps are vertices, so they sit on the chord at x = 0 and y = ±12.
+            if (outerX > 0)
+            {
+                Assert.InRange(points.Min(point => point.X), -0.05, 0.05);
+                Assert.InRange(points.Max(point => point.X), outerX - 0.35, outerX + 0.05);
+            }
+            else
+            {
+                Assert.InRange(points.Max(point => point.X), -0.05, 0.05);
+                Assert.InRange(points.Min(point => point.X), outerX - 0.05, outerX + 0.35);
+            }
+
+            Assert.InRange(points.Min(point => point.Y), -12.05, -11.95);
+            Assert.InRange(points.Max(point => point.Y), 11.95, 12.05);
+            Assert.InRange(TriangleArea(points), 0.97 * 40 * Math.PI, 1.01 * 40 * Math.PI);
+        }
+    }
+
+    [Fact]
+    public void Vp4WidePolylinesDcAndDeMatchDrawingExtents()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "VP4.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var dc = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.EntityHandle == "DC");
+            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, dc.primitiveType);
+            var dcPoints = MeshPoints(scene, dc);
+            Assert.Contains(dcPoints, point => Nearly(point, 191.4f, 201f));
+            Assert.Contains(dcPoints, point => Nearly(point, 191.4f, 195f));
+            Assert.Contains(dcPoints, point => Nearly(point, 230.183035f, 199f));
+            Assert.Contains(dcPoints, point => Nearly(point, 230.183035f, 197f));
+            Assert.Equal(155.132, TriangleArea(dcPoints), 2);
+
+            var deFill = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Meshes),
+                mesh => mesh.EntityHandle == "DE" && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var dePoints = MeshPoints(scene, deFill);
+            const float chordX = 374.8749f;
+            const float y0 = 374f;
+            const float y1 = 433.89767f;
+            var radius = (y1 - y0) / 2f;
+            Assert.InRange(dePoints.Min(point => point.X), chordX - 0.05f, chordX + 0.05f);
+            Assert.InRange(dePoints.Max(point => point.X), chordX + radius + 2f - 0.35f, chordX + radius + 2f + 0.05f);
+            Assert.InRange(dePoints.Min(point => point.Y), y0 - 2f - 0.05f, y0 - 2f + 0.05f);
+            Assert.InRange(dePoints.Max(point => point.Y), y1 + 2f - 0.05f, y1 + 2f + 0.05f);
+            Assert.InRange(TriangleArea(dePoints), 0.97 * 4 * Math.PI * radius, 1.01 * 4 * Math.PI * radius);
+
+            var linePoints = EntityPoints(scene, "DE", OpenTK.Graphics.OpenGL.PrimitiveType.Lines, OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip);
+            Assert.Contains(linePoints, point => Nearly(point, 294f, y0) );
+            Assert.Contains(linePoints, point => Nearly(point, chordX, y0));
+            Assert.Contains(linePoints, point => Nearly(point, chordX, y1));
+            Assert.Contains(linePoints, point => Nearly(point, 292.5642f, y1));
+            Assert.DoesNotContain(linePoints, point => point.X > chordX + 1f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    private static GpuVector3[] EntityPoints(SceneGraph scene, string handle, params OpenTK.Graphics.OpenGL.PrimitiveType[] types)
+    {
+        Assert.True(scene.TryGetSceneEntityId(handle, out var id));
+        var accepted = types.Length == 0 ? null : types.ToHashSet();
+        var points = new List<GpuVector3>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Meshes))
+        {
+            if (accepted != null && !accepted.Contains(mesh.primitiveType))
+                continue;
+            if (mesh.EntityHandle == handle)
+            {
+                points.AddRange(MeshPoints(scene, mesh));
+                continue;
+            }
+
+            foreach (var range in mesh.PickRanges)
+            {
+                if (range.SceneEntityId != id || range.VertexCount == 0)
+                    continue;
+                points.AddRange(scene.Vertices
+                    .Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                    .Take((int)range.VertexCount)
+                    .Select(vertex => vertex.Position));
+            }
+        }
+
+        return points.ToArray();
+    }
+
+    private static GpuVector3[] MeshPoints(SceneGraph scene, GpuMesh mesh)
+    {
+        return scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
+    }
+
+    private static double TriangleArea(IReadOnlyList<GpuVector3> vertices)
+    {
+        var area = 0.0;
+        for (var index = 0; index + 2 < vertices.Count; index += 3)
+        {
+            var a = vertices[index];
+            var b = vertices[index + 1];
+            var c = vertices[index + 2];
+            area += OpenTK.Mathematics.Vector3.Cross(b - a, c - a).Length / 2.0;
+        }
+
+        return area;
+    }
+
+    private static bool Nearly(GpuVector3 point, float x, float y)
+    {
+        return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z) < 0.01f;
+    }
+
     private static string Save(Action<DxfDocument> configure)
     {
         var document = new DxfDocument();
