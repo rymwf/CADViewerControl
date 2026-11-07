@@ -1020,6 +1020,145 @@ public sealed class DxfLoaderTests
         Assert.InRange(Math.Abs(renderedBaseline - cellDescent), 0, 0.5);
     }
 
+    [Theory]
+    [InlineData(20.0)]
+    [InlineData(-20.0)]
+    public void ObliqueTextShearsAroundTheBaseline(double obliqueAngle)
+    {
+        const float height = 10f;
+        var upright = LoadTextGeometry(new Text("A", netDxf.Vector2.Zero, height)
+        {
+            Style = new netDxf.Tables.TextStyle("ObliqueUpright", "simplex.shx")
+        });
+        var slanted = LoadTextGeometry(new Text("A", netDxf.Vector2.Zero, height)
+        {
+            Style = new netDxf.Tables.TextStyle("ObliqueSlanted", "simplex.shx"),
+            ObliqueAngle = obliqueAngle
+        });
+
+        var topY = upright.Max(vertex => vertex.Y);
+        var uprightTopX = upright.Where(vertex => vertex.Y >= topY - 0.05f).Average(vertex => vertex.X);
+        var slantedTopX = slanted.Where(vertex => vertex.Y >= topY - 0.05f).Average(vertex => vertex.X);
+        var shift = topY * Math.Tan(obliqueAngle * Math.PI / 180.0);
+        Assert.InRange(slantedTopX - uprightTopX, shift - 0.15, shift + 0.15);
+
+        var uprightBaselineX = upright.Where(vertex => Math.Abs(vertex.Y) <= 0.35f).Average(vertex => vertex.X);
+        var slantedBaselineX = slanted.Where(vertex => Math.Abs(vertex.Y) <= 0.35f).Average(vertex => vertex.X);
+        Assert.InRange(Math.Abs(slantedBaselineX - uprightBaselineX), 0, 0.25);
+    }
+
+    [Theory]
+    [InlineData(20.0)]
+    [InlineData(-20.0)]
+    public void StackedObliqueWalksLowerCharactersOffTheColumnAxis(double obliqueAngle)
+    {
+        const float height = 10f;
+        var meshes = LoadTextMeshes(new Text("II", netDxf.Vector2.Zero, height)
+        {
+            Style = new netDxf.Tables.TextStyle(obliqueAngle > 0 ? "StackedObliquePos" : "StackedObliqueNeg", "simplex.shx") { IsVertical = true },
+            ObliqueAngle = obliqueAngle
+        });
+        Assert.Equal(2, meshes.Length);
+
+        var ordered = meshes
+            .Select(mesh => (X: mesh.Average(point => point.X), Y: mesh.Average(point => point.Y)))
+            .OrderByDescending(glyph => glyph.Y)
+            .ToArray();
+        var expectedShift = (ordered[1].Y - ordered[0].Y) * Math.Tan(obliqueAngle * Math.PI / 180.0);
+        Assert.InRange(ordered[1].X - ordered[0].X, expectedShift - 0.35, expectedShift + 0.35);
+    }
+
+    [Fact]
+    public void StackedShxTextPlacesCharactersDownFromTheFirstGlyphTop()
+    {
+        const float height = 10f;
+        var style = new netDxf.Tables.TextStyle("StackedSimplex", "simplex.shx") { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("ABC", netDxf.Vector2.Zero, height) { Style = style });
+        Assert.Equal(3, meshes.Length);
+
+        var ordered = meshes
+            .Select(mesh => (
+                CenterY: mesh.Average(point => point.Y),
+                MaxY: mesh.Max(point => point.Y),
+                MinX: mesh.Min(point => point.X),
+                MaxX: mesh.Max(point => point.X)))
+            .OrderByDescending(glyph => glyph.CenterY)
+            .ToArray();
+        Assert.True(ordered[0].CenterY > ordered[1].CenterY + height * 0.5);
+        Assert.True(ordered[1].CenterY > ordered[2].CenterY + height * 0.5);
+        var stroke = Math.Max(height * 0.05f, 0.5f);
+        // The column axis and the first character's centerline top sit on the anchor. Widen() grows the mesh by about one pen width.
+        Assert.InRange(ordered[0].MaxY, -0.05, stroke + 0.05);
+        Assert.InRange(ordered.Average(glyph => (glyph.MinX + glyph.MaxX) / 2.0), -stroke, stroke);
+        Assert.True(ordered[0].MaxY - ordered[2].CenterY > ordered.Max(glyph => glyph.MaxX) - ordered.Min(glyph => glyph.MinX));
+    }
+
+    [Fact]
+    public void StackedOutlineTextAdvancesOneEmPerCharacter()
+    {
+        const float height = 20f;
+        var style = new netDxf.Tables.TextStyle("StackedArial", "Arial", netDxf.Tables.FontStyle.Regular) { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("AB", netDxf.Vector2.Zero, height) { Style = style });
+        Assert.Equal(2, meshes.Length);
+
+        var ordered = meshes
+            .Select(mesh => mesh.Average(point => point.Y))
+            .OrderByDescending(centerY => centerY)
+            .ToArray();
+        Assert.InRange(ordered[0] - ordered[1], height * 0.85, height * 1.15);
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.BaselineLeft, 0.0)]
+    [InlineData(TextAlignment.BaselineCenter, 0.5)]
+    [InlineData(TextAlignment.BaselineRight, 1.0)]
+    public void StackedLeftCenterAndRightPlaceTheColumnAtDifferentHeights(TextAlignment alignment, double travelFraction)
+    {
+        const float height = 10f;
+        var style = new netDxf.Tables.TextStyle($"Stacked{alignment}", "simplex.shx") { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("ABC", netDxf.Vector2.Zero, height)
+        {
+            Style = style,
+            Alignment = alignment
+        });
+        var travel = 0.0;
+        foreach (var character in "ABC")
+            travel -= FontLoader.MeasureVerticalGlyph(character.ToString(), SimplexShxFont.FontName, "FangSong", height).AdvanceY;
+
+        var highest = meshes.Max(mesh => mesh.Max(point => point.Y));
+        var stroke = Math.Max(height * 0.05, 0.5);
+        Assert.True(travel > height * 2, $"Stacked travel {travel} should cover more than two ems.");
+        Assert.InRange(highest, travel * travelFraction - 0.05, travel * travelFraction + stroke + 0.05);
+    }
+
+    [Fact]
+    public void StackedTextUpsideDownReflectsAroundTheInsertionPoint()
+    {
+        var insertionPoint = new netDxf.Vector2(10, 20);
+        var style = new netDxf.Tables.TextStyle("StackedMirrorSimplex", "simplex.shx") { IsVertical = true };
+        var original = LoadTextGeometry(new Text("ABC", insertionPoint, 8)
+        {
+            Style = style,
+            Alignment = TextAlignment.BaselineLeft
+        });
+        var mirrored = LoadTextGeometry(new Text("ABC", insertionPoint, 8)
+        {
+            Style = style,
+            Alignment = TextAlignment.BaselineLeft,
+            IsUpsideDown = true
+        });
+
+        Assert.Equal(original.Length, mirrored.Length);
+        var anchor = new GpuVector3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
+        for (var index = 0; index < original.Length; index++)
+        {
+            var expected = original[index];
+            expected.Y = 2 * anchor.Y - expected.Y;
+            Assert.InRange(Math.Abs(expected.X - mirrored[index].X), 0, 1e-3f);
+            Assert.InRange(Math.Abs(expected.Y - mirrored[index].Y), 0, 1e-3f);
+        }
+    }
+
     [Fact]
     public void DxfSimSunAliasResolvesToTheInstalledLocalizedCjkFont()
     {
@@ -2606,6 +2745,33 @@ public sealed class DxfLoaderTests
     }
 
     private static GpuVector3[] LoadTextGeometry(Text text) => LoadTextGeometry((EntityObject)text);
+
+    private static GpuVector3[][] LoadTextMeshes(Text text)
+    {
+        var path = Save(document =>
+        {
+            if (text.Style != null)
+                document.TextStyles.Add(text.Style);
+            document.Entities.Add(text);
+        });
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            return outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Select(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray())
+                .Where(vertices => vertices.Length > 0)
+                .ToArray();
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
 
     private static GpuVector3[] LoadTextGeometry(EntityObject text)
     {

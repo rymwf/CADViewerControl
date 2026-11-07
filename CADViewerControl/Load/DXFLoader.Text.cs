@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -76,6 +76,10 @@ namespace CadViewer3D.Load
             var fontName = GetFontName(text.Style);
             var cjkFontName = GetCjkFontName(text.Style);
             var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
+            // STYLE flag 4 stacks characters down the column. Horizontal TEXT keeps the baseline path below.
+            if (text.Style?.IsVertical == true)
+                return AddStackedText(scene, layer, text, context, value, fontName, cjkFontName);
+
             var height = (float)text.Height;
             var widthFactor = text.WidthFactor;
             var rotation = text.Rotation;
@@ -146,7 +150,231 @@ namespace CadViewer3D.Load
                 mirrorX: mirrorX,
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
-                mirrorOriginY: -verticalOffset);
+                mirrorOriginY: -verticalOffset,
+                obliqueAngle: text.ObliqueAngle);
+        }
+
+        private static bool AddStackedText(
+            SceneGraph scene,
+            ViewerLayer layer,
+            Text text,
+            LoadContext context,
+            string value,
+            string fontName,
+            string cjkFontName)
+        {
+            if (string.IsNullOrWhiteSpace(value) || text.Height <= 0)
+                return false;
+
+            var height = (float)text.Height;
+            var widthFactor = text.WidthFactor;
+            var rotation = text.Rotation;
+            var mirrorX = text.IsBackward || text.Style?.IsBackward == true;
+            var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
+            var insertionPoint = text.Position;
+            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
+            if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
+                textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
+            {
+                var directionX = alignmentPoint.X - text.Position.X;
+                var directionY = alignmentPoint.Y - text.Position.Y;
+                if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
+                {
+                    // Local -Y runs from the first point toward the second. The angle is counterclockwise
+                    // from world +X. Backward mirrors local X before that rotation and, on an aligned
+                    // column, also turns the frame 180 degrees, which is the group 50 value in the sample.
+                    rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI + 90.0;
+                    if (mirrorX)
+                        rotation += 180.0;
+                    var placedAngle = Common.Deg2Rad(rotation);
+                    // The pen steps in local -Y. Upside down mirrors Y first, so that step flips.
+                    var penX = mirrorY ? -Math.Sin(placedAngle) : Math.Sin(placedAngle);
+                    var penY = mirrorY ? Math.Cos(placedAngle) : -Math.Cos(placedAngle);
+                    if (penX * directionX + penY * directionY < 0)
+                        insertionPoint = alignmentPoint;
+                }
+            }
+
+            var characters = SplitVerticalMTextCharacters(value);
+            if (characters.Length == 0)
+                return false;
+
+            var glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
+            var travel = StackedTravel(glyphs);
+            if (text.Alignment == TextAlignment.Aligned && text.Width > 0 && travel > Epsilon)
+            {
+                height *= (float)(text.Width / travel);
+                if (height <= 0)
+                    return false;
+                glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
+                travel = StackedTravel(glyphs);
+            }
+            else if (text.Alignment == TextAlignment.Fit && text.Width > 0)
+            {
+                var columnWidth = StackedColumnWidth(characters, glyphs) * widthFactor;
+                if (columnWidth > Epsilon)
+                    widthFactor *= text.Width / columnWidth;
+            }
+
+            // Glyphs are centered on the column axis, and that axis stays on the anchor.
+            // In the stacked samples, group 10 and group 11 differ in Y only: left keeps the
+            // first character's top on the anchor, center lifts the column by half its travel,
+            // and right lifts it by the full travel so the pen end sits on the anchor.
+            var hasInk = TryStackedInkBounds(characters, glyphs, widthFactor, out var inkLeft, out var inkRight, out var inkTop, out var inkBottom);
+            var xShift = text.Alignment == TextAlignment.Middle && hasInk ? -(inkLeft + inkRight) / 2.0 : 0.0;
+            var yShift = text.Alignment switch
+            {
+                TextAlignment.Middle => hasInk ? -(inkTop + inkBottom) / 2.0 : 0.0,
+                TextAlignment.BaselineCenter or TextAlignment.TopCenter or TextAlignment.MiddleCenter or TextAlignment.BottomCenter => travel / 2.0,
+                TextAlignment.BaselineRight or TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight => travel,
+                _ => 0.0
+            };
+
+            var angle = Common.Deg2Rad(rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            // Glyph shear inside AddTextPath uses that glyph's own y, which starts at 0.
+            // The column still has to lean: a lower character's origin moves by its column y.
+            var obliqueShear = Math.Tan(Common.Deg2Rad(text.ObliqueAngle));
+            var color = GetColor(text.Color, text.Layer, text.Transparency);
+            var loaded = false;
+            var cursor = 0.0;
+            for (var index = 0; index < characters.Length; index++)
+            {
+                var glyph = glyphs[index];
+                var midX = (glyph.MinX + glyph.MaxX) / 2.0;
+                var localX = xShift - midX * widthFactor;
+                var localY = yShift + cursor;
+                localX += localY * obliqueShear;
+                // Mirror the origin around the anchor, then let AddTextPath mirror the outline the same way.
+                if (mirrorX)
+                    localX = -localX;
+                if (mirrorY)
+                    localY = -localY;
+
+                if (!string.IsNullOrWhiteSpace(characters[index]))
+                {
+                    var position = new netDxf.Vector3(
+                        insertionPoint.X + localX * cos - localY * sin,
+                        insertionPoint.Y + localX * sin + localY * cos,
+                        insertionPoint.Z);
+                    loaded |= AddTextPath(
+                        scene,
+                        layer,
+                        characters[index],
+                        position,
+                        height,
+                        rotation,
+                        widthFactor,
+                        color,
+                        text.Style,
+                        mirrorX: mirrorX,
+                        mirrorY: mirrorY,
+                        vertical: true,
+                        obliqueAngle: text.ObliqueAngle);
+                }
+
+                cursor += glyph.AdvanceY;
+            }
+
+            return loaded;
+        }
+
+        private static FontLoader.VerticalGlyphMetrics[] MeasureStackedGlyphs(
+            string[] characters,
+            string fontName,
+            string cjkFontName,
+            float height)
+        {
+            var glyphs = new FontLoader.VerticalGlyphMetrics[characters.Length];
+            for (var index = 0; index < characters.Length; index++)
+            {
+                // Outline AddString rejects a whitespace-only run ("Parameter is not valid").
+                // A space still occupies one em. A shape font keeps its own vertical space advance.
+                if (string.IsNullOrWhiteSpace(characters[index]))
+                {
+                    var shapeSpace = FontLoader.UsesShapeFont(fontName) &&
+                                     characters[index].Length == 1 &&
+                                     SimplexShxFont.HasGlyph(characters[index][0]);
+                    glyphs[index] = shapeSpace
+                        ? FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height)
+                        : new FontLoader.VerticalGlyphMetrics(-height, 0, 0, -height, 0);
+                    continue;
+                }
+
+                glyphs[index] = FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height);
+            }
+            return glyphs;
+        }
+
+        // AdvanceY is negative. The returned travel is the positive distance from the first top to the pen after the last character.
+        private static double StackedTravel(FontLoader.VerticalGlyphMetrics[] glyphs)
+        {
+            var travel = 0.0;
+            foreach (var glyph in glyphs)
+                travel += glyph.AdvanceY;
+            return -travel;
+        }
+
+        private static double StackedColumnWidth(string[] characters, FontLoader.VerticalGlyphMetrics[] glyphs)
+        {
+            var width = 0.0;
+            for (var index = 0; index < characters.Length; index++)
+            {
+                if (string.IsNullOrWhiteSpace(characters[index]))
+                    continue;
+                width = Math.Max(width, glyphs[index].MaxX - glyphs[index].MinX);
+            }
+
+            return width;
+        }
+
+        private static bool TryStackedInkBounds(
+            string[] characters,
+            FontLoader.VerticalGlyphMetrics[] glyphs,
+            double widthFactor,
+            out double left,
+            out double right,
+            out double top,
+            out double bottom)
+        {
+            left = 0;
+            right = 0;
+            top = 0;
+            bottom = 0;
+            var hasInk = false;
+            var cursor = 0.0;
+            for (var index = 0; index < characters.Length; index++)
+            {
+                var glyph = glyphs[index];
+                if (!string.IsNullOrWhiteSpace(characters[index]))
+                {
+                    var midX = (glyph.MinX + glyph.MaxX) / 2.0;
+                    var glyphLeft = (glyph.MinX - midX) * widthFactor;
+                    var glyphRight = (glyph.MaxX - midX) * widthFactor;
+                    var glyphTop = cursor + glyph.MaxY;
+                    var glyphBottom = cursor + glyph.MinY;
+                    if (!hasInk)
+                    {
+                        left = glyphLeft;
+                        right = glyphRight;
+                        top = glyphTop;
+                        bottom = glyphBottom;
+                        hasInk = true;
+                    }
+                    else
+                    {
+                        left = Math.Min(left, glyphLeft);
+                        right = Math.Max(right, glyphRight);
+                        top = Math.Max(top, glyphTop);
+                        bottom = Math.Min(bottom, glyphBottom);
+                    }
+                }
+
+                cursor += glyph.AdvanceY;
+            }
+
+            return hasInk;
         }
 
         private static Text CreateAttributeText(AttributeDefinition definition)
@@ -1157,7 +1385,8 @@ namespace CadViewer3D.Load
             bool mirrorY = false,
             double mirrorOriginX = 0,
             double mirrorOriginY = 0,
-            bool vertical = false)
+            bool vertical = false,
+            double obliqueAngle = 0)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1169,11 +1398,15 @@ namespace CadViewer3D.Load
             var angle = Common.Deg2Rad(rotation);
             var cos = (float)Math.Cos(angle);
             var sin = (float)Math.Sin(angle);
+            // Positive oblique leans +Y toward +X. Width factor scales x first; the shear
+            // offset stays in unscaled font space, and y = 0 (the baseline) does not move.
+            var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
             var points = new List<GpuVector3>(path.Length / 2);
             for (var i = 0; i < path.Length; i += 2)
             {
                 var x = path[i] * (float)widthFactor;
                 var y = path[i + 1];
+                x += y * obliqueShear;
                 // TEXT alignment moves the outline origin away from the DXF insertion anchor.
                 if (mirrorX)
                     x = (float)(2 * mirrorOriginX - x);

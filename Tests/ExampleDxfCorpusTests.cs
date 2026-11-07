@@ -984,4 +984,142 @@ public sealed class ExampleDxfCorpusTests
             r2018.Scene?.Dispose();
         }
     }
+
+    [Fact]
+    public void StackedShxTextFlowsDownFromItsInsertionPoint()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C12");
+        Assert.True(source.Style?.IsVertical);
+        Assert.Equal("Left...", source.Value);
+        Assert.Equal(netDxf.Entities.TextAlignment.BaselineLeft, source.Alignment);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
+            var ordered = meshes
+                .Select(mesh => (
+                    CenterY: mesh.Average(point => point.Y),
+                    MaxY: mesh.Max(point => point.Y),
+                    CenterX: mesh.Average(point => point.X)))
+                .OrderByDescending(glyph => glyph.CenterY)
+                .ToArray();
+            Assert.True(
+                ordered.Zip(ordered.Skip(1), (above, below) => above.CenterY > below.CenterY + source.Height * 0.5).All(descending => descending),
+                "Stacked TEXT characters must run from top to bottom.");
+            var stroke = source.Height * 0.05;
+            Assert.InRange(ordered[0].MaxY, source.Position.Y - 0.02, source.Position.Y + stroke + 0.05);
+            Assert.InRange(ordered.Average(glyph => glyph.CenterX), source.Position.X - source.Height, source.Position.X + source.Height);
+
+            var center = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C13");
+            var right = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C14");
+            Assert.Equal(netDxf.Entities.TextAlignment.BaselineCenter, center.Alignment);
+            Assert.Equal(netDxf.Entities.TextAlignment.BaselineRight, right.Alignment);
+            Assert.Equal(source.Position.Y, center.Position.Y, 3);
+            Assert.Equal(source.Position.Y, right.Position.Y, 3);
+            var centerTop = TopOfTextMeshes(outcome.Scene!, center.Handle!);
+            var rightTop = TopOfTextMeshes(outcome.Scene!, right.Handle!);
+            Assert.True(centerTop > ordered[0].MaxY + source.Height, "Center alignment lifts the column so its middle, not its top, meets the anchor.");
+            Assert.True(rightTop > centerTop + source.Height, "Right alignment lifts the column further so its end meets the anchor.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static float TopOfTextMeshes(Scene scene, string handle) =>
+            GetEntityTextMeshVertices(scene, handle).Max(mesh => mesh.Max(point => point.Y));
+    }
+
+    [Fact]
+    public void StackedAlignedTextFollowsTheColumnBetweenItsAlignmentPoints()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C09");
+        Assert.Equal("Aligned alignment", source.Value);
+        Assert.Equal(netDxf.Entities.TextAlignment.Aligned, source.Alignment);
+        var start = new OpenTK.Mathematics.Vector2(0.118849688059f, 43.40279602162f);
+        var end = new OpenTK.Mathematics.Vector2(5.118849688059f, 44.65279602162f);
+        var axis = end - start;
+        var axisLength = axis.Length;
+        var direction = axis / axisLength;
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
+            var projections = meshes
+                .Select(mesh =>
+                {
+                    var center = new OpenTK.Mathematics.Vector2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
+                    var offset = center - start;
+                    return OpenTK.Mathematics.Vector2.Dot(offset, direction);
+                })
+                .OrderBy(projection => projection)
+                .ToArray();
+            Assert.True(
+                projections.Zip(projections.Skip(1), (previous, next) => next > previous + source.Height * 0.3).All(advancing => advancing),
+                "Aligned stacked characters must advance along the column axis.");
+            Assert.InRange(projections[0], -source.Height, source.Height);
+            Assert.InRange(projections[^1], axisLength - source.Height * 4, axisLength + source.Height);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData("F4A", "F4B", true)]
+    [InlineData("F91", "F92", true)]
+    [InlineData("1014", "1015", false)]
+    public void StackedMirroredAlignedTextStaysBetweenItsAlignmentPoints(string textHandle, string lineHandle, bool walksBackward)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == textHandle);
+        var line = document.Entities.All.OfType<netDxf.Entities.Line>().Single(entity => entity.Handle == lineHandle);
+        Assert.True(source.IsBackward || source.IsUpsideDown);
+        var start = new OpenTK.Mathematics.Vector2((float)line.StartPoint.X, (float)line.StartPoint.Y);
+        var end = new OpenTK.Mathematics.Vector2((float)line.EndPoint.X, (float)line.EndPoint.Y);
+        var axis = end - start;
+        var axisLength = axis.Length;
+        var direction = axis / axisLength;
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
+            var placed = meshes
+                .Select(mesh =>
+                {
+                    var center = new OpenTK.Mathematics.Vector2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
+                    var offset = center - start;
+                    return (
+                        Along: OpenTK.Mathematics.Vector2.Dot(offset, direction),
+                        Side: Math.Abs(offset.X * direction.Y - offset.Y * direction.X));
+                })
+                .ToArray();
+            Assert.All(placed, glyph => Assert.InRange(glyph.Side, 0, source.Height));
+            var first = walksBackward ? axisLength : 0;
+            var last = walksBackward ? 0 : axisLength;
+            Assert.InRange(placed[0].Along, first - source.Height, first + source.Height);
+            Assert.InRange(placed[^1].Along, last - source.Height, last + source.Height);
+            Assert.True(
+                placed.Zip(placed.Skip(1), (previous, next) => walksBackward
+                    ? next.Along < previous.Along - source.Height * 0.3
+                    : next.Along > previous.Along + source.Height * 0.3).All(ordered => ordered),
+                "Mirrored aligned stacked text keeps string order and stays on the alignment segment.");
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
 }
