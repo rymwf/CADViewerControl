@@ -103,6 +103,69 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void Face3DHonorsHiddenEdgesAndLoadsDegenerateVisibleEdges()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Face3D(
+                new DxfVector3(0, 0, 0),
+                new DxfVector3(10, 0, 0),
+                new DxfVector3(10, 10, 0),
+                new DxfVector3(0, 10, 0))
+            {
+                EdgeFlags = Face3DEdgeFlags.First | Face3DEdgeFlags.Third
+            });
+            document.Entities.Add(new Face3D(
+                new DxfVector3(0, 20, 0),
+                new DxfVector3(10, 20, 0),
+                new DxfVector3(10, 20, 0),
+                new DxfVector3(0, 20, 0)));
+            document.Entities.Add(new Face3D(
+                new DxfVector3(0, 40, 0),
+                new DxfVector3(10, 40, 0),
+                new DxfVector3(10, 40, 0),
+                new DxfVector3(0, 40, 0))
+            {
+                EdgeFlags = Face3DEdgeFlags.First | Face3DEdgeFlags.Third
+            });
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path)!;
+            var handles = source.Entities.All.OfType<Face3D>().Select(face => face.Handle!).ToArray();
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(3, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Empty(outcome.Result.Issues);
+
+            var quadFill = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.Equal(6, quadFill.Length);
+            var quadEdges = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            Assert.Equal(4, quadEdges.Length);
+            var quadEdgePairs = quadEdges.Chunk(2).ToArray();
+            Assert.Contains(quadEdgePairs, edge => Nearly(edge[0], 10, 0) && Nearly(edge[1], 10, 10));
+            Assert.Contains(quadEdgePairs, edge => Nearly(edge[0], 0, 10) && Nearly(edge[1], 0, 0));
+            Assert.DoesNotContain(quadEdgePairs, edge =>
+                Nearly(edge[0], 0, 0) && Nearly(edge[1], 10, 10) ||
+                Nearly(edge[0], 10, 10) && Nearly(edge[1], 0, 0));
+
+            var degenerateEdges = EntityPoints(scene, handles[1], OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            Assert.Equal(2, degenerateEdges.Length);
+            Assert.Contains(degenerateEdges, point => Nearly(point, 0, 20));
+            Assert.Contains(degenerateEdges, point => Nearly(point, 10, 20));
+            Assert.Empty(EntityPoints(scene, handles[2], OpenTK.Graphics.OpenGL.PrimitiveType.Lines));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CoalescedLinesKeepPerEntityPickingAndVisibilityRanges()
     {
         var path = Save(document =>

@@ -28,13 +28,52 @@ namespace CadViewer3D.Load
     {
         private static bool AddEntity(SceneGraph scene, Face3D face)
         {
-            var points = new List<GpuVector3>
+            var layer = GetLayer(scene, face.Layer?.Name);
+            var vertices = new[]
             {
-                Map(face.FirstVertex), Map(face.SecondVertex), Map(face.ThirdVertex)
+                Map(face.FirstVertex), Map(face.SecondVertex), Map(face.ThirdVertex), Map(face.FourthVertex)
             };
-            if (!SamePoint(face.ThirdVertex, face.FourthVertex) && !SamePoint(face.FirstVertex, face.FourthVertex))
-                points.AddRange([Map(face.FirstVertex), Map(face.ThirdVertex), Map(face.FourthVertex)]);
-            return AddTriangles(scene, GetLayer(scene, face.Layer?.Name), points, face);
+            var hasFourthVertex = !SamePoint(face.ThirdVertex, face.FourthVertex) &&
+                                  !SamePoint(face.FirstVertex, face.FourthVertex);
+            var triangles = new List<GpuVector3> { vertices[0], vertices[1], vertices[2] };
+            if (hasFourthVertex)
+                triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
+
+            // The DXF perimeter carries hidden-edge flags; deriving lines from triangles adds the fill diagonal.
+            AddTriangles(scene, layer, triangles, face, generateMeshEdges: false);
+
+            var visibleEdges = new List<GpuVector3>(8);
+            AddVisibleEdge(Face3DEdgeFlags.First, vertices[0], vertices[1]);
+            AddVisibleEdge(Face3DEdgeFlags.Second, vertices[1], vertices[2]);
+            AddVisibleEdge(Face3DEdgeFlags.Third, vertices[2], vertices[3]);
+            AddVisibleEdge(Face3DEdgeFlags.Fourth, vertices[3], vertices[0]);
+            AddLineSegments(scene, layer, visibleEdges, face);
+
+            // An empty result can be a valid zero-area or fully hidden face, not an unsupported entity.
+            return true;
+
+            void AddVisibleEdge(Face3DEdgeFlags edgeFlag, GpuVector3 start, GpuVector3 end)
+            {
+                if ((face.EdgeFlags & edgeFlag) != 0 || (end - start).LengthSquared <= 1e-12f)
+                    return;
+
+                for (var index = 0; index < visibleEdges.Count; index += 2)
+                {
+                    var existingStart = visibleEdges[index];
+                    var existingEnd = visibleEdges[index + 1];
+                    if ((SameMappedPoint(start, existingStart) && SameMappedPoint(end, existingEnd)) ||
+                        (SameMappedPoint(start, existingEnd) && SameMappedPoint(end, existingStart)))
+                    {
+                        return;
+                    }
+                }
+
+                visibleEdges.Add(start);
+                visibleEdges.Add(end);
+            }
+
+            static bool SameMappedPoint(GpuVector3 left, GpuVector3 right) =>
+                (left - right).LengthSquared <= 1e-12f;
         }
 
         private static bool AddEntity(SceneGraph scene, Solid solid)

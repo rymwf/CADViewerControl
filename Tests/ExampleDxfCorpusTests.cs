@@ -19,7 +19,7 @@ public sealed class ExampleDxfCorpusTests
     private static readonly IReadOnlyDictionary<string, ExpectedOutcome> ExpectedOutcomes =
         new Dictionary<string, ExpectedOutcome>(StringComparer.OrdinalIgnoreCase)
         {
-            ["3dface.dxf"] = new(DxfLoadStatus.PartialSuccess, 55, 16, 16),
+            ["3dface.dxf"] = new(DxfLoadStatus.Success, 71, 0, 0),
             ["acad_table_simple.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["acad_table_with_blk_ref.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["caret_encoding.dxf"] = new(DxfLoadStatus.Success, 61, 0, 0),

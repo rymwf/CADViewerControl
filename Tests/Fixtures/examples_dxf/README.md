@@ -11,10 +11,10 @@ test fixture set; generated scripts are not required to run the regression tests
 because the current loader requires AutoCAD 2000 or later.
 
 Some models currently produce `PartialSuccess` as a recorded baseline: the
-`3dface.dxf` and MTEXT column samples include unsupported entities, while
-`image/images.dxf` references an `image4.jpg` that is not part of the source
-collection. The corpus test records their loaded/skipped counts and diagnostic
-counts so changes to these behaviors are visible.
+MTEXT column samples include unsupported entities, while `image/images.dxf`
+references an `image4.jpg` that is not part of the source collection. The
+`3dface.dxf` fixture also covers degenerate line-only faces and per-edge
+visibility flags.
 
 The example files in this folder show various DXF features as ready-to-use DXF 
 files to validate DXF viewers, such as the `drawing` add-on supplied.
