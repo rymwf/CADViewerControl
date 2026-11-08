@@ -2099,6 +2099,53 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void ComplexMTextNegativeNormalMirrorsGlyphsAcrossItsBaseline()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "mtext_complex_inline_codes.dxf");
+        var document = DxfDocument.Load(path)!;
+        var upright = Assert.Single(document.Entities.All.OfType<MText>(), item => item.Handle == "9A");
+        var mirrored = Assert.Single(document.Entities.All.OfType<MText>(), item => item.Handle == "E1");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            GpuVector3[] GetTriangleVertices(string handle)
+            {
+                var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
+                return scene.Layers.SelectMany(layer => layer.Meshes)
+                    .Where(mesh => mesh.SceneEntityId == entity.Id &&
+                                   mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
+                    .ToArray();
+            }
+
+            var uprightVertices = GetTriangleVertices("9A");
+            var mirroredVertices = GetTriangleVertices("E1");
+
+            Assert.Equal(-1, mirrored.Normal.Z);
+            Assert.Equal(uprightVertices.Length, mirroredVertices.Length);
+            Assert.NotEmpty(uprightVertices);
+            for (var index = 0; index < uprightVertices.Length; index++)
+            {
+                var expected = new GpuVector3(
+                    uprightVertices[index].X - (float)upright.Position.X + (float)mirrored.Position.X,
+                    (float)mirrored.Position.Y - (uprightVertices[index].Y - (float)upright.Position.Y),
+                    uprightVertices[index].Z);
+                Assert.InRange(Math.Abs(expected.X - mirroredVertices[index].X), 0, 1e-3f);
+                Assert.InRange(Math.Abs(expected.Y - mirroredVertices[index].Y), 0, 1e-3f);
+                Assert.InRange(Math.Abs(expected.Z - mirroredVertices[index].Z), 0, 1e-3f);
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
