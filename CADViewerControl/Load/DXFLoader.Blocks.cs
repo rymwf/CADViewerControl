@@ -832,13 +832,12 @@ namespace CadViewer3D.Load
             var local = underlay.ClippingBoundary?.Vertexes?.ToList();
             if (local == null || local.Count < 3)
                 local = [new netDxf.Vector2(0, 0), new netDxf.Vector2(1, 0), new netDxf.Vector2(1, 1), new netDxf.Vector2(0, 1)];
-            var angle = Common.Deg2Rad(underlay.Rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
-            var points = local.Select(point => Map(new netDxf.Vector3(
-                underlay.Position.X + point.X * scale.X * cos - point.Y * scale.Y * sin,
-                underlay.Position.Y + point.X * scale.X * sin + point.Y * scale.Y * cos,
-                underlay.Position.Z))).ToList();
+            var points = local.Select(point => Map(AddPlanarOffsetToWorld(
+                underlay.Position,
+                point.X * scale.X,
+                point.Y * scale.Y,
+                underlay.Rotation,
+                underlay.Normal))).ToList();
             return AddLineStrip(scene, GetLayer(scene, underlay.Layer?.Name), points, underlay, true);
         }
 

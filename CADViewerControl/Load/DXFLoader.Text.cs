@@ -91,12 +91,19 @@ namespace CadViewer3D.Load
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
             {
-                var directionX = alignmentPoint.X - text.Position.X;
-                var directionY = alignmentPoint.Y - text.Position.Y;
-                if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
+                var worldDirection = new netDxf.Vector3(
+                    alignmentPoint.X - text.Position.X,
+                    alignmentPoint.Y - text.Position.Y,
+                    alignmentPoint.Z - text.Position.Z);
+                var objectDirection = netDxf.MathHelper.Transform(
+                    worldDirection,
+                    text.Normal,
+                    netDxf.CoordinateSystem.World,
+                    netDxf.CoordinateSystem.Object);
+                if (Math.Abs(objectDirection.X) > Epsilon || Math.Abs(objectDirection.Y) > Epsilon)
                 {
-                    rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI;
-                    alignmentWidth = Math.Sqrt(directionX * directionX + directionY * directionY);
+                    rotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI;
+                    alignmentWidth = Math.Sqrt(objectDirection.X * objectDirection.X + objectDirection.Y * objectDirection.Y);
                     // Aligned/Fit text mirrors between its two endpoints, so backward text starts at the second point.
                     if (mirrorX)
                         insertionPoint = alignmentPoint;
@@ -135,13 +142,7 @@ namespace CadViewer3D.Load
             };
 
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
-            var angle = Common.Deg2Rad(rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
-            var position = new netDxf.Vector3(
-                insertionPoint.X + horizontalOffset * cos - verticalOffset * sin,
-                insertionPoint.Y + horizontalOffset * sin + verticalOffset * cos,
-                insertionPoint.Z);
+            var position = AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
             return AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
                 GetColor(text.Color, text.Layer, text.Transparency), text.Style,
                 mirrorX: mirrorX,
@@ -149,6 +150,7 @@ namespace CadViewer3D.Load
                 mirrorOriginX: -horizontalOffset,
                 mirrorOriginY: -verticalOffset,
                 obliqueAngle: text.ObliqueAngle,
+                normal: text.Normal,
                 styleEntity: text);
         }
 
@@ -174,21 +176,28 @@ namespace CadViewer3D.Load
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
             {
-                var directionX = alignmentPoint.X - text.Position.X;
-                var directionY = alignmentPoint.Y - text.Position.Y;
-                if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
+                var worldDirection = new netDxf.Vector3(
+                    alignmentPoint.X - text.Position.X,
+                    alignmentPoint.Y - text.Position.Y,
+                    alignmentPoint.Z - text.Position.Z);
+                var objectDirection = netDxf.MathHelper.Transform(
+                    worldDirection,
+                    text.Normal,
+                    netDxf.CoordinateSystem.World,
+                    netDxf.CoordinateSystem.Object);
+                if (Math.Abs(objectDirection.X) > Epsilon || Math.Abs(objectDirection.Y) > Epsilon)
                 {
                     // Local -Y runs from the first point toward the second. The angle is counterclockwise
-                    // from world +X. Backward mirrors local X before that rotation and, on an aligned
+                    // from OCS +X. Backward mirrors local X before that rotation and, on an aligned
                     // column, also turns the frame 180 degrees, which is the group 50 value in the sample.
-                    rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI + 90.0;
+                    rotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI + 90.0;
                     if (mirrorX)
                         rotation += 180.0;
                     var placedAngle = Common.Deg2Rad(rotation);
                     // The pen steps in local -Y. Upside down mirrors Y first, so that step flips.
                     var penX = mirrorY ? -Math.Sin(placedAngle) : Math.Sin(placedAngle);
                     var penY = mirrorY ? Math.Cos(placedAngle) : -Math.Cos(placedAngle);
-                    if (penX * directionX + penY * directionY < 0)
+                    if (penX * objectDirection.X + penY * objectDirection.Y < 0)
                         insertionPoint = alignmentPoint;
                 }
             }
@@ -228,9 +237,6 @@ namespace CadViewer3D.Load
                 _ => 0.0
             };
 
-            var angle = Common.Deg2Rad(rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
             // Glyph shear inside AddTextPath uses that glyph's own y, which starts at 0.
             // The column still has to lean: a lower character's origin moves by its column y.
             var obliqueShear = Math.Tan(Common.Deg2Rad(text.ObliqueAngle));
@@ -252,10 +258,7 @@ namespace CadViewer3D.Load
 
                 if (!string.IsNullOrWhiteSpace(characters[index]))
                 {
-                    var position = new netDxf.Vector3(
-                        insertionPoint.X + localX * cos - localY * sin,
-                        insertionPoint.Y + localX * sin + localY * cos,
-                        insertionPoint.Z);
+                    var position = AddPlanarOffsetToWorld(insertionPoint, localX, localY, rotation, text.Normal);
                     loaded |= AddTextPath(
                         scene,
                         layer,
@@ -270,6 +273,7 @@ namespace CadViewer3D.Load
                         mirrorY: mirrorY,
                         vertical: true,
                         obliqueAngle: text.ObliqueAngle,
+                        normal: text.Normal,
                         styleEntity: text);
                 }
 
@@ -488,9 +492,6 @@ namespace CadViewer3D.Load
             var widthFactor = mtext.Style?.WidthFactor ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
             var orientation = GetMTextPlanarOrientation(mtext);
-            var angle = Common.Deg2Rad(orientation.Rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
             var loaded = false;
             var columnPitch = hasUsableColumnLayout ? columnLayout!.ColumnWidth + columnLayout.GutterWidth : 0.0;
             for (var columnIndex = 0; columnIndex < linesByColumn.Count; columnIndex++)
@@ -531,15 +532,12 @@ namespace CadViewer3D.Load
                         : -leftAnchorOffset;
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
-                    if (orientation.MirrorY)
-                        localY = -localY;
-                    var position = new netDxf.Vector3(
-                        mtext.Position.X + localX * cos - localY * sin,
-                        mtext.Position.Y + localX * sin + localY * cos,
-                        mtext.Position.Z);
+                    var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
                     loaded |= AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, orientation.Rotation, widthFactor,
                         GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style,
-                        mirrorY: orientation.MirrorY, styleEntity: mtext);
+                        mirrorY: orientation.MirrorY,
+                        normal: GetMTextPathNormal(mtext),
+                        styleEntity: mtext);
                 }
             }
             return loaded;
@@ -557,6 +555,27 @@ namespace CadViewer3D.Load
 
             // A -Z normal reverses the OCS frame's handedness in world XY; preserve that reflection with a local Y mirror.
             return (180.0 - mtext.Rotation, true);
+        }
+
+        private static bool UsesWorldXYPlane(netDxf.Vector3 normal) =>
+            Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon;
+
+        // MTEXT already encodes its +/-Z mirroring in rotation and MirrorY; tilted normals need the OCS basis too.
+        private static netDxf.Vector3? GetMTextPathNormal(MText mtext) =>
+            UsesWorldXYPlane(mtext.Normal) ? null : mtext.Normal;
+
+        private static netDxf.Vector3 GetMTextWorldPosition(
+            MText mtext,
+            double localX,
+            double localY,
+            (double Rotation, bool MirrorY) orientation)
+        {
+            if (orientation.MirrorY)
+                localY = -localY;
+
+            // Keep the legacy +/-Z placement convention while mapping tilted planes through their actual normal.
+            var normal = UsesWorldXYPlane(mtext.Normal) ? netDxf.Vector3.UnitZ : mtext.Normal;
+            return AddPlanarOffsetToWorld(mtext.Position, localX, localY, orientation.Rotation, normal);
         }
 
         private static bool AddVerticalMText(
@@ -598,9 +617,6 @@ namespace CadViewer3D.Load
                 : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(blockHeight - glyphAscent) / 2.0
                 : blockHeight - glyphAscent;
             var orientation = GetMTextPlanarOrientation(mtext);
-            var angle = Common.Deg2Rad(orientation.Rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
             var loaded = false;
 
             for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
@@ -623,12 +639,7 @@ namespace CadViewer3D.Load
                     var charOffset = mtext.Height / 2.0 - (left + right) / 2.0;
                     var localX = horizontalOffset + columnIndex * columnPitch + charOffset;
                     var localY = verticalOffset - charIndex * charPitch;
-                    if (orientation.MirrorY)
-                        localY = -localY;
-                    var position = new netDxf.Vector3(
-                        mtext.Position.X + localX * cos - localY * sin,
-                        mtext.Position.Y + localX * sin + localY * cos,
-                        mtext.Position.Z);
+                    var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
                     loaded |= AddTextPath(
                         scene,
                         layer,
@@ -640,6 +651,7 @@ namespace CadViewer3D.Load
                         color,
                         mtext.Style,
                         mirrorY: orientation.MirrorY,
+                        normal: GetMTextPathNormal(mtext),
                         styleEntity: mtext);
                 }
             }
@@ -694,9 +706,6 @@ namespace CadViewer3D.Load
                 : anchor.StartsWith("Bottom", StringComparison.Ordinal) ? -lowest
                 : 0.0;
             var orientation = GetMTextPlanarOrientation(mtext);
-            var angle = Common.Deg2Rad(orientation.Rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
             var loaded = false;
 
             for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
@@ -712,11 +721,7 @@ namespace CadViewer3D.Load
                     var glyph = metrics[columnIndex][charIndex];
                     if (!string.IsNullOrWhiteSpace(characters[charIndex]))
                     {
-                        var renderedLocalY = orientation.MirrorY ? -localY : localY;
-                        var position = new netDxf.Vector3(
-                            mtext.Position.X + localX * cos - renderedLocalY * sin,
-                            mtext.Position.Y + localX * sin + renderedLocalY * cos,
-                            mtext.Position.Z);
+                        var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
                         loaded |= AddTextPath(
                             scene,
                             layer,
@@ -729,6 +734,7 @@ namespace CadViewer3D.Load
                             mtext.Style,
                             vertical: true,
                             mirrorY: orientation.MirrorY,
+                            normal: GetMTextPathNormal(mtext),
                             styleEntity: mtext);
                     }
 
@@ -802,9 +808,6 @@ namespace CadViewer3D.Load
                 : anchor.EndsWith("Right", StringComparison.Ordinal) ? -mtext.RectangleWidth
                 : 0.0;
             var orientation = GetMTextPlanarOrientation(mtext);
-            var angle = Common.Deg2Rad(orientation.Rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
             var loaded = false;
 
             for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
@@ -826,8 +829,6 @@ namespace CadViewer3D.Load
                     ? Math.Max(0, availableWidth - lineWidth) / spaces
                     : 0;
                 var localY = verticalOffset - linePitch.Take(lineIndex).Sum();
-                if (orientation.MirrorY)
-                    localY = -localY;
                 var localX = horizontalAnchorOffset + paragraphOffset;
                 var cursorX = 0.0;
 
@@ -837,12 +838,11 @@ namespace CadViewer3D.Load
                     {
                         var runHeight = mtext.Height * token.HeightScale;
                         var runWidthFactor = baseWidthFactor * token.WidthFactor;
-                        var position = new netDxf.Vector3(
-                            mtext.Position.X + (localX + cursorX) * cos - localY * sin,
-                            mtext.Position.Y + (localX + cursorX) * sin + localY * cos,
-                            mtext.Position.Z);
+                        var position = GetMTextWorldPosition(mtext, localX + cursorX, localY, orientation);
                         loaded |= AddTextPath(scene, layer, token.Text, position, runHeight, orientation.Rotation, runWidthFactor,
-                            token.Color, mtext.Style, token.FontName, mirrorY: orientation.MirrorY);
+                            token.Color, mtext.Style, token.FontName,
+                            mirrorY: orientation.MirrorY,
+                            normal: GetMTextPathNormal(mtext));
                         cursorX += MeasureMTextRun(token, mtext.Height, baseWidthFactor, cjkFontName);
                         if (justificationGap > 0 && token.Text.All(char.IsWhiteSpace))
                             cursorX += justificationGap;
@@ -1413,7 +1413,8 @@ namespace CadViewer3D.Load
             double mirrorOriginY = 0,
             bool vertical = false,
             double obliqueAngle = 0,
-            EntityObject? styleEntity = null)
+            EntityObject? styleEntity = null,
+            netDxf.Vector3? normal = null)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1428,8 +1429,9 @@ namespace CadViewer3D.Load
                 return false;
 
             var angle = Common.Deg2Rad(rotation);
-            var cos = (float)Math.Cos(angle);
-            var sin = (float)Math.Sin(angle);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var textNormal = normal ?? netDxf.Vector3.UnitZ;
             // Positive oblique leans +Y toward +X. Width factor scales x first; the shear
             // offset stays in unscaled font space, and y = 0 (the baseline) does not move.
             var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
@@ -1446,10 +1448,13 @@ namespace CadViewer3D.Load
                         x = (float)(2 * mirrorOriginX - x);
                     if (mirrorY)
                         y = (float)(2 * mirrorOriginY - y);
+                    var rotatedX = x * cos - y * sin;
+                    var rotatedY = x * sin + y * cos;
+                    var offset = TransformOcsOffsetToWorld(rotatedX, rotatedY, textNormal);
                     points.Add(Map(new netDxf.Vector3(
-                        position.X + x * cos - y * sin,
-                        position.Y + x * sin + y * cos,
-                        position.Z)));
+                        position.X + offset.X,
+                        position.Y + offset.Y,
+                        position.Z + offset.Z)));
                 }
 
                 return points;
@@ -1714,7 +1719,7 @@ namespace CadViewer3D.Load
                 if (direction.LengthSquared > 1e-12f)
                 {
                     direction.Normalize();
-                    var side = GpuVector3.Cross(direction, GpuVector3.UnitZ);
+                    var side = GpuVector3.Cross(direction, Map(leader.Normal));
                     if (side.LengthSquared < 1e-12f)
                         side = GpuVector3.UnitY;
                     side.Normalize();
@@ -1740,6 +1745,7 @@ namespace CadViewer3D.Load
                 1.0,
                 GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency),
                 tolerance.Style?.TextStyle ?? TextStyle.Default,
+                normal: tolerance.Normal,
                 styleEntity: tolerance);
         }
 
@@ -1767,12 +1773,13 @@ namespace CadViewer3D.Load
                 scene,
                 GetLayer(scene, dimension.Layer?.Name),
                 text,
-                new netDxf.Vector3(dimension.TextReferencePoint.X, dimension.TextReferencePoint.Y, dimension.Elevation),
+                netDxf.MathHelper.Transform(dimension.TextReferencePoint, dimension.Normal, dimension.Elevation),
                 dimension.Style?.TextHeight > 0 ? dimension.Style.TextHeight : 1,
                 dimension.TextRotation,
                 1.0,
                 GetColor(dimension.Color, dimension.Layer, dimension.Transparency),
                 dimension.Style?.TextStyle ?? TextStyle.Default,
+                normal: dimension.Normal,
                 styleEntity: dimension);
         }
 
@@ -1782,8 +1789,8 @@ namespace CadViewer3D.Load
             var layer = GetLayer(scene, shape.Layer?.Name);
             var size = (float)Math.Max(shape.Size, 1.0);
             var center = Map(shape.Position);
-            var right = new GpuVector3((float)Math.Cos(Common.Deg2Rad(shape.Rotation)), (float)Math.Sin(Common.Deg2Rad(shape.Rotation)), 0) * size;
-            var up = new GpuVector3(-right.Y, right.X, 0) * size;
+            var right = Map(TransformPlanarOffsetToWorld(size, 0, shape.Rotation, shape.Normal));
+            var up = Map(TransformPlanarOffsetToWorld(0, size, shape.Rotation, shape.Normal));
             var points = new[] { center - right - up, center + right - up, center + right + up, center - right + up };
             var loaded = AddLineStrip(scene, layer, points, shape, true);
             var shapeFile = shape.Style?.File;

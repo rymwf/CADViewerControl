@@ -184,6 +184,39 @@ namespace CadViewer3D.Load
             return Map(netDxf.MathHelper.Transform(value, normal, elevation));
         }
 
+        private static netDxf.Vector3 TransformOcsOffsetToWorld(double x, double y, netDxf.Vector3 normal)
+        {
+            if (Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon)
+                return new netDxf.Vector3(normal.Z < 0 ? -x : x, y, 0);
+
+            return netDxf.MathHelper.Transform(new netDxf.Vector2(x, y), normal, 0);
+        }
+
+        private static netDxf.Vector3 TransformPlanarOffsetToWorld(
+            double x,
+            double y,
+            double rotation,
+            netDxf.Vector3 normal)
+        {
+            var angle = Common.Deg2Rad(rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var rotated = new netDxf.Vector2(x * cos - y * sin, x * sin + y * cos);
+            return TransformOcsOffsetToWorld(rotated.X, rotated.Y, normal);
+        }
+
+        private static netDxf.Vector3 AddPlanarOffsetToWorld(
+            netDxf.Vector3 origin,
+            double x,
+            double y,
+            double rotation,
+            netDxf.Vector3 normal)
+        {
+            // Entity insertion points are already in WCS; only their rotated local offsets need the OCS basis.
+            var offset = TransformPlanarOffsetToWorld(x, y, rotation, normal);
+            return new netDxf.Vector3(origin.X + offset.X, origin.Y + offset.Y, origin.Z + offset.Z);
+        }
+
         private static GpuVector3 Map(netDxf.Vector2 value)
         {
             return new GpuVector3((float)value.X, (float)value.Y, 0f);

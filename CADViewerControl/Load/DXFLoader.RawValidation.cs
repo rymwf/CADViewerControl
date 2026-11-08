@@ -41,6 +41,9 @@ namespace CadViewer3D.Load
             double alignmentX = 0;
             double alignmentY = 0;
             double alignmentZ = 0;
+            double normalX = 0;
+            double normalY = 0;
+            double normalZ = 1;
             var hasPosition = false;
             var hasAlignmentPoint = false;
 
@@ -53,7 +56,18 @@ namespace CadViewer3D.Load
                     hasPosition && hasAlignmentPoint &&
                     !string.IsNullOrWhiteSpace(handle))
                 {
-                    alignmentPoints[handle] = new netDxf.Vector3(alignmentX, alignmentY, alignmentZ);
+                    // Raw TEXT alignment coordinates use OCS, while netDxf exposes Text.Position in WCS.
+                    var normal = new netDxf.Vector3(normalX, normalY, normalZ);
+                    if (netDxf.Vector3.IsZero(normal))
+                        normal = netDxf.Vector3.UnitZ;
+                    else
+                        normal = netDxf.Vector3.Normalize(normal);
+
+                    alignmentPoints[handle] = netDxf.MathHelper.Transform(
+                        new netDxf.Vector3(alignmentX, alignmentY, alignmentZ),
+                        normal,
+                        netDxf.CoordinateSystem.Object,
+                        netDxf.CoordinateSystem.World);
                 }
             }
 
@@ -72,6 +86,8 @@ namespace CadViewer3D.Load
                     handle = null;
                     horizontalAlignment = 0;
                     alignmentX = alignmentY = alignmentZ = 0;
+                    normalX = normalY = 0;
+                    normalZ = 1;
                     hasPosition = false;
                     hasAlignmentPoint = false;
 
@@ -122,6 +138,13 @@ namespace CadViewer3D.Load
                     if (groupCode == 11) alignmentX = alignmentCoordinate;
                     else if (groupCode == 21) alignmentY = alignmentCoordinate;
                     else alignmentZ = alignmentCoordinate;
+                }
+                else if (groupCode is 210 or 220 or 230 &&
+                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalCoordinate))
+                {
+                    if (groupCode == 210) normalX = normalCoordinate;
+                    else if (groupCode == 220) normalY = normalCoordinate;
+                    else normalZ = normalCoordinate;
                 }
             }
 

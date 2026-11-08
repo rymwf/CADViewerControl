@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -2146,6 +2147,152 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void TextNegativeNormalMirrorsItsGlyphsAcrossTheEntityPlane()
+    {
+        var upright = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10));
+        var reversed = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10)
+        {
+            Normal = new DxfVector3(0, 0, -1)
+        });
+
+        Assert.Equal(upright.Length, reversed.Length);
+        Assert.InRange(Math.Abs(reversed.Min(point => point.X) + upright.Max(point => point.X)), 0, 1e-3f);
+        Assert.InRange(Math.Abs(reversed.Max(point => point.X) + upright.Min(point => point.X)), 0, 1e-3f);
+        Assert.InRange(Math.Abs(reversed.Min(point => point.Y) - upright.Min(point => point.Y)), 0, 1e-3f);
+        Assert.InRange(Math.Abs(reversed.Max(point => point.Y) - upright.Max(point => point.Y)), 0, 1e-3f);
+    }
+
+    [Fact]
+    public void TextWithTiltedNormalRendersInItsThreeDimensionalPlane()
+    {
+        var vertices = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10)
+        {
+            Normal = new DxfVector3(0, 1, 0)
+        });
+
+        Assert.NotEmpty(vertices);
+        Assert.All(vertices, point => Assert.InRange(Math.Abs(point.Y), 0, 1e-3f));
+        Assert.True(vertices.Max(point => point.Z) - vertices.Min(point => point.Z) > 1);
+    }
+
+    [Fact]
+    public void MTextWithTiltedNormalRendersInItsThreeDimensionalPlane()
+    {
+        var vertices = LoadTextGeometry(new MText("L", netDxf.Vector2.Zero, 10)
+        {
+            Normal = new DxfVector3(0, 1, 0)
+        });
+
+        Assert.NotEmpty(vertices);
+        Assert.All(vertices, point => Assert.InRange(Math.Abs(point.Y), 0, 1e-3f));
+        Assert.True(vertices.Max(point => point.Z) - vertices.Min(point => point.Z) > 1);
+    }
+
+    [Fact]
+    public void AlignedTextTransformsItsRawOcsAlignmentPointToWorldCoordinates()
+    {
+        var path = Save(document =>
+            document.Entities.Add(new Text("ABCDEFGHIJKL", netDxf.Vector2.Zero, 10)));
+        var normal = new DxfVector3(0, 1, 0);
+        var rawInsertion = new DxfVector3(1, 2, 3);
+        var rawAlignment = new DxfVector3(101, 202, 3);
+
+        try
+        {
+            // DXF group 10/11 values are OCS; netDxf converts Text.Position to WCS when it reads the file.
+            var lines = File.ReadAllLines(path).ToList();
+            var textStart = Enumerable.Range(0, lines.Count - 1)
+                .Single(index => lines[index].Trim() == "0" && lines[index + 1].Trim() == "TEXT");
+            var nextEntity = textStart + 2;
+            while (nextEntity < lines.Count && lines[nextEntity].Trim() != "0")
+                nextEntity += 2;
+            var textEnd = nextEntity - 2;
+
+            void SetGroup(int code, double value)
+            {
+                var formatted = value.ToString("R", CultureInfo.InvariantCulture);
+                for (var index = textStart + 2; index <= textEnd; index += 2)
+                {
+                    if (int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture) != code)
+                        continue;
+
+                    lines[index + 1] = formatted;
+                    return;
+                }
+
+                lines.Insert(textEnd + 2, formatted);
+                lines.Insert(textEnd + 2, code.ToString(CultureInfo.InvariantCulture));
+                textEnd += 2;
+            }
+
+            SetGroup(10, rawInsertion.X);
+            SetGroup(20, rawInsertion.Y);
+            SetGroup(30, rawInsertion.Z);
+            SetGroup(11, rawAlignment.X);
+            SetGroup(21, rawAlignment.Y);
+            SetGroup(31, rawAlignment.Z);
+            SetGroup(72, 3);
+            SetGroup(73, 0);
+            SetGroup(210, normal.X);
+            SetGroup(220, normal.Y);
+            SetGroup(230, normal.Z);
+            File.WriteAllLines(path, lines);
+
+            var expectedStart = netDxf.MathHelper.Transform(
+                rawInsertion,
+                normal,
+                netDxf.CoordinateSystem.Object,
+                netDxf.CoordinateSystem.World);
+            var expectedEnd = netDxf.MathHelper.Transform(
+                rawAlignment,
+                normal,
+                netDxf.CoordinateSystem.Object,
+                netDxf.CoordinateSystem.World);
+
+            var spans = MeasureAlignedTextSpans(path, expectedStart, expectedEnd, normal);
+            Assert.True(spans.AxisSpan > 180, $"Expected aligned text along OCS X, got {spans.AxisSpan:F2} units.");
+            Assert.True(spans.SideSpan < spans.AxisSpan * 0.15f,
+                $"Expected text height perpendicular to its baseline, got {spans.SideSpan:F2} of {spans.AxisSpan:F2} units.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NegativeExtrusionMapsNonTextPlanarEntitiesThroughTheirOcs()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Polyline2D(
+            [
+                new Polyline2DVertex(1, 2),
+                new Polyline2DVertex(3, 2)
+            ])
+            {
+                Normal = new DxfVector3(0, 0, -1)
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var points = scene.Vertices.Select(vertex => vertex.Position).ToArray();
+
+            Assert.InRange(points.Min(point => point.X), -3.001, -2.999);
+            Assert.InRange(points.Max(point => point.X), -1.001, -0.999);
+            Assert.All(points, point => Assert.InRange(Math.Abs(point.Y - 2), 0, 1e-3f));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -3691,6 +3838,37 @@ public sealed class DxfLoaderTests
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
         document.Save(path);
         return path;
+    }
+
+    private static (float AxisSpan, float SideSpan) MeasureAlignedTextSpans(
+        string path,
+        DxfVector3 expectedStart,
+        DxfVector3 expectedEnd,
+        DxfVector3 normal)
+    {
+        var outcome = DXFLoader.Load(path);
+        Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage ?? "The aligned text DXF did not load.");
+        var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+        try
+        {
+            var entity = Assert.Single(scene.EntityMappings.Values);
+            var vertices = GetTextMeshRanges(scene, entity).SelectMany(range => range).ToArray();
+            Assert.NotEmpty(vertices);
+            static GpuVector3 ToGpu(DxfVector3 point) => new((float)point.X, (float)point.Y, (float)point.Z);
+
+            var axis = ToGpu(expectedEnd - expectedStart);
+            axis.Normalize();
+            var side = GpuVector3.Cross(ToGpu(normal), axis);
+            side.Normalize();
+            var origin = ToGpu(expectedStart);
+            var axisValues = vertices.Select(point => GpuVector3.Dot(point - origin, axis)).ToArray();
+            var sideValues = vertices.Select(point => GpuVector3.Dot(point - origin, side)).ToArray();
+            return (axisValues.Max() - axisValues.Min(), sideValues.Max() - sideValues.Min());
+        }
+        finally
+        {
+            scene.Dispose();
+        }
     }
 
     private static GpuVector3[] LoadTextGeometry(string value, bool multiline)
