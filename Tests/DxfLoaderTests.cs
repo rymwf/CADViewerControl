@@ -144,6 +144,10 @@ public sealed class DxfLoaderTests
 
             var quadFill = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
             Assert.Equal(6, quadFill.Length);
+            var quadFillMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes),
+                mesh => mesh.EntityHandle == handles[0] &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.True(quadFillMesh.IsFace3DFill);
             var quadEdges = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
             Assert.Equal(4, quadEdges.Length);
             var quadEdgePairs = quadEdges.Chunk(2).ToArray();
@@ -158,6 +162,71 @@ public sealed class DxfLoaderTests
             Assert.Contains(degenerateEdges, point => Nearly(point, 0, 20));
             Assert.Contains(degenerateEdges, point => Nearly(point, 10, 20));
             Assert.Empty(EntityPoints(scene, handles[2], OpenTK.Graphics.OpenGL.PrimitiveType.Lines));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ThreeDFaceFixtureKeepsFillClassificationInSpatialBatches()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "3dface.dxf");
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+        try
+        {
+            var fillMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.IsFace3DFill)
+                .ToArray();
+            var batches = scene.SpatialIndex!.Chunks.SelectMany(chunk => chunk.Batches).ToArray();
+
+            Assert.NotEmpty(fillMeshes);
+            Assert.All(fillMeshes, mesh =>
+                Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, mesh.primitiveType));
+            Assert.Contains(batches, batch => batch.Key.IsFace3DFill);
+            Assert.Contains(batches, batch => batch.Key.PrimitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines &&
+                                              !batch.Key.IsFace3DFill);
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Face3DFillClassificationSurvivesBlockTemplateInsertion()
+    {
+        var block = new Block("FaceBlock");
+        block.Entities.Add(new Face3D(
+            new DxfVector3(0, 0, 0),
+            new DxfVector3(10, 0, 0),
+            new DxfVector3(10, 10, 0),
+            new DxfVector3(0, 10, 0)));
+        var path = Save(document =>
+        {
+            document.Blocks.Add(block);
+            document.Entities.Add(new Insert(block, new DxfVector3(20, 0, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            try
+            {
+                var fillMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes),
+                    mesh => mesh.IsFace3DFill);
+                Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, fillMesh.primitiveType);
+                Assert.Contains(scene.SpatialIndex!.Chunks.SelectMany(chunk => chunk.Batches),
+                    batch => batch.Key.IsFace3DFill);
+            }
+            finally
+            {
+                scene.Dispose();
+            }
         }
         finally
         {

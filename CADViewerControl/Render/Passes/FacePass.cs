@@ -12,7 +12,10 @@ namespace CadViewer3D.Render.Passes
             if (depthOnly)
             {
                 GL.ColorMask(false, false, false, false);
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.SolidFacesOnly);
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.SolidFacesOnly with
+                {
+                    ExcludeFace3DFill = !descriptor.ShowFace3DFill
+                });
                 GL.ColorMask(true, true, true, true);
                 return;
             }
@@ -42,7 +45,10 @@ namespace CadViewer3D.Render.Passes
 
             // Style-affected geometry only; annotation fills are drawn stably below.
             LineRasterState.DrawWithLequalDepth(() =>
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations));
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
+                {
+                    ExcludeFace3DFill = !descriptor.ShowFace3DFill
+                }));
 
             if (xray)
                 GL.DepthMask(true);

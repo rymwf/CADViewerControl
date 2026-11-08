@@ -108,6 +108,7 @@ namespace CadViewer3D.Load
             internal bool TransparencyFollowsLayer { get; init; }
             internal bool KeepFilledInWireframe { get; init; }
             internal bool IsWipeout { get; init; }
+            internal bool IsFace3DFill { get; init; }
             internal int TextureIndex { get; init; } = -1;
         }
 
@@ -871,7 +872,8 @@ namespace CadViewer3D.Load
             bool keepFilledInWireframe = false,
             bool generateMeshEdges = true,
             EntityObject? styleEntity = null,
-            bool inheritLayerStyle = true)
+            bool inheritLayerStyle = true,
+            bool isFace3DFill = false)
         {
             if (points.Count < 3)
                 return false;
@@ -889,6 +891,7 @@ namespace CadViewer3D.Load
                 mesh.TransparencyFollowsLayer = false;
             }
             mesh.KeepFilledInWireframe = keepFilledInWireframe;
+            mesh.IsFace3DFill = isFace3DFill;
             mesh.GenerateMeshEdges = generateMeshEdges;
             for (var i = 0; i < validPointCount; i += 3)
             {

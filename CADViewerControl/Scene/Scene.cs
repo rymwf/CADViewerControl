@@ -338,6 +338,7 @@ namespace CadViewer3D.Scene
             public bool IncludeSolidFaces { get; init; }
             public bool IncludeNativeLines { get; init; }
             public bool IncludeMeshEdges { get; init; }
+            public bool ExcludeFace3DFill { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -426,6 +427,10 @@ namespace CadViewer3D.Scene
             public bool Accepts(ChunkDrawBatch batch)
             {
                 if (WipeoutFilter is bool wipeoutOnly && batch.Key.IsWipeout != wipeoutOnly)
+                    return false;
+
+                // The 3DFACE perimeter is separate native line geometry, so filtering affects only its fill.
+                if (ExcludeFace3DFill && batch.Key.IsFace3DFill)
                     return false;
 
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)

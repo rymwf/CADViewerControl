@@ -35,6 +35,7 @@ namespace CadViewer3D.Render.VisualStyles
         public required LightingModel LightingModel { get; init; }
         public required EdgeMode EdgeMode { get; init; }
         public float FaceOpacity { get; init; } = 1f;
+        public bool ShowFace3DFill { get; init; } = true;
         public ColorMode ColorMode { get; init; } = ColorMode.Object;
         public bool SketchyEnabled { get; init; }
 

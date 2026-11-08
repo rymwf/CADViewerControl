@@ -77,6 +77,9 @@ namespace CadViewer3D.Scene
         /// </summary>
         internal bool KeepFilledInWireframe;
 
+        /// <summary>Marks DXF 3DFACE fill triangles so wireframe styles can retain only the entity's edges.</summary>
+        internal bool IsFace3DFill;
+
         /// <summary>Wipeout boundary rendered in the final masking pass.</summary>
         internal bool IsWipeout;
 

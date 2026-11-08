@@ -198,6 +198,7 @@ namespace CadViewer3D.Scene
                 TransparencyFollowsLayer = mesh.TransparencyFollowsLayer,
                 KeepFilledInWireframe = mesh.KeepFilledInWireframe,
                 IsWipeout = mesh.IsWipeout,
+                IsFace3DFill = mesh.IsFace3DFill,
                 GenerateMeshEdges = mesh.GenerateMeshEdges,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,

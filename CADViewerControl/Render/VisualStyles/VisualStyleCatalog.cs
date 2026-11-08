@@ -16,6 +16,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
+                ShowFace3DFill = false,
                 ShowUcsIcon = false,
                 ShowCompass = false,
                 ShowLineweightAndLinetype = true,

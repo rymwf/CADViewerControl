@@ -21,6 +21,7 @@ public sealed class VisualStyleTests
         Assert.Equal(FaceMode.Solid, descriptor.FaceMode);
         Assert.Equal(LightingModel.Off, descriptor.LightingModel);
         Assert.Equal(EdgeMode.MeshEdges, descriptor.EdgeMode);
+        Assert.False(descriptor.ShowFace3DFill);
         Assert.False(descriptor.ShowUcsIcon);
         Assert.False(descriptor.ShowCompass);
         Assert.True(descriptor.ShowLineweightAndLinetype);
@@ -38,6 +39,24 @@ public sealed class VisualStyleTests
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(nativeLine));
         Assert.True(Scene.SceneDrawFilter.NativeLinesOnly.Accepts(nativePoint));
         Assert.True(Scene.SceneDrawFilter.MeshEdgesOnly.Accepts(meshEdge));
+    }
+
+    [Fact]
+    public void TwoDWireframeHidesOnlyFace3DFill()
+    {
+        var descriptor = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
+        var filter = Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
+        {
+            ExcludeFace3DFill = !descriptor.ShowFace3DFill
+        };
+        var face3DFill = CreateBatch(PrimitiveType.Triangles, isFace3DFill: true);
+        var ordinaryFace = CreateBatch(PrimitiveType.Triangles);
+        var face3DEdge = CreateBatch(PrimitiveType.Lines);
+
+        Assert.False(filter.Accepts(face3DFill));
+        Assert.True(filter.Accepts(ordinaryFace));
+        Assert.True(filter.Accepts(face3DEdge));
+        Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(face3DFill));
     }
 
     [Fact]
@@ -96,11 +115,13 @@ public sealed class VisualStyleTests
     private static ChunkDrawBatch CreateBatch(
         PrimitiveType primitiveType,
         DrawBatchKind kind = DrawBatchKind.Geometry,
-        bool isWipeout = false) => new()
+        bool isWipeout = false,
+        bool isFace3DFill = false) => new()
     {
         Chunk = new SpatialChunk(),
         Layer = new Layer("test"),
         LayerOrder = 0,
-        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind, IsWipeout: isWipeout),
+        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind,
+            IsWipeout: isWipeout, IsFace3DFill: isFace3DFill),
     };
 }

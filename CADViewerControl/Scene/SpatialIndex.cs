@@ -112,7 +112,8 @@ namespace CadViewer3D.Scene
         bool UsesIndices,
         DrawBatchKind Kind = DrawBatchKind.Geometry,
         bool KeepFilledInWireframe = false,
-        bool IsWipeout = false);
+        bool IsWipeout = false,
+        bool IsFace3DFill = false);
 
     internal sealed class ChunkDrawBatch
     {
@@ -412,11 +413,13 @@ namespace CadViewer3D.Scene
                             usesIndices,
                             DrawBatchKind.Geometry,
                             mesh.KeepFilledInWireframe,
-                            mesh.IsWipeout))
+                            mesh.IsWipeout,
+                            mesh.IsFace3DFill))
                         .OrderBy(group => group.Key.LineType)
                         .ThenBy(group => group.Key.TextureIndex)
                         .ThenBy(group => group.Key.PrimitiveType)
-                        .ThenBy(group => group.Key.KeepFilledInWireframe);
+                        .ThenBy(group => group.Key.KeepFilledInWireframe)
+                        .ThenBy(group => group.Key.IsFace3DFill);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
 
@@ -455,6 +458,8 @@ namespace CadViewer3D.Scene
                 result = left.Key.KeepFilledInWireframe.CompareTo(right.Key.KeepFilledInWireframe);
             if (result == 0)
                 result = left.Key.IsWipeout.CompareTo(right.Key.IsWipeout);
+            if (result == 0)
+                result = left.Key.IsFace3DFill.CompareTo(right.Key.IsFace3DFill);
             return result != 0 ? result : left.Chunk.Id.CompareTo(right.Chunk.Id);
         }
 

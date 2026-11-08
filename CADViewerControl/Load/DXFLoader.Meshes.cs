@@ -40,7 +40,7 @@ namespace CadViewer3D.Load
                 triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
 
             // The DXF perimeter carries hidden-edge flags; deriving lines from triangles adds the fill diagonal.
-            AddTriangles(scene, layer, triangles, face, generateMeshEdges: false);
+            AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true);
 
             var visibleEdges = new List<GpuVector3>(8);
             AddVisibleEdge(Face3DEdgeFlags.First, vertices[0], vertices[1]);
