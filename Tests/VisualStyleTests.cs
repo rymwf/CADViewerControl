@@ -41,6 +41,18 @@ public sealed class VisualStyleTests
     }
 
     [Fact]
+    public void WipeoutMeshesAreExcludedFromNormalPassesAndSelectedForMaskPass()
+    {
+        var wipeout = CreateBatch(PrimitiveType.Triangles, isWipeout: true);
+        var ordinaryFace = CreateBatch(PrimitiveType.Triangles);
+
+        Assert.False(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(wipeout));
+        Assert.False(Scene.SceneDrawFilter.SolidFacesOnly.Accepts(wipeout));
+        Assert.True(Scene.SceneDrawFilter.WipeoutsOnly.Accepts(wipeout));
+        Assert.False(Scene.SceneDrawFilter.WipeoutsOnly.Accepts(ordinaryFace));
+    }
+
+    [Fact]
     public void ViewerAndDemoDefaultToTwoDWireframeAndNormalizeUnknownSelection()
     {
         RunOnSta(() =>
@@ -83,11 +95,12 @@ public sealed class VisualStyleTests
 
     private static ChunkDrawBatch CreateBatch(
         PrimitiveType primitiveType,
-        DrawBatchKind kind = DrawBatchKind.Geometry) => new()
+        DrawBatchKind kind = DrawBatchKind.Geometry,
+        bool isWipeout = false) => new()
     {
         Chunk = new SpatialChunk(),
         Layer = new Layer("test"),
         LayerOrder = 0,
-        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind),
+        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind, IsWipeout: isWipeout),
     };
 }

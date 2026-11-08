@@ -17,6 +17,7 @@ namespace CadViewer3D.Scene
         public Vector3 Position;
         public Vector3 Normal = new Vector3(0, 0, 1);
         public Vector2 TexCoord;
+        public float DrawOrderBias;
 
         public Vertex() { }
 

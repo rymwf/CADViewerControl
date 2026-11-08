@@ -107,6 +107,7 @@ namespace CadViewer3D.Load
             internal required bool LineTypeIsByBlock { get; init; }
             internal bool TransparencyFollowsLayer { get; init; }
             internal bool KeepFilledInWireframe { get; init; }
+            internal bool IsWipeout { get; init; }
             internal int TextureIndex { get; init; } = -1;
         }
 
@@ -341,11 +342,15 @@ namespace CadViewer3D.Load
                 var mtextColumnLayouts = ReadMTextColumnLayouts(file, cancellationToken);
                 var textAlignmentPoints = ReadTextAlignmentPoints(file, cancellationToken);
                 var xclipFilters = ReadXClipFilters(file, cancellationToken);
+                document.Entities.ActiveLayout = Layout.ModelSpaceName;
+                var modelSpaceEntities = document.Entities.All.ToArray();
+                var drawOrderBiases = ReadDrawOrderBiases(
+                    file,
+                    modelSpaceEntities.Select(entity => entity.Handle).ToArray(),
+                    cancellationToken);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
-
-                document.Entities.ActiveLayout = Layout.ModelSpaceName;
 
                 stageWatch.Restart();
                 foreach (var dxfLayer in document.Layers)
@@ -371,7 +376,7 @@ namespace CadViewer3D.Load
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
-                foreach (var entity in document.Entities.All)
+                foreach (var entity in modelSpaceEntities)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -391,6 +396,17 @@ namespace CadViewer3D.Load
                         loadedEntityCount++;
                     else
                         skippedEntityCount++;
+
+                    if (drawOrderBiases.TryGetValue(entity.Handle, out var drawOrderBias))
+                    {
+                        // Each top-level entity gets one effective order; INSERT geometry inherits its INSERT's position.
+                        for (var vertexIndex = firstVertex; vertexIndex < scene.Vertices.Count; vertexIndex++)
+                        {
+                            var vertex = scene.Vertices[vertexIndex];
+                            vertex.DrawOrderBias = drawOrderBias;
+                            scene.Vertices[vertexIndex] = vertex;
+                        }
+                    }
 
                     // Infinite children count with their owning top-level entity, including block inserts.
                     var rootHasFiniteGeometry = scene.Vertices.Count > firstVertex || scene.ImageTextures.Count > firstTexture;
@@ -718,7 +734,8 @@ namespace CadViewer3D.Load
                 LineWidthIsByBlock = entity.Lineweight == Lineweight.ByBlock,
                 LineWidthIsByLayer = entity.Lineweight == Lineweight.ByLayer,
                 LineTypeIsByBlock = entity.Linetype?.IsByBlock == true,
-                TransparencyFollowsLayer = FollowsLayerTransparency(entity.Transparency)
+                TransparencyFollowsLayer = FollowsLayerTransparency(entity.Transparency),
+                IsWipeout = entity is Wipeout
             };
             layer.Meshes.Add(mesh);
 

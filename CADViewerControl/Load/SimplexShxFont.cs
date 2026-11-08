@@ -68,10 +68,7 @@ internal static class SimplexShxFont
 
     internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false)
     {
-        var path = BuildCenterline(text, height, vertical, out advanceWidth, out _);
-        if (path.PointCount > 0)
-            Widen(path, height);
-        return path;
+        return BuildCenterline(text, height, vertical, out advanceWidth, out _);
     }
 
     private static GraphicsPath BuildCenterline(
@@ -105,16 +102,6 @@ internal static class SimplexShxFont
         advanceX = renderer.CursorX * scale;
         advanceY = renderer.CursorY * scale;
         return path;
-    }
-
-    private static void Widen(GraphicsPath path, float height)
-    {
-        // SHX glyphs are centerline strokes; widen them before triangulation.
-        using var pen = new Pen(Color.Black, Math.Max(height * 0.05f, 0.5f));
-        pen.StartCap = LineCap.Round;
-        pen.EndCap = LineCap.Round;
-        pen.LineJoin = LineJoin.Round;
-        path.Widen(pen);
     }
 
     private static FontData Load()

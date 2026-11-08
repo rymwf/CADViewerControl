@@ -45,5 +45,20 @@ namespace CadViewer3D.Render.Passes
             if (blendWasEnabled)
                 GL.Enable(EnableCap.Blend);
         }
+
+        /// <summary>Allows expanded strokes to pass when they exactly match a coplanar face depth.</summary>
+        public static void DrawWithLequalDepth(Action draw)
+        {
+            GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
+            GL.DepthFunc(DepthFunction.Lequal);
+            try
+            {
+                draw();
+            }
+            finally
+            {
+                GL.DepthFunc((DepthFunction)previousDepthFunction);
+            }
+        }
     }
 }

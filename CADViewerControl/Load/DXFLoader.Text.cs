@@ -86,6 +86,7 @@ namespace CadViewer3D.Load
             var mirrorX = text.IsBackward || text.Style?.IsBackward == true;
             var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
             var insertionPoint = text.Position;
+            var alignmentWidth = text.Width;
             var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
@@ -95,44 +96,40 @@ namespace CadViewer3D.Load
                 if (Math.Abs(directionX) > Epsilon || Math.Abs(directionY) > Epsilon)
                 {
                     rotation = Math.Atan2(directionY, directionX) * 180.0 / Math.PI;
+                    alignmentWidth = Math.Sqrt(directionX * directionX + directionY * directionY);
                     // Aligned/Fit text mirrors between its two endpoints, so backward text starts at the second point.
                     if (mirrorX)
                         insertionPoint = alignmentPoint;
                 }
             }
 
-            var glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
-            var width = glyphBounds.Width * widthFactor;
-            if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && text.Width > 0 && width > Epsilon)
+            var advanceWidth = FontLoader.MeasureWidth(value, fontName, cjkFontName, height);
+            var width = advanceWidth * widthFactor;
+            // The second DXF alignment point defines the pen span; Text.Width may only hold netDxf's default value.
+            if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && alignmentWidth > 0 && width > Epsilon)
             {
-                var scale = text.Width / width;
+                var scale = alignmentWidth / width;
                 if (text.Alignment == TextAlignment.Aligned)
                     height *= (float)scale;
                 else
                     widthFactor *= scale;
-                width = text.Width;
-                glyphBounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
+                width = alignmentWidth;
             }
 
             var horizontalOffset = text.Alignment switch
             {
-                TextAlignment.TopCenter or TextAlignment.MiddleCenter or TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle => -(glyphBounds.Left * widthFactor + width / 2.0),
-                TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight => -(glyphBounds.Left * widthFactor + width),
-                TextAlignment.TopLeft or TextAlignment.MiddleLeft or TextAlignment.BottomLeft => -glyphBounds.Left * widthFactor,
+                TextAlignment.TopCenter or TextAlignment.MiddleCenter or TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle => -width / 2.0,
+                TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight => -width,
                 _ => 0.0
             };
-            // The alignment point is on the font box, and the glyph origin stays on the baseline.
-            // Top is the cap line. MiddleLeft/Center/Right (group 73 = 2) is half the uppercase height,
-            // whether or not this string has descenders. Middle (group 72 = 4) is the midpoint of
-            // this string's own glyph extents, so descenders pull it down. Bottom is the descender line.
-            var glyphTop = glyphBounds.Bottom;
-            var glyphBottom = glyphBounds.Top;
+            // Justification follows the pen advance and font cell metrics, so round glyphs and descenders do not move the baseline anchor.
+            var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height);
             var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height);
             var verticalOffset = text.Alignment switch
             {
-                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -height,
-                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => -height / 2.0,
-                TextAlignment.Middle => -(glyphTop + glyphBottom) / 2.0,
+                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -baselineAscent,
+                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => -baselineAscent / 2.0,
+                TextAlignment.Middle => -(baselineAscent - baselineDescent) / 2.0,
                 TextAlignment.BottomLeft or TextAlignment.BottomCenter or TextAlignment.BottomRight => baselineDescent,
                 _ => 0.0
             };
@@ -1396,8 +1393,13 @@ namespace CadViewer3D.Load
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
 
-            var path = FontLoader.GetFontPath(value, fontNameOverride ?? GetFontName(style), GetCjkFontName(style), (float)height, vertical);
-            if (path.Length < 6)
+            var geometry = FontLoader.GetFontGeometry(
+                value,
+                fontNameOverride ?? GetFontName(style),
+                GetCjkFontName(style),
+                (float)height,
+                vertical);
+            if (geometry.OutlineTriangles.Length < 6 && geometry.ShapeLineSegments.Length < 4)
                 return false;
 
             var angle = Common.Deg2Rad(rotation);
@@ -1406,31 +1408,77 @@ namespace CadViewer3D.Load
             // Positive oblique leans +Y toward +X. Width factor scales x first; the shear
             // offset stays in unscaled font space, and y = 0 (the baseline) does not move.
             var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
-            var points = new List<GpuVector3>(path.Length / 2);
-            for (var i = 0; i < path.Length; i += 2)
+            List<GpuVector3> TransformVertices(float[] vertices)
             {
-                var x = path[i] * (float)widthFactor;
-                var y = path[i + 1];
-                x += y * obliqueShear;
-                // TEXT alignment moves the outline origin away from the DXF insertion anchor.
-                if (mirrorX)
-                    x = (float)(2 * mirrorOriginX - x);
-                if (mirrorY)
-                    y = (float)(2 * mirrorOriginY - y);
-                points.Add(Map(new netDxf.Vector3(
-                    position.X + x * cos - y * sin,
-                    position.Y + x * sin + y * cos,
-                    position.Z)));
+                var points = new List<GpuVector3>(vertices.Length / 2);
+                for (var i = 0; i < vertices.Length; i += 2)
+                {
+                    var x = vertices[i] * (float)widthFactor;
+                    var y = vertices[i + 1];
+                    x += y * obliqueShear;
+                    // TEXT alignment moves the glyph origin away from the DXF insertion anchor.
+                    if (mirrorX)
+                        x = (float)(2 * mirrorOriginX - x);
+                    if (mirrorY)
+                        y = (float)(2 * mirrorOriginY - y);
+                    points.Add(Map(new netDxf.Vector3(
+                        position.X + x * cos - y * sin,
+                        position.Y + x * sin + y * cos,
+                        position.Z)));
+                }
+
+                return points;
             }
-            return AddTriangles(
-                scene,
-                layer,
-                points,
-                new Line(),
-                color,
-                keepFilledInWireframe: true,
-                styleEntity: styleEntity,
-                inheritLayerStyle: styleEntity != null);
+
+            var loaded = false;
+            if (geometry.OutlineTriangles.Length >= 6)
+            {
+                loaded |= AddTriangles(
+                    scene,
+                    layer,
+                    TransformVertices(geometry.OutlineTriangles),
+                    new Line(),
+                    color,
+                    keepFilledInWireframe: true,
+                    styleEntity: styleEntity,
+                    inheritLayerStyle: styleEntity != null);
+            }
+
+            if (geometry.ShapeLineSegments.Length >= 4)
+            {
+                loaded |= AddTextLineSegments(
+                    scene,
+                    layer,
+                    TransformVertices(geometry.ShapeLineSegments),
+                    color,
+                    styleEntity);
+            }
+
+            return loaded;
+        }
+
+        private static bool AddTextLineSegments(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> points,
+            uint color,
+            EntityObject? styleEntity)
+        {
+            if (points.Count < 2)
+                return false;
+
+            var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color);
+            if (styleEntity == null)
+            {
+                mesh.ColorIsByLayer = false;
+                mesh.LineWidthIsByLayer = false;
+                mesh.TransparencyFollowsLayer = false;
+            }
+
+            foreach (var point in points)
+                scene.Vertices.Add(new ViewerVertex(point));
+            mesh.vertexCount = (uint)points.Count;
+            return true;
         }
 
         private static string GetFontName(TextStyle? style)

@@ -172,6 +172,8 @@ namespace CadViewer3D.Load
                         LineTypeIsByBlock = mesh.LineTypeIsByBlock,
                         TransparencyFollowsLayer = mesh.TransparencyFollowsLayer,
                         KeepFilledInWireframe = mesh.KeepFilledInWireframe,
+                        // Preserve the final-pass mask classification through block baking and insertion.
+                        IsWipeout = mesh.IsWipeout,
                         TextureIndex = mesh.TextureIndex
                     });
                 }
@@ -261,7 +263,8 @@ namespace CadViewer3D.Load
                     LineWidthIsByLayer = piece.LineWidthIsByLayer && !adoptsLayer,
                     LineTypeIsByBlock = piece.LineTypeIsByBlock,
                     TransparencyFollowsLayer = piece.TransparencyFollowsLayer && !adoptsLayer,
-                    KeepFilledInWireframe = piece.KeepFilledInWireframe
+                    KeepFilledInWireframe = piece.KeepFilledInWireframe,
+                    IsWipeout = piece.IsWipeout
                 };
                 layer.Meshes.Add(mesh);
 

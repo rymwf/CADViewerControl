@@ -88,12 +88,28 @@ namespace CadViewer3D.Load
 
         public static float[] GetFontPath(string text, string latinFontName, string cjkFontName, float size, bool vertical = false)
         {
-            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical);
-            return TriangulatePath(path);
+            return GetFontGeometry(text, latinFontName, cjkFontName, size, vertical).OutlineTriangles;
+        }
+
+        internal readonly record struct FontGeometry(float[] OutlineTriangles, float[] ShapeLineSegments);
+
+        internal static FontGeometry GetFontGeometry(
+            string text,
+            string latinFontName,
+            string cjkFontName,
+            float size,
+            bool vertical = false)
+        {
+            using var shapePath = new GraphicsPath();
+            using var outlinePath = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical, shapePath);
+            return new FontGeometry(TriangulatePath(outlinePath), GetLineSegments(shapePath));
         }
 
         private static float[] TriangulatePath(GraphicsPath path)
         {
+            if (path.PointCount < 3)
+                return [];
+
             // Round caps and TrueType outlines are cubics. PathPoints holds the control
             // polygon, so tessellating it directly pulls a cap toward a distant endpoint
             // (the Simplex "p" bowl then meets the stem ends). Flatten samples the curve.
@@ -113,6 +129,52 @@ namespace CadViewer3D.Load
 
             // Font outlines use both contour directions for glyphs and counters.
             Common.Triangulate(subPaths, LibTessDotNet.WindingRule.NonZero, out List<float> vertices);
+            return vertices.ToArray();
+        }
+
+        private static float[] GetLineSegments(GraphicsPath path)
+        {
+            if (path.PointCount < 2)
+                return [];
+
+            path.Flatten(null, 0.05f);
+            var points = path.PathPoints;
+            var types = path.PathTypes;
+            var vertices = new List<float>();
+            PointF figureStart = default;
+            PointF previous = default;
+            var hasPrevious = false;
+
+            for (var index = 0; index < points.Length; index++)
+            {
+                var point = points[index];
+                var type = (PathPointType)(types[index] & (byte)PathPointType.PathTypeMask);
+                if (type == PathPointType.Start)
+                {
+                    figureStart = previous = point;
+                    hasPrevious = true;
+                    continue;
+                }
+
+                if (!hasPrevious)
+                    continue;
+
+                vertices.Add(previous.X);
+                vertices.Add(previous.Y);
+                vertices.Add(point.X);
+                vertices.Add(point.Y);
+                previous = point;
+
+                if ((types[index] & (byte)PathPointType.CloseSubpath) != 0)
+                {
+                    vertices.Add(point.X);
+                    vertices.Add(point.Y);
+                    vertices.Add(figureStart.X);
+                    vertices.Add(figureStart.Y);
+                    hasPrevious = false;
+                }
+            }
+
             return vertices.ToArray();
         }
 
@@ -305,7 +367,8 @@ namespace CadViewer3D.Load
             string cjkFontName,
             float size,
             out float advanceWidth,
-            bool vertical = false)
+            bool vertical = false,
+            GraphicsPath? shapePath = null)
         {
             var path = new GraphicsPath();
             advanceWidth = 0;
@@ -354,7 +417,7 @@ namespace CadViewer3D.Load
                         using var transform = new Matrix();
                         transform.Translate(offsetX, 0);
                         shxSegment.Transform(transform);
-                        path.AddPath(shxSegment, false);
+                        (shapePath ?? path).AddPath(shxSegment, false);
                     }
                     offsetX += shxAdvance;
                     run.Clear();

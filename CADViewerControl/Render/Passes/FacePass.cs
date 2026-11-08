@@ -23,8 +23,9 @@ namespace CadViewer3D.Render.Passes
                 // coverage does not darken into the transparent/black clear color.
                 // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
                 LineRasterState.SetWidth(1f);
-                LineRasterState.DrawOpaque(() =>
-                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly));
+                LineRasterState.DrawWithLequalDepth(() =>
+                    LineRasterState.DrawOpaque(() =>
+                        scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly)));
                 LineRasterState.SetWidth(1f);
 
                 // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
@@ -40,7 +41,8 @@ namespace CadViewer3D.Render.Passes
             }
 
             // Style-affected geometry only; annotation fills are drawn stably below.
-            scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations);
+            LineRasterState.DrawWithLequalDepth(() =>
+                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations));
 
             if (xray)
                 GL.DepthMask(true);

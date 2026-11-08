@@ -289,7 +289,7 @@ namespace CadViewer3D.Scene
             foreach (var layer in Layers)
             foreach (var mesh in layer.Meshes)
             {
-                if (!mesh.GenerateMeshEdges || mesh.KeepFilledInWireframe)
+                if (!mesh.GenerateMeshEdges || mesh.KeepFilledInWireframe || mesh.IsWipeout)
                     continue;
                 if (IsTriangleMesh(mesh.primitiveType) && mesh.vertexCount >= 3 && !mesh.HasMeshEdges)
                     return true;
@@ -340,6 +340,8 @@ namespace CadViewer3D.Scene
             public bool IncludeMeshEdges { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
+            /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
+            public bool? WipeoutFilter { get; init; }
 
             public static SceneDrawFilter AllGeometry => new()
             {
@@ -355,6 +357,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
                 IncludeFilledAnnotations = true,
+                WipeoutFilter = false,
             };
 
             /// <summary>Shaded bodies + curves without TEXT/MTEXT fills (drawn in a stable pass).</summary>
@@ -364,6 +367,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
                 IncludeFilledAnnotations = false,
+                WipeoutFilter = false,
             };
 
             public static SceneDrawFilter NativeLinesOnly => new()
@@ -372,6 +376,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
                 IncludeFilledAnnotations = false,
+                WipeoutFilter = false,
             };
 
             /// <summary>Wireframe / Hidden: CAD curves as lines, annotation glyphs still filled.</summary>
@@ -381,6 +386,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = true,
                 IncludeMeshEdges = false,
                 IncludeFilledAnnotations = true,
+                WipeoutFilter = false,
             };
 
             public static SceneDrawFilter FilledAnnotationsOnly => new()
@@ -389,6 +395,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = false,
                 IncludeMeshEdges = false,
                 IncludeFilledAnnotations = true,
+                WipeoutFilter = false,
             };
 
             public static SceneDrawFilter MeshEdgesOnly => new()
@@ -397,6 +404,7 @@ namespace CadViewer3D.Scene
                 IncludeNativeLines = false,
                 IncludeMeshEdges = true,
                 IncludeFilledAnnotations = false,
+                WipeoutFilter = false,
             };
 
             public static SceneDrawFilter SolidFacesOnly => new()
@@ -406,10 +414,20 @@ namespace CadViewer3D.Scene
                 IncludeMeshEdges = false,
                 // Depth pre-pass should occlude with annotation fills too.
                 IncludeFilledAnnotations = true,
+                WipeoutFilter = false,
+            };
+
+            public static SceneDrawFilter WipeoutsOnly => new()
+            {
+                IncludeSolidFaces = true,
+                WipeoutFilter = true,
             };
 
             public bool Accepts(ChunkDrawBatch batch)
             {
+                if (WipeoutFilter is bool wipeoutOnly && batch.Key.IsWipeout != wipeoutOnly)
+                    return false;
+
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
                     return IncludeMeshEdges;
 

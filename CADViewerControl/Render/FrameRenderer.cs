@@ -47,6 +47,8 @@ namespace CadViewer3D.Render
                 GL.DepthMask(true);
             }
 
+            WipeoutPass.Execute(renderer, scene, frustum);
+
             OverlayPass.Execute(renderer, descriptor, ucsScene, compassScene, frustum, selectionScene);
         }
     }

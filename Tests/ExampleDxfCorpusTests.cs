@@ -64,7 +64,7 @@ public sealed class ExampleDxfCorpusTests
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
             ["VP4.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
             ["wipeout_door.dxf"] = new(DxfLoadStatus.PartialSuccess, 149, 0, 5),
-            ["wipeout_random.dxf"] = new(DxfLoadStatus.PartialSuccess, 30, 1, 1),
+            ["wipeout_random.dxf"] = new(DxfLoadStatus.PartialSuccess, 31, 0, 1),
             ["xclip.dxf"] = new(DxfLoadStatus.Success, 18, 0, 0)
         };
 
@@ -104,6 +104,123 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
 
         Assert.Equal(expectedPaths, actualPaths);
+    }
+
+    [Fact]
+    public void WipeoutRandomLoadsTwoCornerRectangularBoundary()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_random.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes),
+                mesh => mesh.EntityHandle == "4B" && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var positions = outcome.Scene.Vertices
+                .Skip(mesh.vertexOffset)
+                .Take(checked((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+
+            Assert.Equal(6, positions.Length);
+            Assert.Equal(30f, positions.Min(point => point.X));
+            Assert.Equal(70f, positions.Max(point => point.X));
+            Assert.Equal(30f, positions.Min(point => point.Y));
+            Assert.Equal(70f, positions.Max(point => point.Y));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WipeoutRandomUsesDefaultEntityDrawOrderWhenNoSortentsTableExists()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_random.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).ToArray();
+            float BiasFor(string handle)
+            {
+                Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
+                var indices = new List<int>();
+                foreach (var mesh in meshes)
+                {
+                    if (mesh.SceneEntityId == entityId)
+                        indices.AddRange(Enumerable.Range(mesh.vertexOffset, checked((int)mesh.vertexCount)));
+                    foreach (var range in mesh.PickRanges.Where(range => range.SceneEntityId == entityId))
+                        indices.AddRange(Enumerable.Range(
+                            mesh.vertexOffset + checked((int)range.FirstVertex),
+                            checked((int)range.VertexCount)));
+                }
+                Assert.NotEmpty(indices);
+                return indices.Max(index => outcome.Scene.Vertices[index].DrawOrderBias);
+            }
+
+            Assert.True(BiasFor("4B") > BiasFor("4A"));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WipeoutDoorBlockInstancesRetainMaskClassification()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.IsWipeout);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WipeoutDoorSortentsTableKeepsWallGeometryInFrontOfMask()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).ToArray();
+            float BiasFor(string handle)
+            {
+                Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
+                var entityVertices = new List<int>();
+                foreach (var mesh in meshes)
+                {
+                    if (mesh.SceneEntityId == entityId)
+                        entityVertices.AddRange(Enumerable.Range(mesh.vertexOffset, checked((int)mesh.vertexCount)));
+                    foreach (var range in mesh.PickRanges.Where(range => range.SceneEntityId == entityId))
+                        entityVertices.AddRange(Enumerable.Range(
+                            mesh.vertexOffset + checked((int)range.FirstVertex),
+                            checked((int)range.VertexCount)));
+                }
+                Assert.NotEmpty(entityVertices);
+                return entityVertices.Max(index => outcome.Scene.Vertices[index].DrawOrderBias);
+            }
+
+            Assert.True(BiasFor("505") > BiasFor("504"));
+            Assert.True(BiasFor("506") > BiasFor("504"));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
     }
 
     [Theory]
@@ -223,24 +340,31 @@ public sealed class ExampleDxfCorpusTests
 
     private static OpenTK.Mathematics.Vector3[] GetEntityTextVertices(Scene scene, string handle)
     {
-        var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
-        var meshIds = entity.MeshIds.ToHashSet();
-        return scene.Layers.SelectMany(layer => layer.Meshes)
-            .Where(mesh => meshIds.Contains(mesh.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-            .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
-            .Select(vertex => vertex.Position)
+        return GetEntityTextMeshVertices(scene, handle)
+            .SelectMany(mesh => mesh)
             .ToArray();
     }
 
     private static OpenTK.Mathematics.Vector3[][] GetEntityTextMeshVertices(Scene scene, string handle)
     {
         var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
-        var meshIds = entity.MeshIds.ToHashSet();
         return scene.Layers.SelectMany(layer => layer.Meshes)
-            .Where(mesh => meshIds.Contains(mesh.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-            .Select(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
-                .Select(vertex => vertex.Position)
-                .ToArray())
+            .SelectMany(mesh =>
+            {
+                if (mesh.PickRanges.Count > 0)
+                {
+                    return mesh.PickRanges
+                        .Where(range => range.SceneEntityId == entity.Id)
+                        .Select(range => scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)
+                            .ToArray());
+                }
+
+                return mesh.SceneEntityId == entity.Id
+                    ? [scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray()]
+                    : Array.Empty<OpenTK.Mathematics.Vector3[]>();
+            })
             .Where(vertices => vertices.Length > 0)
             .ToArray();
     }
@@ -519,7 +643,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var source = sourceTexts[handle];
                 Assert.Equal(alignment, source.Alignment.ToString());
-                AssertAnchorMatchesBox(outcome.Scene!, sourceBoxes[boxHandle], handle, source.Position.X, alignment);
+                AssertTextAnchorMatchesBaseline(outcome.Scene!, sourceBoxes[boxHandle], source, alignment);
             }
         }
         finally
@@ -553,7 +677,48 @@ public sealed class ExampleDxfCorpusTests
                     : points.Min(point => point.X);
             Assert.True(
                 Math.Abs(actualAnchor - boxAnchor) <= 2.0,
-                $"{handle} ({alignment}) rendered anchor {actualAnchor}; expected box edge/center {boxAnchor}.");
+                $"{handle} ({alignment}) rendered anchor {actualAnchor}; expected box edge/center {boxAnchor}. Bounds {points.Min(point => point.X)}..{points.Max(point => point.X)}, vertices {points.Length}, source X {sourceAnchorX}.");
+        }
+
+        static void AssertTextAnchorMatchesBaseline(
+            Scene scene,
+            netDxf.Entities.Polyline2D box,
+            netDxf.Entities.Text source,
+            string alignment)
+        {
+            var boxXs = box.Vertexes.Select(vertex => vertex.Position.X).ToArray();
+            var boxAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                ? (boxXs.Min() + boxXs.Max()) / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal) ? boxXs.Max() : boxXs.Min();
+            Assert.InRange(Math.Abs(source.Position.X - boxAnchor), 0, 2.0);
+            Assert.InRange(Math.Abs(source.Rotation), 0, 1e-8);
+
+            var fontFile = source.Style?.FontFile;
+            var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
+                           string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
+                ? SimplexShxFont.FontName
+                : source.Style?.FontFamilyName ?? "Arial";
+            var geometry = FontLoader.GetFontGeometry(source.Value, fontName, "FangSong", (float)source.Height);
+            var localXs = geometry.OutlineTriangles.Concat(geometry.ShapeLineSegments)
+                .Where((_, index) => index % 2 == 0)
+                .ToArray();
+            Assert.NotEmpty(localXs);
+
+            var widthFactor = source.WidthFactor;
+            var advance = FontLoader.MeasureWidth(source.Value, fontName, "FangSong", (float)source.Height) * widthFactor;
+            var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -advance / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal) ? -advance
+                : 0.0;
+            var localAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                ? (localXs.Min() + localXs.Max()) * widthFactor / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal) ? localXs.Max() * widthFactor : localXs.Min() * widthFactor;
+            var expectedAnchor = source.Position.X + offset + localAnchor;
+            var points = GetEntityTextVertices(scene, source.Handle!);
+            Assert.NotEmpty(points);
+            var actualAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
+                ? (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal) ? points.Max(point => point.X) : points.Min(point => point.X);
+            Assert.InRange(Math.Abs(actualAnchor - expectedAnchor), 0, 0.02);
         }
     }
 
@@ -755,7 +920,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var renderedBaseline = lineVertices[index].Max(vertex => vertex.Y) - glyphBounds.Bottom;
                 var referenceBaseline = referenceLines[index].StartPoint.Y;
-                // MeasureBounds reports the bezier control polygon. The mesh is the flattened stroke, so its top sits slightly inside that box.
+                // Both the measured SHX centerline and rendered segments use the same baseline coordinate system.
                 Assert.True(
                     Math.Abs(renderedBaseline - referenceBaseline) <= 0.4,
                     $"39E line {index + 1} baseline {renderedBaseline} does not match {referenceLines[index].Handle} at {referenceBaseline}.");
@@ -831,7 +996,7 @@ public sealed class ExampleDxfCorpusTests
                 .ToArray();
             var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
 
-            Assert.Equal(2, textMeshes.Length);
+            Assert.Equal(3, textMeshes.Length);
             Assert.InRange(points.Min(point => point.X), 222.0, 222.1);
             Assert.InRange(points.Max(point => point.X), 222.1, 308.0);
             Assert.InRange(textCenterX, 222.0, 308.0);
@@ -851,13 +1016,35 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var aligned = Assert.Single(outcome.Scene!.Entities, entity => entity.Handle == "43");
-            var fitted = Assert.Single(outcome.Scene.Entities, entity => entity.Handle == "45");
+            var source = netDxf.DxfDocument.Load(path)!;
+            AssertTextAxisFollowsBaseline("43", "44", "Aligned");
+            AssertTextAxisFollowsBaseline("45", "46", "Fit");
 
-            Assert.True(aligned.AABB.Max.Y - aligned.AABB.Min.Y > 4.5f,
-                "Aligned text should rise along the vector between its two alignment points.");
-            Assert.True(fitted.AABB.Max.Y - fitted.AABB.Min.Y > 4.5f,
-                "Fit text should rise along the vector between its two alignment points.");
+            void AssertTextAxisFollowsBaseline(string textHandle, string baselineHandle, string alignment)
+            {
+                var baseline = source.Entities.All.OfType<netDxf.Entities.Line>()
+                    .Single(entity => entity.Handle == baselineHandle);
+                var expectedAngle = Math.Atan2(
+                    baseline.EndPoint.Y - baseline.StartPoint.Y,
+                    baseline.EndPoint.X - baseline.StartPoint.X);
+                var points = GetEntityTextVertices(outcome.Scene!, textHandle);
+                Assert.NotEmpty(points);
+
+                var meanX = points.Average(point => (double)point.X);
+                var meanY = points.Average(point => (double)point.Y);
+                var covarianceXX = points.Average(point => Math.Pow(point.X - meanX, 2));
+                var covarianceYY = points.Average(point => Math.Pow(point.Y - meanY, 2));
+                var covarianceXY = points.Average(point => (point.X - meanX) * (point.Y - meanY));
+                var actualAngle = 0.5 * Math.Atan2(2 * covarianceXY, covarianceXX - covarianceYY);
+                var angleDifference = Math.Abs(Math.Atan2(
+                    Math.Sin(actualAngle - expectedAngle),
+                    Math.Cos(actualAngle - expectedAngle)));
+                angleDifference = Math.Min(angleDifference, Math.PI - angleDifference);
+
+                Assert.True(
+                    angleDifference < Math.PI / 60,
+                    $"{alignment} text's visible geometry should follow baseline angle {expectedAngle * 180 / Math.PI:F1}°; measured {actualAngle * 180 / Math.PI:F1}°.");
+            }
         }
         finally
         {

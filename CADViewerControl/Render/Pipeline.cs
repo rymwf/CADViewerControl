@@ -279,6 +279,7 @@ namespace CadViewer3D.Render
 layout(location=0) in vec3 vPosition;
 layout(location=1) in vec3 vNormal;
 layout(location=3) in uvec4 vInstanceAttribute;
+layout(location=4) in float vDrawOrderBias;
 
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
@@ -308,6 +309,7 @@ void main()
         pos += jitter;
     }
     gl_Position = viewProj*vec4(pos, 1);
+    gl_Position.z -= vDrawOrderBias * gl_Position.w;
     vsColor= unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
 }
@@ -370,7 +372,7 @@ void main()
             vi.componentCount = 3;
             vi.type = VertexAttribPointerType.Float;
             vi.normalized = false;
-            vi.stride = sizeof(float) * 8;
+            vi.stride = sizeof(float) * 9;
             vi.offset = 0;
             vertexInputAttributes.Add(vi);
 
@@ -382,7 +384,7 @@ void main()
             vi.binding = 0;
             vi.componentCount = 2;
             vi.type = VertexAttribPointerType.Float;
-            vi.stride = sizeof(float) * 8;
+            vi.stride = sizeof(float) * 9;
             vi.offset = sizeof(float) * 6;
             vertexInputAttributes.Add(vi);
 
@@ -393,6 +395,15 @@ void main()
             vi.stride = Unsafe.SizeOf<InstanceAttribute>();
             vi.offset = 0;
             vi.divisor = 1;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 4;
+            vi.binding = 0;
+            vi.componentCount = 1;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 9;
+            vi.offset = sizeof(float) * 8;
+            vi.divisor = 0;
             vertexInputAttributes.Add(vi);
         }
     }
@@ -406,6 +417,7 @@ layout(location=0) in vec3 vPosition;
 layout(location=1) in vec3 vNormal;
 layout(location=2) in vec2 vTexCoord;
 layout(location=3) in uvec4 vInstanceAttribute;
+layout(location=4) in float vDrawOrderBias;
 
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec2 vsTexCoord;
@@ -436,6 +448,7 @@ void main()
         pos += jitter;
     }
     gl_Position = viewProj * vec4(pos, 1);
+    gl_Position.z -= vDrawOrderBias * gl_Position.w;
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsTexCoord = vTexCoord;
     vsNormal = vNormal;
@@ -503,7 +516,7 @@ void main()
                 binding = 0,
                 componentCount = 3,
                 type = VertexAttribPointerType.Float,
-                stride = sizeof(float) * 8,
+                stride = sizeof(float) * 9,
                 offset = 0
             });
             vertexInputAttributes.Add(new VertexInputAttributeDescription
@@ -512,7 +525,7 @@ void main()
                 binding = 0,
                 componentCount = 3,
                 type = VertexAttribPointerType.Float,
-                stride = sizeof(float) * 8,
+                stride = sizeof(float) * 9,
                 offset = sizeof(float) * 3
             });
             vertexInputAttributes.Add(new VertexInputAttributeDescription
@@ -521,7 +534,7 @@ void main()
                 binding = 0,
                 componentCount = 2,
                 type = VertexAttribPointerType.Float,
-                stride = sizeof(float) * 8,
+                stride = sizeof(float) * 9,
                 offset = sizeof(float) * 6
             });
             vertexInputAttributes.Add(new VertexInputAttributeDescription
@@ -533,6 +546,15 @@ void main()
                 stride = Unsafe.SizeOf<InstanceAttribute>(),
                 offset = 0,
                 divisor = 1
+            });
+            vertexInputAttributes.Add(new VertexInputAttributeDescription
+            {
+                location = 4,
+                binding = 0,
+                componentCount = 1,
+                type = VertexAttribPointerType.Float,
+                stride = sizeof(float) * 9,
+                offset = sizeof(float) * 8
             });
         }
     }
@@ -696,6 +718,7 @@ void main()
 layout(location=0) in vec3 vPosition;
 layout(location=1) in vec3 vNormal;
 layout(location=3) in uvec4 vInstanceAttribute;
+layout(location=4) in float vDrawOrderBias;
 
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
@@ -722,6 +745,7 @@ void main()
         pos += jitter;
     }
     gl_Position = viewProj * vec4(pos, 1);
+    gl_Position.z -= vDrawOrderBias * gl_Position.w;
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
     vsLineWidth = uintBitsToFloat(vInstanceAttribute.y);
@@ -746,9 +770,6 @@ void EmitCorner(vec4 clip, vec2 ndcOffset)
 {
     vec2 ndc = clip.xy / clip.w + ndcOffset;
     gl_Position = vec4(ndc * clip.w, clip.z, clip.w);
-    // Quads ignore polygon-offset-line. A clip-space bias keeps the stroke
-    // in front of a coplanar hatch without changing its pixel width.
-    gl_Position.z -= 1e-4 * gl_Position.w;
     EmitVertex();
 }
 
@@ -835,7 +856,7 @@ void main()
             vi.componentCount = 3;
             vi.type = VertexAttribPointerType.Float;
             vi.normalized = false;
-            vi.stride = sizeof(float) * 8;
+            vi.stride = sizeof(float) * 9;
             vi.offset = 0;
             vertexInputAttributes.Add(vi);
 
@@ -849,7 +870,7 @@ void main()
             vi.binding = 0;
             vi.componentCount = 2;
             vi.type = VertexAttribPointerType.Float;
-            vi.stride = sizeof(float) * 8;
+            vi.stride = sizeof(float) * 9;
             vi.offset = sizeof(float) * 6;
             vi.divisor = 0;
             vertexInputAttributes.Add(vi);
@@ -861,6 +882,15 @@ void main()
             vi.stride = Unsafe.SizeOf<InstanceAttribute>();
             vi.offset = 0;
             vi.divisor = 1;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 4;
+            vi.binding = 0;
+            vi.componentCount = 1;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 9;
+            vi.offset = sizeof(float) * 8;
+            vi.divisor = 0;
             vertexInputAttributes.Add(vi);
         }
     }

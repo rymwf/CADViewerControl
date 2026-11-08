@@ -704,8 +704,11 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             var textLayer = outcome.Scene!.Layers.Single(layer => layer.Name == "TextLayer");
             var defaultLayer = outcome.Scene.Layers.Single(layer => layer.Name == "0");
-            Assert.Contains(textLayer.Meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
-            Assert.DoesNotContain(defaultLayer.Meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var textEntity = Assert.Single(outcome.Scene.Entities, entity => entity.EntityType == "Text");
+            var textGeometry = textLayer.Meshes.Where(mesh => mesh.SceneEntityId == textEntity.Id &&
+                mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.NotEmpty(textGeometry);
+            Assert.DoesNotContain(defaultLayer.Meshes, mesh => mesh.SceneEntityId == textEntity.Id);
 
             outcome.Scene.Dispose();
         }
@@ -773,7 +776,9 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Text("EDGE", new netDxf.Vector2(0, 0), 10));
+            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("EDGE", new netDxf.Vector2(0, 0), 10) { Style = style });
         });
 
         try
@@ -803,21 +808,32 @@ public sealed class DxfLoaderTests
     [Fact]
     public void CenteredTextUsesItsAlignmentPointAsTheHorizontalCenter()
     {
-        var text = new Text("CENTER", new netDxf.Vector2(100, 20), 10)
+        var text = new Text("X", new netDxf.Vector2(100, 20), 10)
         {
-            Alignment = TextAlignment.BaselineCenter
+            Alignment = TextAlignment.BaselineCenter,
+            Style = new netDxf.Tables.TextStyle("CenteredSimplex", "simplex.shx")
         };
-        var path = Save(document => document.Entities.Add(text));
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(text.Style!);
+            document.Entities.Add(text);
+        });
 
         try
         {
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
+            var geometry = FontLoader.GetFontGeometry("X", SimplexShxFont.FontName, "FangSong", 10);
+            var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
+                .Select(index => geometry.ShapeLineSegments[index * 2])
+                .ToArray();
+            var advanceWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
             var centerX = (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0;
-            Assert.InRange(Math.Abs(centerX - 100), 0, 0.01);
+            var expectedCenterX = 100 - advanceWidth / 2 + (localXs.Min() + localXs.Max()) / 2;
+            Assert.InRange(Math.Abs(centerX - expectedCenterX), 0, 0.01);
             outcome.Scene.Dispose();
         }
         finally
@@ -837,6 +853,8 @@ public sealed class DxfLoaderTests
         };
         var path = Save(document =>
         {
+            var style = new netDxf.Tables.TextStyle("DefinitionSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
             var modelSpace = document.Layouts[Layout.ModelSpaceName].AssociatedBlock;
             foreach (var (tag, anchorX, alignment) in alignments)
             {
@@ -844,7 +862,8 @@ public sealed class DxfLoaderTests
                 {
                     Value = tag,
                     Position = new DxfVector3(anchorX, 20, 0),
-                    Alignment = alignment
+                    Alignment = alignment,
+                    Style = style
                 });
             }
         });
@@ -867,17 +886,18 @@ public sealed class DxfLoaderTests
                     var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == definition.Handle);
                     var bounds = entity.AABB;
                     Assert.True(bounds.IsValid);
-
-                    var horizontalAnchor = alignment switch
+                    var geometry = FontLoader.GetFontGeometry(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
+                    var localXs = geometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
+                    var advance = FontLoader.MeasureWidth(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
+                    var baselineStart = alignment switch
                     {
-                        TextAlignment.BaselineLeft => bounds.Min.X,
-                        TextAlignment.BaselineCenter => (bounds.Min.X + bounds.Max.X) / 2.0,
-                        TextAlignment.BaselineRight => bounds.Max.X,
+                        TextAlignment.BaselineLeft => anchorX,
+                        TextAlignment.BaselineCenter => anchorX - advance / 2.0,
+                        TextAlignment.BaselineRight => anchorX - advance,
                         _ => throw new InvalidOperationException($"Unexpected alignment {alignment}.")
                     };
-                    Assert.True(
-                        Math.Abs(horizontalAnchor - anchorX) <= 1.0,
-                        $"{tag} ({alignment}) bounds {bounds.Min.X}..{bounds.Max.X}, expected anchor {anchorX}.");
+                    Assert.InRange(Math.Abs(bounds.Min.X - (baselineStart + localXs.Min())), 0, 0.01);
+                    Assert.InRange(Math.Abs(bounds.Max.X - (baselineStart + localXs.Max())), 0, 0.01);
                 }
             }
             finally
@@ -894,21 +914,34 @@ public sealed class DxfLoaderTests
     [Fact]
     public void TopRightTextUsesItsAlignmentPointAsTheUpperRightCorner()
     {
-        var text = new Text("TOP", new netDxf.Vector2(100, 50), 10)
+        var text = new Text("X", new netDxf.Vector2(100, 50), 10)
         {
-            Alignment = TextAlignment.TopRight
+            Alignment = TextAlignment.TopRight,
+            Style = new netDxf.Tables.TextStyle("TopRightSimplex", "simplex.shx")
         };
-        var path = Save(document => document.Entities.Add(text));
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(text.Style!);
+            document.Entities.Add(text);
+        });
 
         try
         {
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.X) - 100), 0, 0.01);
-            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.Y) - 50), 0, 0.01);
+            var geometry = FontLoader.GetFontGeometry("X", SimplexShxFont.FontName, "FangSong", 10);
+            var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
+                .Select(index => geometry.ShapeLineSegments[index * 2])
+                .ToArray();
+            var localYs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
+                .Select(index => geometry.ShapeLineSegments[index * 2 + 1])
+                .ToArray();
+            var advanceWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
+            Assert.InRange(Math.Abs(vertices.Min(vertex => vertex.X) - (100 - advanceWidth + localXs.Min())), 0, 0.01);
+            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.Y) - (50 - 10 + localYs.Max())), 0, 0.01);
             outcome.Scene.Dispose();
         }
         finally
@@ -918,20 +951,16 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void LegacyMiddleAlignmentUsesThisStringGlyphCenter()
+    public void LegacyMiddleAlignmentUsesTheFontBaselineMetrics()
     {
         const float height = 25f;
         var style = new netDxf.Tables.TextStyle("LegacyMiddleSimplex", "simplex.shx");
         var withDescender = LoadMiddleBaseline("Xxp middle", height, style);
         var capitals = LoadMiddleBaseline("XXX", height, style);
-        var descenderBounds = FontLoader.MeasureBounds("Xxp middle", SimplexShxFont.FontName, "FangSong", height);
-        var capitalBounds = FontLoader.MeasureBounds("XXX", SimplexShxFont.FontName, "FangSong", height);
+        var expected = -(height - FontLoader.GetBaselineDescent("Xxp middle", SimplexShxFont.FontName, "FangSong", height)) / 2.0;
 
-        Assert.InRange(Math.Abs(withDescender - (-(descenderBounds.Top + descenderBounds.Bottom) / 2.0)), 0, 0.5);
-        Assert.InRange(Math.Abs(capitals - (-height / 2.0)), 0, 0.5);
-        Assert.True(
-            Math.Abs(withDescender - capitals) > 2.0,
-            $"Descender text baseline {withDescender} should sit above the capital baseline {capitals}.");
+        Assert.InRange(Math.Abs(withDescender - expected), 0, 0.01);
+        Assert.InRange(Math.Abs(capitals - expected), 0, 0.01);
 
         double LoadMiddleBaseline(string value, float height, netDxf.Tables.TextStyle style)
         {
@@ -941,8 +970,7 @@ public sealed class DxfLoaderTests
                 Style = style
             };
             var vertices = LoadTextGeometry(text);
-            var bounds = FontLoader.MeasureBounds(value, SimplexShxFont.FontName, "FangSong", height);
-            return vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+            return vertices.Max(vertex => vertex.Y) - height;
         }
     }
 
@@ -957,8 +985,7 @@ public sealed class DxfLoaderTests
             Style = style
         };
         var vertices = LoadTextGeometry(text);
-        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
 
         Assert.InRange(Math.Abs(renderedBaseline - (-height / 2.0)), 0, 0.5);
     }
@@ -974,8 +1001,7 @@ public sealed class DxfLoaderTests
             Style = style
         };
         var vertices = LoadTextGeometry(text);
-        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
 
         Assert.InRange(Math.Abs(renderedBaseline - (-height)), 0, 0.5);
     }
@@ -991,8 +1017,7 @@ public sealed class DxfLoaderTests
             Style = style
         };
         var vertices = LoadTextGeometry(text);
-        var bounds = FontLoader.MeasureBounds(text.Value, SimplexShxFont.FontName, "FangSong", height);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
         // Simplex header: above 21, below 7. Height maps to above, so the descender line is 7/21 of the height.
         var headerDescent = height * 7f / 21f;
 
@@ -1014,8 +1039,7 @@ public sealed class DxfLoaderTests
             Style = style
         };
         var vertices = LoadTextGeometry(text);
-        var bounds = FontLoader.MeasureBounds(text.Value, "Arial", "FangSong", height);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - bounds.Bottom;
+        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
         var cellDescent = FontLoader.GetBaselineDescent(text.Value, "Arial", "FangSong", height);
 
         Assert.True(cellDescent > 1f, $"Arial cell descent {cellDescent} should sit below the baseline.");
@@ -1327,7 +1351,12 @@ public sealed class DxfLoaderTests
     [Fact]
     public void FontOutlinePreservesTheCounterInTheLetterO()
     {
-        var path = Save(document => document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20)));
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20) { Style = style });
+        });
 
         try
         {
@@ -1369,11 +1398,16 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
 
-            float MinY(string handle) => scene.Layers.SelectMany(layer => layer.Meshes)
-                .Where(mesh => mesh.EntityHandle == handle && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-                .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
-                    .Select(index => scene.Vertices[mesh.vertexOffset + index].Position.Y))
-                .Min();
+            float MinY(string handle)
+            {
+                var points = EntityPoints(
+                    scene,
+                    handle,
+                    OpenTK.Graphics.OpenGL.PrimitiveType.Lines,
+                    OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                Assert.NotEmpty(points);
+                return points.Min(point => point.Y);
+            }
 
             Assert.InRange(MinY(xHandle!), -0.6f, 0.01f);
             Assert.True(MinY(gHandle!) < -1f, "The descender in 'g' should extend below the insertion baseline.");
@@ -1389,9 +1423,12 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
+            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            document.TextStyles.Add(style);
             document.Entities.Add(new MText(@"First\PSecond", new netDxf.Vector2(10, 20), 5)
             {
-                AttachmentPoint = MTextAttachmentPoint.MiddleCenter
+                AttachmentPoint = MTextAttachmentPoint.MiddleCenter,
+                Style = style
             });
         });
 
@@ -1419,20 +1456,21 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void EmbeddedSimplexShxFontProducesMeasuredAndTriangulatedGlyphs()
+    public void EmbeddedSimplexShxFontProducesMeasuredCenterlineSegments()
     {
         const string fontName = "Simplex SHX";
         Assert.True(SimplexShxFont.HasGlyph(' '));
         Assert.True(SimplexShxFont.HasGlyph('O'));
 
         const string text = "abc     def            b";
-        var geometry = FontLoader.GetFontPath(text, fontName, "FangSong", 100);
+        var geometry = FontLoader.GetFontGeometry(text, fontName, "FangSong", 100);
         var width = FontLoader.MeasureWidth(text, fontName, "FangSong", 100);
         var bounds = FontLoader.MeasureBounds(text, fontName, "FangSong", 100);
         var spacesWidth = FontLoader.MeasureWidth("   ", fontName, "FangSong", 100);
 
-        Assert.NotEmpty(geometry);
-        Assert.All(geometry, coordinate => Assert.True(float.IsFinite(coordinate)));
+        Assert.Empty(geometry.OutlineTriangles);
+        Assert.NotEmpty(geometry.ShapeLineSegments);
+        Assert.All(geometry.ShapeLineSegments, coordinate => Assert.True(float.IsFinite(coordinate)));
         Assert.True(width > 0);
         Assert.True(bounds.Width > 0);
         Assert.True(spacesWidth > 0);
@@ -1441,22 +1479,12 @@ public sealed class DxfLoaderTests
     [Fact]
     public void SimplexPBowlStaysOnTheStemAndDoesNotReachTheStemEnds()
     {
-        var geometry = FontLoader.GetFontPath("pxX", SimplexShxFont.FontName, "FangSong", 58.397495f);
-        for (var i = 0; i + 5 < geometry.Length; i += 6)
+        var geometry = FontLoader.GetFontGeometry("pxX", SimplexShxFont.FontName, "FangSong", 58.397495f).ShapeLineSegments;
+        for (var i = 0; i + 3 < geometry.Length; i += 4)
         {
-            var reachesDescender = false;
-            var reachesBowl = false;
-            for (var corner = 0; corner < 6; corner += 2)
-            {
-                if (geometry[i + corner + 1] < -8f)
-                    reachesDescender = true;
-                if (geometry[i + corner] > 6f)
-                    reachesBowl = true;
-            }
-
-            Assert.False(
-                reachesDescender && reachesBowl,
-                "The p bowl must not be tied to the descender end of the stem.");
+            var reachesDescender = geometry[i + 1] < -8f || geometry[i + 3] < -8f;
+            var reachesBowl = geometry[i] > 6f || geometry[i + 2] > 6f;
+            Assert.False(reachesDescender && reachesBowl, "The p bowl must not be tied to the descender end of the stem.");
         }
     }
 
@@ -1570,11 +1598,16 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextInlineColorsAndParagraphAlignmentAreApplied()
     {
-        var path = Save(document => document.Entities.Add(new MText(
-            @"{\C1;Left}\P\pxqr;{\C3;Right}\P\pxqc;{\C5;Center}\P{\C2;\H2x;Large}",
-            new netDxf.Vector2(10, 20),
-            5,
-            80)));
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            document.TextStyles.Add(style);
+            document.Entities.Add(new MText(
+                @"{\C1;Left}\P\pxqr;{\C3;Right}\P\pxqc;{\C5;Center}\P{\C2;\H2x;Large}",
+                new netDxf.Vector2(10, 20),
+                5,
+                80) { Style = style });
+        });
         DxfLoadOutcome? outcome = null;
 
         try
@@ -1622,11 +1655,16 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextInlineWordsHaveNonOverlappingGeometry()
     {
-        var path = Save(document => document.Entities.Add(new MText(
-            @"{\C1;first second third fourth fifth}",
-            new netDxf.Vector2(10, 20),
-            5,
-            100)));
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            document.TextStyles.Add(style);
+            document.Entities.Add(new MText(
+                @"{\C1;first second third fourth fifth}",
+                new netDxf.Vector2(10, 20),
+                5,
+                100) { Style = style });
+        });
         DxfLoadOutcome? outcome = null;
 
         try
@@ -1770,7 +1808,7 @@ public sealed class DxfLoaderTests
             Assert.Contains("column breaks were preserved", issue.Message, StringComparison.Ordinal);
 
             var columnBreakGeometry = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Triangles or OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
                 .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
                 .Select(vertex => vertex.Position)
                 .ToArray();
@@ -1795,7 +1833,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
-            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh =>
+                mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
             outcome.Scene.Dispose();
         }
         finally
@@ -3284,11 +3323,8 @@ public sealed class DxfLoaderTests
         {
             Assert.NotNull(outcome.Scene);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            return outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-                .Select(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray())
-                .Where(vertices => vertices.Length > 0)
-                .ToArray();
+            var entity = Assert.Single(outcome.Scene!.EntityMappings.Values);
+            return GetTextMeshRanges(outcome.Scene, entity);
         }
         finally
         {
@@ -3313,17 +3349,37 @@ public sealed class DxfLoaderTests
         {
             Assert.NotNull(outcome.Scene);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            return outcome.Scene!.Layers.SelectMany(layer => layer.Meshes)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-                .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
-                .Select(vertex => vertex.Position)
-                .ToArray();
+            var entity = Assert.Single(outcome.Scene!.EntityMappings.Values);
+            return GetTextMeshRanges(outcome.Scene, entity).SelectMany(vertices => vertices).ToArray();
         }
         finally
         {
             outcome.Scene?.Dispose();
             File.Delete(path);
         }
+    }
+
+    private static GpuVector3[][] GetTextMeshRanges(SceneGraph scene, SceneEntityMapping entity)
+    {
+        return scene.Layers.SelectMany(layer => layer.Meshes)
+            .SelectMany(mesh =>
+            {
+                if (mesh.PickRanges.Count > 0)
+                {
+                    return mesh.PickRanges
+                        .Where(range => range.SceneEntityId == entity.Id)
+                        .Select(range => scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)
+                            .ToArray());
+                }
+
+                return mesh.SceneEntityId == entity.Id
+                    ? [scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray()]
+                    : Array.Empty<GpuVector3[]>();
+            })
+            .Where(vertices => vertices.Length > 0)
+            .ToArray();
     }
 
     private static DxfLoadOutcome LoadHatch(Hatch hatch, out string path)

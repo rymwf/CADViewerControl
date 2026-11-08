@@ -55,12 +55,14 @@ namespace CadViewer3D.Render.Passes
             // X-ray keeps blend so translucent faces behind edges still composite.
             if (descriptor.FaceOpacity >= 0.999f)
             {
-                LineRasterState.DrawOpaque(() =>
-                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly));
+                LineRasterState.DrawWithLequalDepth(() =>
+                    LineRasterState.DrawOpaque(() =>
+                        scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly)));
             }
             else
             {
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly);
+                LineRasterState.DrawWithLequalDepth(() =>
+                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly));
             }
 
             if (descriptor.SketchyEnabled)

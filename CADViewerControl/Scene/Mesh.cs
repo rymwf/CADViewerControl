@@ -77,6 +77,9 @@ namespace CadViewer3D.Scene
         /// </summary>
         internal bool KeepFilledInWireframe;
 
+        /// <summary>Wipeout boundary rendered in the final masking pass.</summary>
+        internal bool IsWipeout;
+
         private LineType _lineType = LineType.ByLayer;
 
         public AABB AABB = new AABB();

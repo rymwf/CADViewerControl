@@ -145,14 +145,32 @@ namespace CadViewer3D.Load
         private static bool AddEntity(SceneGraph scene, Wipeout wipeout, LoadContext context)
         {
             var boundary = wipeout.ClippingBoundary;
-            if (boundary?.Vertexes == null || boundary.Vertexes.Count < 3)
+            if (boundary?.Vertexes == null || boundary.Vertexes.Count == 0)
                 return false;
+
+            IReadOnlyList<netDxf.Vector2> points = boundary.Vertexes;
+            if (points.Count == 2)
+            {
+                // DXF rectangular wipeouts store opposite clipping corners instead of a closed polygon.
+                var first = points[0];
+                var second = points[1];
+                points = new[]
+                {
+                    new netDxf.Vector2(first.X, first.Y),
+                    new netDxf.Vector2(second.X, first.Y),
+                    new netDxf.Vector2(second.X, second.Y),
+                    new netDxf.Vector2(first.X, second.Y)
+                };
+            }
+            if (points.Count < 3)
+                return false;
+
             var layer = GetLayer(scene, wipeout.Layer?.Name);
-            var triangles = TriangulatePolygon(boundary.Vertexes, wipeout.Normal, wipeout.Elevation);
+            var triangles = TriangulatePolygon(points, wipeout.Normal, wipeout.Elevation);
             var loaded = AddTriangles(scene, layer, triangles, wipeout, Common.PackUnorm4x8(255, 255, 255, GetAlpha(wipeout.Layer, wipeout.Transparency)));
             if (loaded)
                 AddIssue(context, wipeout, wipeout, DxfLoadIssueKind.StyleDegraded,
-                    "WIPEOUT is rendered as opaque white fill; background masking and draw order are not preserved.");
+                    "WIPEOUT is rendered as a transparent clipping mask; its DXF frame is not drawn.");
             return loaded;
         }
 
