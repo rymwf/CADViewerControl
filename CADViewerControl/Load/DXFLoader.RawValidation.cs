@@ -11,11 +11,11 @@ namespace CadViewer3D.Load
     {
         private const string BinaryDxfSignature = "AutoCAD Binary DXF\r\n\x1A\0";
 
-        private static Dictionary<string, netDxf.Vector3> ReadTextAlignmentPoints(
+        private static Dictionary<string, TextAlignmentEndpoints> ReadTextAlignmentPoints(
             string file,
             CancellationToken cancellationToken)
         {
-            var alignmentPoints = new Dictionary<string, netDxf.Vector3>(StringComparer.OrdinalIgnoreCase);
+            var alignmentPoints = new Dictionary<string, TextAlignmentEndpoints>(StringComparer.OrdinalIgnoreCase);
             using var stream = File.OpenRead(file);
             var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
             var header = new byte[signature.Length];
@@ -38,36 +38,49 @@ namespace CadViewer3D.Load
             var entityType = string.Empty;
             string? handle = null;
             var horizontalAlignment = 0;
+            double positionX = 0;
+            double positionY = 0;
+            double positionZ = 0;
             double alignmentX = 0;
             double alignmentY = 0;
             double alignmentZ = 0;
             double normalX = 0;
             double normalY = 0;
             double normalZ = 1;
-            var hasPosition = false;
-            var hasAlignmentPoint = false;
+            var hasPositionX = false;
+            var hasPositionY = false;
+            var hasAlignmentX = false;
+            var hasAlignmentY = false;
 
             void CaptureAlignmentPoint()
             {
                 if ((section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
                      section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)) &&
-                    entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase) &&
+                    (entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase) ||
+                     entityType.Equals("ATTDEF", StringComparison.OrdinalIgnoreCase) ||
+                     entityType.Equals("ATTRIB", StringComparison.OrdinalIgnoreCase)) &&
                     horizontalAlignment is 3 or 5 &&
-                    hasPosition && hasAlignmentPoint &&
+                    hasPositionX && hasPositionY && hasAlignmentX && hasAlignmentY &&
                     !string.IsNullOrWhiteSpace(handle))
                 {
-                    // Raw TEXT alignment coordinates use OCS, while netDxf exposes Text.Position in WCS.
+                    // TEXT, ATTDEF, and ATTRIB coordinates use OCS in DXF; netDxf exposes their positions in WCS.
                     var normal = new netDxf.Vector3(normalX, normalY, normalZ);
                     if (netDxf.Vector3.IsZero(normal))
                         normal = netDxf.Vector3.UnitZ;
                     else
                         normal = netDxf.Vector3.Normalize(normal);
 
-                    alignmentPoints[handle] = netDxf.MathHelper.Transform(
-                        new netDxf.Vector3(alignmentX, alignmentY, alignmentZ),
-                        normal,
-                        netDxf.CoordinateSystem.Object,
-                        netDxf.CoordinateSystem.World);
+                    alignmentPoints[handle] = new TextAlignmentEndpoints(
+                        netDxf.MathHelper.Transform(
+                            new netDxf.Vector3(positionX, positionY, positionZ),
+                            normal,
+                            netDxf.CoordinateSystem.Object,
+                            netDxf.CoordinateSystem.World),
+                        netDxf.MathHelper.Transform(
+                            new netDxf.Vector3(alignmentX, alignmentY, alignmentZ),
+                            normal,
+                            netDxf.CoordinateSystem.Object,
+                            netDxf.CoordinateSystem.World));
                 }
             }
 
@@ -85,11 +98,14 @@ namespace CadViewer3D.Load
                     CaptureAlignmentPoint();
                     handle = null;
                     horizontalAlignment = 0;
+                    positionX = positionY = positionZ = 0;
                     alignmentX = alignmentY = alignmentZ = 0;
                     normalX = normalY = 0;
                     normalZ = 1;
-                    hasPosition = false;
-                    hasAlignmentPoint = false;
+                    hasPositionX = false;
+                    hasPositionY = false;
+                    hasAlignmentX = false;
+                    hasAlignmentY = false;
 
                     if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
                     {
@@ -121,7 +137,9 @@ namespace CadViewer3D.Load
                     continue;
                 }
 
-                if (!entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase))
+                if (!entityType.Equals("TEXT", StringComparison.OrdinalIgnoreCase) &&
+                    !entityType.Equals("ATTDEF", StringComparison.OrdinalIgnoreCase) &&
+                    !entityType.Equals("ATTRIB", StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 if (groupCode == 5)
@@ -129,15 +147,40 @@ namespace CadViewer3D.Load
                 else if (groupCode == 72 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedAlignment))
                     horizontalAlignment = parsedAlignment;
                 else if (groupCode is 10 or 20 or 30 &&
-                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
-                    hasPosition = true;
+                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var positionCoordinate))
+                {
+                    if (groupCode == 10)
+                    {
+                        positionX = positionCoordinate;
+                        hasPositionX = true;
+                    }
+                    else if (groupCode == 20)
+                    {
+                        positionY = positionCoordinate;
+                        hasPositionY = true;
+                    }
+                    else
+                    {
+                        positionZ = positionCoordinate;
+                    }
+                }
                 else if (groupCode is 11 or 21 or 31 &&
                          double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var alignmentCoordinate))
                 {
-                    hasAlignmentPoint = true;
-                    if (groupCode == 11) alignmentX = alignmentCoordinate;
-                    else if (groupCode == 21) alignmentY = alignmentCoordinate;
-                    else alignmentZ = alignmentCoordinate;
+                    if (groupCode == 11)
+                    {
+                        alignmentX = alignmentCoordinate;
+                        hasAlignmentX = true;
+                    }
+                    else if (groupCode == 21)
+                    {
+                        alignmentY = alignmentCoordinate;
+                        hasAlignmentY = true;
+                    }
+                    else
+                    {
+                        alignmentZ = alignmentCoordinate;
+                    }
                 }
                 else if (groupCode is 210 or 220 or 230 &&
                          double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalCoordinate))

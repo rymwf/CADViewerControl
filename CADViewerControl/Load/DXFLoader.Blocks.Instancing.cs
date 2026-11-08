@@ -90,16 +90,128 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var loaded = false;
+            var block = insert.Block!;
+            var nestedInsertSources = block.Entities
+                .OfType<Insert>()
+                .Where(entity => entity.Reactors.Count == 0)
+                .ToArray();
             for (var row = 0; row < insert.RowCount; row++)
             {
                 for (var column = 0; column < insert.ColumnCount; column++)
                 {
                     context.Cancellation.ThrowIfCancellationRequested();
-                    foreach (var entity in insert.Explode(row, column))
-                        loaded |= AddEntity(scene, PlaceOnInsertLayer(entity, insert), sourceEntity, context);
+                    var explodedEntities = insert.Explode(row, column);
+                    var attributeStartIndex = explodedEntities.Count - insert.Attributes.Count;
+                    var nestedInsertSourceIndex = 0;
+                    var (transformation, translation) = GetInsertCellTransform(insert, row, column);
+
+                    for (var entityIndex = 0; entityIndex < explodedEntities.Count; entityIndex++)
+                    {
+                        var entity = PlaceOnInsertLayer(explodedEntities[entityIndex], insert);
+                        if (entity is Text attributeText && entityIndex >= attributeStartIndex)
+                        {
+                            var attributeIndex = entityIndex - attributeStartIndex;
+                            var attribute = insert.Attributes[attributeIndex];
+                            attributeText.Width = attribute.Width;
+
+                            var endpoints = attributeIndex < (context.CurrentInsertAttributeAlignmentEndpoints?.Count ?? 0)
+                                ? context.CurrentInsertAttributeAlignmentEndpoints![attributeIndex]
+                                : null;
+                            if (endpoints == null && !string.IsNullOrWhiteSpace(attribute.Handle))
+                                context.TextAlignmentPoints.TryGetValue(attribute.Handle, out endpoints);
+
+                            var previousEndpoints = context.CurrentTextAlignmentEndpoints;
+                            context.CurrentTextAlignmentEndpoints = endpoints == null
+                                ? null
+                                : TranslateTextAlignmentEndpoints(endpoints, attributeText.Position - attribute.Position);
+                            try
+                            {
+                                loaded |= AddEntity(scene, entity, sourceEntity, context);
+                            }
+                            finally
+                            {
+                                context.CurrentTextAlignmentEndpoints = previousEndpoints;
+                            }
+
+                            continue;
+                        }
+
+                        if (entity is Insert nestedInsert)
+                        {
+                            var nestedInsertSource = nestedInsertSourceIndex < nestedInsertSources.Length
+                                ? nestedInsertSources[nestedInsertSourceIndex++]
+                                : null;
+                            var previousEndpoints = context.CurrentInsertAttributeAlignmentEndpoints;
+                            context.CurrentInsertAttributeAlignmentEndpoints = nestedInsertSource == null
+                                ? null
+                                : TransformInsertAttributeEndpoints(
+                                    nestedInsertSource,
+                                    nestedInsert,
+                                    transformation,
+                                    translation,
+                                    context);
+                            try
+                            {
+                                loaded |= AddEntity(scene, entity, sourceEntity, context);
+                            }
+                            finally
+                            {
+                                // Each exploded nested INSERT owns a temporary endpoint frame; array siblings must not share it.
+                                context.CurrentInsertAttributeAlignmentEndpoints = previousEndpoints;
+                            }
+
+                            continue;
+                        }
+
+                        loaded |= AddEntity(scene, entity, sourceEntity, context);
+                    }
                 }
             }
             return loaded;
+        }
+
+        private static (netDxf.Matrix3 Transformation, netDxf.Vector3 Translation) GetInsertCellTransform(
+            Insert insert,
+            int row,
+            int column)
+        {
+            var transformation = insert.GetTransformation();
+            var arrayOffset = transformation * new netDxf.Vector3(
+                column * insert.ColumnSpacing,
+                row * insert.RowSpacing,
+                0.0);
+            var translation = insert.Position + arrayOffset - transformation * insert.Block!.Origin;
+            return (transformation, translation);
+        }
+
+        private static IReadOnlyList<TextAlignmentEndpoints?> TransformInsertAttributeEndpoints(
+            Insert sourceInsert,
+            Insert transformedInsert,
+            netDxf.Matrix3 transformation,
+            netDxf.Vector3 translation,
+            LoadContext context)
+        {
+            var endpoints = new TextAlignmentEndpoints?[transformedInsert.Attributes.Count];
+            for (var index = 0; index < endpoints.Length && index < sourceInsert.Attributes.Count; index++)
+            {
+                var sourceAttribute = sourceInsert.Attributes[index];
+                if (string.IsNullOrWhiteSpace(sourceAttribute.Handle) ||
+                    !context.TextAlignmentPoints.TryGetValue(sourceAttribute.Handle, out var sourceEndpoints))
+                    continue;
+
+                endpoints[index] = new TextAlignmentEndpoints(
+                    transformation * sourceEndpoints.Start + translation,
+                    transformation * sourceEndpoints.End + translation);
+            }
+
+            return endpoints;
+        }
+
+        private static TextAlignmentEndpoints TranslateTextAlignmentEndpoints(
+            TextAlignmentEndpoints endpoints,
+            netDxf.Vector3 translation)
+        {
+            return new TextAlignmentEndpoints(endpoints.Start + translation, endpoints.End + translation);
         }
 
         private static EntityObject PlaceOnInsertLayer(EntityObject entity, Insert insert)

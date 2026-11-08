@@ -635,8 +635,8 @@ public sealed class DxfLoaderTests
                 for (var column = 0; column < insert.ColumnCount; column++)
                 {
                     var text = Assert.Single(
-                        insert.Explode(row, column).OfType<Text>()
-                            .Where(entity => entity.Value == attribute.Value));
+                        insert.Explode(row, column).OfType<Text>(),
+                        entity => entity.Value == attribute.Value);
                     var expectedPosition = attribute.Position + transformation * new DxfVector3(
                         column * insert.ColumnSpacing,
                         row * insert.RowSpacing,
@@ -1247,6 +1247,294 @@ public sealed class DxfLoaderTests
                     Assert.InRange(Math.Abs(bounds.Min.X - (baselineStart + localXs.Min())), 0, 0.01);
                     Assert.InRange(Math.Abs(bounds.Max.X - (baselineStart + localXs.Max())), 0, 0.01);
                 }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Aligned, 3)]
+    [InlineData(TextAlignment.Fit, 5)]
+    public void ModelSpaceAttributeDefinitionsFollowRawAlignedAndFitEndpoints(TextAlignment alignment, short horizontalAlignment)
+    {
+        const string tag = "ALIGNED_ATTDEF";
+        var path = Save(document =>
+        {
+            var definition = new AttributeDefinition(tag, 10, netDxf.Tables.TextStyle.Default)
+            {
+                Value = "ATTRIBUTE DEFINITION",
+                Position = new DxfVector3(10, 20, 0),
+                Width = 20,
+                Alignment = alignment,
+                Normal = new DxfVector3(0, 0, -1)
+            };
+            document.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Add(definition);
+        });
+
+        try
+        {
+            var normal = new DxfVector3(0, 0, -1);
+            var source = DxfDocument.Load(path);
+            Assert.NotNull(source);
+            var definition = Assert.Single(source!.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Values);
+            var rawStart = netDxf.MathHelper.Transform(definition.Position, normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var rawEnd = rawStart + new DxfVector3(100, 50, 0);
+            SetRawEntityGroups(path, "ATTDEF", 2, tag,
+                (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
+                (72, horizontalAlignment), (210, normal.X), (220, normal.Y), (230, normal.Z));
+
+            var expectedStart = definition.Position;
+            var expectedEnd = netDxf.MathHelper.Transform(rawEnd, normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var spans = MeasureAlignedTextSpans(path, expectedStart, expectedEnd, normal);
+
+            Assert.True(spans.AxisSpan > 100, $"Expected {alignment} ATTDEF to span its aligned endpoints, got {spans.AxisSpan:F2}.");
+            Assert.True(spans.SideSpan < spans.AxisSpan * 0.3f,
+                $"Expected {alignment} ATTDEF height to follow its negative-extrusion normal, got side span {spans.SideSpan:F2} of axis span {spans.AxisSpan:F2}.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Aligned, 3)]
+    [InlineData(TextAlignment.Fit, 5)]
+    public void InsertAttributeTextFollowsRawAlignmentPointsAcrossArrayCells(TextAlignment alignment, short horizontalAlignment)
+    {
+        const string value = "INSERT ATTRIBUTE";
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("AlignedAttributeSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var block = new Block("AlignedAttributeBlock");
+            block.AttributeDefinitions.Add(new AttributeDefinition("TAG", 10, style)
+            {
+                Value = value,
+                Position = DxfVector3.Zero,
+                Width = 20,
+                Alignment = alignment
+            });
+            document.Blocks.Add(block);
+            document.Entities.Add(new Insert(block, new DxfVector3(10, 20, 0))
+            {
+                ColumnCount = 2,
+                ColumnSpacing = 1000
+            });
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path);
+            Assert.NotNull(source);
+            var insert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var attribute = Assert.Single(insert.Attributes);
+            var rawStart = netDxf.MathHelper.Transform(attribute.Position, attribute.Normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var rawEnd = rawStart + new DxfVector3(100, 50, 0);
+            SetRawEntityGroups(path, "ATTRIB", 1, value,
+                (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
+                (50, Math.Atan2(50, 100) * 180 / Math.PI), (72, horizontalAlignment));
+
+            var expectedStart = attribute.Position;
+            var expectedEnd = netDxf.MathHelper.Transform(rawEnd, attribute.Normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var arrayOffset = insert.GetTransformation() * new DxfVector3(insert.ColumnSpacing, 0, 0);
+            var outcome = DXFLoader.Load(path);
+
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var scene = outcome.Scene!;
+                var entity = Assert.Single(scene.EntityMappings.Values);
+                var vertices = GetTextMeshRanges(scene, entity).SelectMany(range => range).ToArray();
+                Assert.NotEmpty(vertices);
+
+                var axis = new GpuVector3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
+                axis.Normalize();
+                var normal = new GpuVector3((float)attribute.Normal.X, (float)attribute.Normal.Y, (float)attribute.Normal.Z);
+                var side = GpuVector3.Cross(normal, axis);
+                side.Normalize();
+                var origin = new GpuVector3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
+                var baselineLength = (expectedEnd - expectedStart).Modulus();
+                var sideOffset = GpuVector3.Dot(new GpuVector3((float)arrayOffset.X, (float)arrayOffset.Y, (float)arrayOffset.Z), side);
+
+                foreach (var (cellIndex, expectedSideOffset) in new[] { (0, 0f), (1, sideOffset) })
+                {
+                    var cellVertices = vertices.Where(point =>
+                    {
+                        var sideProjection = GpuVector3.Dot(point - origin, side);
+                        return Math.Abs(sideProjection - expectedSideOffset) < 100;
+                    }).ToArray();
+                    Assert.NotEmpty(cellVertices);
+                    var cellOffset = new GpuVector3((float)(arrayOffset.X * cellIndex), (float)(arrayOffset.Y * cellIndex), (float)(arrayOffset.Z * cellIndex));
+                    var projections = cellVertices.Select(point => GpuVector3.Dot(point - origin - cellOffset, axis)).ToArray();
+                    Assert.InRange(projections.Min(), -1, 2);
+                    Assert.InRange(projections.Max(), baselineLength - 4, baselineLength + 2);
+                }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Aligned, 3)]
+    [InlineData(TextAlignment.Fit, 5)]
+    public void InsertAttributeTextFallsBackToSourceWidthWhenRawAlignmentPointIsMissing(TextAlignment alignment, short horizontalAlignment)
+    {
+        const string value = "ATTRIBUTE WIDTH FALLBACK";
+        const double expectedWidth = 80;
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("FallbackAlignedAttributeSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var block = new Block("FallbackAlignedAttributeBlock");
+            block.AttributeDefinitions.Add(new AttributeDefinition("TAG", 10, style)
+            {
+                Value = value,
+                Position = DxfVector3.Zero,
+                Width = expectedWidth,
+                Alignment = alignment
+            });
+            document.Blocks.Add(block);
+            document.Entities.Add(new Insert(block, DxfVector3.Zero));
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path);
+            Assert.NotNull(source);
+            var insert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var attribute = Assert.Single(insert.Attributes);
+            Assert.Equal(expectedWidth, attribute.Width);
+            SetRawEntityGroups(path, "ATTRIB", 1, value, (72, horizontalAlignment));
+            RemoveRawEntityGroups(path, "ATTRIB", 1, value, 11, 21, 31);
+
+            var fallbackSource = DxfDocument.Load(path);
+            Assert.NotNull(fallbackSource);
+            var fallbackAttribute = Assert.Single(Assert.Single(fallbackSource!.Entities.All.OfType<Insert>()).Attributes);
+            Assert.True(fallbackAttribute.Width > 0);
+
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var entity = Assert.Single(outcome.Scene!.EntityMappings.Values);
+                var vertices = GetTextMeshRanges(outcome.Scene, entity).SelectMany(range => range).ToArray();
+                Assert.NotEmpty(vertices);
+
+                var origin = new GpuVector3((float)fallbackAttribute.Position.X, (float)fallbackAttribute.Position.Y, (float)fallbackAttribute.Position.Z);
+                var projections = vertices.Select(point => GpuVector3.Dot(point - origin, GpuVector3.UnitX)).ToArray();
+                var width = projections.Max() - projections.Min();
+                Assert.InRange(width, (float)(fallbackAttribute.Width * 0.75), (float)(fallbackAttribute.Width * 1.25));
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Aligned, 3)]
+    [InlineData(TextAlignment.Fit, 5)]
+    public void NestedInsertAttributeTextTransformsRawAlignmentEndpointsWithItsParent(TextAlignment alignment, short horizontalAlignment)
+    {
+        const string value = "NESTED ATTRIBUTE";
+        var path = Save(document =>
+        {
+            var style = new netDxf.Tables.TextStyle("NestedAlignedAttributeSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var innerBlock = new Block("NestedAlignedAttributeBlock");
+            innerBlock.AttributeDefinitions.Add(new AttributeDefinition("INNER", 10, style)
+            {
+                Value = value,
+                Position = DxfVector3.Zero,
+                Width = 20,
+                Alignment = alignment
+            });
+            document.Blocks.Add(innerBlock);
+
+            var outerBlock = new Block("OuterAlignedAttributeBlock");
+            outerBlock.AttributeDefinitions.Add(new AttributeDefinition("ROOT", 5, style)
+            {
+                Value = "ROOT",
+                Position = DxfVector3.Zero
+            });
+            outerBlock.Entities.Add(new Insert(innerBlock, new DxfVector3(20, 0, 0)));
+            document.Blocks.Add(outerBlock);
+            document.Entities.Add(new Insert(outerBlock, new DxfVector3(100, 200, 0))
+            {
+                Rotation = 90,
+                Scale = new DxfVector3(2, 1, 1)
+            });
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path);
+            Assert.NotNull(source);
+            var rootInsert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var nestedInsert = Assert.Single(rootInsert.Block!.Entities.OfType<Insert>());
+            var attribute = Assert.Single(nestedInsert.Attributes);
+            var rawStart = netDxf.MathHelper.Transform(attribute.Position, attribute.Normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var rawEnd = rawStart + new DxfVector3(100, 50, 0);
+            SetRawEntityGroups(path, "ATTRIB", 1, value,
+                (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
+                (72, horizontalAlignment));
+
+            var insertionTransform = rootInsert.GetTransformation();
+            var translation = rootInsert.Position - insertionTransform * rootInsert.Block.Origin;
+            var expectedStart = insertionTransform * attribute.Position + translation;
+            var localEnd = netDxf.MathHelper.Transform(rawEnd, attribute.Normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var expectedEnd = insertionTransform * localEnd + translation;
+            var outcome = DXFLoader.Load(path);
+
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var entity = Assert.Single(outcome.Scene!.EntityMappings.Values);
+                var vertices = GetTextMeshRanges(outcome.Scene, entity).SelectMany(range => range).ToArray();
+                Assert.NotEmpty(vertices);
+
+                var origin = new GpuVector3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
+                var axis = new GpuVector3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
+                var baselineLength = axis.Length;
+                axis.Normalize();
+                var side = GpuVector3.Cross(new GpuVector3(0, 0, 1), axis);
+                side.Normalize();
+                var nestedVertices = vertices.Where(point =>
+                {
+                    var sideProjection = GpuVector3.Dot(point - origin, side);
+                    var axisProjection = GpuVector3.Dot(point - origin, axis);
+                    return Math.Abs(sideProjection) < 40 && axisProjection > -10;
+                }).ToArray();
+
+                Assert.NotEmpty(nestedVertices);
+                var projections = nestedVertices.Select(point => GpuVector3.Dot(point - origin, axis)).ToArray();
+                Assert.True(projections.Max() > baselineLength - 10,
+                    $"Nested {alignment} attribute did not reach its transformed endpoint: handle={attribute.Handle}, " +
+                    $"source=({attribute.Position.X:F2},{attribute.Position.Y:F2}), start=({expectedStart.X:F2},{expectedStart.Y:F2}), " +
+                    $"end=({expectedEnd.X:F2},{expectedEnd.Y:F2}), projection=[{projections.Min():F2},{projections.Max():F2}].");
+                Assert.True(projections.Max() - projections.Min() > baselineLength * 0.8f,
+                    $"Nested {alignment} attribute span was not scaled to its transformed endpoints.");
+                Assert.InRange(projections.Max(), baselineLength - 5, baselineLength + 2);
             }
             finally
             {
@@ -3831,6 +4119,65 @@ public sealed class DxfLoaderTests
         return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z) < 0.01f;
     }
 
+    private static void SetRawEntityGroups(
+        string path,
+        string entityType,
+        int matchGroupCode,
+        string matchValue,
+        params (int GroupCode, double Value)[] groups)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        for (var entityStart = 0; entityStart + 1 < lines.Count; entityStart += 2)
+        {
+            if (lines[entityStart].Trim() != "0" ||
+                !lines[entityStart + 1].Trim().Equals(entityType, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var entityEnd = entityStart + 2;
+            while (entityEnd + 1 < lines.Count && lines[entityEnd].Trim() != "0")
+                entityEnd += 2;
+
+            var matches = false;
+            for (var index = entityStart + 2; index < entityEnd; index += 2)
+            {
+                if (int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture) == matchGroupCode &&
+                    lines[index + 1].Trim().Equals(matchValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches = true;
+                    break;
+                }
+            }
+            if (!matches)
+                continue;
+
+            foreach (var (groupCode, value) in groups)
+            {
+                var found = false;
+                for (var index = entityStart + 2; index < entityEnd; index += 2)
+                {
+                    if (int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture) != groupCode)
+                        continue;
+
+                    lines[index + 1] = value.ToString("R", CultureInfo.InvariantCulture);
+                    found = true;
+                    break;
+                }
+
+                if (!found)
+                {
+                    lines.Insert(entityEnd, value.ToString("R", CultureInfo.InvariantCulture));
+                    lines.Insert(entityEnd, groupCode.ToString(CultureInfo.InvariantCulture));
+                    entityEnd += 2;
+                }
+            }
+
+            File.WriteAllLines(path, lines);
+            return;
+        }
+
+        throw new InvalidOperationException($"Could not find {entityType} entity matching group {matchGroupCode}='{matchValue}'.");
+    }
+
     private static string Save(Action<DxfDocument> configure)
     {
         var document = new DxfDocument();
@@ -3838,6 +4185,58 @@ public sealed class DxfLoaderTests
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
         document.Save(path);
         return path;
+    }
+
+    private static void RemoveRawEntityGroups(
+        string path,
+        string entityType,
+        int matchGroupCode,
+        string matchValue,
+        params int[] groupCodes)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        for (var entityStart = 0; entityStart + 1 < lines.Count; entityStart += 2)
+        {
+            if (lines[entityStart].Trim() != "0" ||
+                !lines[entityStart + 1].Trim().Equals(entityType, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var entityEnd = entityStart + 2;
+            while (entityEnd + 1 < lines.Count && lines[entityEnd].Trim() != "0")
+                entityEnd += 2;
+
+            var matches = false;
+            for (var index = entityStart + 2; index < entityEnd; index += 2)
+            {
+                if (int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture) == matchGroupCode &&
+                    lines[index + 1].Trim().Equals(matchValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches = true;
+                    break;
+                }
+            }
+            if (!matches)
+                continue;
+
+            for (var index = entityStart + 2; index < entityEnd;)
+            {
+                if (groupCodes.Contains(int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture)))
+                {
+                    lines.RemoveAt(index + 1);
+                    lines.RemoveAt(index);
+                    entityEnd -= 2;
+                }
+                else
+                {
+                    index += 2;
+                }
+            }
+
+            File.WriteAllLines(path, lines);
+            return;
+        }
+
+        throw new InvalidOperationException($"Could not find {entityType} entity matching group {matchGroupCode}='{matchValue}'.");
     }
 
     private static (float AxisSpan, float SideSpan) MeasureAlignedTextSpans(

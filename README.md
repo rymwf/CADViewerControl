@@ -7,7 +7,7 @@
 - [x] Ellipse
 - [ ] Hatch (including Gradient patterns)
 - [ ] Image
-- [ ] Insert (block references and attributes, dynamic blocks are not supported)
+- [x] Insert (block references and attributes; dynamic blocks are not supported)
 - [ ] Leader
 - [x] Line
 - [ ] LwPolyline (light weight polyline)

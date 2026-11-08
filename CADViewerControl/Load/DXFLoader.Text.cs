@@ -70,6 +70,29 @@ namespace CadViewer3D.Load
             internal bool LastInParagraph { get; set; }
         }
 
+        private static bool TryGetTextAlignmentEndpoints(
+            Text text,
+            LoadContext context,
+            out netDxf.Vector3 start,
+            out netDxf.Vector3 end)
+        {
+            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
+            TextAlignmentEndpoints? endpoints = context.CurrentTextAlignmentEndpoints;
+            if (endpoints == null &&
+                (textHandle == null || !context.TextAlignmentPoints.TryGetValue(textHandle, out endpoints)))
+            {
+                start = netDxf.Vector3.Zero;
+                end = netDxf.Vector3.Zero;
+                return false;
+            }
+
+            // Explode adds array offsets to text positions; move both saved endpoints by the same delta.
+            var positionOffset = text.Position - endpoints!.Start;
+            start = endpoints.Start + positionOffset;
+            end = endpoints.End + positionOffset;
+            return true;
+        }
+
         private static bool AddEntity(SceneGraph scene, Text text, LoadContext context)
         {
             var layer = GetLayer(scene, text.Layer?.Name);
@@ -87,14 +110,13 @@ namespace CadViewer3D.Load
             var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
             var insertionPoint = text.Position;
             var alignmentWidth = text.Width;
-            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
+                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new netDxf.Vector3(
-                    alignmentPoint.X - text.Position.X,
-                    alignmentPoint.Y - text.Position.Y,
-                    alignmentPoint.Z - text.Position.Z);
+                    alignmentEnd.X - alignmentStart.X,
+                    alignmentEnd.Y - alignmentStart.Y,
+                    alignmentEnd.Z - alignmentStart.Z);
                 var objectDirection = netDxf.MathHelper.Transform(
                     worldDirection,
                     text.Normal,
@@ -106,7 +128,7 @@ namespace CadViewer3D.Load
                     alignmentWidth = Math.Sqrt(objectDirection.X * objectDirection.X + objectDirection.Y * objectDirection.Y);
                     // Aligned/Fit text mirrors between its two endpoints, so backward text starts at the second point.
                     if (mirrorX)
-                        insertionPoint = alignmentPoint;
+                        insertionPoint = alignmentEnd;
                 }
             }
 
@@ -172,14 +194,14 @@ namespace CadViewer3D.Load
             var mirrorX = text.IsBackward || text.Style?.IsBackward == true;
             var mirrorY = text.IsUpsideDown || text.Style?.IsUpsideDown == true;
             var insertionPoint = text.Position;
-            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
+            var alignmentWidth = text.Width;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                textHandle != null && context.TextAlignmentPoints.TryGetValue(textHandle, out var alignmentPoint))
+                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new netDxf.Vector3(
-                    alignmentPoint.X - text.Position.X,
-                    alignmentPoint.Y - text.Position.Y,
-                    alignmentPoint.Z - text.Position.Z);
+                    alignmentEnd.X - alignmentStart.X,
+                    alignmentEnd.Y - alignmentStart.Y,
+                    alignmentEnd.Z - alignmentStart.Z);
                 var objectDirection = netDxf.MathHelper.Transform(
                     worldDirection,
                     text.Normal,
@@ -187,6 +209,7 @@ namespace CadViewer3D.Load
                     netDxf.CoordinateSystem.Object);
                 if (Math.Abs(objectDirection.X) > Epsilon || Math.Abs(objectDirection.Y) > Epsilon)
                 {
+                    alignmentWidth = Math.Sqrt(objectDirection.X * objectDirection.X + objectDirection.Y * objectDirection.Y);
                     // Local -Y runs from the first point toward the second. The angle is counterclockwise
                     // from OCS +X. Backward mirrors local X before that rotation and, on an aligned
                     // column, also turns the frame 180 degrees, which is the group 50 value in the sample.
@@ -198,7 +221,7 @@ namespace CadViewer3D.Load
                     var penX = mirrorY ? -Math.Sin(placedAngle) : Math.Sin(placedAngle);
                     var penY = mirrorY ? Math.Cos(placedAngle) : -Math.Cos(placedAngle);
                     if (penX * objectDirection.X + penY * objectDirection.Y < 0)
-                        insertionPoint = alignmentPoint;
+                        insertionPoint = alignmentEnd;
                 }
             }
 
@@ -208,19 +231,19 @@ namespace CadViewer3D.Load
 
             var glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
             var travel = StackedTravel(glyphs);
-            if (text.Alignment == TextAlignment.Aligned && text.Width > 0 && travel > Epsilon)
+            if (text.Alignment == TextAlignment.Aligned && alignmentWidth > 0 && travel > Epsilon)
             {
-                height *= (float)(text.Width / travel);
+                height *= (float)(alignmentWidth / travel);
                 if (height <= 0)
                     return false;
                 glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
                 travel = StackedTravel(glyphs);
             }
-            else if (text.Alignment == TextAlignment.Fit && text.Width > 0)
+            else if (text.Alignment == TextAlignment.Fit && alignmentWidth > 0)
             {
                 var columnWidth = StackedColumnWidth(characters, glyphs) * widthFactor;
                 if (columnWidth > Epsilon)
-                    widthFactor *= text.Width / columnWidth;
+                    widthFactor *= alignmentWidth / columnWidth;
             }
 
             // Glyphs are centered on the column axis, and that axis stays on the anchor.

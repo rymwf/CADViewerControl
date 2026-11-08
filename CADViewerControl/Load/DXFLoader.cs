@@ -42,6 +42,8 @@ namespace CadViewer3D.Load
             double[] ColumnHeights,
             bool ReversedColumnFlow);
 
+        private sealed record TextAlignmentEndpoints(netDxf.Vector3 Start, netDxf.Vector3 End);
+
         private sealed class LoadContext
         {
             internal LoadContext(
@@ -52,8 +54,9 @@ namespace CadViewer3D.Load
                 HashSet<string>? blockTemplatesInProgress = null,
                 HashSet<string>? invalidCircleHandles = null,
                 Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null,
-                Dictionary<string, netDxf.Vector3>? textAlignmentPoints = null,
-                Dictionary<string, XClipFilter>? xclipFilters = null)
+                Dictionary<string, TextAlignmentEndpoints>? textAlignmentPoints = null,
+                Dictionary<string, XClipFilter>? xclipFilters = null,
+                IReadOnlyList<TextAlignmentEndpoints?>? currentInsertAttributeAlignmentEndpoints = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
@@ -62,7 +65,8 @@ namespace CadViewer3D.Load
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 MTextColumnLayouts = mtextColumnLayouts ?? new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
-                TextAlignmentPoints = textAlignmentPoints ?? new Dictionary<string, netDxf.Vector3>(StringComparer.OrdinalIgnoreCase);
+                TextAlignmentPoints = textAlignmentPoints ?? new Dictionary<string, TextAlignmentEndpoints>(StringComparer.OrdinalIgnoreCase);
+                CurrentInsertAttributeAlignmentEndpoints = currentInsertAttributeAlignmentEndpoints;
                 XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             }
 
@@ -74,7 +78,9 @@ namespace CadViewer3D.Load
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal HashSet<string> InvalidCircleHandles { get; }
             internal Dictionary<string, MTextColumnLayout> MTextColumnLayouts { get; }
-            internal Dictionary<string, netDxf.Vector3> TextAlignmentPoints { get; }
+            internal Dictionary<string, TextAlignmentEndpoints> TextAlignmentPoints { get; }
+            internal IReadOnlyList<TextAlignmentEndpoints?>? CurrentInsertAttributeAlignmentEndpoints { get; set; }
+            internal TextAlignmentEndpoints? CurrentTextAlignmentEndpoints { get; set; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
