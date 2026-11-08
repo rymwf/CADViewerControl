@@ -469,6 +469,221 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void MultiInsertWithAttributesLoadsEveryCellAndRoundTripsItsArrayData()
+    {
+        var fixturePath = Path.Combine(
+            AppContext.BaseDirectory,
+            "Fixtures",
+            "examples_dxf",
+            "multi_insert_with_attribs.dxf");
+        var document = DxfDocument.Load(fixturePath)!;
+        var insert = Assert.Single(document.Entities.All.OfType<Insert>());
+
+        Assert.Equal((short)5, insert.ColumnCount);
+        Assert.Equal((short)5, insert.RowCount);
+        Assert.Equal(10.0, insert.ColumnSpacing);
+        Assert.Equal(10.0, insert.RowSpacing);
+        Assert.Equal(3, insert.Attributes.Count);
+
+        var clone = Assert.IsType<Insert>(insert.Clone());
+        Assert.Equal(insert.ColumnCount, clone.ColumnCount);
+        Assert.Equal(insert.RowCount, clone.RowCount);
+        Assert.Equal(insert.ColumnSpacing, clone.ColumnSpacing);
+        Assert.Equal(insert.RowSpacing, clone.RowSpacing);
+
+        var allCells = insert.Explode();
+        var oneCell = insert.Explode(0, 0);
+        Assert.Equal(oneCell.Count * 25, allCells.Count);
+        var transformation = insert.GetTransformation();
+        foreach (var attribute in insert.Attributes)
+        {
+            for (var row = 0; row < insert.RowCount; row++)
+            {
+                for (var column = 0; column < insert.ColumnCount; column++)
+                {
+                    var text = Assert.Single(
+                        insert.Explode(row, column).OfType<Text>()
+                            .Where(entity => entity.Value == attribute.Value));
+                    var expectedPosition = attribute.Position + transformation * new DxfVector3(
+                        column * insert.ColumnSpacing,
+                        row * insert.RowSpacing,
+                        0);
+                    Assert.Equal(expectedPosition.X, text.Position.X, 3);
+                    Assert.Equal(expectedPosition.Y, text.Position.Y, 3);
+                    Assert.Equal(expectedPosition.Z, text.Position.Z, 3);
+                }
+            }
+        }
+
+        var roundTripPath = Path.Combine(Path.GetTempPath(), $"cadviewer-minsert-roundtrip-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            document.Save(roundTripPath);
+            var roundTripped = DxfDocument.Load(roundTripPath)!;
+            var roundTrippedInsert = Assert.Single(roundTripped.Entities.All.OfType<Insert>());
+            Assert.Equal(insert.ColumnCount, roundTrippedInsert.ColumnCount);
+            Assert.Equal(insert.RowCount, roundTrippedInsert.RowCount);
+            Assert.Equal(insert.ColumnSpacing, roundTrippedInsert.ColumnSpacing);
+            Assert.Equal(insert.RowSpacing, roundTrippedInsert.RowSpacing);
+        }
+        finally
+        {
+            File.Delete(roundTripPath);
+        }
+
+        var singleCellDocument = DxfDocument.Load(fixturePath)!;
+        var singleCellInsert = Assert.Single(singleCellDocument.Entities.All.OfType<Insert>());
+        singleCellInsert.ColumnCount = 1;
+        singleCellInsert.RowCount = 1;
+        singleCellInsert.ColumnSpacing = 0;
+        singleCellInsert.RowSpacing = 0;
+        var singleCellPath = Path.Combine(Path.GetTempPath(), $"cadviewer-minsert-single-{Guid.NewGuid():N}.dxf");
+        DxfLoadOutcome? singleCellOutcome = null;
+        DxfLoadOutcome? arrayOutcome = null;
+        try
+        {
+            singleCellDocument.Save(singleCellPath);
+            singleCellOutcome = DXFLoader.Load(singleCellPath);
+            arrayOutcome = DXFLoader.Load(fixturePath);
+
+            Assert.NotNull(singleCellOutcome.Scene);
+            Assert.NotNull(arrayOutcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, arrayOutcome.Result.Status);
+            Assert.Equal(1, arrayOutcome.Result.LoadedEntityCount);
+            Assert.Equal(0, arrayOutcome.Result.SkippedEntityCount);
+            Assert.Equal(1, arrayOutcome.Profile!.InsertExplodeFallbacks);
+            var singleTriangleVertices = singleCellOutcome.Scene.Layers
+                .SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Sum(mesh => (int)mesh.vertexCount);
+            var arrayTriangleVertices = arrayOutcome.Scene!.Layers
+                .SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Sum(mesh => (int)mesh.vertexCount);
+            Assert.Equal(singleTriangleVertices * 25, arrayTriangleVertices);
+
+            var expectedMin = new GpuVector3(float.MaxValue);
+            var expectedMax = new GpuVector3(float.MinValue);
+            var arrayTransformation = insert.GetTransformation();
+            for (var row = 0; row < insert.RowCount; row++)
+            {
+                for (var column = 0; column < insert.ColumnCount; column++)
+                {
+                    var offset = arrayTransformation * new DxfVector3(
+                        column * insert.ColumnSpacing,
+                        row * insert.RowSpacing,
+                        0);
+                    var delta = new GpuVector3((float)offset.X, (float)offset.Y, (float)offset.Z);
+                    expectedMin = GpuVector3.ComponentMin(expectedMin, singleCellOutcome.Scene.AABB.Min + delta);
+                    expectedMax = GpuVector3.ComponentMax(expectedMax, singleCellOutcome.Scene.AABB.Max + delta);
+                }
+            }
+
+            Assert.InRange(Math.Abs(arrayOutcome.Scene.AABB.Min.X - expectedMin.X), 0, 0.01f);
+            Assert.InRange(Math.Abs(arrayOutcome.Scene.AABB.Min.Y - expectedMin.Y), 0, 0.01f);
+            Assert.InRange(Math.Abs(arrayOutcome.Scene.AABB.Max.X - expectedMax.X), 0, 0.01f);
+            Assert.InRange(Math.Abs(arrayOutcome.Scene.AABB.Max.Y - expectedMax.Y), 0, 0.01f);
+        }
+        finally
+        {
+            singleCellOutcome?.Scene?.Dispose();
+            arrayOutcome?.Scene?.Dispose();
+            File.Delete(singleCellPath);
+        }
+    }
+
+    [Fact]
+    public void MultiInsertTemplatePathTransformsEveryArrayCell()
+    {
+        var block = new Block("ArrayLineBlock");
+        block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Insert(block, new DxfVector3(100, 200, 0))
+            {
+                ColumnCount = 3,
+                RowCount = 2,
+                ColumnSpacing = 5,
+                RowSpacing = 7,
+                Rotation = 90
+            });
+        });
+
+        try
+        {
+            var source = DxfDocument.Load(path)!;
+            var insert = Assert.Single(source.Entities.All.OfType<Insert>());
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(1, outcome.Profile!.InsertTemplateInstantiations);
+            Assert.Equal(0, outcome.Profile.InsertExplodeFallbacks);
+            Assert.Equal(12, outcome.Scene!.Vertices.Count);
+
+            var transformation = insert.GetTransformation();
+            for (var row = 0; row < insert.RowCount; row++)
+            {
+                for (var column = 0; column < insert.ColumnCount; column++)
+                {
+                    var expectedStart = insert.Position + transformation * new DxfVector3(
+                        column * insert.ColumnSpacing,
+                        row * insert.RowSpacing,
+                        0);
+                    Assert.Contains(
+                        outcome.Scene.Vertices,
+                        vertex => Nearly(vertex.Position, (float)expectedStart.X, (float)expectedStart.Y));
+                }
+            }
+
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InsertWithInvalidArrayCountsIsReportedAndSkipped()
+    {
+        var block = new Block("InvalidArrayBlock");
+        block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Insert(block)
+            {
+                ColumnCount = 0,
+                RowCount = 2,
+                ColumnSpacing = 5,
+                RowSpacing = 7
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.LoadedEntityCount);
+            Assert.Equal(1, outcome.Result.SkippedEntityCount);
+            Assert.Contains(
+                outcome.Result.Issues,
+                issue => issue.Kind == DxfLoadIssueKind.ConversionFailed &&
+                         issue.Message.Contains("counts must be positive", StringComparison.Ordinal));
+            Assert.False(outcome.Scene!.AABB.IsValid);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void RepeatedInsertsReuseBlockTemplateGeometry()
     {
         var block = new Block("SharedCircleBlock");

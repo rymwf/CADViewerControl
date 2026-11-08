@@ -26,6 +26,17 @@ namespace CadViewer3D.Load
             if (insert.Block == null)
                 return false;
 
+            if (insert.ColumnCount <= 0 || insert.RowCount <= 0)
+            {
+                AddIssue(
+                    context,
+                    sourceEntity,
+                    insert,
+                    DxfLoadIssueKind.ConversionFailed,
+                    $"INSERT array row and column counts must be positive (rows={insert.RowCount}, columns={insert.ColumnCount}).");
+                return false;
+            }
+
             // Attribute text still goes through explode until attribute baking is implemented.
             if (insert.Attributes.Count > 0)
             {
@@ -33,6 +44,7 @@ namespace CadViewer3D.Load
                 return AddInsertByExplode(scene, insert, sourceEntity, context);
             }
 
+            var instanceStarted = false;
             try
             {
                 var template = GetOrBuildBlockTemplate(insert.Block, context);
@@ -43,7 +55,17 @@ namespace CadViewer3D.Load
                 }
 
                 context.InsertTemplateInstantiations++;
-                return InstantiateBlockTemplate(scene, template, insert, sourceEntity, context);
+                var loaded = false;
+                for (var row = 0; row < insert.RowCount; row++)
+                {
+                    for (var column = 0; column < insert.ColumnCount; column++)
+                    {
+                        context.Cancellation.ThrowIfCancellationRequested();
+                        instanceStarted = true;
+                        loaded |= InstantiateBlockTemplate(scene, template, insert, sourceEntity, row, column, context);
+                    }
+                }
+                return loaded;
             }
             catch (OperationCanceledException)
             {
@@ -51,6 +73,10 @@ namespace CadViewer3D.Load
             }
             catch (Exception exception)
             {
+                // The outer entity conversion owns rollback once a cell has started mutating the scene.
+                if (instanceStarted)
+                    throw;
+
                 System.Diagnostics.Trace.WriteLine($"Block template path failed for '{insert.Block.Name}', falling back to Explode: {exception.Message}");
                 context.InsertExplodeFallbacks++;
                 return AddInsertByExplode(scene, insert, sourceEntity, context);
@@ -64,10 +90,14 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var loaded = false;
-            foreach (var entity in insert.Explode())
+            for (var row = 0; row < insert.RowCount; row++)
             {
-                context.Cancellation.ThrowIfCancellationRequested();
-                loaded |= AddEntity(scene, PlaceOnInsertLayer(entity, insert), sourceEntity, context);
+                for (var column = 0; column < insert.ColumnCount; column++)
+                {
+                    context.Cancellation.ThrowIfCancellationRequested();
+                    foreach (var entity in insert.Explode(row, column))
+                        loaded |= AddEntity(scene, PlaceOnInsertLayer(entity, insert), sourceEntity, context);
+                }
             }
             return loaded;
         }
@@ -207,6 +237,8 @@ namespace CadViewer3D.Load
             BlockTemplate template,
             Insert insert,
             EntityObject sourceEntity,
+            int rowIndex,
+            int columnIndex,
             LoadContext context)
         {
             foreach (var issue in template.Issues)
@@ -219,7 +251,12 @@ namespace CadViewer3D.Load
             }
 
             var transform = insert.GetTransformation();
-            var translation = insert.Position;
+            // MINSERT spacing is in block coordinates and follows the same transform as the block geometry.
+            var arrayOffset = transform * new netDxf.Vector3(
+                columnIndex * insert.ColumnSpacing,
+                rowIndex * insert.RowSpacing,
+                0.0);
+            var translation = insert.Position + arrayOffset;
             var clipFilter = context.XClipFilters.TryGetValue(insert.Handle ?? string.Empty, out var xclip) && xclip.Enabled
                 ? xclip
                 : null;
