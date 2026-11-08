@@ -20,6 +20,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\netDxf\netDxf\netDxf.csproj" />
     <ProjectReference Include="..\CADViewerControl\CADViewerControl.csproj" />
     <ProjectReference Include="..\Demo\Demo.csproj" />
   </ItemGroup>
