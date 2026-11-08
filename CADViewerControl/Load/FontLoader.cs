@@ -446,7 +446,8 @@ namespace CadViewer3D.Load
                 }
 
                 path.AddPath(systemFontSegment, false);
-                offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width;
+                // MeasureString returns device pixels; AddString path coordinates use 1/72-inch world units.
+                offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
                 run.Clear();
                 runFont = null;
             }

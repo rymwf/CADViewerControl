@@ -1017,6 +1017,14 @@ public sealed class ExampleDxfCorpusTests
         {
             Assert.NotNull(outcome.Scene);
             var source = netDxf.DxfDocument.Load(path)!;
+            var rightAlignedText = source.Entities.All.OfType<netDxf.Entities.Text>()
+                .Single(entity => entity.Handle == "36");
+            var rightAlignedPoints = GetEntityTextVertices(outcome.Scene!, rightAlignedText.Handle!);
+            Assert.NotEmpty(rightAlignedPoints);
+            Assert.InRange(
+                Math.Abs(rightAlignedPoints.Max(point => point.X) - rightAlignedText.Position.X),
+                0,
+                0.02);
             AssertTextAxisFollowsBaseline("43", "44", "Aligned");
             AssertTextAxisFollowsBaseline("45", "46", "Fit");
 
@@ -1029,6 +1037,17 @@ public sealed class ExampleDxfCorpusTests
                     baseline.EndPoint.X - baseline.StartPoint.X);
                 var points = GetEntityTextVertices(outcome.Scene!, textHandle);
                 Assert.NotEmpty(points);
+
+                var start = baseline.StartPoint;
+                var axisX = baseline.EndPoint.X - start.X;
+                var axisY = baseline.EndPoint.Y - start.Y;
+                var axisLength = Math.Sqrt(axisX * axisX + axisY * axisY);
+                var projections = points.Select(point =>
+                    (point.X - start.X) * axisX / axisLength + (point.Y - start.Y) * axisY / axisLength).ToArray();
+                Assert.True(
+                    projections.Min() >= -0.25 && projections.Min() <= 0.25 &&
+                    projections.Max() >= axisLength - 0.5 && projections.Max() <= axisLength + 0.25,
+                    $"{alignment} text should span the DXF alignment points {start} to {baseline.EndPoint}; projected glyph bounds are {projections.Min():F3}..{projections.Max():F3} of {axisLength:F3}.");
 
                 var meanX = points.Average(point => (double)point.X);
                 var meanY = points.Average(point => (double)point.Y);
