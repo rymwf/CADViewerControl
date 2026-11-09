@@ -3194,6 +3194,41 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void PatternHatchWithNoVisibleLinesDoesNotDrawItsBoundary()
+    {
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new netDxf.Vector2(0, 0),
+            Delta = new netDxf.Vector2(0, 20)
+        };
+        var pattern = new HatchPattern("OUT_OF_PHASE_TEST", [line])
+        {
+            Origin = new netDxf.Vector2(0, 99)
+        };
+        var hatch = new Hatch(
+            pattern,
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 10) })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("no pattern geometry was generated", issue.Message);
+            Assert.Empty(outcome.Scene!.Vertices);
+            Assert.Empty(outcome.Scene.Layers.SelectMany(layer => layer.Meshes));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PatternHatchUsesDeltaYForSpacingAndDeltaXForDashPhase()
     {
         var boundary = Rectangle(0, 0, 20, 12);

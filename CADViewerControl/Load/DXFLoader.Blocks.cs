@@ -82,15 +82,8 @@ namespace CadViewer3D.Load
             if (fill == HatchFillType.PatternFill)
             {
                 var hasDefinitions = hatch.Pattern?.LineDefinitions.Count > 0;
+                // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
                 lineCount = AddHatchPatternLines(scene, layer, hatch, contours, out var truncated, out var unsupported);
-                if (lineCount == 0)
-                {
-                    foreach (var contour in contours)
-                    {
-                        var points = contour.Select(p => Map(new netDxf.Vector2(p.X, p.Y), hatch.Normal, hatch.Elevation)).ToList();
-                        AddLineStrip(scene, layer, points, hatch, true);
-                    }
-                }
 
                 var reasons = new List<string>();
                 if (!hasDefinitions)
@@ -100,7 +93,7 @@ namespace CadViewer3D.Load
                 if (truncated)
                     reasons.Add($"generation reached the {MaxHatchPatternSegments}-segment limit");
                 if (lineCount == 0)
-                    reasons.Add("only the boundary was rendered");
+                    reasons.Add("no pattern geometry was generated");
                 if (reasons.Count > 0)
                 {
                     var patternName = string.IsNullOrWhiteSpace(hatch.Pattern?.Name) ? "(unnamed)" : hatch.Pattern.Name;
