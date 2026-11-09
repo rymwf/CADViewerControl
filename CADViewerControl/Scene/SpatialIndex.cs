@@ -46,6 +46,27 @@ namespace CadViewer3D.Scene
 
         internal bool IsFinite => isFinite;
 
+        internal bool ClipLine(Vector3 origin, Vector3 direction, ref double low, ref double high)
+        {
+            var value = Vector3.Dot(normal, origin) + distance;
+            var slope = Vector3.Dot(normal, direction);
+            var scale = MathF.Abs(value) + MathF.Abs(slope) + 1f;
+            if (!float.IsFinite(value) || !float.IsFinite(slope))
+                return false;
+
+            if (MathF.Abs(slope) <= 1e-20f)
+                return value >= -1e-6f * scale;
+
+            var crossing = -value / slope;
+            if (!float.IsFinite(crossing))
+                return false;
+            if (slope > 0f)
+                low = Math.Max(low, crossing);
+            else
+                high = Math.Min(high, crossing);
+            return low <= high;
+        }
+
         internal bool Intersects(AABB bounds)
         {
             var positive = new Vector3(
@@ -88,6 +109,39 @@ namespace CadViewer3D.Scene
         }
 
         internal bool IsValid => isValid;
+
+        /// <summary>Clips a ray or line to the six finite view planes.</summary>
+        internal bool ClipLine(
+            Vector3 origin,
+            Vector3 direction,
+            bool bothDirections,
+            out Vector3 start,
+            out Vector3 end)
+        {
+            start = end = default;
+            if (!IsValid ||
+                !float.IsFinite(origin.X) || !float.IsFinite(origin.Y) || !float.IsFinite(origin.Z) ||
+                !float.IsFinite(direction.X) || !float.IsFinite(direction.Y) || !float.IsFinite(direction.Z) ||
+                direction.LengthSquared <= 1e-20f)
+                return false;
+
+            var low = bothDirections ? double.NegativeInfinity : 0.0;
+            var high = double.PositiveInfinity;
+            if (!left.ClipLine(origin, direction, ref low, ref high) ||
+                !right.ClipLine(origin, direction, ref low, ref high) ||
+                !bottom.ClipLine(origin, direction, ref low, ref high) ||
+                !top.ClipLine(origin, direction, ref low, ref high) ||
+                !near.ClipLine(origin, direction, ref low, ref high) ||
+                !far.ClipLine(origin, direction, ref low, ref high) ||
+                !double.IsFinite(low) || !double.IsFinite(high) || high - low <= 1e-8)
+                return false;
+
+            start = origin + direction * (float)low;
+            end = origin + direction * (float)high;
+            return float.IsFinite(start.X) && float.IsFinite(start.Y) && float.IsFinite(start.Z) &&
+                   float.IsFinite(end.X) && float.IsFinite(end.Y) && float.IsFinite(end.Z) &&
+                   (end - start).LengthSquared > 1e-20f;
+        }
 
         internal bool Intersects(AABB bounds)
         {

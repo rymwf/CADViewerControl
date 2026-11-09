@@ -76,7 +76,7 @@ flowchart TD
   E --> F[netDxf 解析 DxfDocument]
   F --> G[建图层表]
   G --> H[遍历模型空间实体 AddEntity]
-  H --> I[按有限图幅裁剪 Ray / XLine]
+  H --> I[保留 Ray / XLine 原点与方向]
   I --> J[MeshCoalescer 合并细碎线]
   J --> K[BuildSpatialIndex]
   K --> L[返回 DxfLoadOutcome]
@@ -117,7 +117,7 @@ flowchart TD
 | Parse | `DxfDocument.Load`；激活模型空间布局 |
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
 | Entities | 遍历 `document.Entities.All`，逐个 `AddEntity` |
-| Infinite | `UpdateAABB` 后裁剪挂起的 Ray/XLine |
+| Infinite | 保存挂起的 Ray/XLine；每帧按相机视锥裁剪可见线段 |
 | Coalesce | `MeshCoalescer` 打包密集短线，降低后续 BVH 成本 |
 | Spatial | 再 `UpdateAABB` + `BuildSpatialIndex` |
 
@@ -134,7 +134,7 @@ flowchart TD
 2. 否则缓存 `BlockTemplate`，按插入变换实例化（同定义只烘焙一次；检测循环引用）。
 3. 模板路径异常时回退 Explode。
 
-无限线（Ray / XLine）：先挂起，等有限几何定出图幅后再裁成有限线段；无法裁剪则记 issue 并计入 skipped。
+无限线（Ray / XLine）：加载阶段保存原点、方向和单向/双向语义。有限几何用于初始相机适配；渲染前按当前相机视锥计算可见端点并更新顶点，因此平移、缩放或旋转后不会露出固定端点。没有任何有限几何时仍记 issue 并计入 skipped，以避免无法确定初始视图。
 
 ### 结果与诊断
 

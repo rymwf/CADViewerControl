@@ -48,6 +48,7 @@ namespace CadViewer3D.Render
     internal sealed class RenderScene : IDisposable
     {
         private readonly List<ChunkDrawBatch> visibleBatches = [];
+        private readonly List<Mesh> changedInfiniteLines = [];
         private bool disposed;
 
         internal SceneData Data { get; }
@@ -71,6 +72,15 @@ namespace CadViewer3D.Render
 
         internal List<ChunkDrawBatch> CollectVisibleBatches(ViewFrustum frustum) =>
             Data.CollectVisibleBatches(frustum, visibleBatches);
+
+        internal void UpdateInfiniteLineGeometry(ViewFrustum frustum)
+        {
+            if (!Data.HasInfiniteLines)
+                return;
+
+            Data.UpdateInfiniteLineGeometry(frustum, changedInfiniteLines);
+            Resources.UpdateVertices(Data, changedInfiniteLines);
+        }
 
         internal void RecordSubmittedBatchCount(int count) => Data.RecordSubmittedBatchCount(count);
 

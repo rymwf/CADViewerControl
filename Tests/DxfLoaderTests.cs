@@ -575,7 +575,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void InsertWithFiniteGeometryRemainsLoadedWhenOneInfiniteChildIsSkipped()
+    public void InsertWithFiniteGeometryKeepsAnInfiniteChildOutsideTheInitialBounds()
     {
         var block = new Block("MixedGeometryBlock");
         block.Entities.Add(new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0)));
@@ -591,10 +591,11 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Equal(2, outcome.Result.LoadedEntityCount);
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
-            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.IsInfiniteLine);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
             outcome.Scene.Dispose();
         }
         finally
@@ -2826,7 +2827,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void InfiniteEntitiesProduceFiniteGeometryAroundTheDrawing()
+    public void InfiniteEntitiesFollowTheCurrentViewFrustum()
     {
         var path = Save(document =>
         {
@@ -2843,9 +2844,39 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Equal(3, outcome.Result.LoadedEntityCount);
             Assert.True(outcome.Scene!.AABB.IsValid);
-            Assert.True(outcome.Scene.AABB.Max.X > 10);
-            Assert.True(outcome.Scene.AABB.Min.Y < 0);
+            Assert.Equal(new GpuVector3(0, 0, 0), outcome.Scene.AABB.Min);
+            Assert.Equal(new GpuVector3(10, 10, 0), outcome.Scene.AABB.Max);
             Assert.True(outcome.Scene.Vertices.Count >= 6);
+
+            var infiniteMeshes = outcome.Scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.IsInfiniteLine)
+                .ToArray();
+            Assert.Equal(2, infiniteMeshes.Length);
+
+            var changed = new List<GpuMesh>();
+            var initialView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -5, 15, -5, 15, -20, 20));
+            outcome.Scene.UpdateInfiniteLineGeometry(initialView, changed);
+
+            var rayMesh = Assert.Single(infiniteMeshes, mesh => !mesh.InfiniteLineBothDirections);
+            var rayVertices = outcome.Scene.Vertices.Skip(rayMesh.vertexOffset).Take(2).Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(5, rayVertices[0].Y);
+            Assert.Equal(5, rayVertices[1].Y);
+            Assert.Equal(5, rayVertices[0].X);
+            Assert.Equal(15, rayVertices[1].X);
+
+            var movedView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 15, -20, 20));
+            outcome.Scene.UpdateInfiniteLineGeometry(movedView, changed);
+            rayVertices = outcome.Scene.Vertices.Skip(rayMesh.vertexOffset).Take(2).Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(100, rayVertices[0].X);
+            Assert.Equal(120, rayVertices[1].X);
+
+            var xlineMesh = Assert.Single(infiniteMeshes, mesh => mesh.InfiniteLineBothDirections);
+            var xlineVertices = outcome.Scene.Vertices.Skip(xlineMesh.vertexOffset).Take(2).Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(xlineVertices[0], xlineVertices[1]);
+            Assert.Equal(new GpuVector3(5, 5, 0), xlineVertices[0]);
+
             outcome.Scene.Dispose();
         }
         finally

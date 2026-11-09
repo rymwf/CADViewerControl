@@ -29,6 +29,7 @@ namespace CadViewer3D.Render
             renderer.Pipelines.ApplyDescriptor(descriptor);
 
             var frustum = camera.Frustum;
+            scene.UpdateInfiniteLineGeometry(frustum);
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
             if (descriptor.EdgeMode == EdgeMode.HiddenLines)

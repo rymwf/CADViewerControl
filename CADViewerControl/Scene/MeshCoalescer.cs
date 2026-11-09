@@ -90,7 +90,7 @@ namespace CadViewer3D.Scene
 
         private static bool IsMergeCandidate(Mesh mesh, List<InstanceAttribute> instances)
         {
-            if (mesh.TextureIndex >= 0 || mesh.HasMeshEdges || mesh.instanceCount != 1 || mesh.indexCount > 0)
+            if (mesh.IsInfiniteLine || mesh.TextureIndex >= 0 || mesh.HasMeshEdges || mesh.instanceCount != 1 || mesh.indexCount > 0)
                 return false;
             if (mesh.firstInstance >= (uint)instances.Count)
                 return false;
@@ -200,6 +200,10 @@ namespace CadViewer3D.Scene
                 IsWipeout = mesh.IsWipeout,
                 IsFace3DFill = mesh.IsFace3DFill,
                 GenerateMeshEdges = mesh.GenerateMeshEdges,
+                IsInfiniteLine = mesh.IsInfiniteLine,
+                InfiniteLineOrigin = mesh.InfiniteLineOrigin,
+                InfiniteLineDirection = mesh.InfiniteLineDirection,
+                InfiniteLineBothDirections = mesh.InfiniteLineBothDirections,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,

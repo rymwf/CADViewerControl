@@ -1,5 +1,6 @@
 using CadViewer3D.Mathematics;
 using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
 
 namespace CadViewer3D.Scene
 {
@@ -82,6 +83,12 @@ namespace CadViewer3D.Scene
 
         /// <summary>Wipeout boundary rendered in the final masking pass.</summary>
         internal bool IsWipeout;
+
+        /// <summary>Infinite DXF lines are clipped to the current view and kept outside drawing bounds.</summary>
+        internal bool IsInfiniteLine { get; set; }
+        internal Vector3 InfiniteLineOrigin { get; set; }
+        internal Vector3 InfiniteLineDirection { get; set; }
+        internal bool InfiniteLineBothDirections { get; set; }
 
         private LineType _lineType = LineType.ByLayer;
 

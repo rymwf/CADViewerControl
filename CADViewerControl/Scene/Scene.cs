@@ -27,6 +27,7 @@ namespace CadViewer3D.Scene
         internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
         internal IEnumerable<SceneEntity> Entities => entityMappings.Values.Select(mapping => mapping.Entity);
         internal SceneSpatialIndex? SpatialIndex => spatialIndex;
+        internal bool HasInfiniteLines => Layers.Any(layer => layer.Meshes.Any(mesh => mesh.IsInfiniteLine));
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
@@ -262,6 +263,8 @@ namespace CadViewer3D.Scene
                 foreach (var mesh in layer.Meshes)
                 {
                     mesh.AABB.Reset();
+                    if (mesh.IsInfiniteLine)
+                        continue;
                     if (mesh.indexCount > 0)
                     {
                         for (int i = 0; i < mesh.indexCount; ++i)
@@ -331,6 +334,43 @@ namespace CadViewer3D.Scene
         }
 
         internal void RecordSubmittedBatchCount(int count) => LastSubmittedBatchCount = count;
+
+        /// <summary>Updates the two vertices used to represent each infinite DXF line in the current view.</summary>
+        internal void UpdateInfiniteLineGeometry(ViewFrustum frustum, List<Mesh> changedMeshes)
+        {
+            changedMeshes.Clear();
+            if (!frustum.IsValid)
+                return;
+
+            foreach (var layer in Layers)
+            foreach (var mesh in layer.Meshes)
+            {
+                if (!mesh.IsInfiniteLine || mesh.vertexCount < 2 || mesh.vertexOffset < 0 ||
+                    mesh.vertexOffset + 1 >= Vertices.Count)
+                    continue;
+
+                var visible = frustum.ClipLine(
+                        mesh.InfiniteLineOrigin,
+                        mesh.InfiniteLineDirection,
+                        mesh.InfiniteLineBothDirections,
+                        out var start,
+                        out var end);
+                if (!visible)
+                    start = end = mesh.InfiniteLineOrigin;
+
+                var first = Vertices[mesh.vertexOffset];
+                var second = Vertices[mesh.vertexOffset + 1];
+                if (first.Position == start && second.Position == end)
+                    continue;
+
+                // Keep the fixed draw command but collapse an off-screen line to a point.
+                first.Position = start;
+                second.Position = end;
+                Vertices[mesh.vertexOffset] = first;
+                Vertices[mesh.vertexOffset + 1] = second;
+                changedMeshes.Add(mesh);
+            }
+        }
 
         /// <summary>Selects which spatial batches participate in a render pass.</summary>
         internal readonly struct SceneDrawFilter

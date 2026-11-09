@@ -447,7 +447,8 @@ namespace CadViewer3D.Load
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;
 
-                // Infinite entities are clipped after finite geometry has established a useful drawing extent.
+                // Infinite entities are seeded after finite geometry establishes the initial drawing extent;
+                // their final endpoints are recomputed from the camera frustum during rendering.
                 stageWatch.Restart();
                 scene.UpdateAABB();
                 var unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
@@ -965,23 +966,50 @@ namespace CadViewer3D.Load
                 var origin = Map(pending.Origin);
                 if (!ClipInfiniteLine(origin, direction, min, max, pending.BothDirections, out var start, out var end))
                 {
-                    AddIssue(context, pending.Source, pending.Source, DxfLoadIssueKind.StyleDegraded, "Infinite entity did not intersect the finite drawing bounds and was skipped.");
-                    unresolvedRoots.Add(pending.RootEntity);
-                    continue;
+                    // Keep a valid seed segment for lines outside the initial drawing extent.
+                    // The renderer replaces it with the current view intersection on the first frame.
+                    start = pending.BothDirections ? origin - direction : origin;
+                    end = origin + direction;
                 }
+
                 var firstMesh = pending.Layer.Meshes.Count;
-                if (AddLineStrip(scene, pending.Layer, [start, end], pending.Source, color: pending.ColorOverride, lineWidth: pending.LineWidthOverride))
+                if (AddInfiniteLine(scene, pending.Layer, start, end, pending))
                 {
                     for (var meshIndex = firstMesh; meshIndex < pending.Layer.Meshes.Count; meshIndex++)
                     {
-                        pending.Layer.Meshes[meshIndex].SceneEntityId = pending.SceneEntityId;
-                        pending.Layer.Meshes[meshIndex].EntityHandle = pending.EntityHandle;
+                        var mesh = pending.Layer.Meshes[meshIndex];
+                        mesh.SceneEntityId = pending.SceneEntityId;
+                        mesh.EntityHandle = pending.EntityHandle;
+                        mesh.IsInfiniteLine = true;
+                        mesh.InfiniteLineOrigin = origin;
+                        mesh.InfiniteLineDirection = direction;
+                        mesh.InfiniteLineBothDirections = pending.BothDirections;
                     }
                     resolvedRoots.Add(pending.RootEntity);
                 }
             }
             context.PendingInfiniteLines.Clear();
             return unresolvedRoots.Count(root => !rootsWithFiniteGeometry.Contains(root) && !resolvedRoots.Contains(root));
+        }
+
+        private static bool AddInfiniteLine(
+            SceneGraph scene,
+            ViewerLayer layer,
+            GpuVector3 start,
+            GpuVector3 end,
+            PendingInfiniteLine pending)
+        {
+            var mesh = BeginMesh(
+                scene,
+                layer,
+                pending.Source,
+                PrimitiveType.Lines,
+                pending.ColorOverride,
+                pending.LineWidthOverride);
+            scene.Vertices.Add(new ViewerVertex(start));
+            scene.Vertices.Add(new ViewerVertex(end));
+            mesh.vertexCount = 2;
+            return true;
         }
 
         private static bool ClipInfiniteLine(

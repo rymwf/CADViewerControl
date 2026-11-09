@@ -83,6 +83,35 @@ namespace CadViewer3D.Render
             }
         }
 
+        internal void UpdateVertices(SceneData scene, IReadOnlyList<Mesh> meshes)
+        {
+            if (disposed || vertexBuffer == 0 || meshes.Count == 0)
+                return;
+
+            GL.BindBuffer(BufferTarget.ArrayBuffer, vertexBuffer);
+            try
+            {
+                var vertexSize = Unsafe.SizeOf<Vertex>();
+                foreach (var mesh in meshes)
+                {
+                    if (mesh.vertexCount < 2 || mesh.vertexOffset < 0 ||
+                        mesh.vertexOffset + 1 >= scene.Vertices.Count)
+                        continue;
+
+                    var vertices = new[] { scene.Vertices[mesh.vertexOffset], scene.Vertices[mesh.vertexOffset + 1] };
+                    GL.BufferSubData(
+                        BufferTarget.ArrayBuffer,
+                        mesh.vertexOffset * vertexSize,
+                        vertices.Length * vertexSize,
+                        vertices);
+                }
+            }
+            finally
+            {
+                GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+            }
+        }
+
         private void UploadBuffers(SceneData scene)
         {
             if (scene.Vertices.Count > 0)
