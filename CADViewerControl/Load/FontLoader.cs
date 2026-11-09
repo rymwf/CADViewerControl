@@ -191,13 +191,230 @@ namespace CadViewer3D.Load
 
         public static float MeasureWidth(string text, string fontName, float size)
         {
-            return MeasureBounds(text, fontName, size).Width;
+            return MeasureWidth(text, fontName, "FangSong", size);
         }
 
         public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size)
         {
-            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out var advanceWidth);
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return 0;
+
+            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            using var fonts = new InstalledFontCollection();
+            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
+            using var bitmap = new Bitmap(1, 1);
+            using var graphics = Graphics.FromImage(bitmap);
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+
+            var advanceWidth = 0f;
+            var run = new StringBuilder();
+            Font? runFont = null;
+            var runUsesShx = false;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var isCjk = IsCjkRune(rune);
+                var font = isCjk ? cjkFont : latinFont;
+                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
+                    FlushRun();
+                runFont ??= font;
+                runUsesShx = usesShx;
+                run.Append(rune.ToString());
+            }
+            FlushRun();
+
+            if (!TryMeasureLastVisibleGlyph(text.AsSpan(), latinFont, cjkFont, useSimplexShx, size, graphics, format,
+                    out var lastGlyphAdvance, out var lastGlyphInkRight))
+                return advanceWidth;
+
+            // Retain advances after the final visible glyph while replacing that glyph's advance with its ink edge.
+            return advanceWidth - lastGlyphAdvance + lastGlyphInkRight;
+
+            void FlushRun()
+            {
+                if (run.Length == 0 || runFont == null)
+                    return;
+
+                var value = run.ToString();
+                if (runUsesShx)
+                {
+                    using var shxPath = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    advanceWidth += shxAdvance;
+                }
+                else
+                {
+                    // Use the typographic pen advance, including trailing spaces, rather than constructing outline paths.
+                    advanceWidth += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                }
+
+                run.Clear();
+                runFont = null;
+            }
+        }
+
+        internal static float MeasureAdvanceWidth(string text, string fontName, float size) =>
+            MeasureAdvanceWidth(text, fontName, "FangSong", size);
+
+        internal static float MeasureAdvanceWidth(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return 0;
+
+            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            if (useSimplexShx && UsesShapeGlyph(latinFontName, text))
+            {
+                using var shxPath = SimplexShxFont.CreatePath(text, size, out var shxAdvance);
+                return shxAdvance;
+            }
+
+            using var fonts = new InstalledFontCollection();
+            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
+            using var bitmap = new Bitmap(1, 1);
+            using var graphics = Graphics.FromImage(bitmap);
+            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+
+            var advanceWidth = 0f;
+            var run = new StringBuilder();
+            Font? runFont = null;
+            var runUsesShx = false;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                var isCjk = IsCjkRune(rune);
+                var font = isCjk ? cjkFont : latinFont;
+                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
+                    FlushRun();
+                runFont ??= font;
+                runUsesShx = usesShx;
+                run.Append(rune.ToString());
+            }
+            FlushRun();
             return advanceWidth;
+
+            void FlushRun()
+            {
+                if (run.Length == 0 || runFont == null)
+                    return;
+
+                var value = run.ToString();
+                if (runUsesShx)
+                {
+                    using var shxPath = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    advanceWidth += shxAdvance;
+                }
+                else
+                {
+                    // Use the typographic pen advance, including trailing spaces, rather than constructing outline paths.
+                    advanceWidth += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                }
+
+                run.Clear();
+                runFont = null;
+            }
+        }
+
+        private static bool TryMeasureLastVisibleGlyph(
+            ReadOnlySpan<char> remainingText,
+            Font latinFont,
+            Font cjkFont,
+            bool useSimplexShx,
+            float size,
+            Graphics graphics,
+            StringFormat format,
+            out float glyphAdvance,
+            out float inkRight)
+        {
+            while (!remainingText.IsEmpty)
+            {
+                Rune.DecodeLastFromUtf16(remainingText, out var rune, out var consumed);
+                if (consumed <= 0)
+                    break;
+                remainingText = remainingText[..^consumed];
+
+                if (Rune.IsWhiteSpace(rune))
+                    continue;
+
+                var isCjk = IsCjkRune(rune);
+                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                if (usesShx)
+                {
+                    using var path = SimplexShxFont.CreatePath(rune.ToString(), size, out glyphAdvance);
+                    if (path.PointCount == 0)
+                        continue;
+
+                    inkRight = path.GetBounds().Right;
+                    return true;
+                }
+
+                var font = isCjk ? cjkFont : latinFont;
+                using (var path = new GraphicsPath())
+                {
+                    path.AddString(
+                        rune.ToString(),
+                        font.FontFamily,
+                        (int)font.Style,
+                        font.Size,
+                        PointF.Empty,
+                        format);
+                    NormalizeToBaseline(path, font.FontFamily, font.Style, font.Size);
+                    if (path.PointCount == 0)
+                        continue;
+
+                    inkRight = path.GetBounds().Right;
+                }
+
+                glyphAdvance = graphics.MeasureString(rune.ToString(), font, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                return true;
+            }
+
+            glyphAdvance = 0;
+            inkRight = 0;
+            return false;
+        }
+
+        internal static float MeasureHeight(string text, string latinFontName, string cjkFontName, float size)
+        {
+            if (string.IsNullOrEmpty(text) || size <= 0)
+                return 0;
+
+            // Font cell metrics define line height; glyph bounds vary with the actual letters on a line.
+            var usesSimplexGlyphs = false;
+            var usesLatinFont = false;
+            var usesCjkFont = false;
+            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (IsCjkRune(rune))
+                    usesCjkFont = true;
+                else if (useSimplexShx && SimplexShxFont.HasGlyph(rune.Value))
+                    usesSimplexGlyphs = true;
+                else
+                    usesLatinFont = true;
+            }
+
+            var ascent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineAscent(size) : 0;
+            var descent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineDescent(size) : 0;
+            if (usesLatinFont)
+            {
+                ascent = Math.Max(ascent, size);
+                using var fonts = new InstalledFontCollection();
+                using var font = CreateFont(fonts, latinFontName, size, "Arial", scaleToCapHeight: true);
+                descent = Math.Max(descent, CellDescent(font));
+            }
+
+            if (usesCjkFont)
+            {
+                using var fonts = new InstalledFontCollection();
+                using var font = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
+                ascent = Math.Max(ascent, GetFontBaselineAscent(font));
+                descent = Math.Max(descent, CellDescent(font));
+            }
+
+            return ascent + descent;
         }
 
         public static RectangleF MeasureBounds(string text, string fontName, float size)
@@ -445,7 +662,9 @@ namespace CadViewer3D.Load
                     systemFontSegment.Transform(shift);
                 }
 
-                path.AddPath(systemFontSegment, false);
+                // Whitespace runs have an advance but no outline; GDI+ rejects adding an empty path.
+                if (systemFontSegment.PointCount > 0)
+                    path.AddPath(systemFontSegment, false);
                 // MeasureString returns device pixels; AddString path coordinates use 1/72-inch world units.
                 offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
                 run.Clear();

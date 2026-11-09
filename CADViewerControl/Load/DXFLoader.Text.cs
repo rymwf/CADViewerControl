@@ -132,26 +132,35 @@ namespace CadViewer3D.Load
                 }
             }
 
-            var advanceWidth = FontLoader.MeasureWidth(value, fontName, cjkFontName, height);
-            var width = advanceWidth * widthFactor;
+            var width = 0.0;
             // The second DXF alignment point defines the pen span; Text.Width may only hold netDxf's default value.
-            if ((text.Alignment == TextAlignment.Fit || text.Alignment == TextAlignment.Aligned) && alignmentWidth > 0 && width > Epsilon)
+            if (text.Alignment is TextAlignment.Fit or TextAlignment.Aligned)
             {
-                var scale = alignmentWidth / width;
-                if (text.Alignment == TextAlignment.Aligned)
-                    height *= (float)scale;
-                else
-                    widthFactor *= scale;
-                width = alignmentWidth;
+                width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height) * widthFactor;
+                if (alignmentWidth > 0 && width > Epsilon)
+                {
+                    var scale = alignmentWidth / width;
+                    if (text.Alignment == TextAlignment.Aligned)
+                        height *= (float)scale;
+                    else
+                        widthFactor *= scale;
+                    width = alignmentWidth;
+                }
             }
+
+            var justificationWidth = text.Alignment is TextAlignment.TopCenter or TextAlignment.MiddleCenter or
+                TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle or
+                TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight
+                ? FontLoader.MeasureWidth(value, fontName, cjkFontName, height) * widthFactor
+                : width;
 
             var horizontalOffset = text.Alignment switch
             {
-                TextAlignment.TopCenter or TextAlignment.MiddleCenter or TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle => -width / 2.0,
-                TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight => -width,
+                TextAlignment.TopCenter or TextAlignment.MiddleCenter or TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle => -justificationWidth / 2.0,
+                TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight => -justificationWidth,
                 _ => 0.0
             };
-            // Justification follows the pen advance and font cell metrics, so round glyphs and descenders do not move the baseline anchor.
+            // Horizontal alignment uses the text span; font cell metrics keep glyph shape from shifting the vertical baseline anchor.
             var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height);
             var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height);
             var verticalOffset = text.Alignment switch
@@ -465,8 +474,7 @@ namespace CadViewer3D.Load
 
             var fontName = GetFontName(mtext.Style);
             var cjkFontName = GetCjkFontName(mtext.Style);
-            var lineSpacing = mtext.Height * (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0);
-            var linePitch = lineSpacing * MTextDefaultLinePitchScale;
+            var linePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacingFactor);
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
                 : [plainText];
@@ -529,30 +537,24 @@ namespace CadViewer3D.Load
                 if (hasUsableColumnLayout && columnLayout!.ReversedColumnFlow)
                     layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
 
-                var lineBounds = lines
-                    .Select(line => FontLoader.MeasureBounds(line, fontName, cjkFontName, (float)mtext.Height))
+                var lineWidths = lines
+                    .Select(line => FontLoader.MeasureWidth(line, fontName, cjkFontName, (float)mtext.Height) * widthFactor)
                     .ToArray();
                 var glyphAscent = FontLoader.GetBaselineAscent(
                     string.Concat(lines), fontName, cjkFontName, (float)mtext.Height);
-                var glyphDescent = lineBounds.Min(bounds => bounds.Top);
+                var lineBoxBottom = glyphAscent - FontLoader.MeasureHeight(
+                    string.Concat(lines), fontName, cjkFontName, (float)mtext.Height);
                 var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -glyphAscent
                     : anchor.StartsWith("Middle", StringComparison.Ordinal) ? -(
-                        glyphAscent + glyphDescent - (lines.Count - 1) * linePitch) / 2.0
-                    : (lines.Count - 1) * linePitch - glyphDescent;
+                        glyphAscent + lineBoxBottom - (lines.Count - 1) * linePitch) / 2.0
+                    : (lines.Count - 1) * linePitch - lineBoxBottom;
 
                 for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
                 {
-                    var bounds = lineBounds[lineIndex];
-                    var left = bounds.Left * widthFactor;
-                    var right = bounds.Right * widthFactor;
-                    var line = lines[lineIndex];
-                    var leftAnchorOffset = line.Length > 0 && char.IsWhiteSpace(line[0])
-                        ? Math.Min(0, left)
-                        : left;
                     // Apply the attachment point to each line so shorter lines remain centered or right-aligned.
-                    var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -(left + right) / 2.0
-                        : anchor.EndsWith("Right", StringComparison.Ordinal) ? -right
-                        : -leftAnchorOffset;
+                    var horizontalOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -lineWidths[lineIndex] / 2.0
+                        : anchor.EndsWith("Right", StringComparison.Ordinal) ? -lineWidths[lineIndex]
+                        : 0.0;
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
                     var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
@@ -800,23 +802,25 @@ namespace CadViewer3D.Load
             if (lines.Count == 0)
                 return false;
 
-            var defaultLinePitch = mtext.Height *
-                                   (mtext.LineSpacingFactor > 0 ? mtext.LineSpacingFactor : 1.0) *
-                                   MTextDefaultLinePitchScale;
+            var defaultLinePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacingFactor);
             var lineAscent = lines.Select(line => line.Runs
                 .Where(run => !string.IsNullOrWhiteSpace(run.Text))
-                .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,
-                    (float)(mtext.Height * run.HeightScale)).Bottom)
+                .Select(run => FontLoader.GetBaselineAscent(run.Text, run.FontName, cjkFontName,
+                    (float)(mtext.Height * run.HeightScale)))
                 .DefaultIfEmpty(0)
                 .Max()).ToArray();
             var lineDescent = lines.Select(line => line.Runs
                 .Where(run => !string.IsNullOrWhiteSpace(run.Text))
-                .Select(run => FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName,
-                    (float)(mtext.Height * run.HeightScale)).Top)
+                .Select(run => -FontLoader.GetBaselineDescent(run.Text, run.FontName, cjkFontName,
+                    (float)(mtext.Height * run.HeightScale)))
                 .DefaultIfEmpty(0)
                 .Min()).ToArray();
-            var lineHeights = Enumerable.Range(0, lines.Count)
-                .Select(index => lineAscent[index] - lineDescent[index])
+            var lineHeights = lines.Select(line => line.Runs
+                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
+                .Select(run => FontLoader.MeasureHeight(run.Text, run.FontName, cjkFontName,
+                    (float)(mtext.Height * run.HeightScale)))
+                .DefaultIfEmpty(0)
+                .Max())
                 .ToArray();
             var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
                 .Select(index => Math.Max(defaultLinePitch, Math.Max(lineHeights[index], lineHeights[index + 1])))
@@ -836,7 +840,7 @@ namespace CadViewer3D.Load
             for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
             {
                 var line = lines[lineIndex];
-                var lineWidth = MeasureMTextLine(line, mtext.Height, baseWidthFactor, cjkFontName);
+                var lineWidth = MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName);
                 var leftIndent = line.LeftIndent * mtext.Height;
                 var rightIndent = line.RightIndent * mtext.Height;
                 var firstIndent = line.FirstInParagraph ? line.FirstLineIndent * mtext.Height : 0.0;
@@ -866,7 +870,7 @@ namespace CadViewer3D.Load
                             token.Color, mtext.Style, token.FontName,
                             mirrorY: orientation.MirrorY,
                             normal: GetMTextPathNormal(mtext));
-                        cursorX += MeasureMTextRun(token, mtext.Height, baseWidthFactor, cjkFontName);
+                        cursorX += MeasureMTextRunAdvanceWidth(token, mtext.Height, baseWidthFactor, cjkFontName);
                         if (justificationGap > 0 && token.Text.All(char.IsWhiteSpace))
                             cursorX += justificationGap;
                     }
@@ -900,10 +904,10 @@ namespace CadViewer3D.Load
                     foreach (var part in parts)
                     {
                         var partIsWhitespace = part.Text.All(char.IsWhiteSpace);
-                        var partWidth = MeasureMTextRun(part, textHeight, baseWidthFactor, cjkFontName);
-                        var currentWidth = MeasureMTextLine(currentLine, textHeight, baseWidthFactor, cjkFontName);
+                        var partWidth = MeasureMTextRunWidth(part, textHeight, baseWidthFactor, cjkFontName);
+                        var currentAdvanceWidth = MeasureMTextLineAdvanceWidth(currentLine, textHeight, baseWidthFactor, cjkFontName);
 
-                        if (!partIsWhitespace && currentLine.Runs.Count > 0 && rectangleWidth > 0 && currentWidth + partWidth > availableWidth)
+                        if (!partIsWhitespace && currentLine.Runs.Count > 0 && rectangleWidth > 0 && currentAdvanceWidth + partWidth > availableWidth)
                         {
                             TrimMTextTrailingWhitespace(currentLine.Runs);
                             currentLine = new MTextLayoutLine(paragraph, firstInParagraph: false);
@@ -984,32 +988,47 @@ namespace CadViewer3D.Load
                 runs[^1] = last with { Text = trimmed };
         }
 
-        private static double MeasureMTextLine(
+        private static double MeasureMTextLineWidth(
+            MTextLayoutLine line,
+            double textHeight,
+            double baseWidthFactor,
+            string cjkFontName)
+        {
+            if (line.Runs.Count == 0)
+                return 0;
+
+            var finalRunIndex = line.Runs.Count - 1;
+            var precedingAdvance = line.Runs.Take(finalRunIndex)
+                .Sum(run => MeasureMTextRunAdvanceWidth(run, textHeight, baseWidthFactor, cjkFontName));
+            return precedingAdvance + MeasureMTextRunWidth(line.Runs[finalRunIndex], textHeight, baseWidthFactor, cjkFontName);
+        }
+
+        private static double MeasureMTextLineAdvanceWidth(
             MTextLayoutLine line,
             double textHeight,
             double baseWidthFactor,
             string cjkFontName) =>
-            line.Runs.Sum(run => MeasureMTextRun(run, textHeight, baseWidthFactor, cjkFontName));
+            line.Runs.Sum(run => MeasureMTextRunAdvanceWidth(run, textHeight, baseWidthFactor, cjkFontName));
 
-        private static double MeasureMTextRun(
+        private static double MeasureMTextRunWidth(
             MTextInlineRun run,
             double textHeight,
             double baseWidthFactor,
             string cjkFontName)
         {
             var runHeight = (float)(textHeight * run.HeightScale);
-            double width;
-            if (run.Text.All(char.IsWhiteSpace))
-            {
-                var spaceWidth = FontLoader.MeasureWidth("a a", run.FontName, cjkFontName, runHeight) -
-                                 FontLoader.MeasureWidth("aa", run.FontName, cjkFontName, runHeight);
-                width = spaceWidth * run.Text.Length;
-            }
-            else
-            {
-                width = FontLoader.MeasureWidth(run.Text, run.FontName, cjkFontName, runHeight);
-            }
+            var width = FontLoader.MeasureWidth(run.Text, run.FontName, cjkFontName, runHeight);
+            return width * baseWidthFactor * run.WidthFactor;
+        }
 
+        private static double MeasureMTextRunAdvanceWidth(
+            MTextInlineRun run,
+            double textHeight,
+            double baseWidthFactor,
+            string cjkFontName)
+        {
+            var runHeight = (float)(textHeight * run.HeightScale);
+            var width = FontLoader.MeasureAdvanceWidth(run.Text, run.FontName, cjkFontName, runHeight);
             return width * baseWidthFactor * run.WidthFactor;
         }
 
@@ -1019,12 +1038,7 @@ namespace CadViewer3D.Load
             double baseWidthFactor,
             string cjkFontName)
         {
-            var runHeight = (float)(textHeight * run.HeightScale);
-            var width = run.Text.All(char.IsWhiteSpace)
-                ? MeasureMTextRun(run, textHeight, baseWidthFactor, cjkFontName)
-                : FontLoader.MeasureBounds(run.Text, run.FontName, cjkFontName, runHeight).Width *
-                  baseWidthFactor * run.WidthFactor;
-            return width;
+            return MeasureMTextRunWidth(run, textHeight, baseWidthFactor, cjkFontName);
         }
 
         private static List<MTextInlineParagraph> ParseMTextInlineContent(
@@ -1363,13 +1377,16 @@ namespace CadViewer3D.Load
             return Math.Max(1, (int)Math.Floor((columnHeight + Epsilon) / Math.Max(linePitch, Epsilon)));
         }
 
+        internal static double MeasureMTextLinePitch(double textHeight, double lineSpacingFactor)
+        {
+            var spacingFactor = lineSpacingFactor > 0 ? lineSpacingFactor : 1.0;
+            // MTEXT line pitch is a layout distance; it is independent of the glyph outline height.
+            return textHeight * spacingFactor * MTextDefaultLinePitchScale;
+        }
+
         private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height)
         {
-            var bounds = FontLoader.MeasureBounds(value, fontName, cjkFontName, height);
-            // Leading SHX spaces move glyphs without adding outline bounds, so measure from the line origin.
-            return value.Length > 0 && char.IsWhiteSpace(value[0])
-                ? Math.Max(0, bounds.Right) - Math.Min(0, bounds.Left)
-                : bounds.Width;
+            return FontLoader.MeasureWidth(value, fontName, cjkFontName, height);
         }
 
         private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth)

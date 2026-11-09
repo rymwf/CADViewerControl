@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using netDxf;
 using netDxf.Blocks;
@@ -1178,9 +1179,9 @@ public sealed class DxfLoaderTests
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2])
                 .ToArray();
-            var advanceWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
+            var textWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
             var centerX = (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0;
-            var expectedCenterX = 100 - advanceWidth / 2 + (localXs.Min() + localXs.Max()) / 2;
+            var expectedCenterX = 100 - textWidth / 2 + (localXs.Min() + localXs.Max()) / 2;
             Assert.InRange(Math.Abs(centerX - expectedCenterX), 0, 0.01);
             outcome.Scene.Dispose();
         }
@@ -1236,12 +1237,12 @@ public sealed class DxfLoaderTests
                     Assert.True(bounds.IsValid);
                     var geometry = FontLoader.GetFontGeometry(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
                     var localXs = geometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
-                    var advance = FontLoader.MeasureWidth(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
+                    var textWidth = FontLoader.MeasureWidth(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
                     var baselineStart = alignment switch
                     {
                         TextAlignment.BaselineLeft => anchorX,
-                        TextAlignment.BaselineCenter => anchorX - advance / 2.0,
-                        TextAlignment.BaselineRight => anchorX - advance,
+                        TextAlignment.BaselineCenter => anchorX - textWidth / 2.0,
+                        TextAlignment.BaselineRight => anchorX - textWidth,
                         _ => throw new InvalidOperationException($"Unexpected alignment {alignment}.")
                     };
                     Assert.InRange(Math.Abs(bounds.Min.X - (baselineStart + localXs.Min())), 0, 0.01);
@@ -1547,13 +1548,16 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
-    public void TopRightTextUsesItsAlignmentPointAsTheUpperRightCorner()
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(25.0)]
+    public void TopRightTextUsesTheLastGlyphExtentAndProjectsObliqueGlyphsFromTheBaseline(double obliqueAngle)
     {
         var text = new Text("X", new netDxf.Vector2(100, 50), 10)
         {
             Alignment = TextAlignment.TopRight,
-            Style = new netDxf.Tables.TextStyle("TopRightSimplex", "simplex.shx")
+            Style = new netDxf.Tables.TextStyle("TopRightSimplex", "simplex.shx"),
+            ObliqueAngle = obliqueAngle
         };
         var path = Save(document =>
         {
@@ -1575,8 +1579,11 @@ public sealed class DxfLoaderTests
             var localYs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2 + 1])
                 .ToArray();
-            var advanceWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
-            Assert.InRange(Math.Abs(vertices.Min(vertex => vertex.X) - (100 - advanceWidth + localXs.Min())), 0, 0.01);
+            var textWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
+            var shear = Math.Tan(obliqueAngle * Math.PI / 180.0);
+            var expectedRightEdge = 100 - textWidth + Enumerable.Range(0, localXs.Length)
+                .Max(index => localXs[index] + localYs[index] * shear);
+            Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.X) - expectedRightEdge), 0, 0.01);
             Assert.InRange(Math.Abs(vertices.Max(vertex => vertex.Y) - (50 - 10 + localYs.Max())), 0, 0.01);
             outcome.Scene.Dispose();
         }
@@ -1977,11 +1984,81 @@ public sealed class DxfLoaderTests
         if (!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"))
             return;
 
-        var mixedWidth = FontLoader.MeasureWidth("A骑", "Arial", "FangSong", 10);
-        var latinWidth = FontLoader.MeasureWidth("A", "Arial", "FangSong", 10);
-        var cjkWidth = FontLoader.MeasureWidth("骑", "Arial", "FangSong", 10);
+        var mixedWidth = FontLoader.MeasureAdvanceWidth("A骑", "Arial", "FangSong", 10);
+        var latinWidth = FontLoader.MeasureAdvanceWidth("A", "Arial", "FangSong", 10);
+        var cjkWidth = FontLoader.MeasureAdvanceWidth("骑", "Arial", "FangSong", 10);
 
         Assert.InRange(Math.Abs(mixedWidth - (latinWidth + cjkWidth)), 0, 1.0f);
+    }
+
+    [Fact]
+    public void TextWidthUsesTheLastVisibleGlyphInkEdge()
+    {
+        if (!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"))
+            return;
+
+        var text = "A骑";
+        var lastVisibleCharacter = "骑";
+        var expectedWidth = FontLoader.MeasureAdvanceWidth(text, "Arial", "FangSong", 10)
+                            - FontLoader.MeasureAdvanceWidth(lastVisibleCharacter, "Arial", "FangSong", 10)
+                            + FontLoader.MeasureBounds(lastVisibleCharacter, "Arial", "FangSong", 10).Right;
+
+        Assert.Equal(expectedWidth, FontLoader.MeasureWidth(text, "Arial", "FangSong", 10));
+    }
+
+    [Theory]
+    [InlineData("AVATAR", "Arial")]
+    [InlineData("A骑字", "Arial")]
+    [InlineData("Simplex SHX", "Simplex SHX")]
+    [InlineData("abc   ", "Simplex SHX")]
+    [InlineData("😀A", "Arial")]
+    public void TextWidthReplacesTheLastVisibleGlyphAdvanceAndKeepsFollowingSpaces(string text, string fontName)
+    {
+        var visibleRunes = text.EnumerateRunes().Where(rune => !Rune.IsWhiteSpace(rune)).ToArray();
+        var lastVisibleCharacter = visibleRunes.Length == 0 ? null : visibleRunes[^1].ToString();
+        var advanceWidth = FontLoader.MeasureAdvanceWidth(text, fontName, "FangSong", 10);
+        var expectedWidth = string.IsNullOrEmpty(lastVisibleCharacter)
+            ? advanceWidth
+            : advanceWidth - FontLoader.MeasureAdvanceWidth(lastVisibleCharacter!, fontName, "FangSong", 10)
+              + FontLoader.MeasureBounds(lastVisibleCharacter!, fontName, "FangSong", 10).Right;
+
+        Assert.Equal(expectedWidth, FontLoader.MeasureWidth(text, fontName, "FangSong", 10));
+    }
+
+    [Theory]
+    [InlineData("Arial")]
+    [InlineData("Simplex SHX")]
+    public void TextWidthIncludesTrailingAndSpaceOnlyAdvances(string fontName)
+    {
+        var oneSpace = FontLoader.MeasureWidth(" ", fontName, "FangSong", 10);
+        var threeSpaces = FontLoader.MeasureWidth("   ", fontName, "FangSong", 10);
+        var word = FontLoader.MeasureWidth("A", fontName, "FangSong", 10);
+        var wordWithTrailingSpace = FontLoader.MeasureWidth("A ", fontName, "FangSong", 10);
+        var spaceOnlyAdvance = FontLoader.MeasureAdvanceWidth("   ", fontName, "FangSong", 10);
+
+        Assert.True(oneSpace > 0);
+        Assert.True(threeSpaces > oneSpace);
+        Assert.Equal(spaceOnlyAdvance, threeSpaces);
+        Assert.True(wordWithTrailingSpace > FontLoader.MeasureBounds("A", fontName, "FangSong", 10).Right);
+    }
+
+    [Fact]
+    public void TextHeightUsesFontMetricsRatherThanGlyphBounds()
+    {
+        var capitalHeight = FontLoader.MeasureHeight("A", "Arial", "FangSong", 10);
+        var descenderHeight = FontLoader.MeasureHeight("gj", "Arial", "FangSong", 10);
+
+        Assert.True(capitalHeight > 0);
+        Assert.Equal(capitalHeight, descenderHeight);
+    }
+
+    [Theory]
+    [InlineData(10.0, 1.0, 50.0 / 3.0)]
+    [InlineData(10.0, 0.0, 50.0 / 3.0)]
+    [InlineData(10.0, 1.25, 20.833333333333332)]
+    public void MTextLinePitchIsMeasuredIndependentlyFromGlyphHeight(double textHeight, double spacingFactor, double expected)
+    {
+        Assert.Equal(expected, DXFLoader.MeasureMTextLinePitch(textHeight, spacingFactor), 6);
     }
 
     [Fact]
@@ -2079,9 +2156,25 @@ public sealed class DxfLoaderTests
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
             var textMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
             Assert.True(textMeshes.Length >= 2);
-            var textVertices = textMeshes.SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position)).ToArray();
-            var centerX = (textVertices.Min(vertex => vertex.X) + textVertices.Max(vertex => vertex.X)) / 2.0;
-            Assert.InRange(Math.Abs(centerX - 10), 0, 0.01);
+            var expectedLineBounds = new[] { "First", "Second" }.Select(line =>
+            {
+                var geometry = FontLoader.GetFontGeometry(line, "Arial", "FangSong", 5);
+                var localXs = geometry.OutlineTriangles.Where((_, index) => index % 2 == 0).ToArray();
+                var lineOffset = 10 - FontLoader.MeasureWidth(line, "Arial", "FangSong", 5) / 2.0;
+                return (MinX: lineOffset + localXs.Min(), MaxX: lineOffset + localXs.Max());
+            }).OrderBy(bounds => bounds.MinX).ToArray();
+            var actualLineBounds = textMeshes.Select(mesh =>
+            {
+                var points = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                    .Select(vertex => vertex.Position).ToArray();
+                return (MinX: points.Min(point => point.X), MaxX: points.Max(point => point.X));
+            }).OrderBy(bounds => bounds.MinX).ToArray();
+            Assert.Equal(expectedLineBounds.Length, actualLineBounds.Length);
+            for (var index = 0; index < expectedLineBounds.Length; index++)
+            {
+                Assert.InRange(Math.Abs(actualLineBounds[index].MinX - expectedLineBounds[index].MinX), 0, 0.01);
+                Assert.InRange(Math.Abs(actualLineBounds[index].MaxX - expectedLineBounds[index].MaxX), 0, 0.01);
+            }
             Assert.True(outcome.Scene.AABB.IsValid);
             outcome.Scene.Dispose();
         }
@@ -2110,6 +2203,14 @@ public sealed class DxfLoaderTests
         Assert.True(width > 0);
         Assert.True(bounds.Width > 0);
         Assert.True(spacesWidth > 0);
+    }
+
+    [Fact]
+    public void InstalledFontMeasuresSpaceAdvanceDirectly()
+    {
+        var width = FontLoader.MeasureWidth(" ", "Arial", "FangSong", 10);
+
+        Assert.True(width > 0);
     }
 
     [Fact]

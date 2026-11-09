@@ -617,21 +617,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var source = sourceMTexts[handle];
                 Assert.Equal(alignment, source.AttachmentPoint.ToString());
-                AssertAnchorMatchesBox(outcome.Scene!, sourceBoxes[boxHandle], handle, source.Position.X, alignment);
-            }
-
-            foreach (var (handle, alignment) in new[] { ("441", "TopCenter"), ("443", "TopRight") })
-            {
-                var source = sourceMTexts[handle];
-                var lineMeshes = GetEntityTextMeshVertices(outcome.Scene!, handle);
-                Assert.Equal(4, lineMeshes.Length);
-                Assert.All(lineMeshes, vertices =>
-                {
-                    var anchor = alignment.EndsWith("Center", StringComparison.Ordinal)
-                        ? (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0
-                        : vertices.Max(vertex => vertex.X);
-                    Assert.InRange(Math.Abs(anchor - source.Position.X), 0, 2.0);
-                });
+                AssertMTextAlignmentMatchesBox(outcome.Scene!, sourceBoxes[boxHandle], source, alignment);
             }
 
             foreach (var (handle, boxHandle, alignment) in new[]
@@ -651,11 +637,10 @@ public sealed class ExampleDxfCorpusTests
             outcome.Scene?.Dispose();
         }
 
-        static void AssertAnchorMatchesBox(
+        static void AssertMTextAlignmentMatchesBox(
             Scene scene,
             netDxf.Entities.Polyline2D box,
-            string handle,
-            double sourceAnchorX,
+            netDxf.Entities.MText source,
             string alignment)
         {
             var boxXs = box.Vertexes.Select(vertex => vertex.Position.X).ToArray();
@@ -665,19 +650,42 @@ public sealed class ExampleDxfCorpusTests
                     ? boxXs.Max()
                     : boxXs.Min();
             Assert.True(
-                Math.Abs(sourceAnchorX - boxAnchor) <= 2.0,
-                $"{handle} ({alignment}) source anchor {sourceAnchorX} does not match box edge/center {boxAnchor}.");
+                Math.Abs(source.Position.X - boxAnchor) <= 2.0,
+                $"{source.Handle} ({alignment}) source anchor {source.Position.X} does not match box edge/center {boxAnchor}.");
 
-            var points = GetEntityTextVertices(scene, handle);
-            Assert.NotEmpty(points);
-            var actualAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
-                ? (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0
-                : alignment.EndsWith("Right", StringComparison.Ordinal)
-                    ? points.Max(point => point.X)
-                    : points.Min(point => point.X);
-            Assert.True(
-                Math.Abs(actualAnchor - boxAnchor) <= 2.0,
-                $"{handle} ({alignment}) rendered anchor {actualAnchor}; expected box edge/center {boxAnchor}. Bounds {points.Min(point => point.X)}..{points.Max(point => point.X)}, vertices {points.Length}, source X {sourceAnchorX}.");
+            var lines = source.Value.Replace("\\P", "\n", StringComparison.Ordinal).Split('\n');
+            var fontFile = source.Style?.FontFile;
+            var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
+                           string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
+                ? SimplexShxFont.FontName
+                : source.Style?.FontFamilyName ?? "Arial";
+            var widthFactor = source.Style?.WidthFactor ?? 1.0;
+            var actualLineMeshes = GetEntityTextMeshVertices(scene, source.Handle!);
+            Assert.Equal(lines.Length, actualLineMeshes.Length);
+
+            var expectedLineBounds = lines.Select(line =>
+            {
+                var geometry = FontLoader.GetFontGeometry(line, fontName, "FangSong", (float)source.Height);
+                var localXs = geometry.OutlineTriangles.Concat(geometry.ShapeLineSegments)
+                    .Where((_, index) => index % 2 == 0)
+                    .Select(x => x * widthFactor)
+                    .ToArray();
+                var lineWidth = FontLoader.MeasureWidth(line, fontName, "FangSong", (float)source.Height) * widthFactor;
+                var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -lineWidth / 2.0
+                    : alignment.EndsWith("Right", StringComparison.Ordinal) ? -lineWidth
+                    : 0.0;
+                return (MinX: source.Position.X + offset + localXs.Min(), MaxX: source.Position.X + offset + localXs.Max());
+            }).OrderBy(bounds => bounds.MinX).ToArray();
+            var actualLineBounds = actualLineMeshes.Select(vertices =>
+                (MinX: vertices.Min(point => point.X), MaxX: vertices.Max(point => point.X)))
+                .OrderBy(bounds => bounds.MinX)
+                .ToArray();
+
+            for (var index = 0; index < lines.Length; index++)
+            {
+                Assert.InRange(Math.Abs(actualLineBounds[index].MinX - expectedLineBounds[index].MinX), 0, 0.02);
+                Assert.InRange(Math.Abs(actualLineBounds[index].MaxX - expectedLineBounds[index].MaxX), 0, 0.02);
+            }
         }
 
         static void AssertTextAnchorMatchesBaseline(
@@ -690,7 +698,8 @@ public sealed class ExampleDxfCorpusTests
             var boxAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
                 ? (boxXs.Min() + boxXs.Max()) / 2.0
                 : alignment.EndsWith("Right", StringComparison.Ordinal) ? boxXs.Max() : boxXs.Min();
-            Assert.InRange(Math.Abs(source.Position.X - boxAnchor), 0, 2.0);
+            var sourceAnchorTolerance = source.Handle is "4E3" or "4E4" ? 0.25 : 2.0;
+            Assert.InRange(Math.Abs(source.Position.X - boxAnchor), 0, sourceAnchorTolerance);
             Assert.InRange(Math.Abs(source.Rotation), 0, 1e-8);
 
             var fontFile = source.Style?.FontFile;
@@ -699,26 +708,32 @@ public sealed class ExampleDxfCorpusTests
                 ? SimplexShxFont.FontName
                 : source.Style?.FontFamilyName ?? "Arial";
             var geometry = FontLoader.GetFontGeometry(source.Value, fontName, "FangSong", (float)source.Height);
-            var localXs = geometry.OutlineTriangles.Concat(geometry.ShapeLineSegments)
-                .Where((_, index) => index % 2 == 0)
-                .ToArray();
-            Assert.NotEmpty(localXs);
-
             var widthFactor = source.WidthFactor;
-            var advance = FontLoader.MeasureWidth(source.Value, fontName, "FangSong", (float)source.Height) * widthFactor;
-            var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -advance / 2.0
-                : alignment.EndsWith("Right", StringComparison.Ordinal) ? -advance
+            var textWidth = FontLoader.MeasureWidth(source.Value, fontName, "FangSong", (float)source.Height) * widthFactor;
+            var shear = Math.Tan(source.ObliqueAngle * Math.PI / 180.0);
+            var projectedXs = new List<double>();
+            AddProjectedXs(geometry.OutlineTriangles);
+            AddProjectedXs(geometry.ShapeLineSegments);
+            Assert.NotEmpty(projectedXs);
+
+            var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -textWidth / 2.0
+                : alignment.EndsWith("Right", StringComparison.Ordinal) ? -textWidth
                 : 0.0;
-            var localAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
-                ? (localXs.Min() + localXs.Max()) * widthFactor / 2.0
-                : alignment.EndsWith("Right", StringComparison.Ordinal) ? localXs.Max() * widthFactor : localXs.Min() * widthFactor;
-            var expectedAnchor = source.Position.X + offset + localAnchor;
+            var expectedMinX = source.Position.X + offset + projectedXs.Min();
+            var expectedMaxX = source.Position.X + offset + projectedXs.Max();
             var points = GetEntityTextVertices(scene, source.Handle!);
             Assert.NotEmpty(points);
-            var actualAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
-                ? (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0
-                : alignment.EndsWith("Right", StringComparison.Ordinal) ? points.Max(point => point.X) : points.Min(point => point.X);
-            Assert.InRange(Math.Abs(actualAnchor - expectedAnchor), 0, 0.02);
+
+            Assert.True(
+                Math.Abs(points.Min(point => point.X) - expectedMinX) <= 0.02 &&
+                Math.Abs(points.Max(point => point.X) - expectedMaxX) <= 0.02,
+                $"{source.Handle} ({alignment}) rendered bounds {points.Min(point => point.X)}..{points.Max(point => point.X)}; expected {expectedMinX}..{expectedMaxX} from the text span. Box edge/center {boxAnchor}.");
+
+            void AddProjectedXs(float[] coordinates)
+            {
+                for (var index = 0; index + 1 < coordinates.Length; index += 2)
+                    projectedXs.Add(coordinates[index] * widthFactor + coordinates[index + 1] * shear);
+            }
         }
     }
 
@@ -979,9 +994,11 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
-    public void MTextWrappingUsesGlyphBoundsInHatchTextBoxHole()
+    public void MTextWrappingUsesBaselineAnchorAndFontWidthInHatchTextBoxHole()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatch_text_box_in_hole.dxf");
+        var source = netDxf.DxfDocument.Load(path)!.Entities.All.OfType<netDxf.Entities.MText>()
+            .Single(entity => entity.Handle == "A1");
         var outcome = DXFLoader.Load(path);
         try
         {
@@ -995,9 +1012,12 @@ public sealed class ExampleDxfCorpusTests
                 .Select(vertex => vertex.Position)
                 .ToArray();
             var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
+            var fontName = source.Style?.FontFamilyName ?? "Arial";
+            var firstGlyph = FontLoader.GetFontGeometry("T", fontName, "FangSong", (float)source.Height);
+            var firstGlyphMinX = firstGlyph.OutlineTriangles.Where((_, index) => index % 2 == 0).Min();
 
             Assert.Equal(3, textMeshes.Length);
-            Assert.InRange(points.Min(point => point.X), 222.0, 222.1);
+            Assert.InRange(Math.Abs(points.Min(point => point.X) - (source.Position.X + firstGlyphMinX)), 0, 0.01);
             Assert.InRange(points.Max(point => point.X), 222.1, 308.0);
             Assert.InRange(textCenterX, 222.0, 308.0);
         }
