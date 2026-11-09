@@ -72,24 +72,18 @@ namespace CadViewer3D.Load
 
         private static bool TryGetTextAlignmentEndpoints(
             Text text,
-            LoadContext context,
             out netDxf.Vector3 start,
             out netDxf.Vector3 end)
         {
-            var textHandle = string.IsNullOrWhiteSpace(text.Handle) ? context.CurrentEntityHandle : text.Handle;
-            TextAlignmentEndpoints? endpoints = context.CurrentTextAlignmentEndpoints;
-            if (endpoints == null &&
-                (textHandle == null || !context.TextAlignmentPoints.TryGetValue(textHandle, out endpoints)))
+            if (!text.AlignmentPoint.HasValue)
             {
-                start = netDxf.Vector3.Zero;
-                end = netDxf.Vector3.Zero;
+                start = default;
+                end = default;
                 return false;
             }
 
-            // Explode adds array offsets to text positions; move both saved endpoints by the same delta.
-            var positionOffset = text.Position - endpoints!.Start;
-            start = endpoints.Start + positionOffset;
-            end = endpoints.End + positionOffset;
+            start = text.Position;
+            end = text.AlignmentPoint.Value;
             return true;
         }
 
@@ -111,7 +105,7 @@ namespace CadViewer3D.Load
             var insertionPoint = text.Position;
             var alignmentWidth = text.Width;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new netDxf.Vector3(
                     alignmentEnd.X - alignmentStart.X,
@@ -205,7 +199,7 @@ namespace CadViewer3D.Load
             var insertionPoint = text.Position;
             var alignmentWidth = text.Width;
             if ((text.Alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new netDxf.Vector3(
                     alignmentEnd.X - alignmentStart.X,
@@ -421,6 +415,7 @@ namespace CadViewer3D.Load
                 ObliqueAngle = definition.ObliqueAngle,
                 Rotation = definition.Rotation,
                 Alignment = definition.Alignment,
+                AlignmentPoint = definition.AlignmentPoint,
                 IsBackward = definition.IsBackward,
                 IsUpsideDown = definition.IsUpsideDown,
                 IsVisible = definition.IsVisible,
@@ -438,7 +433,8 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, mtext.Layer?.Name);
             var columnValues = SplitMTextColumns(mtext.Value, out var hasColumnBreaks);
-            var hasColumnLayout = context.MTextColumnLayouts.TryGetValue(mtext.Handle, out var columnLayout);
+            var columnLayout = mtext.ColumnLayout;
+            var hasColumnLayout = columnLayout != null;
             var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > Epsilon };
             var parsedColumnTexts = hasColumnBreaks || hasUsableColumnLayout
                 ? columnValues.Select(value => new MText(value).PlainText()).ToList()
@@ -1368,7 +1364,7 @@ namespace CadViewer3D.Load
             double linePitch)
         {
             var columnHeight = layout.ColumnType == 2 && !layout.AutomaticHeight &&
-                               columnIndex < layout.ColumnHeights.Length && layout.ColumnHeights[columnIndex] > 0
+                               columnIndex < layout.ColumnHeights.Count && layout.ColumnHeights[columnIndex] > 0
                 ? layout.ColumnHeights[columnIndex]
                 : layout.DefinedHeight;
             if (columnHeight <= 0)
@@ -1401,6 +1397,7 @@ namespace CadViewer3D.Load
                 }
 
                 var current = new StringBuilder();
+                var pendingWhitespace = new StringBuilder();
                 for (var index = 0; index < paragraph.Length;)
                 {
                     var isWhitespace = char.IsWhiteSpace(paragraph[index]);
@@ -1408,28 +1405,38 @@ namespace CadViewer3D.Load
                     while (end < paragraph.Length && char.IsWhiteSpace(paragraph[end]) == isWhitespace)
                         end++;
                     var token = paragraph[index..end];
-                    var candidateWidth = MeasureMTextWrappingWidth(current + token, fontName, cjkFontName, height);
 
                     if (isWhitespace)
                     {
-                        current.Append(token);
+                        pendingWhitespace.Append(token);
                     }
                     else
                     {
+                        var candidateWidth = MeasureMTextWrappingWidth(
+                            current.ToString() + pendingWhitespace + token,
+                            fontName,
+                            cjkFontName,
+                            height);
                         // Wrap on word boundaries. An overlong word starts a new line by itself and may
                         // overflow the defined width (AutoCAD does not break Latin words mid-glyph).
-                        if (current.Length > 0 && candidateWidth > rectangleWidth)
+                        if ((current.Length > 0 || pendingWhitespace.Length > 0) && candidateWidth > rectangleWidth)
                         {
-                            wrapped.Add(current.ToString());
+                            // A separator that caused a wrap belongs to neither visible line. Keep
+                            // paragraph-leading spaces on their own line, matching explicit MTEXT breaks.
+                            wrapped.Add(current.Length > 0 ? current.ToString() : pendingWhitespace.ToString());
                             current.Clear();
+                            pendingWhitespace.Clear();
                         }
 
+                        current.Append(pendingWhitespace);
+                        pendingWhitespace.Clear();
                         current.Append(token);
                     }
 
                     index = end;
                 }
 
+                current.Append(pendingWhitespace);
                 if (current.Length > 0 || wrapped.Count == 0)
                     wrapped.Add(current.ToString());
             }

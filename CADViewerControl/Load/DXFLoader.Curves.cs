@@ -48,9 +48,7 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Circle circle, LoadContext context)
         {
-            // netDxf replaces raw non-positive radii with its default, so retain and check the original handle too.
-            if (circle.Radius <= 0 ||
-                (!string.IsNullOrWhiteSpace(circle.Handle) && context.InvalidCircleHandles.Contains(circle.Handle)))
+            if (circle.SourceRadius is <= 0)
             {
                 AddIssue(context, circle, circle, DxfLoadIssueKind.ConversionFailed,
                     "Circle with a non-positive DXF radius was skipped.");

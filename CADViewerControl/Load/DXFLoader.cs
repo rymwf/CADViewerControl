@@ -31,18 +31,7 @@ namespace CadViewer3D.Load
     {
         private const int Precision = 32;
         private const double Epsilon = 1e-8;
-
-        private sealed record MTextColumnLayout(
-            int ColumnType,
-            int ColumnCount,
-            double ColumnWidth,
-            double GutterWidth,
-            double DefinedHeight,
-            bool AutomaticHeight,
-            double[] ColumnHeights,
-            bool ReversedColumnFlow);
-
-        private sealed record TextAlignmentEndpoints(netDxf.Vector3 Start, netDxf.Vector3 End);
+        private const string BinaryDxfSignature = "AutoCAD Binary DXF\r\n\x1A\0";
 
         private sealed class LoadContext
         {
@@ -52,21 +41,13 @@ namespace CadViewer3D.Load
                 CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null,
-                HashSet<string>? invalidCircleHandles = null,
-                Dictionary<string, MTextColumnLayout>? mtextColumnLayouts = null,
-                Dictionary<string, TextAlignmentEndpoints>? textAlignmentPoints = null,
-                Dictionary<string, XClipFilter>? xclipFilters = null,
-                IReadOnlyList<TextAlignmentEndpoints?>? currentInsertAttributeAlignmentEndpoints = null)
+                Dictionary<string, XClipFilter>? xclipFilters = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
                 Cancellation = cancellationToken;
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                InvalidCircleHandles = invalidCircleHandles ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                MTextColumnLayouts = mtextColumnLayouts ?? new Dictionary<string, MTextColumnLayout>(StringComparer.OrdinalIgnoreCase);
-                TextAlignmentPoints = textAlignmentPoints ?? new Dictionary<string, TextAlignmentEndpoints>(StringComparer.OrdinalIgnoreCase);
-                CurrentInsertAttributeAlignmentEndpoints = currentInsertAttributeAlignmentEndpoints;
                 XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             }
 
@@ -76,11 +57,6 @@ namespace CadViewer3D.Load
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
-            internal HashSet<string> InvalidCircleHandles { get; }
-            internal Dictionary<string, MTextColumnLayout> MTextColumnLayouts { get; }
-            internal Dictionary<string, TextAlignmentEndpoints> TextAlignmentPoints { get; }
-            internal IReadOnlyList<TextAlignmentEndpoints?>? CurrentInsertAttributeAlignmentEndpoints { get; set; }
-            internal TextAlignmentEndpoints? CurrentTextAlignmentEndpoints { get; set; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
@@ -376,11 +352,6 @@ namespace CadViewer3D.Load
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
-                var invalidCircleHandles = ContainsUnitRadiusCircle(document)
-                    ? FindNonPositiveCircleHandles(file, cancellationToken)
-                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var mtextColumnLayouts = ReadMTextColumnLayouts(file, cancellationToken);
-                var textAlignmentPoints = ReadTextAlignmentPoints(file, cancellationToken);
                 var xclipFilters = ReadXClipFilters(file, cancellationToken);
                 document.Entities.ActiveLayout = Layout.ModelSpaceName;
                 var modelSpaceEntities = document.Entities.All.ToArray();
@@ -409,9 +380,6 @@ namespace CadViewer3D.Load
                     Path.GetDirectoryName(Path.GetFullPath(file))!,
                     issues,
                     cancellationToken,
-                    invalidCircleHandles: invalidCircleHandles,
-                    mtextColumnLayouts: mtextColumnLayouts,
-                    textAlignmentPoints: textAlignmentPoints,
                     xclipFilters: xclipFilters);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 

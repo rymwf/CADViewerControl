@@ -287,6 +287,12 @@ public sealed class DxfLoaderTests
     public void CirclesWithNonPositiveRadiusAreSkipped()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "circle_radius_le_0.dxf");
+        var source = DxfDocument.Load(path);
+        Assert.NotNull(source);
+        var sourceCircles = source!.Entities.All.OfType<Circle>().ToArray();
+        Assert.Equal(2, sourceCircles.Length);
+        Assert.All(sourceCircles, circle => Assert.True(circle.SourceRadius <= 0));
+
         var outcome = DXFLoader.Load(path);
 
         try
@@ -323,6 +329,41 @@ public sealed class DxfLoaderTests
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.NotEmpty(outcome.Scene!.Vertices);
             outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BinaryDxfDecodesTextAlignmentPointAndCircleRadius()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cadviewer-binary-fields-{Guid.NewGuid():N}.dxf");
+        var document = new DxfDocument();
+        var text = new Text("BINARY", new DxfVector3(10, 20, 0), 5)
+        {
+            Alignment = TextAlignment.Aligned,
+            Width = 40,
+            Rotation = 30
+        };
+        var circle = new Circle(new DxfVector3(3, 4, 0), 7);
+        document.Entities.Add(text);
+        document.Entities.Add(circle);
+
+        try
+        {
+            Assert.True(document.Save(path, isBinary: true));
+            var loaded = DxfDocument.Load(path);
+            Assert.NotNull(loaded);
+
+            var loadedText = Assert.Single(loaded!.Entities.All.OfType<Text>());
+            var expectedAlignmentPoint = text.Position + new DxfVector3(
+                text.Width * Math.Cos(text.Rotation * Math.PI / 180),
+                text.Width * Math.Sin(text.Rotation * Math.PI / 180),
+                0);
+            Assert.Equal(expectedAlignmentPoint, loadedText.AlignmentPoint);
+            Assert.Equal(7, Assert.Single(loaded.Entities.All.OfType<Circle>()).SourceRadius);
         }
         finally
         {
@@ -1346,6 +1387,17 @@ public sealed class DxfLoaderTests
             var expectedStart = attribute.Position;
             var expectedEnd = netDxf.MathHelper.Transform(rawEnd, attribute.Normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
             var arrayOffset = insert.GetTransformation() * new DxfVector3(insert.ColumnSpacing, 0, 0);
+
+            var parsedSource = DxfDocument.Load(path);
+            Assert.NotNull(parsedSource);
+            var parsedInsert = Assert.Single(parsedSource!.Entities.All.OfType<Insert>());
+            var parsedAttribute = Assert.Single(parsedInsert.Attributes);
+            Assert.Equal(expectedEnd, parsedAttribute.AlignmentPoint);
+            var explodedSecondCellAttribute = Assert.Single(
+                parsedInsert.Explode(0, 1).OfType<Text>(),
+                text => text.Value == value);
+            Assert.Equal(expectedEnd + arrayOffset, explodedSecondCellAttribute.AlignmentPoint);
+
             var outcome = DXFLoader.Load(path);
 
             try
@@ -3634,6 +3686,34 @@ public sealed class DxfLoaderTests
         {
             File.Delete(path);
         }
+    }
+
+    [Theory]
+    [InlineData("mtext_columns_R2000.dxf", 1, 3, 20.0, 1.0)]
+    [InlineData("mtext_columns_R2007.dxf", 2, 3, 20.0, 1.0)]
+    [InlineData("mtext_columns_R2018.dxf", 2, 3, 20.0, 1.0)]
+    public void MTextColumnLayoutIsDecodedFromXDataAndEmbeddedObjects(
+        string fileName,
+        int expectedColumnType,
+        int expectedColumnCount,
+        double expectedWidth,
+        double expectedGutter)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        var document = DxfDocument.Load(path);
+        Assert.NotNull(document);
+
+        var layouts = document!.Entities.All.OfType<MText>()
+            .Select(entity => entity.ColumnLayout)
+            .Where(layout => layout != null)
+            .ToArray();
+        Assert.NotEmpty(layouts);
+        Assert.Contains(layouts, layout => layout!.ColumnType == expectedColumnType && layout.ColumnCount == expectedColumnCount);
+        Assert.Contains(layouts, layout =>
+            Math.Abs(layout!.ColumnWidth - expectedWidth) < 1e-6 &&
+            Math.Abs(layout.GutterWidth - expectedGutter) < 1e-6);
+        Assert.Contains(layouts, layout => layout!.DefinedHeight > 0);
+        Assert.Contains(layouts, layout => layout!.ColumnHeights.Count == 3);
     }
 
     [Fact]

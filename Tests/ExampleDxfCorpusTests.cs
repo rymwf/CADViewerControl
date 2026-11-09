@@ -515,6 +515,30 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void MTextEntity53AWrapsLongSpaceRunsWithoutShiftingWordsOutOfTheReferenceBox()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var document = netDxf.DxfDocument.Load(path)!;
+        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "53A");
+        var box = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "53C");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, "53A");
+            Assert.Equal(netDxf.Entities.MTextAttachmentPoint.TopRight, source.AttachmentPoint);
+            Assert.InRange(Math.Abs(source.Position.X - box.Vertexes.Max(vertex => vertex.Position.X)), 0, 0.1);
+            Assert.InRange(Math.Abs(source.Position.Y - box.Vertexes.Max(vertex => vertex.Position.Y)), 0, 0.5);
+            Assert.Equal(3, meshes.Length);
+            Assert.All(meshes, mesh => AssertTextMeshInsideBox(mesh, box, "wrapped word", source.Handle!));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void MTextEntity567PlacesParagraphsInsideReferenceBoxes()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
