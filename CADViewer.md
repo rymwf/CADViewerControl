@@ -60,6 +60,8 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 
 ## 加载流程
 
+成功加载 AutoCAD 2000–2018 DXF 后，可从返回的 `netDxf.DxfDocument` 读取 `RawGroupCodes`，按文件顺序查看所有组码和值，包括 netDxf 未映射为类型化对象的记录；重复组码会保留。文本 DXF 的 `Value` 是原始值字符串，二进制 DXF 的值按组码类型解码。未识别字段保留在这份有序列表中，不会自动成为实体属性；要给它们赋予语义，仍需按实体类型和组码增加解码逻辑。`HasRawData` 表示文档持有输入数据，`CopyOriginalTo(stream)` 会写出加载时的原始字节，不会重新序列化文档；因此它反映原始文件，不包含加载后的对象修改。该数据与 `CADViewerControl.LoadDxf` 生成的场景和实体属性快照分开。
+
 DXF 加载分两段：**CPU 解析/几何化**（可后台）与 **GPU 上传/换景**（必须在控件 Dispatcher + GL 上下文）。公开入口是 `LoadDxf`（同步）与 `LoadDxfAsync`（推荐）；拖放 `.dxf` 也会走异步路径。
 
 ### 总览
