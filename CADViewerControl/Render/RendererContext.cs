@@ -127,12 +127,15 @@ namespace CadViewer3D.Render
                     batch.Key.LineType,
                     batch.Key.PrimitiveType,
                     textureHandle != 0,
-                    widenLines);
+                    widenLines,
+                    batch.Key.UsesAutoCadPointStyle);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor);
                 }
+                if (batch.Key.UsesAutoCadPointStyle)
+                    pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);

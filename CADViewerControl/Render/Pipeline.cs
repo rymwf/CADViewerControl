@@ -87,6 +87,7 @@ namespace CadViewer3D.Render
     enum PipelineKind
     {
         Continuous,
+        Point,
         WideLine,
         Texture,
         Grid3D,
@@ -100,6 +101,7 @@ namespace CadViewer3D.Render
         private static readonly Dictionary<Type, PipelineKind> typeToKind = new()
         {
             [typeof(GraphicsPipelineContinuous)] = PipelineKind.Continuous,
+            [typeof(GraphicsPipelinePoint)] = PipelineKind.Point,
             [typeof(GraphicsPipelineTexture)] = PipelineKind.Texture,
             [typeof(GraphicsPipelineGrid3D)] = PipelineKind.Grid3D,
             [typeof(GraphicsPipelineVertexColor)] = PipelineKind.VertexColor,
@@ -124,9 +126,12 @@ namespace CadViewer3D.Render
             LineType lineType,
             PrimitiveType primitiveType,
             bool textured,
-            bool widenLines)
+            bool widenLines,
+            bool useAutoCadPointStyle)
         {
             _ = lineType;
+            if (primitiveType == PrimitiveType.Points && useAutoCadPointStyle)
+                return PipelineKind.Point;
             if (textured)
                 return PipelineKind.Texture;
             if (widenLines && IsScreenSpaceLine(primitiveType))
@@ -145,6 +150,7 @@ namespace CadViewer3D.Render
             Pipeline created = kind switch
             {
                 PipelineKind.Continuous => new GraphicsPipelineContinuous(),
+                PipelineKind.Point => new GraphicsPipelinePoint(),
                 PipelineKind.WideLine => new GraphicsPipelineWideLine(),
                 PipelineKind.Texture => new GraphicsPipelineTexture(),
                 PipelineKind.Grid3D => new GraphicsPipelineGrid3D(),
@@ -172,9 +178,10 @@ namespace CadViewer3D.Render
             LineType lineType,
             PrimitiveType primitiveType,
             bool textured,
-            bool widenLines = false)
+            bool widenLines = false,
+            bool useAutoCadPointStyle = false)
         {
-            var kind = SelectMeshPipeline(lineType, primitiveType, textured, widenLines);
+            var kind = SelectMeshPipeline(lineType, primitiveType, textured, widenLines, useAutoCadPointStyle);
             return (GraphicsPipeline)GetOrCreate(kind);
         }
 
@@ -194,6 +201,8 @@ namespace CadViewer3D.Render
         private int _colorModeLocation = int.MinValue;
         private int _faceOpacityLocation = int.MinValue;
         private int _sketchyAmountLocation = int.MinValue;
+        private int _pointModeLocation = int.MinValue;
+        private int _pointSizeLocation = int.MinValue;
 
         public override void Dispose()
         {
@@ -240,6 +249,21 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_faceOpacityLocation, opacity);
             if (_sketchyAmountLocation >= 0)
                 GL.Uniform1(_sketchyAmountLocation, sketchy);
+        }
+
+        /// <summary>Updates the AutoCAD point marker settings for the currently bound program.</summary>
+        public void ApplyPointStyle(int mode, float size)
+        {
+            if (_pointModeLocation == int.MinValue)
+            {
+                _pointModeLocation = GL.GetUniformLocation(Program, "uPointMode");
+                _pointSizeLocation = GL.GetUniformLocation(Program, "uPointSize");
+            }
+
+            if (_pointModeLocation >= 0)
+                GL.Uniform1(_pointModeLocation, mode);
+            if (_pointSizeLocation >= 0)
+                GL.Uniform1(_pointSizeLocation, size);
         }
 
         public void Bind(int[] vbos, VisualStyleDescriptor? descriptor)
@@ -374,6 +398,292 @@ void main()
             vi.normalized = false;
             vi.stride = sizeof(float) * 9;
             vi.offset = 0;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 1;
+            vi.offset = sizeof(float) * 3;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 2;
+            vi.binding = 0;
+            vi.componentCount = 2;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 9;
+            vi.offset = sizeof(float) * 6;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 3;
+            vi.binding = 1;
+            vi.componentCount = 4;
+            vi.type = VertexAttribPointerType.UnsignedInt;
+            vi.stride = Unsafe.SizeOf<InstanceAttribute>();
+            vi.offset = 0;
+            vi.divisor = 1;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 4;
+            vi.binding = 0;
+            vi.componentCount = 1;
+            vi.type = VertexAttribPointerType.Float;
+            vi.stride = sizeof(float) * 9;
+            vi.offset = sizeof(float) * 8;
+            vi.divisor = 0;
+            vertexInputAttributes.Add(vi);
+        }
+    }
+
+    /// <summary>
+    /// Renders DXF POINT entities using the drawing-wide AutoCAD PDMODE/PDSIZE settings.
+    /// The marker is expanded in screen space so its size follows the viewport like AutoCAD.
+    /// </summary>
+    class GraphicsPipelinePoint : GraphicsPipeline
+    {
+        private const string CameraBlock =
+@"layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
+};
+";
+
+        private static readonly string VertexShaderSource =
+@"#version 450 core
+
+layout(location=0) in vec3 vPosition;
+layout(location=1) in vec3 vNormal;
+layout(location=3) in uvec4 vInstanceAttribute;
+layout(location=4) in float vDrawOrderBias;
+
+layout(location=0) out vec4 vsColor;
+layout(location=1) out vec3 vsNormal;
+" + CameraBlock +
+@"
+void main()
+{
+    gl_Position = viewProj * vec4(vPosition, 1.0);
+    gl_Position.z -= vDrawOrderBias * gl_Position.w;
+    vsColor = unpackUnorm4x8(vInstanceAttribute.x);
+    vsNormal = vNormal;
+}
+";
+
+        private static readonly string GeometryShaderSource =
+@"#version 450 core
+
+layout(points) in;
+layout(triangle_strip, max_vertices = 128) out;
+
+layout(location=0) in vec4 vsColor[];
+layout(location=1) in vec3 vsNormal[];
+
+layout(location=0) out vec4 gsColor;
+layout(location=1) out vec3 gsNormal;
+" + CameraBlock +
+@"
+uniform int uPointMode;
+uniform float uPointSize;
+
+const float Pi = 3.14159265359;
+
+vec3 Unproject(vec3 ndc)
+{
+    vec4 world = viewProjInv * vec4(ndc, 1.0);
+    return world.xyz / world.w;
+}
+
+void EmitMarkerVertex(vec4 centerClip, vec2 offsetPixels)
+{
+    vec2 viewport = max(vec2(viewportWidth, viewportHeight), vec2(1.0));
+    vec2 centerNdc = centerClip.xy / centerClip.w;
+    vec2 ndc = centerNdc + offsetPixels * (2.0 / viewport);
+    gl_Position = vec4(ndc * centerClip.w, centerClip.z, centerClip.w);
+    gsColor = vsColor[0];
+    gsNormal = vsNormal[0];
+    EmitVertex();
+}
+
+float FigureRadiusPixels(vec4 centerClip)
+{
+    float figureHeight;
+    if (abs(uPointSize) <= 1e-6)
+    {
+        // AutoCAD's zero size is a viewport-relative five percent marker.
+        figureHeight = viewportHeight * 0.05;
+    }
+    else if (uPointSize < 0.0)
+    {
+        figureHeight = viewportHeight * abs(uPointSize) / 100.0;
+    }
+    else
+    {
+        vec3 centerNdc = vec3(centerClip.xy / centerClip.w, centerClip.z / centerClip.w);
+        vec3 centerWorld = Unproject(centerNdc);
+        vec3 onePixelWorld = Unproject(centerNdc + vec3(0.0, 2.0 / max(viewportHeight, 1.0), 0.0));
+        float worldPerPixel = length(onePixelWorld - centerWorld);
+        figureHeight = worldPerPixel > 1e-6 ? uPointSize / worldPerPixel : 1.0;
+    }
+    return max(0.75, figureHeight * 0.5);
+}
+
+void EmitSegment(vec4 centerClip, vec2 start, vec2 end, float width)
+{
+    vec2 delta = end - start;
+    float lengthPixels = length(delta);
+    if (lengthPixels <= 1e-4)
+        return;
+
+    vec2 side = vec2(-delta.y, delta.x) / lengthPixels * max(width, 1.0) * 0.5;
+    EmitMarkerVertex(centerClip, start + side);
+    EmitMarkerVertex(centerClip, start - side);
+    EmitMarkerVertex(centerClip, end + side);
+    EmitMarkerVertex(centerClip, end - side);
+    EndPrimitive();
+}
+
+void EmitQuad(vec4 centerClip, vec2 center, float radius)
+{
+    EmitMarkerVertex(centerClip, center + vec2(-radius, -radius));
+    EmitMarkerVertex(centerClip, center + vec2(radius, -radius));
+    EmitMarkerVertex(centerClip, center + vec2(-radius, radius));
+    EmitMarkerVertex(centerClip, center + vec2(radius, radius));
+    EndPrimitive();
+}
+
+void EmitCircle(vec4 centerClip, float radius, float width)
+{
+    const int segments = 32;
+    float innerRadius = max(radius - width * 0.5, 0.25);
+    float outerRadius = radius + width * 0.5;
+    for (int i = 0; i <= segments; ++i)
+    {
+        float angle = float(i) * 2.0 * Pi / float(segments);
+        vec2 direction = vec2(cos(angle), sin(angle));
+        EmitMarkerVertex(centerClip, direction * outerRadius);
+        EmitMarkerVertex(centerClip, direction * innerRadius);
+    }
+    EndPrimitive();
+}
+
+vec2 SquareCorner(int index, float radius)
+{
+    if (index == 0) return vec2(-radius, -radius);
+    if (index == 1) return vec2(radius, -radius);
+    if (index == 2) return vec2(radius, radius);
+    return vec2(-radius, radius);
+}
+
+void EmitSquare(vec4 centerClip, float radius, float width)
+{
+    float innerRadius = max(radius - width, 0.25);
+    for (int i = 0; i <= 4; ++i)
+    {
+        vec2 outer = SquareCorner(i % 4, radius);
+        vec2 inner = SquareCorner(i % 4, innerRadius);
+        EmitMarkerVertex(centerClip, outer);
+        EmitMarkerVertex(centerClip, inner);
+    }
+    EndPrimitive();
+}
+
+void main()
+{
+    vec4 centerClip = gl_in[0].gl_Position;
+    if (centerClip.w <= 1e-4)
+        return;
+
+    int baseMode = uPointMode & 31;
+    if (baseMode > 4)
+        baseMode = 0;
+
+    float radius = FigureRadiusPixels(centerClip);
+    float stroke = max(1.0, min(2.0, radius * 0.08));
+    if ((uPointMode & 32) != 0)
+        EmitCircle(centerClip, radius, stroke);
+    if ((uPointMode & 64) != 0)
+        EmitSquare(centerClip, radius, stroke);
+
+    if (baseMode == 0)
+        EmitQuad(centerClip, vec2(0.0), 1.0);
+    else if (baseMode == 2)
+    {
+        EmitSegment(centerClip, vec2(-radius, 0.0), vec2(radius, 0.0), stroke);
+        EmitSegment(centerClip, vec2(0.0, -radius), vec2(0.0, radius), stroke);
+    }
+    else if (baseMode == 3)
+    {
+        EmitSegment(centerClip, vec2(-radius, -radius), vec2(radius, radius), stroke);
+        EmitSegment(centerClip, vec2(-radius, radius), vec2(radius, -radius), stroke);
+    }
+    else if (baseMode == 4)
+        EmitSegment(centerClip, vec2(0.0), vec2(0.0, radius), stroke);
+}
+";
+
+        private static readonly string FragmentShaderSource =
+@"#version 450 core
+
+layout(location=0) out vec4 oColor;
+layout(location=0) in vec4 gsColor;
+layout(location=1) in vec3 gsNormal;
+
+uniform int uLightingModel;
+uniform int uColorMode;
+uniform float uFaceOpacity;
+
+vec3 applyLighting(vec3 color, vec3 normal)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+    vec3 N = normal / nLen;
+    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
+    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel == 2 || uLightingModel == 4)
+        return color * (0.35 + 0.65 * ndotl);
+    if (uLightingModel == 3)
+    {
+        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
+        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
+        float t = ndotl * 0.5 + 0.5;
+        return mix(cool, warm, t);
+    }
+    return color;
+}
+
+void main()
+{
+    vec3 color = applyLighting(gsColor.rgb, gsNormal);
+    if (uColorMode == 1)
+    {
+        float g = dot(color, vec3(0.299, 0.587, 0.114));
+        color = vec3(g);
+    }
+    oColor = vec4(color, gsColor.a * uFaceOpacity);
+}
+";
+
+        public GraphicsPipelinePoint()
+        {
+            Program = CreateProgram(
+                [ShaderType.VertexShader, ShaderType.GeometryShader, ShaderType.FragmentShader],
+                [VertexShaderSource, GeometryShaderSource, FragmentShaderSource]);
+
+            var vi = new VertexInputAttributeDescription
+            {
+                location = 0,
+                componentCount = 3,
+                type = VertexAttribPointerType.Float,
+                normalized = false,
+                stride = sizeof(float) * 9,
+                offset = 0
+            };
             vertexInputAttributes.Add(vi);
 
             vi.location = 1;

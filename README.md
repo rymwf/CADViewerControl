@@ -14,7 +14,7 @@
 - [ ] Mesh
 - [ ] MLine
 - [ ] ~~MText~~
-- [ ] Point
+- [x] Point (uses DXF $PDMODE/$PDSIZE marker styles)
 - [ ] Polyline (Polyline2D, Polyline3D, PolyfaceMesh, and PolygonMesh)
 - [ ] Ray
 - [ ] Shape

@@ -1807,7 +1807,15 @@ namespace CadViewer3D.Load
             {
                 var loaded = false;
                 foreach (var child in dimension.Block.Entities)
+                {
+                    // DimensionBlock keeps reference points on the non-plotting Defpoints layer;
+                    // they are construction data and must not become visible POINT geometry.
+                    if (child is DxfPoint &&
+                        child.Layer is { Plot: false } pointLayer &&
+                        string.Equals(pointLayer.Name, "Defpoints", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     loaded |= AddEntity(scene, child, dimension, context);
+                }
                 return loaded;
             }
 

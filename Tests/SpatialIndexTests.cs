@@ -211,6 +211,27 @@ public sealed class SpatialIndexTests
     }
 
     [Fact]
+    public void PointStyleFlagKeepsPointBatchesSeparate()
+    {
+        var layer = new Layer("points");
+        var styled = MeshAt(layer, 0, 0, 1);
+        styled.primitiveType = PrimitiveType.Points;
+        styled.UsesAutoCadPointStyle = true;
+        var ordinary = MeshAt(layer, 1, 1, 1);
+        ordinary.primitiveType = PrimitiveType.Points;
+        layer.Meshes.Add(styled);
+        layer.Meshes.Add(ordinary);
+
+        var index = SceneSpatialIndex.Build([layer]);
+
+        var chunk = Assert.Single(index.Chunks);
+        var pointBatches = chunk.Batches.Where(batch => batch.Key.PrimitiveType == PrimitiveType.Points).ToArray();
+        Assert.Equal(2, pointBatches.Length);
+        Assert.Contains(pointBatches, batch => batch.Key.UsesAutoCadPointStyle);
+        Assert.Contains(pointBatches, batch => !batch.Key.UsesAutoCadPointStyle);
+    }
+
+    [Fact]
     public void ArrayAndIndexedCommandsUseNonOverlappingRangesInTheChunkBuffer()
     {
         var layer = new Layer("mixed-topology");

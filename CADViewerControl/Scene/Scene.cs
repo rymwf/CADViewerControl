@@ -15,6 +15,12 @@ namespace CadViewer3D.Scene
 
         public List<Layer> Layers { get; set; } = [];
 
+        /// <summary>DXF $PDMODE value used by point entities in this scene.</summary>
+        internal int PointDisplayMode { get; set; }
+
+        /// <summary>DXF $PDSIZE value used by point entities in this scene.</summary>
+        internal float PointDisplaySize { get; set; }
+
         public AABB AABB = new AABB();
 
         private Dictionary<string, Layer>? layerIndex;
@@ -232,6 +238,8 @@ namespace CadViewer3D.Scene
             InstanceAttributes.Clear();
             ImageTextures.Clear();
             Layers.Clear();
+            PointDisplayMode = 0;
+            PointDisplaySize = 0;
             layerIndex = null;
             AABB.Reset();
             entityMappings.Clear();

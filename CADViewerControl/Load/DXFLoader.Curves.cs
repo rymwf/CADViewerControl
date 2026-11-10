@@ -30,6 +30,7 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, point.Layer?.Name);
             var mesh = BeginMesh(scene, layer, point, PrimitiveType.Points);
+            mesh.UsesAutoCadPointStyle = true;
             scene.Vertices.Add(new ViewerVertex(Map(point.Position)));
             mesh.vertexCount = 1;
             return true;

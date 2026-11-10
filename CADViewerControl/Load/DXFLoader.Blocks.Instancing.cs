@@ -225,6 +225,7 @@ namespace CadViewer3D.Load
                         // Preserve the final-pass mask classification through block baking and insertion.
                         IsWipeout = mesh.IsWipeout,
                         IsFace3DFill = mesh.IsFace3DFill,
+                        UsesAutoCadPointStyle = mesh.UsesAutoCadPointStyle,
                         TextureIndex = mesh.TextureIndex
                     });
                 }
@@ -323,7 +324,8 @@ namespace CadViewer3D.Load
                     TransparencyFollowsLayer = piece.TransparencyFollowsLayer && !adoptsLayer,
                     KeepFilledInWireframe = piece.KeepFilledInWireframe,
                     IsWipeout = piece.IsWipeout,
-                    IsFace3DFill = piece.IsFace3DFill
+                    IsFace3DFill = piece.IsFace3DFill,
+                    UsesAutoCadPointStyle = piece.UsesAutoCadPointStyle
                 };
                 layer.Meshes.Add(mesh);
 

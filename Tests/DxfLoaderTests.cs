@@ -6,12 +6,14 @@ using System.Threading;
 using netDxf;
 using netDxf.Blocks;
 using netDxf.Entities;
+using netDxf.Header;
 using netDxf.Objects;
 using CadViewer3D;
 using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
 using Xunit;
+using DxfPoint = netDxf.Entities.Point;
 using DxfVector3 = netDxf.Vector3;
 using GpuMesh = CadViewer3D.Scene.Mesh;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
@@ -21,6 +23,76 @@ namespace CADViewerControl.Tests;
 
 public sealed class DxfLoaderTests
 {
+    [Theory]
+    [InlineData(PointShape.CircleCross, 0.0)]
+    [InlineData(PointShape.SquarePlus, 4.5)]
+    [InlineData(PointShape.CircleSquareEmpty, -2.0)]
+    public void PointEntitiesCarryAutoCadDisplayVariablesToScene(PointShape mode, double size)
+    {
+        var path = Save(document =>
+        {
+            document.DrawingVariables.PdMode = mode;
+            document.DrawingVariables.PdSize = size;
+            document.Entities.Add(new Point(new DxfVector3(10, 20, 30)));
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal((int)mode, scene.PointDisplayMode);
+            Assert.Equal((float)size, scene.PointDisplaySize);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            Assert.Equal(1u, mesh.vertexCount);
+            Assert.True(mesh.UsesAutoCadPointStyle);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void DimensionBlockHelperPointsAreNotRendered()
+    {
+        var path = Save(document =>
+        {
+            document.BuildDimensionBlocks = true;
+            document.DrawingVariables.PdMode = PointShape.CircleCross;
+            document.DrawingVariables.PdSize = 5;
+            document.Entities.Add(new AlignedDimension(
+                new netDxf.Vector2(1, 2),
+                new netDxf.Vector2(12, 8),
+                3));
+            document.Entities.Add(new DxfPoint(new DxfVector3(100, 200, 0)));
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var pointMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points)
+                .ToArray();
+            var styledPoints = Assert.Single(pointMeshes, mesh => mesh.UsesAutoCadPointStyle);
+
+            Assert.Single(pointMeshes);
+            Assert.Equal(100f, scene.Vertices[styledPoints.vertexOffset].Position.X);
+            Assert.Equal(200f, scene.Vertices[styledPoints.vertexOffset].Position.Y);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void LoadResetsAndComputesSceneBounds()
     {
@@ -3575,6 +3647,7 @@ public sealed class DxfLoaderTests
                 .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points)
                 .ToArray();
             Assert.NotEmpty(pointMeshes);
+            Assert.All(pointMeshes, mesh => Assert.False(mesh.UsesAutoCadPointStyle));
             Assert.Contains(pointMeshes.SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                     .Select(index => outcome.Scene.Vertices[mesh.vertexOffset + index].Position)),
                 point => Math.Abs(point.X - 5) < 1e-4 && Math.Abs(point.Y - 5) < 1e-4);

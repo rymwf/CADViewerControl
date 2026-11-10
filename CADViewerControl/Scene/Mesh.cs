@@ -49,6 +49,9 @@ namespace CadViewer3D.Scene
 
         public PrimitiveType primitiveType = PrimitiveType.LineStrip;
 
+        /// <summary>Applies the drawing's PDMODE/PDSIZE settings to this DXF POINT entity.</summary>
+        internal bool UsesAutoCadPointStyle { get; set; }
+
         public bool HasMeshEdges => edgeIndexCount >= 2;
 
         /// <summary>Whether generic wireframe edge extraction should derive edges from this mesh.</summary>

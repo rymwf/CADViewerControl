@@ -199,6 +199,7 @@ namespace CadViewer3D.Scene
                 KeepFilledInWireframe = mesh.KeepFilledInWireframe,
                 IsWipeout = mesh.IsWipeout,
                 IsFace3DFill = mesh.IsFace3DFill,
+                UsesAutoCadPointStyle = mesh.UsesAutoCadPointStyle,
                 GenerateMeshEdges = mesh.GenerateMeshEdges,
                 IsInfiniteLine = mesh.IsInfiniteLine,
                 InfiniteLineOrigin = mesh.InfiniteLineOrigin,

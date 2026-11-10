@@ -91,6 +91,7 @@ namespace CadViewer3D.Load
             internal bool KeepFilledInWireframe { get; init; }
             internal bool IsWipeout { get; init; }
             internal bool IsFace3DFill { get; init; }
+            internal bool UsesAutoCadPointStyle { get; init; }
             internal int TextureIndex { get; init; } = -1;
         }
 
@@ -351,6 +352,12 @@ namespace CadViewer3D.Load
                 var document = DxfDocument.Load(file);
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
+
+                // POINT display is a drawing-wide AutoCAD setting. Keep the raw header
+                // values on the scene so the renderer can resolve the marker in screen space.
+                scene.PointDisplayMode = (int)document.DrawingVariables.PdMode;
+                var pointDisplaySize = document.DrawingVariables.PdSize;
+                scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
 
                 var xclipFilters = ReadXClipFilters(file, cancellationToken);
                 document.Entities.ActiveLayout = Layout.ModelSpaceName;
