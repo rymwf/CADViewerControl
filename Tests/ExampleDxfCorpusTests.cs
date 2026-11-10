@@ -369,6 +369,39 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
     }
 
+    private static IEnumerable<(OpenTK.Mathematics.Vector3 Start, OpenTK.Mathematics.Vector3 End)> GetEntityLineSegments(
+        Scene scene,
+        string handle)
+    {
+        var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Meshes)
+                     .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or
+                                    OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip))
+        {
+            var ranges = mesh.PickRanges.Count > 0
+                ? mesh.PickRanges
+                    .Where(range => range.SceneEntityId == entity.Id)
+                    .Select(range => (Offset: mesh.vertexOffset + (int)range.FirstVertex, Count: (int)range.VertexCount))
+                : mesh.SceneEntityId == entity.Id
+                    ? [(Offset: mesh.vertexOffset, Count: (int)mesh.vertexCount)]
+                    : [];
+
+            foreach (var (offset, count) in ranges)
+            {
+                if (mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                {
+                    for (var index = 0; index + 1 < count; index += 2)
+                        yield return (scene.Vertices[offset + index].Position, scene.Vertices[offset + index + 1].Position);
+                }
+                else
+                {
+                    for (var index = 1; index < count; index++)
+                        yield return (scene.Vertices[offset + index - 1].Position, scene.Vertices[offset + index].Position);
+                }
+            }
+        }
+    }
+
     [Theory]
     [InlineData("49C", "49F", "4A0", 1.0)]
     [InlineData("49E", "4A1", "4A2", 2.0)]
@@ -1139,6 +1172,31 @@ public sealed class ExampleDxfCorpusTests
                 ContainsPoint(mesh, 31f, 33.838764f) && ContainsPoint(mesh, 39f, 33.838764f));
             Assert.Contains(redMeshes, mesh => ContainsPoint(mesh, 30f, 33.838764f));
             Assert.Contains(redMeshes, mesh => ContainsPoint(mesh, 40f, 33.838764f));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UncommonLinearDimensionKeepsItsRotatedDimensionGeometry()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetEntityLineSegments(outcome.Scene!, "2A2").ToArray();
+            Assert.NotEmpty(segments);
+
+            Assert.Contains(segments, segment =>
+                Math.Abs(segment.Start.Y - segment.End.Y) < 1e-4f &&
+                Math.Abs(segment.Start.X - segment.End.X) > 1e-3f);
+            Assert.Contains(segments, segment =>
+                Math.Abs(segment.Start.X - segment.End.X) < 1e-4f &&
+                Math.Abs(segment.Start.Y - segment.End.Y) > 1e-3f);
         }
         finally
         {

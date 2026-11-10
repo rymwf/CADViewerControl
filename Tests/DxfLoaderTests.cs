@@ -52,6 +52,73 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void DimensionTypeCodeCanFollowItsSubclassMarker()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new AlignedDimension(
+                new netDxf.Vector2(1, 2),
+                new netDxf.Vector2(12, 8),
+                3));
+        });
+        var reorderedPath = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
+
+        try
+        {
+            var original = DxfDocument.Load(path);
+            Assert.NotNull(original);
+            var expected = Assert.IsType<AlignedDimension>(Assert.Single(original!.Entities.All.OfType<Dimension>()));
+
+            var lines = File.ReadAllLines(path).ToList();
+            var entityStart = -1;
+            for (var index = 0; index + 1 < lines.Count; index += 2)
+            {
+                if (lines[index].Trim() == "0" && lines[index + 1].Trim() == "DIMENSION")
+                {
+                    entityStart = index;
+                    break;
+                }
+            }
+            Assert.True(entityStart >= 0, "The generated DXF should contain the aligned dimension.");
+
+            var entityEnd = entityStart + 2;
+            while (entityEnd + 1 < lines.Count && lines[entityEnd].Trim() != "0")
+                entityEnd += 2;
+
+            var typeIndex = -1;
+            var markerIndex = -1;
+            for (var index = entityStart + 2; index + 1 < entityEnd; index += 2)
+            {
+                var code = int.Parse(lines[index].Trim(), CultureInfo.InvariantCulture);
+                if (code == 70)
+                    typeIndex = index;
+                if (code == 100 && lines[index + 1].Trim() == "AcDbAlignedDimension")
+                    markerIndex = index;
+            }
+            Assert.True(typeIndex >= 0, "The generated DIMENSION should contain group code 70.");
+            Assert.True(markerIndex >= 0, "The generated DIMENSION should contain the aligned subclass marker.");
+
+            var typeGroup = lines.GetRange(typeIndex, 2);
+            lines.RemoveRange(typeIndex, 2);
+            if (typeIndex < markerIndex)
+                markerIndex -= 2;
+            lines.InsertRange(markerIndex + 2, typeGroup);
+            File.WriteAllLines(reorderedPath, lines);
+
+            var reordered = DxfDocument.Load(reorderedPath);
+            Assert.NotNull(reordered);
+            var actual = Assert.IsType<AlignedDimension>(Assert.Single(reordered!.Entities.All.OfType<Dimension>()));
+            Assert.Equal(expected.FirstReferencePoint, actual.FirstReferencePoint);
+            Assert.Equal(expected.SecondReferencePoint, actual.SecondReferencePoint);
+        }
+        finally
+        {
+            File.Delete(path);
+            File.Delete(reorderedPath);
+        }
+    }
+
+    [Fact]
     public void LoadedEntitiesExposeSourcePropertiesAndCanBePickedByRay()
     {
         var path = Save(document =>
