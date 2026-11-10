@@ -48,7 +48,7 @@ namespace CadViewer3D.Render
     internal sealed class RenderScene : IDisposable
     {
         private readonly List<ChunkDrawBatch> visibleBatches = [];
-        private readonly List<Mesh> changedInfiniteLines = [];
+        private readonly List<SceneGeometry> changedInfiniteLines = [];
         private bool disposed;
 
         internal SceneData Data { get; }
@@ -121,20 +121,20 @@ namespace CadViewer3D.Render
                 if (!filter.Accepts(batch))
                     continue;
 
-                var textureHandle = resources.GetTextureHandle(batch.Key.TextureIndex);
+                var textureHandle = resources.GetTextureHandle(batch.Key.RenderKey.TextureIndex);
                 var widenLines = pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true;
                 var pipeline = pipelines.GetPipeline(
-                    batch.Key.LineType,
+                    batch.Key.RenderKey.LineType,
                     batch.Key.PrimitiveType,
                     textureHandle != 0,
                     widenLines,
-                    batch.Key.UsesAutoCadPointStyle);
+                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor);
                 }
-                if (batch.Key.UsesAutoCadPointStyle)
+                if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
 
                 GL.ActiveTexture(TextureUnit.Texture0);

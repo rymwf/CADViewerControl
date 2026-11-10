@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Globalization;
@@ -18,7 +18,7 @@ using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
@@ -1545,12 +1545,6 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color);
-            if (styleEntity == null)
-            {
-                mesh.ColorIsByLayer = false;
-                mesh.LineWidthIsByLayer = false;
-                mesh.TransparencyFollowsLayer = false;
-            }
 
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));

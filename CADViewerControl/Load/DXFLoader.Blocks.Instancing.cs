@@ -8,7 +8,7 @@ using CadViewer3D.Mathematics;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using GpuVector2 = OpenTK.Mathematics.Vector2;
 using SceneGraph = CadViewer3D.Scene.Scene;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using CadViewer3D;
@@ -172,6 +172,7 @@ namespace CadViewer3D.Load
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
                 context.XClipFilters);
+            bakeContext.CaptureBlockStyleInheritance = true;
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             foreach (var entity in block.Entities)
@@ -179,6 +180,7 @@ namespace CadViewer3D.Load
                 context.Cancellation.ThrowIfCancellationRequested();
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
+                bakeContext.CurrentBlockStyleInheritance = BlockStyleInheritance.FromEntity(entity);
                 AddEntity(bakeScene, entity, entity, bakeContext);
             }
 
@@ -195,7 +197,7 @@ namespace CadViewer3D.Load
 
             foreach (var layer in bakeScene.Layers)
             {
-                foreach (var mesh in layer.Meshes)
+                foreach (var mesh in layer.Drawables)
                 {
                     var instance = bakeScene.InstanceAttributes[(int)mesh.firstInstance];
                     var vertices = new List<ViewerVertex>((int)mesh.vertexCount);
@@ -206,27 +208,16 @@ namespace CadViewer3D.Load
                     for (var i = 0; i < mesh.indexCount; i++)
                         indices.Add(bakeScene.Indices[(int)mesh.firstIndex + i]);
 
-                    template.Meshes.Add(new BlockMeshPiece
+                    template.GeometryPieces.Add(new BlockGeometryPiece
                     {
                         LayerName = layer.Name,
                         PrimitiveType = mesh.primitiveType,
-                        LineType = mesh.AssignedLineType,
+                        RenderState = mesh.RenderState.Clone(),
+                        StyleInheritance = bakeContext.BlockStyleByGeometry[mesh],
                         Vertices = vertices,
                         Indices = indices,
                         Color = instance.Color,
                         LineWidth = instance.LineWidth,
-                        ColorIsByBlock = mesh.ColorIsByBlock,
-                        ColorIsByLayer = mesh.ColorIsByLayer,
-                        LineWidthIsByBlock = mesh.LineWidthIsByBlock,
-                        LineWidthIsByLayer = mesh.LineWidthIsByLayer,
-                        LineTypeIsByBlock = mesh.LineTypeIsByBlock,
-                        TransparencyFollowsLayer = mesh.TransparencyFollowsLayer,
-                        KeepFilledInWireframe = mesh.KeepFilledInWireframe,
-                        // Preserve the final-pass mask classification through block baking and insertion.
-                        IsWipeout = mesh.IsWipeout,
-                        IsFace3DFill = mesh.IsFace3DFill,
-                        UsesAutoCadPointStyle = mesh.UsesAutoCadPointStyle,
-                        TextureIndex = mesh.TextureIndex
                     });
                 }
             }
@@ -239,11 +230,10 @@ namespace CadViewer3D.Load
                     Origin = pending.Origin,
                     Direction = pending.Direction,
                     BothDirections = pending.BothDirections,
-                    ColorIsByBlock = pending.ColorOverride == null && pending.Source.Color.IsByBlock,
-                    ColorIsByLayer = pending.ColorOverride == null && pending.Source.Color.IsByLayer,
-                    LineWidthIsByBlock = pending.LineWidthOverride == null && pending.Source.Lineweight == Lineweight.ByBlock,
-                    LineWidthIsByLayer = pending.LineWidthOverride == null && pending.Source.Lineweight == Lineweight.ByLayer,
-                    TransparencyFollowsLayer = FollowsLayerTransparency(pending.Source.Transparency),
+                    StyleInheritance = pending.StyleInheritance ?? BlockStyleInheritance.FromEntity(
+                        pending.Source,
+                        hasColorOverride: pending.ColorOverride.HasValue,
+                        hasLineWidthOverride: pending.LineWidthOverride.HasValue),
                     ResolvedColor = pending.ColorOverride,
                     ResolvedLineWidth = pending.LineWidthOverride,
                     StyleSource = pending.Source
@@ -290,7 +280,7 @@ namespace CadViewer3D.Load
                 : null;
 
             var loaded = false;
-            foreach (var piece in template.Meshes)
+            foreach (var piece in template.GeometryPieces)
             {
                 var primitiveType = piece.PrimitiveType;
                 var vertices = piece.Vertices;
@@ -308,26 +298,21 @@ namespace CadViewer3D.Load
                 var layerName = EffectiveBlockLayerName(piece.LayerName, insert);
                 var adoptsLayer = AdoptsInsertLayer(piece.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
-                var mesh = new ViewerMesh(layer)
+                var renderState = piece.RenderState.Clone();
+                renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
+                    ? MapLineType(insert.Linetype)
+                    : piece.RenderState.AssignedLineType;
+                var geometry = new ViewerMesh()
                 {
                     vertexOffset = scene.Vertices.Count,
                     firstIndex = (uint)scene.Indices.Count,
                     primitiveType = primitiveType,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
-                    LineType = piece.LineTypeIsByBlock ? MapLineType(insert.Linetype) : piece.LineType,
-                    TextureIndex = piece.TextureIndex,
-                    ColorIsByBlock = piece.ColorIsByBlock,
-                    ColorIsByLayer = piece.ColorIsByLayer && !adoptsLayer,
-                    LineWidthIsByBlock = piece.LineWidthIsByBlock,
-                    LineWidthIsByLayer = piece.LineWidthIsByLayer && !adoptsLayer,
-                    LineTypeIsByBlock = piece.LineTypeIsByBlock,
-                    TransparencyFollowsLayer = piece.TransparencyFollowsLayer && !adoptsLayer,
-                    KeepFilledInWireframe = piece.KeepFilledInWireframe,
-                    IsWipeout = piece.IsWipeout,
-                    IsFace3DFill = piece.IsFace3DFill,
-                    UsesAutoCadPointStyle = piece.UsesAutoCadPointStyle
+                    RenderState = renderState
                 };
-                layer.Meshes.Add(mesh);
+                layer.Drawables.Add(geometry);
+                if (context.CaptureBlockStyleInheritance)
+                    context.BlockStyleByGeometry[geometry] = piece.StyleInheritance.ResolveLayerAdoption(adoptsLayer);
 
                 foreach (var vertex in vertices)
                 {
@@ -337,28 +322,28 @@ namespace CadViewer3D.Load
                         vertex.TexCoord));
                 }
 
-                mesh.vertexCount = (uint)vertices.Count;
+                geometry.vertexCount = (uint)vertices.Count;
                 if (indices.Count > 0)
                 {
                     scene.Indices.AddRange(indices);
-                    mesh.indexCount = (uint)indices.Count;
+                    geometry.indexCount = (uint)indices.Count;
                 }
 
-                var color = piece.ColorIsByBlock
+                var color = piece.StyleInheritance.ColorIsByBlock
                     ? GetColor(insert.Color, insert.Layer, insert.Transparency)
-                    : adoptsLayer && piece.ColorIsByLayer
-                        ? InheritByLayerColor(piece.Color, piece.TransparencyFollowsLayer, insert.Layer)
+                    : adoptsLayer && piece.StyleInheritance.ColorIsByLayer
+                        ? InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
                         : piece.Color;
-                var lineWidth = piece.LineWidthIsByBlock
+                var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
                     ? GetLineWidth(insert.Lineweight, insert.Layer)
-                    : adoptsLayer && piece.LineWidthIsByLayer
+                    : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
                         ? GetLineWidth(Lineweight.ByLayer, insert.Layer)
                         : piece.LineWidth;
                 scene.InstanceAttributes.Add(new ViewerInstanceAttribute
                 {
                     Color = color,
                     LineWidth = lineWidth,
-                    primitiveType = (int)piece.PrimitiveType
+                    primitiveType = (int)primitiveType
                 });
                 loaded = true;
             }
@@ -368,20 +353,20 @@ namespace CadViewer3D.Load
                 var layerName = EffectiveBlockLayerName(infinite.LayerName, insert);
                 var adoptsLayer = AdoptsInsertLayer(infinite.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
-                var styleSource = infinite.ColorIsByBlock || infinite.LineWidthIsByBlock
+                var styleSource = infinite.StyleInheritance.ColorIsByBlock || infinite.StyleInheritance.LineWidthIsByBlock
                     ? (EntityObject)insert
                     : infinite.StyleSource;
                 var colorOverride = infinite.ResolvedColor;
                 var lineWidthOverride = infinite.ResolvedLineWidth;
-                if (adoptsLayer && infinite.ColorIsByLayer && !infinite.ColorIsByBlock)
+                if (adoptsLayer && infinite.StyleInheritance.ColorIsByLayer && !infinite.StyleInheritance.ColorIsByBlock)
                 {
                     colorOverride = GetColor(
                         AciColor.ByLayer,
                         insert.Layer,
-                        infinite.TransparencyFollowsLayer ? Transparency.ByLayer : infinite.StyleSource.Transparency);
+                        infinite.StyleInheritance.TransparencyFollowsLayer ? Transparency.ByLayer : infinite.StyleSource.Transparency);
                 }
 
-                if (adoptsLayer && infinite.LineWidthIsByLayer && !infinite.LineWidthIsByBlock)
+                if (adoptsLayer && infinite.StyleInheritance.LineWidthIsByLayer && !infinite.StyleInheritance.LineWidthIsByBlock)
                     lineWidthOverride = GetLineWidth(Lineweight.ByLayer, insert.Layer);
 
                 context.PendingInfiniteLines.Add(new PendingInfiniteLine(
@@ -394,7 +379,8 @@ namespace CadViewer3D.Load
                     TransformDirection(transform, infinite.Direction),
                     infinite.BothDirections,
                     colorOverride,
-                    lineWidthOverride));
+                    lineWidthOverride,
+                    infinite.StyleInheritance.ResolveLayerAdoption(adoptsLayer)));
                 loaded = true;
             }
 
@@ -411,7 +397,7 @@ namespace CadViewer3D.Load
         }
 
         private static ClippedBlockMesh ClipBlockMesh(
-            BlockMeshPiece piece,
+            BlockGeometryPiece piece,
             IReadOnlyList<GpuVector2> boundary,
             IReadOnlyList<GpuVector2>? excludedBoundary)
         {
@@ -485,7 +471,7 @@ namespace CadViewer3D.Load
         }
 
         private static IEnumerable<(ViewerVertex First, ViewerVertex Second, ViewerVertex Third)> EnumerateTriangles(
-            BlockMeshPiece piece)
+            BlockGeometryPiece piece)
         {
             ViewerVertex GetVertex(int index) =>
                 index >= 0 && index < piece.Vertices.Count

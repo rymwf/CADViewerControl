@@ -5,16 +5,22 @@ using CadViewer3D.Mathematics;
 namespace CadViewer3D.Scene
 {
     /// <summary>
-    /// Packs many small line meshes into fewer drawables so spatial-index build and MultiDraw
+    /// Packs small line geometries into fewer drawables so spatial-index build and MultiDraw
     /// stay tractable on dense 2D drawings. LineStrip/LineLoop become Lines so strips are not
-    /// incorrectly joined. Indexed/textured/instanced meshes are copied unchanged.
+    /// incorrectly joined. Indexed, textured, and instanced geometries are copied unchanged.
     /// </summary>
     internal static class MeshCoalescer
     {
-        /// <summary>Soft cap per coalesced mesh; keeps frustum chunks from becoming whole-layer blobs.</summary>
+        /// <summary>Soft cap per coalesced geometry; keeps frustum chunks from becoming whole-layer blobs.</summary>
         internal const int DefaultMaxVerticesPerMesh = 16384;
 
-        private readonly record struct StyleKey(LineType LineType, uint Color, float LineWidth);
+        private readonly record struct StyleKey(
+            LineType AssignedLineType,
+            GeometryRenderRole Role,
+            PointMarkerStyle PointMarkerStyle,
+            GeometryEdgePolicy EdgePolicy,
+            uint Color,
+            float LineWidth);
 
         internal static void Coalesce(
             Scene scene,
@@ -37,34 +43,41 @@ namespace CadViewer3D.Scene
             foreach (var layer in scene.Layers)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var originalMeshes = layer.Meshes.ToArray();
-                layer.Meshes.Clear();
+                var originalGeometry = layer.Drawables.ToArray();
+                layer.Drawables.Clear();
 
-                var mergeGroups = new Dictionary<StyleKey, List<Mesh>>();
+                var mergeGroups = new Dictionary<StyleKey, List<SceneGeometry>>();
                 var groupOrder = new List<StyleKey>();
-                var passthrough = new List<Mesh>();
+                var passthrough = new List<SceneGeometry>();
 
-                foreach (var mesh in originalMeshes)
+                foreach (var geometry in originalGeometry)
                 {
-                    if (!IsMergeCandidate(mesh, sourceInstances))
+                    if (!IsMergeCandidate(geometry, sourceInstances))
                     {
-                        passthrough.Add(mesh);
+                        passthrough.Add(geometry);
                         continue;
                     }
 
-                    var instance = sourceInstances[(int)mesh.firstInstance];
-                    var key = new StyleKey(mesh.LineType, instance.Color, instance.LineWidth);
+                    var instance = sourceInstances[(int)geometry.firstInstance];
+                    var renderState = geometry.RenderState;
+                    var key = new StyleKey(
+                        renderState.AssignedLineType,
+                        renderState.Role,
+                        renderState.PointMarkerStyle,
+                        renderState.EdgePolicy,
+                        instance.Color,
+                        instance.LineWidth);
                     if (!mergeGroups.TryGetValue(key, out var list))
                     {
                         list = [];
                         mergeGroups[key] = list;
                         groupOrder.Add(key);
                     }
-                    list.Add(mesh);
+                    list.Add(geometry);
                 }
 
-                foreach (var mesh in passthrough)
-                    CopyMeshUnchanged(layer, mesh, sourceVertices, sourceIndices, sourceInstances,
+                foreach (var geometry in passthrough)
+                    CopyGeometryUnchanged(layer, geometry, sourceVertices, sourceIndices, sourceInstances,
                         newVertices, newIndices, newInstances);
 
                 foreach (var key in groupOrder)
@@ -76,6 +89,7 @@ namespace CadViewer3D.Scene
                         key,
                         maxVerticesPerMesh,
                         sourceVertices,
+                        sourceIndices,
                         sourceInstances,
                         newVertices,
                         newIndices,
@@ -88,23 +102,24 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes = newInstances;
         }
 
-        private static bool IsMergeCandidate(Mesh mesh, List<InstanceAttribute> instances)
+        private static bool IsMergeCandidate(SceneGeometry geometry, List<InstanceAttribute> instances)
         {
-            if (mesh.IsInfiniteLine || mesh.TextureIndex >= 0 || mesh.HasMeshEdges || mesh.instanceCount != 1 || mesh.indexCount > 0)
+            if (geometry.InfiniteLine.HasValue || geometry.RenderState.TextureIndex >= 0 ||
+                geometry.HasMeshEdges || geometry.instanceCount != 1 || geometry.indexCount > 0)
                 return false;
-            if (mesh.firstInstance >= (uint)instances.Count)
+            if (geometry.firstInstance >= (uint)instances.Count)
                 return false;
 
-            return mesh.primitiveType is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop;
+            return geometry.primitiveType is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop;
         }
 
-        private static int EstimatePackedVertexCount(Mesh mesh)
+        private static int EstimatePackedVertexCount(SceneGeometry geometry)
         {
-            var count = (int)mesh.vertexCount;
+            var count = (int)geometry.vertexCount;
             if (count <= 0)
                 return 0;
 
-            return mesh.primitiveType switch
+            return geometry.primitiveType switch
             {
                 PrimitiveType.Lines => count & ~1,
                 PrimitiveType.LineStrip => count < 2 ? 0 : (count - 1) * 2,
@@ -115,16 +130,17 @@ namespace CadViewer3D.Scene
 
         private static void PackGroup(
             Layer layer,
-            List<Mesh> meshes,
+            List<SceneGeometry> geometries,
             StyleKey key,
             int maxVerticesPerMesh,
             List<Vertex> sourceVertices,
+            List<ushort> sourceIndices,
             List<InstanceAttribute> sourceInstances,
             List<Vertex> newVertices,
             List<ushort> newIndices,
             List<InstanceAttribute> newInstances)
         {
-            var run = new List<Mesh>();
+            var run = new List<SceneGeometry>();
             var runVerts = 0;
 
             void FlushRun()
@@ -134,13 +150,13 @@ namespace CadViewer3D.Scene
 
                 if (run.Count == 1)
                 {
-                    // Keep a lone mesh so single-entity SceneEntity mapping survives.
-                    CopyMeshUnchanged(layer, run[0], sourceVertices, sourceIndices: null, sourceInstances,
+                    // Keep a lone drawable intact so its entity range and primitive type stay simple.
+                    CopyGeometryUnchanged(layer, run[0], sourceVertices, sourceIndices, sourceInstances,
                         newVertices, newIndices, newInstances);
                 }
                 else
                 {
-                    // Keep per-entity vertex spans so coalescing retains picking and visibility behavior.
+                    // Each source entity remains a separate range after line vertices are packed together.
                     EmitPackedLines(layer, run, key, sourceVertices, newVertices, newInstances);
                 }
 
@@ -148,9 +164,9 @@ namespace CadViewer3D.Scene
                 runVerts = 0;
             }
 
-            foreach (var mesh in meshes)
+            foreach (var geometry in geometries)
             {
-                var packed = EstimatePackedVertexCount(mesh);
+                var packed = EstimatePackedVertexCount(geometry);
                 if (packed == 0)
                     continue;
 
@@ -159,111 +175,112 @@ namespace CadViewer3D.Scene
 
                 if (packed > maxVerticesPerMesh)
                 {
-                    // Oversized single mesh: emit alone (may exceed soft cap).
-                    run.Add(mesh);
+                    // Oversized single geometry: emit it alone and allow it to exceed the soft cap.
+                    run.Add(geometry);
                     FlushRun();
                     continue;
                 }
 
-                run.Add(mesh);
+                run.Add(geometry);
                 runVerts += packed;
             }
 
             FlushRun();
         }
 
-        private static void CopyMeshUnchanged(
+        private static void CopyGeometryUnchanged(
             Layer layer,
-            Mesh mesh,
+            SceneGeometry geometry,
             List<Vertex> sourceVertices,
-            List<ushort>? sourceIndices,
+            List<ushort> sourceIndices,
             List<InstanceAttribute> sourceInstances,
             List<Vertex> newVertices,
             List<ushort> newIndices,
             List<InstanceAttribute> newInstances)
         {
-            var instance = sourceInstances[(int)mesh.firstInstance];
-            var copy = new Mesh(layer)
+            var copy = new SceneGeometry
             {
-                SceneEntityId = mesh.SceneEntityId,
-                EntityHandle = mesh.EntityHandle,
-                primitiveType = mesh.primitiveType,
-                TextureIndex = mesh.TextureIndex,
-                LineType = mesh.AssignedLineType,
-                ColorIsByBlock = mesh.ColorIsByBlock,
-                ColorIsByLayer = mesh.ColorIsByLayer,
-                LineWidthIsByBlock = mesh.LineWidthIsByBlock,
-                LineWidthIsByLayer = mesh.LineWidthIsByLayer,
-                LineTypeIsByBlock = mesh.LineTypeIsByBlock,
-                TransparencyFollowsLayer = mesh.TransparencyFollowsLayer,
-                KeepFilledInWireframe = mesh.KeepFilledInWireframe,
-                IsWipeout = mesh.IsWipeout,
-                IsFace3DFill = mesh.IsFace3DFill,
-                UsesAutoCadPointStyle = mesh.UsesAutoCadPointStyle,
-                GenerateMeshEdges = mesh.GenerateMeshEdges,
-                IsInfiniteLine = mesh.IsInfiniteLine,
-                InfiniteLineOrigin = mesh.InfiniteLineOrigin,
-                InfiniteLineDirection = mesh.InfiniteLineDirection,
-                InfiniteLineBothDirections = mesh.InfiniteLineBothDirections,
+                primitiveType = geometry.primitiveType,
+                RenderState = geometry.RenderState.Clone(),
+                InfiniteLine = geometry.InfiniteLine,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,
-                instanceCount = mesh.instanceCount,
-                AABB = mesh.AABB
+                instanceCount = geometry.instanceCount,
+                AABB = geometry.AABB
             };
 
-            foreach (var range in mesh.PickRanges)
-                copy.PickRanges.Add(new MeshPickRange(range.SceneEntityId, range.FirstVertex, range.VertexCount, range.Bounds)
-                {
-                    Visible = range.Visible
-                });
+            foreach (var range in geometry.EntityRanges)
+                copy.EntityRanges.Add(new EntityGeometryRange(
+                    range.Entity,
+                    range.FirstVertex,
+                    range.VertexCount,
+                    range.FirstIndex,
+                    range.IndexCount,
+                    range.Bounds));
 
-            for (var i = 0; i < mesh.vertexCount; i++)
-                newVertices.Add(sourceVertices[mesh.vertexOffset + i]);
-            copy.vertexCount = mesh.vertexCount;
+            for (var i = 0; i < geometry.vertexCount; i++)
+                newVertices.Add(sourceVertices[geometry.vertexOffset + i]);
+            copy.vertexCount = geometry.vertexCount;
 
-            if (mesh.indexCount > 0)
+            if (geometry.indexCount > 0)
             {
-                if (sourceIndices == null)
-                    throw new InvalidOperationException("Indexed mesh copy requires source index buffer.");
-                for (var i = 0; i < mesh.indexCount; i++)
-                    newIndices.Add(sourceIndices[(int)mesh.firstIndex + i]);
-                copy.indexCount = mesh.indexCount;
+                for (var i = 0; i < geometry.indexCount; i++)
+                    newIndices.Add(sourceIndices[(int)geometry.firstIndex + i]);
+                copy.indexCount = geometry.indexCount;
             }
 
-            newInstances.Add(instance);
-            layer.Meshes.Add(copy);
+            var firstInstance = (int)geometry.firstInstance;
+            for (var i = 0; i < geometry.instanceCount; i++)
+                newInstances.Add(sourceInstances[firstInstance + (int)i]);
+
+            layer.Drawables.Add(copy);
         }
 
         private static void EmitPackedLines(
             Layer layer,
-            List<Mesh> meshes,
+            List<SceneGeometry> geometries,
             StyleKey key,
             List<Vertex> sourceVertices,
             List<Vertex> newVertices,
             List<InstanceAttribute> newInstances)
         {
-            var packed = new Mesh(layer)
+            var firstState = geometries[0].RenderState;
+            var packed = new SceneGeometry
             {
-                SceneEntityId = -1,
-                EntityHandle = null,
                 primitiveType = PrimitiveType.Lines,
-                TextureIndex = -1,
-                LineType = key.LineType,
+                RenderState = new GeometryRenderState
+                {
+                    AssignedLineType = firstState.AssignedLineType,
+                    Role = firstState.Role,
+                    PointMarkerStyle = firstState.PointMarkerStyle,
+                    EdgePolicy = firstState.EdgePolicy
+                },
                 vertexOffset = newVertices.Count,
                 firstInstance = (uint)newInstances.Count,
                 instanceCount = 1
             };
 
-            foreach (var mesh in meshes)
+            foreach (var geometry in geometries)
             {
-                var firstVertex = (uint)(newVertices.Count - packed.vertexOffset);
-                var bounds = new AABB();
-                AppendAsLines(mesh, sourceVertices, newVertices, ref bounds);
-                var vertexCount = (uint)(newVertices.Count - packed.vertexOffset) - firstVertex;
-                packed.AABB.Merge(bounds);
-                if (mesh.SceneEntityId >= 0 && vertexCount > 0)
-                    packed.PickRanges.Add(new MeshPickRange(mesh.SceneEntityId, firstVertex, vertexCount, bounds));
+                if (geometry.EntityRanges.Count == 0)
+                {
+                    var bounds = new AABB();
+                    AppendAsLines(geometry, sourceVertices, 0, geometry.vertexCount, newVertices, ref bounds);
+                    packed.AABB.Merge(bounds);
+                    continue;
+                }
+
+                foreach (var sourceRange in geometry.EntityRanges)
+                {
+                    var firstVertex = (uint)(newVertices.Count - packed.vertexOffset);
+                    var bounds = new AABB();
+                    AppendAsLines(geometry, sourceVertices, sourceRange.FirstVertex, sourceRange.VertexCount, newVertices, ref bounds);
+                    var vertexCount = (uint)(newVertices.Count - packed.vertexOffset) - firstVertex;
+                    packed.AABB.Merge(bounds);
+                    if (vertexCount > 0)
+                        packed.EntityRanges.Add(new EntityGeometryRange(sourceRange.Entity, firstVertex, vertexCount, 0, 0, bounds));
+                }
             }
 
             packed.vertexCount = (uint)(newVertices.Count - packed.vertexOffset);
@@ -276,37 +293,35 @@ namespace CadViewer3D.Scene
                 LineWidth = key.LineWidth,
                 primitiveType = (int)PrimitiveType.Lines
             });
-            layer.Meshes.Add(packed);
+            layer.Drawables.Add(packed);
         }
 
-        private static void AppendAsLines(Mesh mesh, List<Vertex> sourceVertices, List<Vertex> destination, ref AABB bounds)
+        private static void AppendAsLines(
+            SceneGeometry geometry,
+            List<Vertex> sourceVertices,
+            uint firstVertex,
+            uint vertexCount,
+            List<Vertex> destination,
+            ref AABB bounds)
         {
-            var offset = mesh.vertexOffset;
-            var count = (int)mesh.vertexCount;
+            var offset = geometry.vertexOffset + (int)firstVertex;
+            var count = (int)vertexCount;
             if (count <= 0)
                 return;
 
-            switch (mesh.primitiveType)
+            switch (geometry.primitiveType)
             {
                 case PrimitiveType.Lines:
                     count &= ~1;
                     for (var i = 0; i < count; i++)
-                    {
-                        var vertex = sourceVertices[offset + i];
-                        destination.Add(vertex);
-                        bounds.Merge(vertex.Position);
-                    }
+                        AppendVertex(sourceVertices[offset + i], destination, ref bounds);
                     break;
 
                 case PrimitiveType.LineStrip:
                     for (var i = 1; i < count; i++)
                     {
-                        var a = sourceVertices[offset + i - 1];
-                        var b = sourceVertices[offset + i];
-                        destination.Add(a);
-                        destination.Add(b);
-                        bounds.Merge(a.Position);
-                        bounds.Merge(b.Position);
+                        AppendVertex(sourceVertices[offset + i - 1], destination, ref bounds);
+                        AppendVertex(sourceVertices[offset + i], destination, ref bounds);
                     }
                     break;
 
@@ -315,15 +330,17 @@ namespace CadViewer3D.Scene
                         return;
                     for (var i = 0; i < count; i++)
                     {
-                        var a = sourceVertices[offset + i];
-                        var b = sourceVertices[offset + (i + 1) % count];
-                        destination.Add(a);
-                        destination.Add(b);
-                        bounds.Merge(a.Position);
-                        bounds.Merge(b.Position);
+                        AppendVertex(sourceVertices[offset + i], destination, ref bounds);
+                        AppendVertex(sourceVertices[offset + (i + 1) % count], destination, ref bounds);
                     }
                     break;
             }
+        }
+
+        private static void AppendVertex(Vertex vertex, List<Vertex> destination, ref AABB bounds)
+        {
+            destination.Add(vertex);
+            bounds.Merge(vertex.Position);
         }
     }
 }

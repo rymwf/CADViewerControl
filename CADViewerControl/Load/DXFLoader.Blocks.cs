@@ -16,7 +16,7 @@ using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
@@ -294,7 +294,7 @@ namespace CadViewer3D.Load
                     scene.Vertices.Add(new ViewerVertex(Map(new netDxf.Vector2(end.X, end.Y), hatch.Normal, hatch.Elevation)));
                 }
                 mesh.vertexCount = (uint)(lineSegments.Count * 2);
-                mesh.LineType = LineType.Continuous;
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
             }
 
             if (dots.Count > 0)
@@ -303,7 +303,7 @@ namespace CadViewer3D.Load
                 foreach (var point in dots)
                     scene.Vertices.Add(new ViewerVertex(Map(new netDxf.Vector2(point.X, point.Y), hatch.Normal, hatch.Elevation)));
                 mesh.vertexCount = (uint)dots.Count;
-                mesh.LineType = LineType.Continuous;
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
             }
 
             return count;
@@ -748,7 +748,7 @@ namespace CadViewer3D.Load
                 textureIndex >= 0
                     ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(image.Layer, image.Transparency))
                     : Common.PackUnorm4x8(180, 180, 180, GetAlpha(image.Layer, image.Transparency)));
-            mesh.TextureIndex = textureIndex;
+            mesh.RenderState.TextureIndex = textureIndex;
             foreach (var (position, uv) in uvTriangles)
                 scene.Vertices.Add(new ViewerVertex(position, OpenTK.Mathematics.Vector3.UnitZ, uv));
             mesh.vertexCount = (uint)uvTriangles.Count;

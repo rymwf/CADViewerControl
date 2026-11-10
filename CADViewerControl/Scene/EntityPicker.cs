@@ -5,8 +5,8 @@ namespace CadViewer3D.Scene
 {
     internal static class EntityPicker
     {
-        internal static bool TryPickMesh(
-            Mesh mesh,
+        internal static bool TryPickGeometry(
+            SceneGeometry geometry,
             IReadOnlyList<Vertex> vertices,
             IReadOnlyList<ushort> indices,
             Vector3 rayOrigin,
@@ -17,60 +17,42 @@ namespace CadViewer3D.Scene
         {
             entityId = -1;
             distance = float.PositiveInfinity;
-            if (!mesh.Visible)
+            if (!geometry.IsVisible)
                 return false;
 
-            if (mesh.PickRanges.Count > 0)
+            foreach (var range in geometry.EntityRanges)
             {
-                foreach (var range in mesh.PickRanges)
+                if (!range.IsVisible || range.VertexCount == 0 && range.IndexCount == 0)
+                    continue;
+                if (TryIntersectGeometry(
+                        geometry,
+                        vertices,
+                        indices,
+                        range.FirstVertex,
+                        range.VertexCount,
+                        range.FirstIndex,
+                        range.IndexCount,
+                        rayOrigin,
+                        rayDirection,
+                        worldToleranceAtDistance,
+                        out var rangeDistance) && rangeDistance < distance)
                 {
-                    if (!range.Visible || range.VertexCount == 0)
-                        continue;
-                    if (TryIntersectGeometry(
-                            mesh,
-                            vertices,
-                            indices,
-                            range.FirstVertex,
-                            range.VertexCount,
-                            indexed: false,
-                            rayOrigin,
-                            rayDirection,
-                            worldToleranceAtDistance,
-                            out var rangeDistance) && rangeDistance < distance)
-                    {
-                        entityId = range.SceneEntityId;
-                        distance = rangeDistance;
-                    }
+                    entityId = range.Entity.Id;
+                    distance = rangeDistance;
                 }
-
-                return entityId >= 0;
-            }
-
-            if (mesh.SceneEntityId >= 0 && TryIntersectGeometry(
-                    mesh,
-                    vertices,
-                    indices,
-                    0,
-                    mesh.vertexCount,
-                    indexed: mesh.indexCount > 0,
-                    rayOrigin,
-                    rayDirection,
-                    worldToleranceAtDistance,
-                    out distance))
-            {
-                entityId = mesh.SceneEntityId;
             }
 
             return entityId >= 0;
         }
 
         private static bool TryIntersectGeometry(
-            Mesh mesh,
+            SceneGeometry geometry,
             IReadOnlyList<Vertex> vertices,
             IReadOnlyList<ushort> indices,
             uint firstVertex,
             uint vertexCount,
-            bool indexed,
+            uint firstIndex,
+            uint indexCount,
             Vector3 rayOrigin,
             Vector3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
@@ -78,15 +60,16 @@ namespace CadViewer3D.Scene
         {
             distance = float.PositiveInfinity;
             var closestDistance = float.PositiveInfinity;
-            var elementCount = indexed ? (int)mesh.indexCount : (int)vertexCount;
+            var indexed = indexCount > 0;
+            var elementCount = indexed ? (int)indexCount : (int)vertexCount;
             if (elementCount <= 0)
                 return false;
 
             Vector3 PositionAt(int elementIndex)
             {
                 var vertexIndex = indexed
-                    ? mesh.vertexOffset + indices[(int)mesh.firstIndex + elementIndex]
-                    : mesh.vertexOffset + (int)firstVertex + elementIndex;
+                    ? geometry.vertexOffset + indices[(int)geometry.firstIndex + (int)firstIndex + elementIndex]
+                    : geometry.vertexOffset + (int)firstVertex + elementIndex;
                 return vertices[vertexIndex].Position;
             }
 
@@ -115,7 +98,7 @@ namespace CadViewer3D.Scene
                     closestDistance = candidate;
             }
 
-            switch (mesh.primitiveType)
+            switch (geometry.primitiveType)
             {
                 case PrimitiveType.Points:
                     for (var i = 0; i < elementCount; i++)

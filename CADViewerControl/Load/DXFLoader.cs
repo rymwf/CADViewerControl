@@ -16,9 +16,10 @@ using DxfTrace = netDxf.Entities.Trace;
 using DxfImage = netDxf.Entities.Image;
 
 using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
@@ -58,6 +59,9 @@ namespace CadViewer3D.Load
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
+            internal bool CaptureBlockStyleInheritance { get; set; }
+            internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
+            internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -66,33 +70,52 @@ namespace CadViewer3D.Load
 
         private sealed class BlockTemplate
         {
-            internal List<BlockMeshPiece> Meshes { get; } = [];
+            internal List<BlockGeometryPiece> GeometryPieces { get; } = [];
             internal List<BlockInfiniteLine> InfiniteLines { get; } = [];
             internal List<DxfLoadIssue> Issues { get; } = [];
             /// <summary>When true, inserts of this block must use Explode (e.g. embedded images).</summary>
             internal bool RequiresExplode { get; set; }
         }
 
-        private sealed class BlockMeshPiece
+        private sealed class BlockGeometryPiece
         {
             internal required string LayerName { get; init; }
             internal required PrimitiveType PrimitiveType { get; init; }
-            internal required LineType LineType { get; init; }
+            internal required GeometryRenderState RenderState { get; init; }
+            internal required BlockStyleInheritance StyleInheritance { get; init; }
             internal required List<ViewerVertex> Vertices { get; init; }
             internal required List<ushort> Indices { get; init; }
             internal required uint Color { get; init; }
             internal required float LineWidth { get; init; }
-            internal required bool ColorIsByBlock { get; init; }
-            internal bool ColorIsByLayer { get; init; }
-            internal required bool LineWidthIsByBlock { get; init; }
-            internal bool LineWidthIsByLayer { get; init; }
-            internal required bool LineTypeIsByBlock { get; init; }
-            internal bool TransparencyFollowsLayer { get; init; }
-            internal bool KeepFilledInWireframe { get; init; }
-            internal bool IsWipeout { get; init; }
-            internal bool IsFace3DFill { get; init; }
-            internal bool UsesAutoCadPointStyle { get; init; }
-            internal int TextureIndex { get; init; } = -1;
+        }
+
+        private readonly record struct BlockStyleInheritance(
+            bool ColorIsByBlock,
+            bool ColorIsByLayer,
+            bool LineWidthIsByBlock,
+            bool LineWidthIsByLayer,
+            bool LineTypeIsByBlock,
+            bool TransparencyFollowsLayer)
+        {
+            internal static BlockStyleInheritance FromEntity(
+                EntityObject entity,
+                bool hasColorOverride = false,
+                bool hasLineWidthOverride = false) => new(
+                    !hasColorOverride && entity.Color.IsByBlock,
+                    !hasColorOverride && entity.Color.IsByLayer,
+                    !hasLineWidthOverride && entity.Lineweight == Lineweight.ByBlock,
+                    !hasLineWidthOverride && entity.Lineweight == Lineweight.ByLayer,
+                    entity.Linetype?.IsByBlock == true,
+                    FollowsLayerTransparency(entity.Transparency));
+
+            internal BlockStyleInheritance ResolveLayerAdoption(bool adoptsLayer) => adoptsLayer
+                ? this with
+                {
+                    ColorIsByLayer = false,
+                    LineWidthIsByLayer = false,
+                    TransparencyFollowsLayer = false
+                }
+                : this;
         }
 
         private sealed class BlockInfiniteLine
@@ -101,11 +124,7 @@ namespace CadViewer3D.Load
             internal required netDxf.Vector3 Origin { get; init; }
             internal required netDxf.Vector3 Direction { get; init; }
             internal required bool BothDirections { get; init; }
-            internal required bool ColorIsByBlock { get; init; }
-            internal bool ColorIsByLayer { get; init; }
-            internal required bool LineWidthIsByBlock { get; init; }
-            internal bool LineWidthIsByLayer { get; init; }
-            internal bool TransparencyFollowsLayer { get; init; }
+            internal required BlockStyleInheritance StyleInheritance { get; init; }
             internal uint? ResolvedColor { get; init; }
             internal float? ResolvedLineWidth { get; init; }
             internal required EntityObject StyleSource { get; init; }
@@ -130,7 +149,8 @@ namespace CadViewer3D.Load
                 netDxf.Vector3 direction,
                 bool bothDirections,
                 uint? colorOverride = null,
-                float? lineWidthOverride = null)
+                float? lineWidthOverride = null,
+                BlockStyleInheritance? styleInheritance = null)
             {
                 Source = source;
                 RootEntity = rootEntity;
@@ -142,6 +162,7 @@ namespace CadViewer3D.Load
                 BothDirections = bothDirections;
                 ColorOverride = colorOverride;
                 LineWidthOverride = lineWidthOverride;
+                StyleInheritance = styleInheritance;
             }
 
             internal EntityObject Source { get; }
@@ -152,6 +173,7 @@ namespace CadViewer3D.Load
             internal ViewerLayer Layer { get; }
             internal uint? ColorOverride { get; }
             internal float? LineWidthOverride { get; }
+            internal BlockStyleInheritance? StyleInheritance { get; }
             internal netDxf.Vector3 Origin { get; }
             internal netDxf.Vector3 Direction { get; }
             internal bool BothDirections { get; }
@@ -271,7 +293,7 @@ namespace CadViewer3D.Load
             return (bakedColor & 0xFF000000u) | (inherited & 0x00FFFFFFu);
         }
 
-        private static float GetLineWidth(Lineweight lineweight, Layer? layer)
+        private static float GetLineWidth(Lineweight lineweight, netDxf.Tables.Layer? layer)
         {
             return LineweightMapping.ToScreenPixels((int)ResolveLineweight(lineweight, layer));
         }
@@ -281,7 +303,7 @@ namespace CadViewer3D.Load
         /// weight, follow AutoCAD's 0.25 mm default. ByBlock is resolved by the insert;
         /// an unresolved one falls back to that same default.
         /// </summary>
-        private static Lineweight ResolveLineweight(Lineweight lineweight, Layer? layer)
+        private static Lineweight ResolveLineweight(Lineweight lineweight, netDxf.Tables.Layer? layer)
         {
             if (lineweight == Lineweight.ByLayer)
             {
@@ -479,7 +501,7 @@ namespace CadViewer3D.Load
                 totalWatch.Stop();
                 var meshCount = 0;
                 foreach (var layer in scene.Layers)
-                    meshCount += layer.Meshes.Count;
+                    meshCount += layer.Drawables.Count;
 
                 var profile = new DxfLoadProfile
                 {
@@ -554,7 +576,7 @@ namespace CadViewer3D.Load
             var indexCount = scene.Indices.Count;
             var instanceCount = scene.InstanceAttributes.Count;
             var layers = scene.Layers.ToArray();
-            var meshCounts = layers.Select(layer => layer.Meshes.Count).ToArray();
+            var meshCounts = layers.Select(layer => layer.Drawables.Count).ToArray();
             var pendingCount = context.PendingInfiniteLines.Count;
             var textureCount = scene.ImageTextures.Count;
             var issueCount = context.Issues.Count;
@@ -569,7 +591,7 @@ namespace CadViewer3D.Load
                 }
                 if (!loaded)
                 {
-                    RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                    RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts, context);
                     if (context.PendingInfiniteLines.Count > pendingCount)
                         context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
                     if (context.Issues.Count == issueCount)
@@ -579,14 +601,14 @@ namespace CadViewer3D.Load
             }
             catch (OperationCanceledException)
             {
-                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts, context);
                 if (context.PendingInfiniteLines.Count > pendingCount)
                     context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
                 throw;
             }
             catch (Exception exception)
             {
-                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts);
+                RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts, context);
                 if (context.PendingInfiniteLines.Count > pendingCount)
                     context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
                 if (context.Issues.Count > issueCount)
@@ -598,11 +620,7 @@ namespace CadViewer3D.Load
 
         private static void AssignSceneEntity(SceneGraph scene, LoadContext context, ViewerLayer[] originalLayers, int[] originalMeshCounts)
         {
-            if (context.CurrentSceneEntityId < 0)
-                return;
-
-            if (!scene.TryGetSceneEntity(context.CurrentSceneEntityId, out var sceneEntity) || sceneEntity == null)
-                return;
+            scene.TryGetSceneEntity(context.CurrentSceneEntityId, out var sceneEntity);
 
             for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
             {
@@ -610,10 +628,21 @@ namespace CadViewer3D.Load
                 var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
                     ? originalMeshCounts[layerIndex]
                     : 0;
-                for (var meshIndex = firstMesh; meshIndex < layer.Meshes.Count; meshIndex++)
+                for (var meshIndex = firstMesh; meshIndex < layer.Drawables.Count; meshIndex++)
                 {
-                    layer.Meshes[meshIndex].SceneEntityId = context.CurrentSceneEntityId;
-                    layer.Meshes[meshIndex].EntityHandle = context.CurrentEntityHandle;
+                    var geometry = layer.Drawables[meshIndex];
+                    if (context.CaptureBlockStyleInheritance)
+                        context.BlockStyleByGeometry.TryAdd(geometry, context.CurrentBlockStyleInheritance);
+
+                    if (sceneEntity == null || geometry.vertexCount == 0 && geometry.indexCount == 0)
+                        continue;
+
+                    geometry.EntityRanges.Add(new CadViewer3D.Scene.EntityGeometryRange(
+                        sceneEntity,
+                        0,
+                        geometry.vertexCount,
+                        0,
+                        geometry.indexCount));
                     sceneEntity.LayerName ??= layer.Name;
                 }
             }
@@ -626,7 +655,8 @@ namespace CadViewer3D.Load
             int instanceCount,
             int textureCount,
             ViewerLayer[] layers,
-            int[] meshCounts)
+            int[] meshCounts,
+            LoadContext context)
         {
             scene.Vertices.RemoveRange(vertexCount, scene.Vertices.Count - vertexCount);
             scene.Indices.RemoveRange(indexCount, scene.Indices.Count - indexCount);
@@ -635,11 +665,17 @@ namespace CadViewer3D.Load
                 scene.ImageTextures.RemoveAt(i);
 
             for (var i = scene.Layers.Count - 1; i >= layers.Length; i--)
+            {
+                foreach (var geometry in scene.Layers[i].Drawables)
+                    context.BlockStyleByGeometry.Remove(geometry);
                 scene.Layers.RemoveAt(i);
+            }
 
             for (var i = 0; i < layers.Length; i++)
             {
-                var meshes = layers[i].Meshes;
+                var meshes = layers[i].Drawables;
+                for (var geometryIndex = meshCounts[i]; geometryIndex < meshes.Count; geometryIndex++)
+                    context.BlockStyleByGeometry.Remove(meshes[geometryIndex]);
                 if (meshes.Count > meshCounts[i])
                     meshes.RemoveRange(meshCounts[i], meshes.Count - meshCounts[i]);
             }
@@ -739,21 +775,18 @@ namespace CadViewer3D.Load
             uint? color = null,
             float? lineWidth = null)
         {
-            var mesh = new ViewerMesh(layer)
+            var mesh = new ViewerMesh()
             {
                 vertexOffset = scene.Vertices.Count,
                 primitiveType = primitiveType,
                 firstInstance = (uint)scene.InstanceAttributes.Count,
-                LineType = MapLineType(entity.Linetype),
-                ColorIsByBlock = entity.Color.IsByBlock,
-                ColorIsByLayer = entity.Color.IsByLayer,
-                LineWidthIsByBlock = entity.Lineweight == Lineweight.ByBlock,
-                LineWidthIsByLayer = entity.Lineweight == Lineweight.ByLayer,
-                LineTypeIsByBlock = entity.Linetype?.IsByBlock == true,
-                TransparencyFollowsLayer = FollowsLayerTransparency(entity.Transparency),
-                IsWipeout = entity is Wipeout
+                RenderState = new GeometryRenderState
+                {
+                    AssignedLineType = MapLineType(entity.Linetype),
+                    Role = entity is Wipeout ? GeometryRenderRole.Wipeout : GeometryRenderRole.Standard
+                }
             };
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
 
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
             {
@@ -874,7 +907,7 @@ namespace CadViewer3D.Load
                 scene.Vertices.Add(new ViewerVertex(end));
             }
             mesh.vertexCount = (uint)(drawnSegments.Count * 2);
-            mesh.LineType = LineType.Continuous;
+            mesh.RenderState.AssignedLineType = LineType.Continuous;
             return true;
         }
 
@@ -888,7 +921,8 @@ namespace CadViewer3D.Load
             bool generateMeshEdges = true,
             EntityObject? styleEntity = null,
             bool inheritLayerStyle = true,
-            bool isFace3DFill = false)
+            bool isFace3DFill = false,
+            LoadContext? context = null)
         {
             if (points.Count < 3)
                 return false;
@@ -898,16 +932,14 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? entity, PrimitiveType.Triangles, color);
-            // Glyphs built from a stand-in line have no real ByLayer source. Leave their baked color alone.
-            if (!inheritLayerStyle)
+            if (!mesh.RenderState.IsWipeout)
             {
-                mesh.ColorIsByLayer = false;
-                mesh.LineWidthIsByLayer = false;
-                mesh.TransparencyFollowsLayer = false;
+                if (isFace3DFill)
+                    mesh.RenderState.Role = GeometryRenderRole.Face3DFill;
+                else if (keepFilledInWireframe)
+                    mesh.RenderState.Role = GeometryRenderRole.AnnotationFill;
             }
-            mesh.KeepFilledInWireframe = keepFilledInWireframe;
-            mesh.IsFace3DFill = isFace3DFill;
-            mesh.GenerateMeshEdges = generateMeshEdges;
+            mesh.RenderState.EdgePolicy = generateMeshEdges ? GeometryEdgePolicy.Generate : GeometryEdgePolicy.Suppress;
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];
@@ -925,9 +957,22 @@ namespace CadViewer3D.Load
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
             if (mesh.vertexCount == 0)
             {
-                layer.Meshes.Remove(mesh);
+                layer.Drawables.Remove(mesh);
                 scene.InstanceAttributes.RemoveAt(scene.InstanceAttributes.Count - 1);
                 return false;
+            }
+            if (context?.CaptureBlockStyleInheritance == true)
+            {
+                var inheritanceSource = styleEntity ?? entity;
+                var inheritance = BlockStyleInheritance.FromEntity(inheritanceSource);
+                context.BlockStyleByGeometry[mesh] = inheritLayerStyle
+                    ? inheritance
+                    : inheritance with
+                    {
+                        ColorIsByLayer = false,
+                        LineWidthIsByLayer = false,
+                        TransparencyFollowsLayer = false
+                    };
             }
             return true;
         }
@@ -979,18 +1024,23 @@ namespace CadViewer3D.Load
                     end = origin + direction;
                 }
 
-                var firstMesh = pending.Layer.Meshes.Count;
+                var firstMesh = pending.Layer.Drawables.Count;
                 if (AddInfiniteLine(scene, pending.Layer, start, end, pending))
                 {
-                    for (var meshIndex = firstMesh; meshIndex < pending.Layer.Meshes.Count; meshIndex++)
+                    for (var meshIndex = firstMesh; meshIndex < pending.Layer.Drawables.Count; meshIndex++)
                     {
-                        var mesh = pending.Layer.Meshes[meshIndex];
-                        mesh.SceneEntityId = pending.SceneEntityId;
-                        mesh.EntityHandle = pending.EntityHandle;
-                        mesh.IsInfiniteLine = true;
-                        mesh.InfiniteLineOrigin = origin;
-                        mesh.InfiniteLineDirection = direction;
-                        mesh.InfiniteLineBothDirections = pending.BothDirections;
+                        var geometry = pending.Layer.Drawables[meshIndex];
+                        geometry.InfiniteLine = new InfiniteLineDefinition(origin, direction, pending.BothDirections);
+                        if (pending.SceneEntityId >= 0 &&
+                            scene.TryGetSceneEntity(pending.SceneEntityId, out var entity) && entity != null)
+                            geometry.EntityRanges.Add(new EntityGeometryRange(entity, 0, geometry.vertexCount, 0, 0));
+
+                        if (context.CaptureBlockStyleInheritance)
+                            context.BlockStyleByGeometry[geometry] = pending.StyleInheritance ??
+                                BlockStyleInheritance.FromEntity(
+                                    pending.Source,
+                                    hasColorOverride: pending.ColorOverride.HasValue,
+                                    hasLineWidthOverride: pending.LineWidthOverride.HasValue);
                     }
                     resolvedRoots.Add(pending.RootEntity);
                 }

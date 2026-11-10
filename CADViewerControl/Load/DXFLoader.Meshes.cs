@@ -16,7 +16,7 @@ using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;

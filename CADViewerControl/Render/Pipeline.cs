@@ -117,7 +117,7 @@ namespace CadViewer3D.Render
         }
 
         /// <summary>
-        /// Mesh draw-path selection. CPU tessellation currently owns dashed geometry,
+        /// Geometry draw-path selection. CPU tessellation currently owns dashed geometry,
         /// so all LineTypes share Continuous/Texture; future GPU linetypes branch here.
         /// Shown DXF lineweights use <see cref="PipelineKind.WideLine"/> because core-profile
         /// <c>GL.LineWidth</c> is often clamped to 1.

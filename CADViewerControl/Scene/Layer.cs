@@ -4,7 +4,7 @@ namespace CadViewer3D.Scene
 {
     internal sealed class Layer : IEquatable<Layer>
     {
-        public List<Mesh> Meshes { get; set; } = [];
+        public List<SceneGeometry> Drawables { get; set; } = [];
         public bool Enable { get; set; } = true;
         public bool Frozen { get; set; }
         public string Name { get; } = "DefaultLayer";

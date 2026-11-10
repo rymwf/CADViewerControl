@@ -115,8 +115,9 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes),
-                mesh => mesh.EntityHandle == "4B" && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "4B") &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
             var positions = outcome.Scene.Vertices
                 .Skip(mesh.vertexOffset)
                 .Take(checked((int)mesh.vertexCount))
@@ -144,16 +145,14 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).ToArray();
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).ToArray();
             float BiasFor(string handle)
             {
                 Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
                 var indices = new List<int>();
                 foreach (var mesh in meshes)
                 {
-                    if (mesh.SceneEntityId == entityId)
-                        indices.AddRange(Enumerable.Range(mesh.vertexOffset, checked((int)mesh.vertexCount)));
-                    foreach (var range in mesh.PickRanges.Where(range => range.SceneEntityId == entityId))
+                    foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
                         indices.AddRange(Enumerable.Range(
                             mesh.vertexOffset + checked((int)range.FirstVertex),
                             checked((int)range.VertexCount)));
@@ -179,7 +178,7 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Meshes), mesh => mesh.IsWipeout);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.IsWipeout);
         }
         finally
         {
@@ -196,16 +195,14 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Meshes).ToArray();
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).ToArray();
             float BiasFor(string handle)
             {
                 Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
                 var entityVertices = new List<int>();
                 foreach (var mesh in meshes)
                 {
-                    if (mesh.SceneEntityId == entityId)
-                        entityVertices.AddRange(Enumerable.Range(mesh.vertexOffset, checked((int)mesh.vertexCount)));
-                    foreach (var range in mesh.PickRanges.Where(range => range.SceneEntityId == entityId))
+                    foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
                         entityVertices.AddRange(Enumerable.Range(
                             mesh.vertexOffset + checked((int)range.FirstVertex),
                             checked((int)range.VertexCount)));
@@ -348,23 +345,13 @@ public sealed class ExampleDxfCorpusTests
     private static OpenTK.Mathematics.Vector3[][] GetEntityTextMeshVertices(Scene scene, string handle)
     {
         var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
-        return scene.Layers.SelectMany(layer => layer.Meshes)
-            .SelectMany(mesh =>
-            {
-                if (mesh.PickRanges.Count > 0)
-                {
-                    return mesh.PickRanges
-                        .Where(range => range.SceneEntityId == entity.Id)
-                        .Select(range => scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
-                            .Take((int)range.VertexCount)
-                            .Select(vertex => vertex.Position)
-                            .ToArray());
-                }
-
-                return mesh.SceneEntityId == entity.Id
-                    ? [scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray()]
-                    : Array.Empty<OpenTK.Mathematics.Vector3[]>();
-            })
+        return scene.Layers.SelectMany(layer => layer.Drawables)
+            .SelectMany(mesh => mesh.EntityRanges
+                .Where(range => ReferenceEquals(range.Entity, entity))
+                .Select(range => scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                    .Take((int)range.VertexCount)
+                    .Select(vertex => vertex.Position)
+                    .ToArray()))
             .Where(vertices => vertices.Length > 0)
             .ToArray();
     }
@@ -374,17 +361,13 @@ public sealed class ExampleDxfCorpusTests
         string handle)
     {
         var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
-        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Meshes)
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables)
                      .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or
                                     OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip))
         {
-            var ranges = mesh.PickRanges.Count > 0
-                ? mesh.PickRanges
-                    .Where(range => range.SceneEntityId == entity.Id)
-                    .Select(range => (Offset: mesh.vertexOffset + (int)range.FirstVertex, Count: (int)range.VertexCount))
-                : mesh.SceneEntityId == entity.Id
-                    ? [(Offset: mesh.vertexOffset, Count: (int)mesh.vertexCount)]
-                    : [];
+            var ranges = mesh.EntityRanges
+                .Where(range => ReferenceEquals(range.Entity, entity))
+                .Select(range => (Offset: mesh.vertexOffset + (int)range.FirstVertex, Count: (int)range.VertexCount));
 
             foreach (var (offset, count) in ranges)
             {
@@ -1039,9 +1022,9 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
 
-            Assert.Contains(scene.Layers.Single(layer => layer.Name == "BLUE").Meshes,
+            Assert.Contains(scene.Layers.Single(layer => layer.Name == "BLUE").Drawables,
                 mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFFFF0000u);
-            Assert.Contains(scene.Layers.Single(layer => layer.Name == "RED").Meshes,
+            Assert.Contains(scene.Layers.Single(layer => layer.Name == "RED").Drawables,
                 mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFF0000FFu);
         }
         finally
@@ -1062,18 +1045,15 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
             var entity = Assert.Single(scene.Entities, item => item.Handle == "A1");
-            var textMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
-                .Where(mesh => mesh.SceneEntityId == entity.Id && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
-                .ToArray();
-            var points = textMeshes.SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
-                .Select(vertex => vertex.Position)
+            var points = GetEntityTextMeshVertices(scene, entity.Handle!)
+                .SelectMany(vertices => vertices)
                 .ToArray();
             var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
             var fontName = source.Style?.FontFamilyName ?? "Arial";
             var firstGlyph = FontLoader.GetFontGeometry("T", fontName, "FangSong", (float)source.Height);
             var firstGlyphMinX = firstGlyph.OutlineTriangles.Where((_, index) => index % 2 == 0).Min();
 
-            Assert.Equal(3, textMeshes.Length);
+            Assert.Equal(3, entity.GeometryRanges.Count);
             Assert.InRange(Math.Abs(points.Min(point => point.X) - (source.Position.X + firstGlyphMinX)), 0, 0.01);
             Assert.InRange(points.Max(point => point.X), 222.1, 308.0);
             Assert.InRange(textCenterX, 222.0, 308.0);
@@ -1159,11 +1139,11 @@ public sealed class ExampleDxfCorpusTests
         {
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
-            var redMeshes = scene.Layers.SelectMany(layer => layer.Meshes)
+            var redMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
                 .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == 0xFF0000FFu)
                 .ToArray();
 
-            bool ContainsPoint(Mesh mesh, float x, float y) =>
+            bool ContainsPoint(SceneGeometry mesh, float x, float y) =>
                 Enumerable.Range(0, (int)mesh.vertexCount)
                     .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
                     .Any(point => MathF.Abs(point.X - x) < 0.01f && MathF.Abs(point.Y - y) < 0.01f);
@@ -1258,9 +1238,9 @@ public sealed class ExampleDxfCorpusTests
                 IEnumerable<string> handles)
             {
                 var handleSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
-                return scene.Layers.SelectMany(layer => layer.Meshes)
+                return scene.Layers.SelectMany(layer => layer.Drawables)
                     .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles &&
-                                   mesh.EntityHandle != null && handleSet.Contains(mesh.EntityHandle))
+                                   mesh.EntityRanges.Any(range => range.Entity.Handle is { } handle && handleSet.Contains(handle)))
                     .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                         .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
                     .Select(position => (

@@ -121,7 +121,15 @@ public sealed class VisualStyleTests
         Chunk = new SpatialChunk(),
         Layer = new Layer("test"),
         LayerOrder = 0,
-        Key = new DrawBatchKey(LineType.ByLayer, primitiveType, -1, false, kind,
-            IsWipeout: isWipeout, IsFace3DFill: isFace3DFill),
+        Key = new DrawBatchKey(
+            new GeometryRenderKey(
+                LineType.ByLayer,
+                -1,
+                isWipeout ? GeometryRenderRole.Wipeout :
+                isFace3DFill ? GeometryRenderRole.Face3DFill : GeometryRenderRole.Standard,
+                PointMarkerStyle.Native),
+            primitiveType,
+            UsesIndices: kind == DrawBatchKind.MeshEdges,
+            kind),
     };
 }

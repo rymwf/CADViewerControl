@@ -83,25 +83,25 @@ namespace CadViewer3D.Render
             }
         }
 
-        internal void UpdateVertices(SceneData scene, IReadOnlyList<Mesh> meshes)
+        internal void UpdateVertices(SceneData scene, IReadOnlyList<SceneGeometry> geometryRanges)
         {
-            if (disposed || vertexBuffer == 0 || meshes.Count == 0)
+            if (disposed || vertexBuffer == 0 || geometryRanges.Count == 0)
                 return;
 
             GL.BindBuffer(BufferTarget.ArrayBuffer, vertexBuffer);
             try
             {
                 var vertexSize = Unsafe.SizeOf<Vertex>();
-                foreach (var mesh in meshes)
+                foreach (var geometry in geometryRanges)
                 {
-                    if (mesh.vertexCount < 2 || mesh.vertexOffset < 0 ||
-                        mesh.vertexOffset + 1 >= scene.Vertices.Count)
+                    if (geometry.vertexCount < 2 || geometry.vertexOffset < 0 ||
+                        geometry.vertexOffset + 1 >= scene.Vertices.Count)
                         continue;
 
-                    var vertices = new[] { scene.Vertices[mesh.vertexOffset], scene.Vertices[mesh.vertexOffset + 1] };
+                    var vertices = new[] { scene.Vertices[geometry.vertexOffset], scene.Vertices[geometry.vertexOffset + 1] };
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
-                        mesh.vertexOffset * vertexSize,
+                        geometry.vertexOffset * vertexSize,
                         vertices.Length * vertexSize,
                         vertices);
                 }

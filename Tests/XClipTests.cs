@@ -184,8 +184,8 @@ public sealed class XClipTests
             Assert.True(outcome.Scene is Scene, outcome.Result.ErrorMessage);
             var scene = outcome.Scene!;
             Assert.True(scene.TryGetSceneEntityId("B9", out var entityId));
-            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), mesh =>
-                mesh.SceneEntityId == entityId && mesh.primitiveType == PrimitiveType.Triangles);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.EntityRanges.Any(range => range.Entity.Id == entityId) && mesh.primitiveType == PrimitiveType.Triangles);
             Assert.True(mesh.vertexCount >= 3);
 
             var area = 0.0;
@@ -210,8 +210,8 @@ public sealed class XClipTests
             Assert.InRange(Math.Abs(area - expectedArea), 0, 0.01);
 
             Assert.True(scene.TryGetSceneEntityId("819", out var concaveEntityId));
-            var concaveMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), candidate =>
-                candidate.SceneEntityId == concaveEntityId && candidate.primitiveType == PrimitiveType.Triangles);
+            var concaveMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
+                candidate.EntityRanges.Any(range => range.Entity.Id == concaveEntityId) && candidate.primitiveType == PrimitiveType.Triangles);
             Assert.True(concaveMesh.vertexCount >= 3);
             Vector2[] concaveBoundary =
             [
@@ -231,8 +231,8 @@ public sealed class XClipTests
             }
 
             Assert.True(scene.TryGetSceneEntityId("822", out var invertedEntityId));
-            var invertedMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), candidate =>
-                candidate.SceneEntityId == invertedEntityId && candidate.primitiveType == PrimitiveType.Triangles);
+            var invertedMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
+                candidate.EntityRanges.Any(range => range.Entity.Id == invertedEntityId) && candidate.primitiveType == PrimitiveType.Triangles);
             Assert.True(invertedMesh.vertexCount >= 3);
             const float invertedY = -9.458689f;
             Vector2[] invertedBoundary =
@@ -281,8 +281,8 @@ public sealed class XClipTests
         {
             var scene = Assert.IsType<Scene>(outcome.Scene);
             Assert.True(scene.TryGetSceneEntityId("822", out var entityId));
-            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Meshes), candidate =>
-                candidate.SceneEntityId == entityId && candidate.primitiveType == PrimitiveType.Triangles);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
+                candidate.EntityRanges.Any(range => range.Entity.Id == entityId) && candidate.primitiveType == PrimitiveType.Triangles);
             Assert.True(mesh.vertexCount >= 3);
             for (var index = mesh.vertexOffset; index < mesh.vertexOffset + mesh.vertexCount; index += 3)
             {
@@ -347,16 +347,9 @@ public sealed class XClipTests
     {
         Assert.True(scene.TryGetSceneEntityId(handle, out var entityId));
         var points = new List<Vector3>();
-        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Meshes))
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables))
         {
-            if (mesh.SceneEntityId == entityId)
-            {
-                for (var i = 0; i < mesh.vertexCount; i++)
-                    points.Add(scene.Vertices[mesh.vertexOffset + i].Position);
-                continue;
-            }
-
-            foreach (var range in mesh.PickRanges.Where(range => range.SceneEntityId == entityId))
+            foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
             {
                 for (var i = 0; i < range.VertexCount; i++)
                     points.Add(scene.Vertices[mesh.vertexOffset + (int)range.FirstVertex + i].Position);

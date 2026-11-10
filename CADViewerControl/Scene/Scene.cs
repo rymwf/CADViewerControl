@@ -25,15 +25,15 @@ namespace CadViewer3D.Scene
 
         private Dictionary<string, Layer>? layerIndex;
         private SceneSpatialIndex? spatialIndex;
-        private readonly Dictionary<int, SceneEntityMapping> entityMappings = [];
+        private readonly Dictionary<int, SceneEntity> entitiesById = [];
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
-        private readonly List<Mesh> pickCandidates = [];
-        private int nextMeshId;
+        private readonly List<SceneGeometry> pickCandidates = [];
+        private int nextGeometryId;
 
-        internal IReadOnlyDictionary<int, SceneEntityMapping> EntityMappings => entityMappings;
-        internal IEnumerable<SceneEntity> Entities => entityMappings.Values.Select(mapping => mapping.Entity);
+        internal IReadOnlyDictionary<int, SceneEntity> EntityMappings => entitiesById;
+        internal IEnumerable<SceneEntity> Entities => entitiesById.Values;
         internal SceneSpatialIndex? SpatialIndex => spatialIndex;
-        internal bool HasInfiniteLines => Layers.Any(layer => layer.Meshes.Any(mesh => mesh.IsInfiniteLine));
+        internal bool HasInfiniteLines => Layers.Any(layer => layer.Drawables.Any(geometry => geometry.InfiniteLine.HasValue));
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
@@ -41,8 +41,8 @@ namespace CadViewer3D.Scene
 
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
-            var id = entityMappings.Count;
-            entityMappings.Add(id, new SceneEntityMapping(
+            var id = entitiesById.Count;
+            entitiesById.Add(id, new SceneEntity(
                 id,
                 string.IsNullOrWhiteSpace(handle) ? null : handle,
                 string.IsNullOrWhiteSpace(entityType) ? null : entityType,
@@ -56,9 +56,9 @@ namespace CadViewer3D.Scene
 
         internal bool TryGetSceneEntity(int id, out SceneEntity? entity)
         {
-            if (entityMappings.TryGetValue(id, out var mapping))
+            if (entitiesById.TryGetValue(id, out var found))
             {
-                entity = mapping.Entity;
+                entity = found;
                 return true;
             }
 
@@ -68,45 +68,20 @@ namespace CadViewer3D.Scene
 
         internal void SetSceneEntityProperties(int id, IEnumerable<ViewerEntityProperty> properties)
         {
-            if (!entityMappings.TryGetValue(id, out var mapping))
+            if (!entitiesById.TryGetValue(id, out var entity))
                 return;
 
-            mapping.Properties.Clear();
-            mapping.Properties.AddRange(properties);
+            entity.Properties.Clear();
+            entity.Properties.AddRange(properties);
         }
 
         internal bool SetEntityVisibility(int id, bool visible)
         {
-            if (!entityMappings.TryGetValue(id, out var mapping))
+            if (!entitiesById.TryGetValue(id, out var entity))
                 return false;
 
-            mapping.Visible = visible;
-            var foundGeometry = false;
-            foreach (var meshId in mapping.MeshIds)
-            {
-                if (!TryGetMesh(meshId, out var mesh) || mesh == null)
-                    continue;
-
-                if (mesh.PickRanges.Count == 0)
-                {
-                    if (mesh.SceneEntityId != id)
-                        continue;
-                    mesh.Visible = visible;
-                    foundGeometry = true;
-                    continue;
-                }
-
-                foreach (var range in mesh.PickRanges)
-                {
-                    if (range.SceneEntityId != id)
-                        continue;
-                    range.Visible = visible;
-                    foundGeometry = true;
-                }
-                mesh.Visible = mesh.PickRanges.Any(range => range.Visible);
-            }
-
-            return foundGeometry;
+            entity.Visible = visible;
+            return entity.GeometryRanges.Count > 0;
         }
 
         internal bool TryPickEntity(
@@ -128,10 +103,10 @@ namespace CadViewer3D.Scene
                 pickCandidates);
 
             var closestDistance = float.PositiveInfinity;
-            foreach (var mesh in pickCandidates)
+            foreach (var geometry in pickCandidates)
             {
-                if (!EntityPicker.TryPickMesh(
-                        mesh,
+                if (!EntityPicker.TryPickGeometry(
+                        geometry,
                         Vertices,
                         Indices,
                         rayOrigin,
@@ -142,8 +117,8 @@ namespace CadViewer3D.Scene
                     continue;
 
                 if (candidateDistance >= closestDistance ||
-                    !entityMappings.TryGetValue(candidateEntityId, out var mapping) ||
-                    !mapping.Visible)
+                    !entitiesById.TryGetValue(candidateEntityId, out var entity) ||
+                    !entity.Visible)
                     continue;
 
                 closestDistance = candidateDistance;
@@ -153,7 +128,7 @@ namespace CadViewer3D.Scene
             return entityId >= 0;
         }
 
-        /// <summary>Rebuilds draw batches after mesh Visible changes without rebuilding the BVH.</summary>
+        /// <summary>Rebuilds draw commands after entity visibility changes without rebuilding the BVH.</summary>
         internal void RebuildDrawBatches()
         {
             if (spatialIndex == null)
@@ -161,58 +136,40 @@ namespace CadViewer3D.Scene
             spatialIndex.RebuildDrawBatches(Layers);
         }
 
-        internal bool TryGetMesh(int meshId, out Mesh? mesh)
-        {
-            foreach (var layer in Layers)
-            {
-                foreach (var candidate in layer.Meshes)
-                {
-                    if (candidate.Id == meshId)
-                    {
-                        mesh = candidate;
-                        return true;
-                    }
-                }
-            }
-
-            mesh = null;
-            return false;
-        }
-
         internal void BuildSpatialIndex()
         {
-            foreach (var mapping in entityMappings.Values)
+            foreach (var entity in entitiesById.Values)
             {
-                mapping.MeshIds.Clear();
-                mapping.AABB = new AABB();
+                entity.GeometryRanges.Clear();
+                entity.AABB = new AABB();
             }
 
             foreach (var layer in Layers)
-            foreach (var mesh in layer.Meshes)
+            foreach (var geometry in layer.Drawables)
             {
-                if (mesh.Id < 0)
-                    mesh.Id = nextMeshId++;
-                if (mesh.SceneEntityId >= 0 && entityMappings.TryGetValue(mesh.SceneEntityId, out var mapping))
-                {
-                    AddEntityMesh(mapping, mesh.Id, mesh.AABB, layer.Name);
-                }
+                if (geometry.Id < 0)
+                    geometry.Id = nextGeometryId++;
 
-                foreach (var range in mesh.PickRanges)
-                    if (entityMappings.TryGetValue(range.SceneEntityId, out var rangeMapping))
-                        AddEntityMesh(rangeMapping, mesh.Id, range.Bounds, layer.Name);
+                foreach (var range in geometry.EntityRanges)
+                    if (entitiesById.TryGetValue(range.Entity.Id, out var entity) &&
+                        ReferenceEquals(entity, range.Entity))
+                    {
+                        // Coalesced geometry can be shared by several entities, so each range records its drawable ID.
+                        range.GeometryId = geometry.Id;
+                        AddEntityGeometry(entity, range, layer.Name);
+                    }
             }
 
             spatialIndex = SceneSpatialIndex.Build(Layers);
         }
 
-        private static void AddEntityMesh(SceneEntityMapping mapping, int meshId, AABB bounds, string layerName)
+        private static void AddEntityGeometry(SceneEntity entity, EntityGeometryRange range, string layerName)
         {
-            if (!mapping.MeshIds.Contains(meshId))
-                mapping.MeshIds.Add(meshId);
-            var entityBounds = mapping.AABB;
-            entityBounds.Merge(bounds);
-            mapping.AABB = entityBounds;
-            mapping.LayerName ??= layerName;
+            entity.GeometryRanges.Add(range);
+            var entityBounds = entity.AABB;
+            entityBounds.Merge(range.Bounds);
+            entity.AABB = entityBounds;
+            entity.LayerName ??= layerName;
         }
 
         private static float MaxRayDistance(AABB bounds, Vector3 rayOrigin, Vector3 rayDirection)
@@ -242,9 +199,9 @@ namespace CadViewer3D.Scene
             PointDisplaySize = 0;
             layerIndex = null;
             AABB.Reset();
-            entityMappings.Clear();
+            entitiesById.Clear();
             entityIdsByHandle.Clear();
-            nextMeshId = 0;
+            nextGeometryId = 0;
             LastVisibleChunkCount = 0;
             LastVisibleMeshCount = 0;
             LastVisitedSpatialNodeCount = 0;
@@ -268,28 +225,57 @@ namespace CadViewer3D.Scene
             foreach (var layer in Layers)
             {
                 layer.AABB.Reset();
-                foreach (var mesh in layer.Meshes)
+                foreach (var geometry in layer.Drawables)
                 {
-                    mesh.AABB.Reset();
-                    if (mesh.IsInfiniteLine)
-                        continue;
-                    if (mesh.indexCount > 0)
+                    geometry.AABB.Reset();
+                    if (geometry.InfiniteLine.HasValue)
                     {
-                        for (int i = 0; i < mesh.indexCount; ++i)
+                        // Infinite geometry stays out of drawing bounds, while its clipped seed still bounds its entity.
+                        foreach (var range in geometry.EntityRanges)
+                            range.Bounds = BoundsOf(geometry, range);
+                    }
+                    else if (geometry.indexCount > 0)
+                    {
+                        for (int i = 0; i < geometry.indexCount; ++i)
                         {
-                            var vertexIndex = mesh.vertexOffset + Indices[(int)mesh.firstIndex + i];
-                            mesh.AABB.Merge(Vertices[vertexIndex].Position);
+                            var vertexIndex = geometry.vertexOffset + Indices[(int)geometry.firstIndex + i];
+                            geometry.AABB.Merge(Vertices[vertexIndex].Position);
                         }
                     }
                     else
                     {
-                        for (int i = 0; i < mesh.vertexCount; ++i)
-                            mesh.AABB.Merge(Vertices[(int)mesh.vertexOffset + i].Position);
+                        for (int i = 0; i < geometry.vertexCount; ++i)
+                            geometry.AABB.Merge(Vertices[(int)geometry.vertexOffset + i].Position);
                     }
-                    layer.AABB.Merge(mesh.AABB);
+
+                    if (!geometry.InfiniteLine.HasValue)
+                        foreach (var range in geometry.EntityRanges)
+                            range.Bounds = BoundsOf(geometry, range);
+
+                    layer.AABB.Merge(geometry.AABB);
                 }
                 AABB.Merge(layer.AABB);
             }
+        }
+
+        private AABB BoundsOf(SceneGeometry geometry, EntityGeometryRange range)
+        {
+            var bounds = new AABB();
+            if (range.IndexCount > 0)
+            {
+                for (var i = 0u; i < range.IndexCount; i++)
+                {
+                    var vertexIndex = geometry.vertexOffset + Indices[(int)geometry.firstIndex + (int)range.FirstIndex + (int)i];
+                    bounds.Merge(Vertices[vertexIndex].Position);
+                }
+            }
+            else
+            {
+                for (var i = 0u; i < range.VertexCount; i++)
+                    bounds.Merge(Vertices[geometry.vertexOffset + (int)range.FirstVertex + (int)i].Position);
+            }
+
+            return bounds;
         }
 
         private static bool IsTriangleMesh(PrimitiveType type) =>
@@ -298,11 +284,12 @@ namespace CadViewer3D.Scene
         private bool NeedsMeshEdgeRebuild()
         {
             foreach (var layer in Layers)
-            foreach (var mesh in layer.Meshes)
+            foreach (var geometry in layer.Drawables)
             {
-                if (!mesh.GenerateMeshEdges || mesh.KeepFilledInWireframe || mesh.IsWipeout)
+                if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
+                    geometry.RenderState.IsAnnotationFill || geometry.RenderState.IsWipeout)
                     continue;
-                if (IsTriangleMesh(mesh.primitiveType) && mesh.vertexCount >= 3 && !mesh.HasMeshEdges)
+                if (IsTriangleMesh(geometry.primitiveType) && geometry.vertexCount >= 3 && !geometry.HasMeshEdges)
                     return true;
             }
             return false;
@@ -344,39 +331,39 @@ namespace CadViewer3D.Scene
         internal void RecordSubmittedBatchCount(int count) => LastSubmittedBatchCount = count;
 
         /// <summary>Updates the two vertices used to represent each infinite DXF line in the current view.</summary>
-        internal void UpdateInfiniteLineGeometry(ViewFrustum frustum, List<Mesh> changedMeshes)
+        internal void UpdateInfiniteLineGeometry(ViewFrustum frustum, List<SceneGeometry> changedGeometry)
         {
-            changedMeshes.Clear();
+            changedGeometry.Clear();
             if (!frustum.IsValid)
                 return;
 
             foreach (var layer in Layers)
-            foreach (var mesh in layer.Meshes)
+            foreach (var geometry in layer.Drawables)
             {
-                if (!mesh.IsInfiniteLine || mesh.vertexCount < 2 || mesh.vertexOffset < 0 ||
-                    mesh.vertexOffset + 1 >= Vertices.Count)
+                if (geometry.InfiniteLine is not { } infiniteLine || geometry.vertexCount < 2 || geometry.vertexOffset < 0 ||
+                    geometry.vertexOffset + 1 >= Vertices.Count)
                     continue;
 
                 var visible = frustum.ClipLine(
-                        mesh.InfiniteLineOrigin,
-                        mesh.InfiniteLineDirection,
-                        mesh.InfiniteLineBothDirections,
+                        infiniteLine.Origin,
+                        infiniteLine.Direction,
+                        infiniteLine.BothDirections,
                         out var start,
                         out var end);
                 if (!visible)
-                    start = end = mesh.InfiniteLineOrigin;
+                    start = end = infiniteLine.Origin;
 
-                var first = Vertices[mesh.vertexOffset];
-                var second = Vertices[mesh.vertexOffset + 1];
+                var first = Vertices[geometry.vertexOffset];
+                var second = Vertices[geometry.vertexOffset + 1];
                 if (first.Position == start && second.Position == end)
                     continue;
 
                 // Keep the fixed draw command but collapse an off-screen line to a point.
                 first.Position = start;
                 second.Position = end;
-                Vertices[mesh.vertexOffset] = first;
-                Vertices[mesh.vertexOffset + 1] = second;
-                changedMeshes.Add(mesh);
+                Vertices[geometry.vertexOffset] = first;
+                Vertices[geometry.vertexOffset + 1] = second;
+                changedGeometry.Add(geometry);
             }
         }
 
@@ -474,11 +461,12 @@ namespace CadViewer3D.Scene
 
             public bool Accepts(ChunkDrawBatch batch)
             {
-                if (WipeoutFilter is bool wipeoutOnly && batch.Key.IsWipeout != wipeoutOnly)
+                var role = batch.Key.RenderKey.Role;
+                if (WipeoutFilter is bool wipeoutOnly && (role == GeometryRenderRole.Wipeout) != wipeoutOnly)
                     return false;
 
                 // The 3DFACE perimeter is separate native line geometry, so filtering affects only its fill.
-                if (ExcludeFace3DFill && batch.Key.IsFace3DFill)
+                if (ExcludeFace3DFill && role == GeometryRenderRole.Face3DFill)
                     return false;
 
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
@@ -487,7 +475,7 @@ namespace CadViewer3D.Scene
                 if (IsLinePrimitive(batch.Key.PrimitiveType))
                     return IncludeNativeLines;
 
-                if (batch.Key.KeepFilledInWireframe)
+                if (role == GeometryRenderRole.AnnotationFill)
                     return IncludeSolidFaces || IncludeFilledAnnotations;
 
                 return IncludeSolidFaces;
@@ -548,10 +536,10 @@ namespace CadViewer3D.Scene
             instanceAttribute.primitiveType = (int)PrimitiveType.Triangles;
             scene.InstanceAttributes.Add(instanceAttribute);
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.vertexCount = (uint)scene.Vertices.Count;
             mesh.primitiveType = PrimitiveType.Triangles;
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildTriangle(Scene scene)
         {
@@ -572,9 +560,9 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            Mesh mesh=new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.vertexCount = 3;
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildQuad(Scene scene)
         {
@@ -606,11 +594,11 @@ namespace CadViewer3D.Scene
             //    scene.SubMeshes.Add(subMesh);
             //}
             {
-                Mesh mesh = new Mesh(layer);
+                SceneGeometry mesh = new();
                 mesh.primitiveType = PrimitiveType.LineLoop;
                 mesh.vertexCount = 4;
 
-                layer.Meshes.Add(mesh);
+                layer.Drawables.Add(mesh);
             }
         }
         public static void BuildLine(Scene scene, Vector3 a,Vector3 b, Vector3 color)
@@ -624,7 +612,7 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.primitiveType = PrimitiveType.Lines;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
@@ -638,7 +626,7 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = 2;
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildAxis(Scene scene)
         {
@@ -661,7 +649,7 @@ namespace CadViewer3D.Scene
 
             void AddRing(Func<int, Vector3> pointAt)
             {
-                var mesh = new Mesh(layer)
+                var mesh = new SceneGeometry()
                 {
                     primitiveType = PrimitiveType.LineLoop,
                     vertexOffset = scene.Vertices.Count,
@@ -670,7 +658,7 @@ namespace CadViewer3D.Scene
                 for (var i = 0; i < segments; i++)
                     scene.Vertices.Add(new Vertex(pointAt(i)));
                 mesh.vertexCount = (uint)segments;
-                layer.Meshes.Add(mesh);
+                layer.Drawables.Add(mesh);
 
                 scene.InstanceAttributes.Add(new InstanceAttribute
                 {
@@ -707,7 +695,7 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.primitiveType = PrimitiveType.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
@@ -723,7 +711,7 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = (uint)points.Count();
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildLineStrip(Scene scene, PointF[] points)
         {
@@ -744,7 +732,7 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.primitiveType = PrimitiveType.Triangles;
             //mesh.primitiveType = PrimitiveType.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
@@ -761,7 +749,7 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildTriangles(Scene scene, Vector2[] points)
         {
@@ -774,7 +762,7 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.primitiveType = PrimitiveType.Triangles;
             //mesh.primitiveType = PrimitiveType.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
@@ -789,7 +777,7 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
         public static void BuildTriangles(Scene scene, Vector3[] points, uint col)
         {
@@ -801,7 +789,7 @@ namespace CadViewer3D.Scene
         public static void BuildTriangles(Scene scene, Layer layer, Vector3[] points, uint col)
         {
 
-            Mesh mesh = new Mesh(layer);
+            SceneGeometry mesh = new();
             mesh.primitiveType = PrimitiveType.Triangles;
             //mesh.primitiveType = PrimitiveType.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
@@ -816,7 +804,7 @@ namespace CadViewer3D.Scene
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
-            layer.Meshes.Add(mesh);
+            layer.Drawables.Add(mesh);
         }
     }
 }

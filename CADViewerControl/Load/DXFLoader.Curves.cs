@@ -16,7 +16,7 @@ using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.Mesh;
+using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
@@ -30,7 +30,7 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, point.Layer?.Name);
             var mesh = BeginMesh(scene, layer, point, PrimitiveType.Points);
-            mesh.UsesAutoCadPointStyle = true;
+            mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.AutoCad;
             scene.Vertices.Add(new ViewerVertex(Map(point.Position)));
             mesh.vertexCount = 1;
             return true;
@@ -294,7 +294,8 @@ namespace CadViewer3D.Load
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 ray, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
-                GetLayer(scene, ray.Layer?.Name), ray.Origin, ray.Direction, false));
+                GetLayer(scene, ray.Layer?.Name), ray.Origin, ray.Direction, false,
+                styleInheritance: context.CaptureBlockStyleInheritance ? context.CurrentBlockStyleInheritance : null));
             return true;
         }
 
@@ -302,7 +303,8 @@ namespace CadViewer3D.Load
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 xline, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
-                GetLayer(scene, xline.Layer?.Name), xline.Origin, xline.Direction, true));
+                GetLayer(scene, xline.Layer?.Name), xline.Origin, xline.Direction, true,
+                styleInheritance: context.CaptureBlockStyleInheritance ? context.CurrentBlockStyleInheritance : null));
             return true;
         }
 

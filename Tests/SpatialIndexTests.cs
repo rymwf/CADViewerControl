@@ -11,25 +11,25 @@ namespace CADViewerControl.Tests;
 public sealed class SpatialIndexTests
 {
     [Fact]
-    public void SpatialSplitKeepsEveryMeshExactlyOnceAndHonorsLeafMeshLimit()
+    public void SpatialSplitKeepsEveryGeometryExactlyOnceAndHonorsLeafGeometryLimit()
     {
         var layer = new Layer("wide-layer");
         for (var i = 0; i < 9; i++)
-            layer.Meshes.Add(MeshAt(layer, i, i * 100, 2));
+            layer.Drawables.Add(MeshAt(layer, i, i * 100, 2));
 
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 2, maxElementsPerChunk: 100);
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 2, maxElementsPerChunk: 100);
 
         Assert.Equal(5, index.Chunks.Count);
-        Assert.All(index.Chunks, chunk => Assert.InRange(chunk.MeshCount, 1, 2));
+        Assert.All(index.Chunks, chunk => Assert.InRange(chunk.GeometryCount, 1, 2));
         Assert.Equal(
             Enumerable.Range(0, 9),
-            index.Chunks.SelectMany(chunk => chunk.MeshIds).OrderBy(id => id));
-        var meshesById = layer.Meshes.ToDictionary(mesh => mesh.Id);
+            index.Chunks.SelectMany(chunk => chunk.GeometryIds).OrderBy(id => id));
+        var geometryById = layer.Drawables.ToDictionary(geometry => geometry.Id);
         foreach (var chunk in index.Chunks)
         {
-            var members = chunk.MeshIds.Select(id => meshesById[id]).ToArray();
-            Assert.Equal(members.Min(mesh => mesh.AABB.Min.X), chunk.Bounds.Min.X);
-            Assert.Equal(members.Max(mesh => mesh.AABB.Max.X), chunk.Bounds.Max.X);
+            var members = chunk.GeometryIds.Select(id => geometryById[id]).ToArray();
+            Assert.Equal(members.Min(geometry => geometry.AABB.Min.X), chunk.Bounds.Min.X);
+            Assert.Equal(members.Max(geometry => geometry.AABB.Max.X), chunk.Bounds.Max.X);
         }
     }
 
@@ -37,12 +37,12 @@ public sealed class SpatialIndexTests
     public void SingleOversizedMeshRemainsInAnExclusiveLeaf()
     {
         var layer = new Layer("large-entity");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 40000));
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 40000));
 
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 64, maxElementsPerChunk: 32768);
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 64, maxElementsPerChunk: 32768);
 
         var chunk = Assert.Single(index.Chunks);
-        Assert.Equal(new[] { 0 }, chunk.MeshIds);
+        Assert.Equal(new[] { 0 }, chunk.GeometryIds);
     }
 
     [Fact]
@@ -50,13 +50,13 @@ public sealed class SpatialIndexTests
     {
         var layer = new Layer("element-limited");
         for (var i = 0; i < 4; i++)
-            layer.Meshes.Add(MeshAt(layer, i, i * 10, 6));
+            layer.Drawables.Add(MeshAt(layer, i, i * 10, 6));
 
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 64, maxElementsPerChunk: 10);
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 64, maxElementsPerChunk: 10);
 
         Assert.All(index.Chunks, chunk =>
         {
-            var drawElementCount = chunk.MeshIds.Sum(id => (int)layer.Meshes.Single(mesh => mesh.Id == id).vertexCount);
+            var drawElementCount = chunk.GeometryIds.Sum(id => (int)layer.Drawables.Single(geometry => geometry.Id == id).vertexCount);
             Assert.InRange(drawElementCount, 1, 10);
         });
         Assert.Equal(4, index.Chunks.Count);
@@ -66,12 +66,12 @@ public sealed class SpatialIndexTests
     public void OrthographicFrustumRejectsDistantChunksAndKeepsBoundaryIntersections()
     {
         var layer = new Layer("drawing");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2));
-        layer.Meshes.Add(MeshAt(layer, 1, 9.9f, 2));
-        layer.Meshes.Add(MeshAt(layer, 2, 30, 2));
-        layer.Meshes.Add(MeshAt(layer, 3, 40, 2));
-        layer.Meshes.Add(MeshAt(layer, 4, 50, 2));
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 1);
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2));
+        layer.Drawables.Add(MeshAt(layer, 1, 9.9f, 2));
+        layer.Drawables.Add(MeshAt(layer, 2, 30, 2));
+        layer.Drawables.Add(MeshAt(layer, 3, 40, 2));
+        layer.Drawables.Add(MeshAt(layer, 4, 50, 2));
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
         var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
 
@@ -88,11 +88,11 @@ public sealed class SpatialIndexTests
     public void PerspectiveFrustumUsesCurrentCameraDirectionAndDepthRange()
     {
         var layer = new Layer("perspective");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(-0.5f, -0.5f, -5), new GpuVector3(0.5f, 0.5f, -4)));
-        layer.Meshes.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(8, -0.5f, -5), new GpuVector3(9, 0.5f, -4)));
-        layer.Meshes.Add(MeshAt(layer, 2, 0, 2, new GpuVector3(-0.5f, -0.5f, -0.5f), new GpuVector3(0.5f, 0.5f, -0.25f)));
-        layer.Meshes.Add(MeshAt(layer, 3, 0, 2, new GpuVector3(-0.5f, -0.5f, -12), new GpuVector3(0.5f, 0.5f, -11)));
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 1);
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(-0.5f, -0.5f, -5), new GpuVector3(0.5f, 0.5f, -4)));
+        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(8, -0.5f, -5), new GpuVector3(9, 0.5f, -4)));
+        layer.Drawables.Add(MeshAt(layer, 2, 0, 2, new GpuVector3(-0.5f, -0.5f, -0.5f), new GpuVector3(0.5f, 0.5f, -0.25f)));
+        layer.Drawables.Add(MeshAt(layer, 3, 0, 2, new GpuVector3(-0.5f, -0.5f, -12), new GpuVector3(0.5f, 0.5f, -11)));
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
         var perspective = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1, 1, 10);
         var frustum = new ViewFrustum(Matrix4.LookAt(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY) * perspective);
@@ -101,16 +101,16 @@ public sealed class SpatialIndexTests
 
         Assert.True(frustum.IsValid);
         Assert.Equal(1, meshCount);
-        Assert.Equal(0, visible[0].Chunk.MeshIds.Single());
+        Assert.Equal(0, visible[0].Chunk.GeometryIds.Single());
     }
 
     [Fact]
     public void RotatedCameraFrustumFollowsViewProjectionMatrix()
     {
         var layer = new Layer("rotated-camera");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(4, -0.5f, -0.5f), new GpuVector3(5, 0.5f, 0.5f)));
-        layer.Meshes.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(-5, -0.5f, -0.5f), new GpuVector3(-4, 0.5f, 0.5f)));
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 1);
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(4, -0.5f, -0.5f), new GpuVector3(5, 0.5f, 0.5f)));
+        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(-5, -0.5f, -0.5f), new GpuVector3(-4, 0.5f, 0.5f)));
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
         var view = Matrix4.LookAt(Vector3.Zero, Vector3.UnitX, Vector3.UnitY);
         var projection = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1, 1, 10);
@@ -120,16 +120,16 @@ public sealed class SpatialIndexTests
 
         Assert.True(frustum.IsValid);
         Assert.Equal(1, meshCount);
-        Assert.Equal(0, visible[0].Chunk.MeshIds.Single());
+        Assert.Equal(0, visible[0].Chunk.GeometryIds.Single());
     }
 
     [Fact]
     public void InvalidFrustumAndInvalidMeshBoundsAreConservativelyVisible()
     {
         var layer = new Layer("fallback");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2));
-        layer.Meshes.Add(new Mesh(layer) { Id = 1, vertexCount = 2 });
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 1);
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2));
+        layer.Drawables.Add(new SceneGeometry { Id = 1, vertexCount = 2 });
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
 
         index.CollectVisibleBatches(new ViewFrustum(Matrix4.Zero), [layer], visible, out _, out var chunks, out var meshes);
@@ -143,8 +143,8 @@ public sealed class SpatialIndexTests
     {
         var visibleLayer = new Layer("visible");
         var hiddenLayer = new Layer("hidden");
-        visibleLayer.Meshes.Add(MeshAt(visibleLayer, 0, 0, 2));
-        hiddenLayer.Meshes.Add(MeshAt(hiddenLayer, 1, 1, 2));
+        visibleLayer.Drawables.Add(MeshAt(visibleLayer, 0, 0, 2));
+        hiddenLayer.Drawables.Add(MeshAt(hiddenLayer, 1, 1, 2));
         var index = SceneSpatialIndex.Build([visibleLayer, hiddenLayer]);
         var chunksBeforeToggle = index.Chunks.Count;
         var visible = new List<ChunkDrawBatch>();
@@ -165,9 +165,9 @@ public sealed class SpatialIndexTests
     public void MeshVisibilityRebuildOmitsHiddenMeshesWithoutChangingSpatialChunks()
     {
         var layer = new Layer("entities");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2));
-        layer.Meshes.Add(MeshAt(layer, 1, 1, 2));
-        var index = SceneSpatialIndex.Build([layer], maxMeshesPerChunk: 64);
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2));
+        layer.Drawables.Add(MeshAt(layer, 1, 1, 2));
+        var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 64);
         var chunksBefore = index.Chunks.Count;
         var visible = new List<ChunkDrawBatch>();
         var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
@@ -176,7 +176,10 @@ public sealed class SpatialIndexTests
         Assert.Equal(2, beforeHide);
         Assert.Equal(2, Assert.Single(index.Chunks).Batches.Sum(batch => batch.CommandCount));
 
-        layer.Meshes[0].Visible = false;
+        var entity = new SceneEntity(0, "A");
+        layer.Drawables[0].EntityRanges.Add(new EntityGeometryRange(entity, 0, 2, 0, 0));
+        layer.Drawables[1].EntityRanges.Add(new EntityGeometryRange(new SceneEntity(1, "B"), 0, 2, 0, 0));
+        entity.Visible = false;
         index.RebuildDrawBatches([layer]);
 
         Assert.Equal(chunksBefore, index.Chunks.Count);
@@ -185,7 +188,7 @@ public sealed class SpatialIndexTests
         index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var afterHide);
         Assert.Equal(1, afterHide);
 
-        layer.Meshes[0].Visible = true;
+        entity.Visible = true;
         index.RebuildDrawBatches([layer]);
         index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var afterShow);
         Assert.Equal(2, afterShow);
@@ -196,18 +199,18 @@ public sealed class SpatialIndexTests
     {
         var layerA = new Layer("A");
         var layerB = new Layer("B");
-        layerA.Meshes.Add(MeshAt(layerA, 0, 0, 2));
-        layerA.Meshes.Add(MeshAt(layerA, 1, 1, 2, textureIndex: 3));
-        layerB.Meshes.Add(MeshAt(layerB, 2, 2, 2, textureIndex: 7));
+        layerA.Drawables.Add(MeshAt(layerA, 0, 0, 2));
+        layerA.Drawables.Add(MeshAt(layerA, 1, 1, 2, textureIndex: 3));
+        layerB.Drawables.Add(MeshAt(layerB, 2, 2, 2, textureIndex: 7));
 
-        var index = SceneSpatialIndex.Build([layerA, layerB], maxMeshesPerChunk: 64);
+        var index = SceneSpatialIndex.Build([layerA, layerB], maxGeometryPerChunk: 64);
 
         var chunk = Assert.Single(index.Chunks);
-        Assert.Equal(3, chunk.MeshCount);
+        Assert.Equal(3, chunk.GeometryCount);
         Assert.Equal(3, chunk.Batches.Count);
-        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerA) && batch.CommandCount == 1 && batch.Key.TextureIndex == -1);
-        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerA) && batch.CommandCount == 1 && batch.Key.TextureIndex == 3);
-        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerB) && batch.Key.TextureIndex == 7);
+        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerA) && batch.CommandCount == 1 && batch.Key.RenderKey.TextureIndex == -1);
+        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerA) && batch.CommandCount == 1 && batch.Key.RenderKey.TextureIndex == 3);
+        Assert.Contains(chunk.Batches, batch => ReferenceEquals(batch.Layer, layerB) && batch.Key.RenderKey.TextureIndex == 7);
     }
 
     [Fact]
@@ -216,29 +219,29 @@ public sealed class SpatialIndexTests
         var layer = new Layer("points");
         var styled = MeshAt(layer, 0, 0, 1);
         styled.primitiveType = PrimitiveType.Points;
-        styled.UsesAutoCadPointStyle = true;
+        styled.RenderState.PointMarkerStyle = PointMarkerStyle.AutoCad;
         var ordinary = MeshAt(layer, 1, 1, 1);
         ordinary.primitiveType = PrimitiveType.Points;
-        layer.Meshes.Add(styled);
-        layer.Meshes.Add(ordinary);
+        layer.Drawables.Add(styled);
+        layer.Drawables.Add(ordinary);
 
         var index = SceneSpatialIndex.Build([layer]);
 
         var chunk = Assert.Single(index.Chunks);
         var pointBatches = chunk.Batches.Where(batch => batch.Key.PrimitiveType == PrimitiveType.Points).ToArray();
         Assert.Equal(2, pointBatches.Length);
-        Assert.Contains(pointBatches, batch => batch.Key.UsesAutoCadPointStyle);
-        Assert.Contains(pointBatches, batch => !batch.Key.UsesAutoCadPointStyle);
+        Assert.Contains(pointBatches, batch => batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+        Assert.Contains(pointBatches, batch => batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.Native);
     }
 
     [Fact]
     public void ArrayAndIndexedCommandsUseNonOverlappingRangesInTheChunkBuffer()
     {
         var layer = new Layer("mixed-topology");
-        layer.Meshes.Add(MeshAt(layer, 0, 0, 2));
-        layer.Meshes.Add(MeshAt(layer, 1, 0, 3));
-        layer.Meshes[1].indexCount = 3;
-        layer.Meshes[1].firstIndex = 6;
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2));
+        layer.Drawables.Add(MeshAt(layer, 1, 0, 3));
+        layer.Drawables[1].indexCount = 3;
+        layer.Drawables[1].firstIndex = 6;
         var index = SceneSpatialIndex.Build([layer]);
 
         var chunk = Assert.Single(index.Chunks);
@@ -249,7 +252,7 @@ public sealed class SpatialIndexTests
         Assert.Equal(Unsafe.SizeOf<ChunkDrawArraysCommand>(), elementBatch.CommandOffsetBytes);
     }
 
-    private static Mesh MeshAt(
+    private static SceneGeometry MeshAt(
         Layer layer,
         int id,
         float centerX,
@@ -260,11 +263,11 @@ public sealed class SpatialIndexTests
     {
         var boundsMin = min ?? new GpuVector3(centerX - 0.1f, -0.1f, -0.1f);
         var boundsMax = max ?? new GpuVector3(centerX + 0.1f, 0.1f, 0.1f);
-        return new Mesh(layer)
+        return new SceneGeometry
         {
             Id = id,
             vertexCount = (uint)elementCount,
-            TextureIndex = textureIndex,
+            RenderState = new GeometryRenderState { TextureIndex = textureIndex },
             AABB = new AABB { Min = boundsMin, Max = boundsMax }
         };
     }

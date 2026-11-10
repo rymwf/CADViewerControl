@@ -655,7 +655,7 @@ namespace CadViewer3D
                     Handle = mapping.Handle,
                     EntityType = mapping.EntityType,
                     LayerName = mapping.LayerName,
-                    HasGeometry = mapping.MeshIds.Count > 0 && mapping.AABB.IsValid
+                    HasGeometry = mapping.GeometryRanges.Count > 0 && mapping.AABB.IsValid
                 });
             }
 
