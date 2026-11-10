@@ -8,7 +8,7 @@
 - [ ] Hatch (including Gradient patterns)
 - [ ] Image
 - [x] Insert (block references and attributes; dynamic blocks are not supported)
-- [ ] Leader
+- [x] Leader (LEADER and MULTILEADER line paths, doglegs, default arrowheads, and embedded MTEXT annotations)
 - [x] Line
 - [ ] LwPolyline (light weight polyline)
 - [ ] Mesh

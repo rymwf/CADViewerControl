@@ -2,6 +2,8 @@ using System.IO;
 using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
+using netDxf;
+using netDxf.Entities;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -58,7 +60,7 @@ public sealed class ExampleDxfCorpusTests
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.PartialSuccess, 24, 0, 7),
-            ["uncommon.dxf"] = new(DxfLoadStatus.Success, 76, 0, 0),
+            ["uncommon.dxf"] = new(DxfLoadStatus.Success, 78, 0, 0),
             ["valid_lineweights.dxf"] = new(DxfLoadStatus.Success, 50, 0, 0),
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
@@ -1181,6 +1183,151 @@ public sealed class ExampleDxfCorpusTests
         finally
         {
             outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UncommonMultiLeadersKeepTheirLeaderLineGeometry()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage);
+            var document = DxfDocument.Load(path);
+            Assert.NotNull(document);
+            var parsedMultiLeaders = document!.Entities.All.OfType<MultiLeader>().ToDictionary(entity => entity.Handle);
+            Assert.Equal(new[] { "4A5", "4A6" }, parsedMultiLeaders.Keys.OrderBy(handle => handle).ToArray());
+            Assert.All(parsedMultiLeaders.Values, entity => Assert.Single(entity.LeaderLines));
+            Assert.All(parsedMultiLeaders.Values, entity =>
+            {
+                Assert.True(entity.ShowArrowhead);
+                Assert.Equal(0.18, entity.ArrowSize, 2);
+                Assert.NotNull(entity.Annotation);
+                Assert.Equal("LEADER", entity.Annotation!.PlainText());
+            });
+
+            Assert.Equal(MTextAttachmentPoint.TopLeft, parsedMultiLeaders["4A5"].Annotation!.AttachmentPoint);
+            Assert.Equal(MTextAttachmentPoint.TopRight, parsedMultiLeaders["4A6"].Annotation!.AttachmentPoint);
+            AssertLeaderLine("4A5", (84.030999f, 54.789713f), (87.106865f, 56.913312f), (87.466865f, 56.913312f));
+            AssertLeaderLine("4A6", (89.798248f, 52.342518f), (87.106865f, 54.324544f), (86.746865f, 54.324544f));
+            AssertEntityRendersTextAtAnchor("4A5", (87.556865f, 57.003312f), rightAligned: false);
+            AssertEntityRendersTextAtAnchor("4A6", (86.656865f, 54.414544f), rightAligned: true);
+            AssertEntityRendersArrowAtTip("4A5", (84.030999f, 54.789713f));
+            AssertEntityRendersArrowAtTip("4A6", (89.798248f, 52.342518f));
+
+            void AssertLeaderLine(
+                string handle,
+                (float X, float Y) expectedTip,
+                (float X, float Y) expectedLanding,
+                (float X, float Y) expectedDoglegEnd)
+            {
+                var segments = GetEntityLineSegments(outcome.Scene!, handle).ToArray();
+                Assert.Contains(segments, segment =>
+                    Math.Abs(segment.Start.X - expectedTip.X) < 1e-4f &&
+                    Math.Abs(segment.Start.Y - expectedTip.Y) < 1e-4f &&
+                    Math.Abs(segment.End.X - expectedLanding.X) < 1e-4f &&
+                    Math.Abs(segment.End.Y - expectedLanding.Y) < 1e-4f);
+                Assert.Contains(segments, segment =>
+                    Math.Abs(segment.Start.X - expectedLanding.X) < 1e-4f &&
+                    Math.Abs(segment.Start.Y - expectedLanding.Y) < 1e-4f &&
+                    Math.Abs(segment.End.X - expectedDoglegEnd.X) < 1e-4f &&
+                    Math.Abs(segment.End.Y - expectedDoglegEnd.Y) < 1e-4f);
+            }
+
+            void AssertEntityRendersTextAtAnchor(string handle, (float X, float Y) anchor, bool rightAligned)
+            {
+                var entity = Assert.Single(outcome.Scene!.EntityMappings.Values, item => item.Handle == handle);
+                var vertices = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => ReferenceEquals(range.Entity, entity))
+                        .SelectMany(range => outcome.Scene.Vertices
+                            .Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)))
+                    .Where(vertex => vertex.X > anchor.X - 1 && vertex.X < anchor.X + 1 &&
+                                     vertex.Y > anchor.Y - 0.25f && vertex.Y < anchor.Y + 0.01f)
+                    .ToArray();
+                Assert.NotEmpty(vertices);
+                var edge = rightAligned ? vertices.Max(vertex => vertex.X) : vertices.Min(vertex => vertex.X);
+                Assert.True(edge >= anchor.X - 0.05f && edge <= anchor.X + 0.05f,
+                    $"{(rightAligned ? "Right" : "Left")}-attached MTEXT {handle}: DXF x={anchor.X}, rendered edge={edge}.");
+            }
+
+            void AssertEntityRendersArrowAtTip(string handle, (float X, float Y) tip)
+            {
+                var entity = Assert.Single(outcome.Scene!.EntityMappings.Values, item => item.Handle == handle);
+                var triangles = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => ReferenceEquals(range.Entity, entity))
+                        .Select(range => outcome.Scene.Vertices
+                            .Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)
+                            .ToArray()));
+                Assert.Contains(triangles, vertices =>
+                    vertices.Any(vertex => Math.Abs(vertex.X - tip.X) < 1e-4f && Math.Abs(vertex.Y - tip.Y) < 1e-4f) &&
+                    vertices.Any(vertex =>
+                    {
+                        var distance = Math.Sqrt(Math.Pow(vertex.X - tip.X, 2) + Math.Pow(vertex.Y - tip.Y, 2));
+                        return distance > 0.17 && distance < 0.21;
+                    }));
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UncommonMultiLeadersPreserveTheirGeometryWhenNetDxfSavesTheDocument()
+    {
+        var sourcePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var roundTripPath = Path.Combine(Path.GetTempPath(), $"cadviewer-mleader-{Guid.NewGuid():N}.dxf");
+        var source = DxfDocument.Load(sourcePath);
+        Assert.NotNull(source);
+
+        try
+        {
+            Assert.True(source!.Save(roundTripPath));
+            var roundTrip = DxfDocument.Load(roundTripPath);
+            Assert.NotNull(roundTrip);
+            var leaders = roundTrip!.Entities.All.OfType<MultiLeader>().ToDictionary(entity => entity.Handle);
+            var handles = leaders.Keys.OrderBy(handle => handle).ToArray();
+            Assert.Equal(new[] { "4A5", "4A6" }, handles);
+            Assert.All(leaders.Values, entity =>
+            {
+                Assert.True(entity.ShowArrowhead);
+                Assert.Equal(0.18, entity.ArrowSize, 2);
+                Assert.Equal("LEADER", entity.Annotation!.PlainText());
+            });
+            AssertLeaderLine(leaders["4A5"], (84.030999f, 54.789713f), (87.106865f, 56.913312f), (87.466865f, 56.913312f));
+            AssertLeaderLine(leaders["4A6"], (89.798248f, 52.342518f), (87.106865f, 54.324544f), (86.746865f, 54.324544f));
+
+            static void AssertLeaderLine(
+                MultiLeader entity,
+                (float X, float Y) expectedTip,
+                (float X, float Y) expectedLanding,
+                (float X, float Y) expectedDoglegEnd)
+            {
+                var points = Assert.Single(entity.LeaderLines);
+                Assert.Equal(3, points.Count);
+                Assert.InRange(Math.Abs(points[0].X - expectedTip.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(points[0].Y - expectedTip.Y), 0, 1e-4);
+                Assert.InRange(Math.Abs(points[1].X - expectedLanding.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(points[1].Y - expectedLanding.Y), 0, 1e-4);
+                Assert.InRange(Math.Abs(points[2].X - expectedDoglegEnd.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(points[2].Y - expectedDoglegEnd.Y), 0, 1e-4);
+            }
+        }
+        finally
+        {
+            if (File.Exists(roundTripPath))
+                File.Delete(roundTripPath);
         }
     }
 

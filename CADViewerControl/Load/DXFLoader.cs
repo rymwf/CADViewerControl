@@ -731,6 +731,7 @@ namespace CadViewer3D.Load
                 EntityType.Image => AddEntity(scene, (DxfImage)entity, context),
                 EntityType.Insert => AddEntity(scene, (Insert)entity, sourceEntity, context),
                 EntityType.Leader => AddEntity(scene, (Leader)entity, context),
+                EntityType.MultiLeader => AddEntity(scene, (MultiLeader)entity, context),
                 EntityType.Line => AddEntity(scene, (Line)entity),
                 EntityType.Mesh => AddEntity(scene, (netDxf.Entities.Mesh)entity),
                 EntityType.MLine => AddEntity(scene, (MLine)entity, sourceEntity, context),

@@ -1764,12 +1764,67 @@ namespace CadViewer3D.Load
                     if (side.LengthSquared < 1e-12f)
                         side = GpuVector3.UnitY;
                     side.Normalize();
-                    var size = Math.Max(1f, (float)(leader.Style?.ArrowSize ?? 1.0));
-                    AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, GetColor(leader.LineColor, leader.Layer, leader.Transparency));
+                    var size = (float)(leader.Style?.ArrowSize ?? 1.0);
+                    if (size > 1e-6f)
+                        AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, GetColor(leader.LineColor, leader.Layer, leader.Transparency));
                 }
             }
             if (leader.Annotation != null)
                 loaded |= AddEntity(scene, leader.Annotation, leader, context);
+            return loaded;
+        }
+
+        private static bool AddEntity(SceneGraph scene, MultiLeader multiLeader, LoadContext context)
+        {
+            var layer = GetLayer(scene, multiLeader.Layer?.Name);
+            var color = GetColor(multiLeader.LineColor.IsByBlock ? multiLeader.Color : multiLeader.LineColor,
+                multiLeader.Layer, multiLeader.Transparency);
+            var drawsDefaultFilledArrowhead = multiLeader.ArrowheadBlockName == null ||
+                string.Equals(multiLeader.ArrowheadBlockName, "_CLOSED_FILLED", StringComparison.OrdinalIgnoreCase);
+            var hasCustomArrowhead = multiLeader.ShowArrowhead && !drawsDefaultFilledArrowhead;
+            if (hasCustomArrowhead)
+                AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
+                    "Custom MULTILEADER arrowhead blocks are not rendered.");
+            var loaded = false;
+            foreach (var leaderLine in multiLeader.LeaderLines)
+            {
+                var points = leaderLine.Select(point => Map(point)).ToList();
+                var lineLoaded = AddLineStrip(scene, layer, points, multiLeader, false, color);
+                loaded |= lineLoaded;
+                if (lineLoaded && multiLeader.ShowArrowhead && !hasCustomArrowhead && points.Count >= 2)
+                {
+                    var tip = points[0];
+                    var basePoint = points[1];
+                    var direction = tip - basePoint;
+                    if (direction.LengthSquared > 1e-12f)
+                    {
+                        direction.Normalize();
+                        var side = GpuVector3.Cross(direction, Map(multiLeader.Normal));
+                        if (side.LengthSquared < 1e-12f)
+                            side = GpuVector3.UnitY;
+                        side.Normalize();
+                        var size = (float)multiLeader.ArrowSize;
+                        loaded |= AddTriangles(
+                            scene,
+                            layer,
+                            [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
+                            multiLeader,
+                            color);
+                    }
+                }
+            }
+
+            if (multiLeader.Annotation != null)
+            {
+                var annotation = (MText)multiLeader.Annotation.Clone();
+                annotation.Layer = multiLeader.Layer;
+                annotation.Transparency = multiLeader.Transparency;
+                if (annotation.Color.IsByBlock)
+                    annotation.Color = multiLeader.Color;
+                // Embedded MTEXT belongs to this entity; the outer conversion assigns its pick ranges once.
+                loaded |= AddEntity(scene, annotation, context);
+            }
+
             return loaded;
         }
 
