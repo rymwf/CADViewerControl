@@ -8,11 +8,18 @@ using Xunit.Abstractions;
 
 namespace CADViewerControl.Tests;
 
+/// <summary>Keep large-DXF timing independent of parallel test collections.</summary>
+[CollectionDefinition(nameof(LargeDxfPerformanceCollection), DisableParallelization = true)]
+public sealed class LargeDxfPerformanceCollection
+{
+}
+
 /// <summary>
 /// Load-time benchmarks against large sample drawings.
 /// Product focus is an embeddable DXF viewer control (not a ≤3s hard gate);
 /// this test guards against large regressions and prints a stage profile for tuning.
 /// </summary>
+[Collection(nameof(LargeDxfPerformanceCollection))]
 public sealed class DxfLoadPerformanceTests
 {
     /// <summary>Informational reference only; not a pass/fail gate.</summary>

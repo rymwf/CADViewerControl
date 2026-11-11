@@ -3,18 +3,31 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
-using netDxf;
-using netDxf.Blocks;
-using netDxf.Entities;
-using netDxf.Header;
-using netDxf.Objects;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.IO;
+using ACadSharp.Tables;
+using ACadSharp.Types.Units;
+using ACadSharp.XData;
+using CSMath;
+using CSMath.Extensions;
+using DxfLineType = CADViewerControl.Tests.DxfTestLineType;
+using DxfLayer = CADViewerControl.Tests.DxfTestLayer;
+using SceneLayer = CadViewer3D.Scene.Layer;
+using AttributeDefinition = CADViewerControl.Tests.DxfTestAttributeDefinition;
+using DxfDocument = ACadSharp.CadDocument;
+using EntityObject = ACadSharp.Entities.Entity;
+using MText = CADViewerControl.Tests.DxfTestMText;
+using Text = CADViewerControl.Tests.DxfTestText;
 using CadViewer3D;
 using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
 using Xunit;
-using DxfPoint = netDxf.Entities.Point;
-using DxfVector3 = netDxf.Vector3;
+using DxfPoint = ACadSharp.Entities.Point;
+using Lineweight = ACadSharp.LineWeightType;
+using DxfVector2 = CSMath.XY;
+using DxfVector3 = CSMath.XYZ;
 using GpuMesh = CadViewer3D.Scene.SceneGeometry;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using SceneGraph = CadViewer3D.Scene.Scene;
@@ -31,8 +44,8 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.DrawingVariables.PdMode = mode;
-            document.DrawingVariables.PdSize = size;
+            document.Header.PointDisplayMode = (short)mode;
+            document.Header.PointDisplaySize = size;
             document.Entities.Add(new Point(new DxfVector3(10, 20, 30)));
         });
 
@@ -62,12 +75,11 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.BuildDimensionBlocks = true;
-            document.DrawingVariables.PdMode = PointShape.CircleCross;
-            document.DrawingVariables.PdSize = 5;
-            document.Entities.Add(new AlignedDimension(
-                new netDxf.Vector2(1, 2),
-                new netDxf.Vector2(12, 8),
+            document.Header.PointDisplayMode = (short)PointShape.CircleCross;
+            document.Header.PointDisplaySize = 5;
+            document.Entities.Add(new DxfTestAlignedDimension(
+                new DxfVector2(1, 2),
+                new DxfVector2(12, 8),
                 3));
             document.Entities.Add(new DxfPoint(new DxfVector3(100, 200, 0)));
         });
@@ -129,18 +141,18 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new AlignedDimension(
-                new netDxf.Vector2(1, 2),
-                new netDxf.Vector2(12, 8),
+            document.Entities.Add(new DxfTestAlignedDimension(
+                new DxfVector2(1, 2),
+                new DxfVector2(12, 8),
                 3));
         });
         var reorderedPath = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
 
         try
         {
-            var original = DxfDocument.Load(path);
+            var original = DxfReader.Read(path);
             Assert.NotNull(original);
-            var expected = Assert.IsType<AlignedDimension>(Assert.Single(original!.Entities.All.OfType<Dimension>()));
+            var expected = Assert.IsType<DimensionAligned>(Assert.Single(original!.Entities.OfType<Dimension>()));
 
             var lines = File.ReadAllLines(path).ToList();
             var entityStart = -1;
@@ -178,11 +190,11 @@ public sealed class DxfLoaderTests
             lines.InsertRange(markerIndex + 2, typeGroup);
             File.WriteAllLines(reorderedPath, lines);
 
-            var reordered = DxfDocument.Load(reorderedPath);
+            var reordered = DxfReader.Read(reorderedPath);
             Assert.NotNull(reordered);
-            var actual = Assert.IsType<AlignedDimension>(Assert.Single(reordered!.Entities.All.OfType<Dimension>()));
-            Assert.Equal(expected.FirstReferencePoint, actual.FirstReferencePoint);
-            Assert.Equal(expected.SecondReferencePoint, actual.SecondReferencePoint);
+            var actual = Assert.IsType<DimensionAligned>(Assert.Single(reordered!.Entities.OfType<Dimension>()));
+            Assert.Equal(expected.FirstPoint, actual.FirstPoint);
+            Assert.Equal(expected.SecondPoint, actual.SecondPoint);
         }
         finally
         {
@@ -196,12 +208,13 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var layer = document.Layers.Add(new netDxf.Tables.Layer("PickLayer"));
+            var layer = new DxfTestLayer("PickLayer");
+            document.Layers.Add(layer);
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0))
             {
                 Layer = layer
             });
-            document.Entities.Add(new Face3D(
+            document.Entities.Add(new DxfTestFace3D(
                 new DxfVector3(0, 10, 0),
                 new DxfVector3(10, 10, 0),
                 new DxfVector3(10, 20, 0),
@@ -213,9 +226,9 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path)!;
-            var lineHandle = source.Entities.All.OfType<Line>().Single().Handle!;
-            var faceHandle = source.Entities.All.OfType<Face3D>().Single().Handle!;
+            var source = DxfReader.Read(path)!;
+            var lineHandle = Handle(source.Entities.OfType<Line>().Single().Handle);
+            var faceHandle = Handle(source.Entities.OfType<Face3D>().Single().Handle);
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             Assert.True(scene.TryGetSceneEntityId(lineHandle, out var lineId));
@@ -249,33 +262,33 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Face3D(
+            document.Entities.Add(new DxfTestFace3D(
                 new DxfVector3(0, 0, 0),
                 new DxfVector3(10, 0, 0),
                 new DxfVector3(10, 10, 0),
                 new DxfVector3(0, 10, 0))
             {
-                EdgeFlags = Face3DEdgeFlags.First | Face3DEdgeFlags.Third
+                Flags = InvisibleEdgeFlags.First | InvisibleEdgeFlags.Third
             });
-            document.Entities.Add(new Face3D(
+            document.Entities.Add(new DxfTestFace3D(
                 new DxfVector3(0, 20, 0),
                 new DxfVector3(10, 20, 0),
                 new DxfVector3(10, 20, 0),
                 new DxfVector3(0, 20, 0)));
-            document.Entities.Add(new Face3D(
+            document.Entities.Add(new DxfTestFace3D(
                 new DxfVector3(0, 40, 0),
                 new DxfVector3(10, 40, 0),
                 new DxfVector3(10, 40, 0),
                 new DxfVector3(0, 40, 0))
             {
-                EdgeFlags = Face3DEdgeFlags.First | Face3DEdgeFlags.Third
+                Flags = InvisibleEdgeFlags.First | InvisibleEdgeFlags.Third
             });
         });
 
         try
         {
-            var source = DxfDocument.Load(path)!;
-            var handles = source.Entities.All.OfType<Face3D>().Select(face => face.Handle!).ToArray();
+            var source = DxfReader.Read(path)!;
+            var handles = source.Entities.OfType<Face3D>().Select(face => Handle(face.Handle)).ToArray();
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
 
@@ -341,16 +354,16 @@ public sealed class DxfLoaderTests
     [Fact]
     public void Face3DFillClassificationSurvivesBlockTemplateInsertion()
     {
-        var block = new Block("FaceBlock");
-        block.Entities.Add(new Face3D(
+        var block = new DxfTestBlock("FaceBlock");
+        block.Entities.Add(new DxfTestFace3D(
             new DxfVector3(0, 0, 0),
             new DxfVector3(10, 0, 0),
             new DxfVector3(10, 10, 0),
             new DxfVector3(0, 10, 0)));
         var path = Save(document =>
         {
-            document.Blocks.Add(block);
-            document.Entities.Add(new Insert(block, new DxfVector3(20, 0, 0)));
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(20, 0, 0)));
         });
 
         try
@@ -387,8 +400,8 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path)!;
-            var handles = source.Entities.All.OfType<Line>().Select(line => line.Handle!).ToArray();
+            var source = DxfReader.Read(path)!;
+            var handles = source.Entities.OfType<Line>().Select(line => Handle(line.Handle)).ToArray();
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             Assert.True(scene.TryGetSceneEntityId(handles[0], out var firstId));
@@ -426,11 +439,11 @@ public sealed class DxfLoaderTests
     public void CirclesWithNonPositiveRadiusAreSkipped()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "circle_radius_le_0.dxf");
-        var source = DxfDocument.Load(path);
+        var source = DxfReader.Read(path);
         Assert.NotNull(source);
-        var sourceCircles = source!.Entities.All.OfType<Circle>().ToArray();
+        var sourceCircles = source!.Entities.OfType<Circle>().ToArray();
         Assert.Equal(2, sourceCircles.Length);
-        Assert.All(sourceCircles, circle => Assert.True(circle.SourceRadius <= 0));
+        Assert.All(sourceCircles, circle => Assert.True(circle.Radius <= 0));
 
         var outcome = DXFLoader.Load(path);
 
@@ -486,27 +499,114 @@ public sealed class DxfLoaderTests
             Width = 40,
             Rotation = 30
         };
+        var expectedAlignmentPoint = text.Position + new DxfVector3(
+            text.Width * Math.Cos(text.Rotation * Math.PI / 180),
+            text.Width * Math.Sin(text.Rotation * Math.PI / 180),
+            0);
+        text.AlignmentPoint = expectedAlignmentPoint;
         var circle = new Circle(new DxfVector3(3, 4, 0), 7);
         document.Entities.Add(text);
         document.Entities.Add(circle);
 
         try
         {
-            Assert.True(document.Save(path, isBinary: true));
-            var loaded = DxfDocument.Load(path);
+            DxfWriter.Write(path, document, binary: true);
+            var loaded = DxfReader.Read(path);
             Assert.NotNull(loaded);
 
-            var loadedText = Assert.Single(loaded!.Entities.All.OfType<Text>());
-            var expectedAlignmentPoint = text.Position + new DxfVector3(
-                text.Width * Math.Cos(text.Rotation * Math.PI / 180),
-                text.Width * Math.Sin(text.Rotation * Math.PI / 180),
-                0);
+            var loadedText = Assert.Single(loaded!.Entities.OfType<TextEntity>());
             Assert.Equal(expectedAlignmentPoint, loadedText.AlignmentPoint);
-            Assert.Equal(7, Assert.Single(loaded.Entities.All.OfType<Circle>()).SourceRadius);
+            Assert.True(loadedText.HasAlignmentPoint);
+            Assert.Equal(7, Assert.Single(loaded.Entities.OfType<Circle>()).Radius);
         }
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BinaryDxfLoadsIntoScene()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cadviewer-binary-load-{Guid.NewGuid():N}.dxf");
+        var document = new DxfDocument(ACadVersion.AC1032);
+        document.Entities.Add(new Line(new DxfVector3(1, 2, 0), new DxfVector3(4, 6, 0)));
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            DxfWriter.Write(path, document, binary: true);
+            outcome = DXFLoader.Load(path);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.NotEmpty(outcome.Scene!.Vertices);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(ACadVersion.AC1015)]
+    [InlineData(ACadVersion.AC1032)]
+    public void LoadsSupportedDxfVersionEndpoints(ACadVersion version)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cadviewer-version-{Guid.NewGuid():N}.dxf");
+        var document = new DxfDocument(version);
+        document.Entities.Add(new Line(new DxfVector3(1, 2, 0), new DxfVector3(4, 6, 0)));
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            DxfWriter.Write(path, document);
+            outcome = DXFLoader.Load(path);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.NotEmpty(outcome.Scene!.Vertices);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void RejectsDxfOutsideSupportedVersionRange()
+    {
+        var olderPath = Path.Combine(Path.GetTempPath(), $"cadviewer-old-version-{Guid.NewGuid():N}.dxf");
+        var olderDocument = new DxfDocument(ACadVersion.AC1009);
+        olderDocument.Entities.Add(new Line(new DxfVector3(1, 2, 0), new DxfVector3(4, 6, 0)));
+        var newerPath = Path.Combine(Path.GetTempPath(), $"cadviewer-new-version-{Guid.NewGuid():N}.dxf");
+        var currentDocument = new DxfDocument(ACadVersion.AC1032);
+        currentDocument.Entities.Add(new Line(new DxfVector3(1, 2, 0), new DxfVector3(4, 6, 0)));
+
+        try
+        {
+            DxfWriter.Write(olderPath, olderDocument);
+            DxfWriter.Write(newerPath, currentDocument);
+            var newerContents = File.ReadAllText(newerPath);
+            var versionIndex = newerContents.IndexOf("AC1032", StringComparison.Ordinal);
+            Assert.True(versionIndex >= 0, "Expected the generated DXF to contain its version marker.");
+            File.WriteAllText(newerPath,
+                newerContents[..versionIndex] + "AC1034" + newerContents[(versionIndex + "AC1032".Length)..]);
+
+            var olderOutcome = DXFLoader.Load(olderPath);
+            var newerOutcome = DXFLoader.Load(newerPath);
+
+            Assert.Equal(DxfLoadStatus.Failed, olderOutcome.Result.Status);
+            Assert.Null(olderOutcome.Scene);
+            Assert.Equal(DxfLoadStatus.Failed, newerOutcome.Result.Status);
+            Assert.Null(newerOutcome.Scene);
+        }
+        finally
+        {
+            File.Delete(olderPath);
+            File.Delete(newerPath);
         }
     }
 
@@ -633,11 +733,11 @@ public sealed class DxfLoaderTests
         {
             var red = new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0))
             {
-                Color = new netDxf.AciColor(System.Drawing.Color.Red)
+                Color = new AciColor(System.Drawing.Color.Red)
             };
             var blue = new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0))
             {
-                Color = new netDxf.AciColor(System.Drawing.Color.Blue)
+                Color = new AciColor(System.Drawing.Color.Blue)
             };
             document.Entities.Add(red);
             document.Entities.Add(blue);
@@ -664,11 +764,8 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.ActiveLayout = Layout.ModelSpaceName;
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)));
-            document.Layouts.Add(new Layout("Sheet1"));
-            document.Entities.ActiveLayout = "Sheet1";
-            document.Entities.Add(new Line(new DxfVector3(100, 100, 0), new DxfVector3(200, 100, 0)));
+            document.PaperSpace.Entities.Add(new Line(new DxfVector3(100, 100, 0), new DxfVector3(200, 100, 0)));
         });
 
         try
@@ -691,10 +788,10 @@ public sealed class DxfLoaderTests
     [Fact]
     public void UnresolvedRaysInsideAnInsertCountAsOneSkippedTopLevelEntity()
     {
-        var block = new Block("RayBlock");
+        var block = new DxfTestBlock("RayBlock");
         block.Entities.Add(new Ray(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
         block.Entities.Add(new Ray(new DxfVector3(0, 1, 0), new DxfVector3(0, 1, 0)));
-        var path = Save(document => document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0))));
+        var path = Save(document => document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 0, 0))));
 
         try
         {
@@ -716,13 +813,13 @@ public sealed class DxfLoaderTests
     [Fact]
     public void InsertWithFiniteGeometryKeepsAnInfiniteChildOutsideTheInitialBounds()
     {
-        var block = new Block("MixedGeometryBlock");
+        var block = new DxfTestBlock("MixedGeometryBlock");
         block.Entities.Add(new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0)));
         block.Entities.Add(new Ray(new DxfVector3(100, 100, 0), new DxfVector3(1, 0, 0)));
         var path = Save(document =>
         {
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)));
-            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)));
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 0, 0)));
         });
 
         try
@@ -746,11 +843,11 @@ public sealed class DxfLoaderTests
     [Fact]
     public void InsertIsExplodedExactlyOnceWithItsTransform()
     {
-        var block = new Block("SingleLineBlock");
+        var block = new DxfTestBlock("SingleLineBlock");
         block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
         var path = Save(document =>
         {
-            document.Entities.Add(new Insert(block, new DxfVector3(10, 20, 0)));
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(10, 20, 0)));
         });
 
         try
@@ -791,11 +888,11 @@ public sealed class DxfLoaderTests
             "Fixtures",
             "examples_dxf",
             "multi_insert_with_attribs.dxf");
-        var document = DxfDocument.Load(fixturePath)!;
-        var insert = Assert.Single(document.Entities.All.OfType<Insert>());
+        var document = DxfReader.Read(fixturePath)!;
+        var insert = Assert.Single(document.Entities.OfType<Insert>());
 
-        Assert.Equal((short)5, insert.ColumnCount);
-        Assert.Equal((short)5, insert.RowCount);
+        Assert.Equal((ushort)5, insert.ColumnCount);
+        Assert.Equal((ushort)5, insert.RowCount);
         Assert.Equal(10.0, insert.ColumnSpacing);
         Assert.Equal(10.0, insert.RowSpacing);
         Assert.Equal(3, insert.Attributes.Count);
@@ -807,8 +904,9 @@ public sealed class DxfLoaderTests
         Assert.Equal(insert.RowSpacing, clone.RowSpacing);
 
         var allCells = insert.Explode();
-        var oneCell = insert.Explode(0, 0);
-        Assert.Equal(oneCell.Count * 25, allCells.Count);
+        var oneCell = insert.Explode(0, 0).ToList();
+        Assert.Equal(oneCell.Count * 25, Enumerable.Range(0, insert.RowCount)
+            .SelectMany(row => Enumerable.Range(0, insert.ColumnCount).SelectMany(column => insert.Explode(row, column))).Count());
         var transformation = insert.GetTransformation();
         foreach (var attribute in insert.Attributes)
         {
@@ -817,15 +915,15 @@ public sealed class DxfLoaderTests
                 for (var column = 0; column < insert.ColumnCount; column++)
                 {
                     var text = Assert.Single(
-                        insert.Explode(row, column).OfType<Text>(),
+                        insert.Explode(row, column).OfType<TextEntity>(),
                         entity => entity.Value == attribute.Value);
-                    var expectedPosition = attribute.Position + transformation * new DxfVector3(
+                    var expectedPosition = attribute.InsertPoint + transformation * new DxfVector3(
                         column * insert.ColumnSpacing,
                         row * insert.RowSpacing,
                         0);
-                    Assert.Equal(expectedPosition.X, text.Position.X, 3);
-                    Assert.Equal(expectedPosition.Y, text.Position.Y, 3);
-                    Assert.Equal(expectedPosition.Z, text.Position.Z, 3);
+                    Assert.Equal(expectedPosition.X, text.InsertPoint.X, 3);
+                    Assert.Equal(expectedPosition.Y, text.InsertPoint.Y, 3);
+                    Assert.Equal(expectedPosition.Z, text.InsertPoint.Z, 3);
                 }
             }
         }
@@ -833,9 +931,9 @@ public sealed class DxfLoaderTests
         var roundTripPath = Path.Combine(Path.GetTempPath(), $"cadviewer-minsert-roundtrip-{Guid.NewGuid():N}.dxf");
         try
         {
-            document.Save(roundTripPath);
-            var roundTripped = DxfDocument.Load(roundTripPath)!;
-            var roundTrippedInsert = Assert.Single(roundTripped.Entities.All.OfType<Insert>());
+            DxfWriter.Write(roundTripPath, document);
+            var roundTripped = DxfReader.Read(roundTripPath)!;
+            var roundTrippedInsert = Assert.Single(roundTripped.Entities.OfType<Insert>());
             Assert.Equal(insert.ColumnCount, roundTrippedInsert.ColumnCount);
             Assert.Equal(insert.RowCount, roundTrippedInsert.RowCount);
             Assert.Equal(insert.ColumnSpacing, roundTrippedInsert.ColumnSpacing);
@@ -846,8 +944,8 @@ public sealed class DxfLoaderTests
             File.Delete(roundTripPath);
         }
 
-        var singleCellDocument = DxfDocument.Load(fixturePath)!;
-        var singleCellInsert = Assert.Single(singleCellDocument.Entities.All.OfType<Insert>());
+        var singleCellDocument = DxfReader.Read(fixturePath)!;
+        var singleCellInsert = Assert.Single(singleCellDocument.Entities.OfType<Insert>());
         singleCellInsert.ColumnCount = 1;
         singleCellInsert.RowCount = 1;
         singleCellInsert.ColumnSpacing = 0;
@@ -857,12 +955,12 @@ public sealed class DxfLoaderTests
         DxfLoadOutcome? arrayOutcome = null;
         try
         {
-            singleCellDocument.Save(singleCellPath);
+            DxfWriter.Write(singleCellPath, singleCellDocument);
             singleCellOutcome = DXFLoader.Load(singleCellPath);
             arrayOutcome = DXFLoader.Load(fixturePath);
 
-            Assert.NotNull(singleCellOutcome.Scene);
-            Assert.NotNull(arrayOutcome.Scene);
+            Assert.True(singleCellOutcome.Scene != null, singleCellOutcome.Result.ErrorMessage);
+            Assert.True(arrayOutcome.Scene != null, arrayOutcome.Result.ErrorMessage);
             Assert.Equal(DxfLoadStatus.Success, arrayOutcome.Result.Status);
             Assert.Equal(1, arrayOutcome.Result.LoadedEntityCount);
             Assert.Equal(0, arrayOutcome.Result.SkippedEntityCount);
@@ -910,11 +1008,11 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MultiInsertTemplatePathTransformsEveryArrayCell()
     {
-        var block = new Block("ArrayLineBlock");
+        var block = new DxfTestBlock("ArrayLineBlock");
         block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
         var path = Save(document =>
         {
-            document.Entities.Add(new Insert(block, new DxfVector3(100, 200, 0))
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(100, 200, 0))
             {
                 ColumnCount = 3,
                 RowCount = 2,
@@ -926,8 +1024,8 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path)!;
-            var insert = Assert.Single(source.Entities.All.OfType<Insert>());
+            var source = DxfReader.Read(path)!;
+            var insert = Assert.Single(source.Entities.OfType<Insert>());
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
@@ -943,7 +1041,7 @@ public sealed class DxfLoaderTests
             {
                 for (var column = 0; column < insert.ColumnCount; column++)
                 {
-                    var expectedStart = insert.Position + transformation * new DxfVector3(
+            var expectedStart = insert.InsertPoint + transformation * new DxfVector3(
                         column * insert.ColumnSpacing,
                         row * insert.RowSpacing,
                         0);
@@ -964,11 +1062,11 @@ public sealed class DxfLoaderTests
     [Fact]
     public void InsertWithInvalidArrayCountsIsReportedAndSkipped()
     {
-        var block = new Block("InvalidArrayBlock");
+        var block = new DxfTestBlock("InvalidArrayBlock");
         block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
         var path = Save(document =>
         {
-            document.Entities.Add(new Insert(block)
+            document.Entities.Add(new DxfTestInsert(block)
             {
                 ColumnCount = 0,
                 RowCount = 2,
@@ -1001,13 +1099,13 @@ public sealed class DxfLoaderTests
     [Fact]
     public void RepeatedInsertsReuseBlockTemplateGeometry()
     {
-        var block = new Block("SharedCircleBlock");
+        var block = new DxfTestBlock("SharedCircleBlock");
         block.Entities.Add(new Circle(new DxfVector3(0, 0, 0), 5));
         var path = Save(document =>
         {
-            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)));
-            document.Entities.Add(new Insert(block, new DxfVector3(100, 0, 0)));
-            document.Entities.Add(new Insert(block, new DxfVector3(0, 100, 0)));
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 0, 0)));
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(100, 0, 0)));
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 100, 0)));
         });
 
         try
@@ -1114,8 +1212,10 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var layerA = document.Layers.Add(new netDxf.Tables.Layer("LayerA"));
-            var layerB = document.Layers.Add(new netDxf.Tables.Layer("LayerB"));
+            var layerA = new DxfTestLayer("LayerA");
+            var layerB = new DxfTestLayer("LayerB");
+            document.Layers.Add(layerA);
+            document.Layers.Add(layerB);
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layerA });
             document.Entities.Add(new Circle(new DxfVector3(5, 5, 0), 2) { Layer = layerB });
         });
@@ -1172,8 +1272,10 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var layerA = document.Layers.Add(new netDxf.Tables.Layer("LayerA"));
-            var layerB = document.Layers.Add(new netDxf.Tables.Layer("LayerB"));
+            var layerA = new DxfTestLayer("LayerA");
+            var layerB = new DxfTestLayer("LayerB");
+            document.Layers.Add(layerA);
+            document.Layers.Add(layerB);
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layerA });
             document.Entities.Add(new Line(new DxfVector3(0, 5, 0), new DxfVector3(10, 5, 0)) { Layer = layerB });
         });
@@ -1217,10 +1319,11 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var textLayer = document.Layers.Add(new netDxf.Tables.Layer("TextLayer"));
+            var textLayer = new DxfTestLayer("TextLayer");
+            document.Layers.Add(textLayer);
             var background = new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0));
             document.Entities.Add(background);
-            document.Entities.Add(new Text("A", new netDxf.Vector2(0, 0), 10) { Layer = textLayer });
+            document.Entities.Add(new Text("A", new DxfVector2(0, 0), 10) { Layer = textLayer });
         });
 
         try
@@ -1260,8 +1363,8 @@ public sealed class DxfLoaderTests
         bool upsideDown,
         double rotation)
     {
-        var insertionPoint = new netDxf.Vector2(10, 20);
-        var style = new netDxf.Tables.TextStyle("ShxMirror", "txt.shx");
+        var insertionPoint = new DxfVector2(10, 20);
+        var style = new DxfTestTextStyle("ShxMirror", "txt.shx");
         // One polygon keeps triangle correspondence stable when rotated geometry filters degenerate triangles.
         var original = LoadTextGeometry(new Text("L", insertionPoint, 5)
         {
@@ -1303,9 +1406,9 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            var style = new DxfTestTextStyle("ArialOutline", "arial.ttf");
             document.TextStyles.Add(style);
-            document.Entities.Add(new Text("EDGE", new netDxf.Vector2(0, 0), 10) { Style = style });
+            document.Entities.Add(new Text("EDGE", new DxfVector2(0, 0), 10) { Style = style });
         });
 
         try
@@ -1335,10 +1438,10 @@ public sealed class DxfLoaderTests
     [Fact]
     public void CenteredTextUsesItsAlignmentPointAsTheHorizontalCenter()
     {
-        var text = new Text("X", new netDxf.Vector2(100, 20), 10)
+        var text = new Text("X", new DxfVector2(100, 20), 10)
         {
             Alignment = TextAlignment.BaselineCenter,
-            Style = new netDxf.Tables.TextStyle("CenteredSimplex", "simplex.shx")
+            Style = new DxfTestTextStyle("CenteredSimplex", "simplex.shx")
         };
         var path = Save(document =>
         {
@@ -1380,12 +1483,12 @@ public sealed class DxfLoaderTests
         };
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("DefinitionSimplex", "simplex.shx");
+            var style = new DxfTestTextStyle("DefinitionSimplex", "simplex.shx");
             document.TextStyles.Add(style);
-            var modelSpace = document.Layouts[Layout.ModelSpaceName].AssociatedBlock;
+            var modelSpace = document.ModelSpace;
             foreach (var (tag, anchorX, alignment) in alignments)
             {
-                modelSpace.AttributeDefinitions.Add(new AttributeDefinition(tag, 10, netDxf.Tables.TextStyle.Default)
+                modelSpace.Entities.Add(new DxfTestAttributeDefinition(tag, 10, DxfTestTextStyle.Default)
                 {
                     Value = tag,
                     Position = new DxfVector3(anchorX, 20, 0),
@@ -1397,9 +1500,9 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var document = DxfDocument.Load(path);
+            var document = DxfReader.Read(path);
             Assert.NotNull(document);
-            var definitions = document!.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Values
+            var definitions = document!.Layouts[ACadSharp.Objects.Layout.ModelLayoutName].AssociatedBlock.AttributeDefinitions
                 .ToDictionary(definition => definition.Tag, StringComparer.OrdinalIgnoreCase);
             var outcome = DXFLoader.Load(path);
 
@@ -1409,8 +1512,8 @@ public sealed class DxfLoaderTests
                 foreach (var (tag, anchorX, alignment) in alignments)
                 {
                     var definition = definitions[tag];
-                    Assert.Equal(alignment, definition.Alignment);
-                    var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == definition.Handle);
+                    Assert.Equal(alignment, definition.GetAlignment());
+                    var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == Handle(definition.Handle));
                     var bounds = entity.AABB;
                     Assert.True(bounds.IsValid);
                     var geometry = FontLoader.GetFontGeometry(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
@@ -1446,7 +1549,7 @@ public sealed class DxfLoaderTests
         const string tag = "ALIGNED_ATTDEF";
         var path = Save(document =>
         {
-            var definition = new AttributeDefinition(tag, 10, netDxf.Tables.TextStyle.Default)
+            var definition = new DxfTestAttributeDefinition(tag, 10, DxfTestTextStyle.Default)
             {
                 Value = "ATTRIBUTE DEFINITION",
                 Position = new DxfVector3(10, 20, 0),
@@ -1454,23 +1557,23 @@ public sealed class DxfLoaderTests
                 Alignment = alignment,
                 Normal = new DxfVector3(0, 0, -1)
             };
-            document.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Add(definition);
+            document.ModelSpace.Entities.Add(definition);
         });
 
         try
         {
             var normal = new DxfVector3(0, 0, -1);
-            var source = DxfDocument.Load(path);
+            var source = DxfReader.Read(path);
             Assert.NotNull(source);
-            var definition = Assert.Single(source!.Layouts[Layout.ModelSpaceName].AssociatedBlock.AttributeDefinitions.Values);
-            var rawStart = netDxf.MathHelper.Transform(definition.Position, normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var definition = Assert.Single(source!.ModelSpace.AttributeDefinitions);
+            var rawStart = definition.InsertPoint;
             var rawEnd = rawStart + new DxfVector3(100, 50, 0);
             SetRawEntityGroups(path, "ATTDEF", 2, tag,
                 (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
                 (72, horizontalAlignment), (210, normal.X), (220, normal.Y), (230, normal.Z));
 
-            var expectedStart = definition.Position;
-            var expectedEnd = netDxf.MathHelper.Transform(rawEnd, normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var expectedStart = DxfGeometryTransform.OcsToWorld(definition.InsertPoint, normal);
+            var expectedEnd = DxfGeometryTransform.OcsToWorld(rawEnd, normal);
             var spans = MeasureAlignedTextSpans(path, expectedStart, expectedEnd, normal);
 
             Assert.True(spans.AxisSpan > 100, $"Expected {alignment} ATTDEF to span its aligned endpoints, got {spans.AxisSpan:F2}.");
@@ -1491,18 +1594,18 @@ public sealed class DxfLoaderTests
         const string value = "INSERT ATTRIBUTE";
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("AlignedAttributeSimplex", "simplex.shx");
+            var style = new DxfTestTextStyle("AlignedAttributeSimplex", "simplex.shx");
             document.TextStyles.Add(style);
-            var block = new Block("AlignedAttributeBlock");
-            block.AttributeDefinitions.Add(new AttributeDefinition("TAG", 10, style)
+            var block = new DxfTestBlock("AlignedAttributeBlock");
+            block.Entities.Add(new DxfTestAttributeDefinition("TAG", 10, style)
             {
                 Value = value,
                 Position = DxfVector3.Zero,
                 Width = 20,
                 Alignment = alignment
             });
-            document.Blocks.Add(block);
-            document.Entities.Add(new Insert(block, new DxfVector3(10, 20, 0))
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(10, 20, 0))
             {
                 ColumnCount = 2,
                 ColumnSpacing = 1000
@@ -1511,27 +1614,27 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path);
+            var source = DxfReader.Read(path);
             Assert.NotNull(source);
-            var insert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var insert = Assert.Single(source!.Entities.OfType<Insert>());
             var attribute = Assert.Single(insert.Attributes);
-            var rawStart = netDxf.MathHelper.Transform(attribute.Position, attribute.Normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var rawStart = DxfGeometryTransform.WorldToOcs(attribute.InsertPoint, attribute.Normal);
             var rawEnd = rawStart + new DxfVector3(100, 50, 0);
             SetRawEntityGroups(path, "ATTRIB", 1, value,
                 (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
                 (50, Math.Atan2(50, 100) * 180 / Math.PI), (72, horizontalAlignment));
 
-            var expectedStart = attribute.Position;
-            var expectedEnd = netDxf.MathHelper.Transform(rawEnd, attribute.Normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var expectedStart = attribute.InsertPoint;
+            var expectedEnd = DxfGeometryTransform.OcsToWorld(rawEnd, attribute.Normal);
             var arrayOffset = insert.GetTransformation() * new DxfVector3(insert.ColumnSpacing, 0, 0);
 
-            var parsedSource = DxfDocument.Load(path);
+            var parsedSource = DxfReader.Read(path);
             Assert.NotNull(parsedSource);
-            var parsedInsert = Assert.Single(parsedSource!.Entities.All.OfType<Insert>());
+            var parsedInsert = Assert.Single(parsedSource!.Entities.OfType<Insert>());
             var parsedAttribute = Assert.Single(parsedInsert.Attributes);
             Assert.Equal(expectedEnd, parsedAttribute.AlignmentPoint);
             var explodedSecondCellAttribute = Assert.Single(
-                parsedInsert.Explode(0, 1).OfType<Text>(),
+                parsedInsert.Explode(0, 1).OfType<AttributeEntity>(),
                 text => text.Value == value);
             Assert.Equal(expectedEnd + arrayOffset, explodedSecondCellAttribute.AlignmentPoint);
 
@@ -1551,7 +1654,7 @@ public sealed class DxfLoaderTests
                 var side = GpuVector3.Cross(normal, axis);
                 side.Normalize();
                 var origin = new GpuVector3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
-                var baselineLength = (expectedEnd - expectedStart).Modulus();
+                var baselineLength = (expectedEnd - expectedStart).GetLength();
                 var sideOffset = GpuVector3.Dot(new GpuVector3((float)arrayOffset.X, (float)arrayOffset.Y, (float)arrayOffset.Z), side);
 
                 foreach (var (cellIndex, expectedSideOffset) in new[] { (0, 0f), (1, sideOffset) })
@@ -1586,36 +1689,41 @@ public sealed class DxfLoaderTests
     {
         const string value = "ATTRIBUTE WIDTH FALLBACK";
         const double expectedWidth = 80;
+        var expectedWidthFactor = expectedWidth / FontLoader.MeasureAdvanceWidth(
+            value,
+            SimplexShxFont.FontName,
+            string.Empty,
+            10);
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("FallbackAlignedAttributeSimplex", "simplex.shx");
+            var style = new DxfTestTextStyle("FallbackAlignedAttributeSimplex", "simplex.shx");
             document.TextStyles.Add(style);
-            var block = new Block("FallbackAlignedAttributeBlock");
-            block.AttributeDefinitions.Add(new AttributeDefinition("TAG", 10, style)
+            var block = new DxfTestBlock("FallbackAlignedAttributeBlock");
+            block.Entities.Add(new DxfTestAttributeDefinition("TAG", 10, style)
             {
                 Value = value,
                 Position = DxfVector3.Zero,
-                Width = expectedWidth,
+                WidthFactor = expectedWidthFactor,
                 Alignment = alignment
             });
-            document.Blocks.Add(block);
-            document.Entities.Add(new Insert(block, DxfVector3.Zero));
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, DxfVector3.Zero));
         });
 
         try
         {
-            var source = DxfDocument.Load(path);
+            var source = DxfReader.Read(path);
             Assert.NotNull(source);
-            var insert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var insert = Assert.Single(source!.Entities.OfType<Insert>());
             var attribute = Assert.Single(insert.Attributes);
-            Assert.Equal(expectedWidth, attribute.Width);
+            Assert.Equal(expectedWidthFactor, attribute.WidthFactor, 6);
             SetRawEntityGroups(path, "ATTRIB", 1, value, (72, horizontalAlignment));
             RemoveRawEntityGroups(path, "ATTRIB", 1, value, 11, 21, 31);
 
-            var fallbackSource = DxfDocument.Load(path);
+            var fallbackSource = DxfReader.Read(path);
             Assert.NotNull(fallbackSource);
-            var fallbackAttribute = Assert.Single(Assert.Single(fallbackSource!.Entities.All.OfType<Insert>()).Attributes);
-            Assert.True(fallbackAttribute.Width > 0);
+            var fallbackAttribute = Assert.Single(Assert.Single(fallbackSource!.Entities.OfType<Insert>()).Attributes);
+            Assert.True(fallbackAttribute.WidthFactor > 0);
 
             var outcome = DXFLoader.Load(path);
             try
@@ -1625,10 +1733,10 @@ public sealed class DxfLoaderTests
                 var vertices = GetTextMeshRanges(outcome.Scene, entity).SelectMany(range => range).ToArray();
                 Assert.NotEmpty(vertices);
 
-                var origin = new GpuVector3((float)fallbackAttribute.Position.X, (float)fallbackAttribute.Position.Y, (float)fallbackAttribute.Position.Z);
+                var origin = new GpuVector3((float)fallbackAttribute.InsertPoint.X, (float)fallbackAttribute.InsertPoint.Y, (float)fallbackAttribute.InsertPoint.Z);
                 var projections = vertices.Select(point => GpuVector3.Dot(point - origin, GpuVector3.UnitX)).ToArray();
                 var width = projections.Max() - projections.Min();
-                Assert.InRange(width, (float)(fallbackAttribute.Width * 0.75), (float)(fallbackAttribute.Width * 1.25));
+                Assert.InRange(width, (float)(expectedWidth * 0.75), (float)(expectedWidth * 1.25));
             }
             finally
             {
@@ -1649,27 +1757,27 @@ public sealed class DxfLoaderTests
         const string value = "NESTED ATTRIBUTE";
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("NestedAlignedAttributeSimplex", "simplex.shx");
+            var style = new DxfTestTextStyle("NestedAlignedAttributeSimplex", "simplex.shx");
             document.TextStyles.Add(style);
-            var innerBlock = new Block("NestedAlignedAttributeBlock");
-            innerBlock.AttributeDefinitions.Add(new AttributeDefinition("INNER", 10, style)
+            var innerBlock = new DxfTestBlock("NestedAlignedAttributeBlock");
+            innerBlock.Entities.Add(new DxfTestAttributeDefinition("INNER", 10, style)
             {
                 Value = value,
                 Position = DxfVector3.Zero,
                 Width = 20,
                 Alignment = alignment
             });
-            document.Blocks.Add(innerBlock);
+            document.BlockRecords.Add(innerBlock);
 
-            var outerBlock = new Block("OuterAlignedAttributeBlock");
-            outerBlock.AttributeDefinitions.Add(new AttributeDefinition("ROOT", 5, style)
+            var outerBlock = new DxfTestBlock("OuterAlignedAttributeBlock");
+            outerBlock.Entities.Add(new DxfTestAttributeDefinition("ROOT", 5, style)
             {
                 Value = "ROOT",
                 Position = DxfVector3.Zero
             });
-            outerBlock.Entities.Add(new Insert(innerBlock, new DxfVector3(20, 0, 0)));
-            document.Blocks.Add(outerBlock);
-            document.Entities.Add(new Insert(outerBlock, new DxfVector3(100, 200, 0))
+            outerBlock.Entities.Add(new DxfTestInsert(innerBlock, new DxfVector3(20, 0, 0)));
+            document.BlockRecords.Add(outerBlock);
+            document.Entities.Add(new DxfTestInsert(outerBlock, new DxfVector3(100, 200, 0))
             {
                 Rotation = 90,
                 Scale = new DxfVector3(2, 1, 1)
@@ -1678,21 +1786,21 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path);
+            var source = DxfReader.Read(path);
             Assert.NotNull(source);
-            var rootInsert = Assert.Single(source!.Entities.All.OfType<Insert>());
+            var rootInsert = Assert.Single(source!.Entities.OfType<Insert>());
             var nestedInsert = Assert.Single(rootInsert.Block!.Entities.OfType<Insert>());
             var attribute = Assert.Single(nestedInsert.Attributes);
-            var rawStart = netDxf.MathHelper.Transform(attribute.Position, attribute.Normal, netDxf.CoordinateSystem.World, netDxf.CoordinateSystem.Object);
+            var rawStart = DxfGeometryTransform.WorldToOcs(attribute.InsertPoint, attribute.Normal);
             var rawEnd = rawStart + new DxfVector3(100, 50, 0);
             SetRawEntityGroups(path, "ATTRIB", 1, value,
                 (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
                 (72, horizontalAlignment));
 
             var insertionTransform = rootInsert.GetTransformation();
-            var translation = rootInsert.Position - insertionTransform * rootInsert.Block.Origin;
-            var expectedStart = insertionTransform * attribute.Position + translation;
-            var localEnd = netDxf.MathHelper.Transform(rawEnd, attribute.Normal, netDxf.CoordinateSystem.Object, netDxf.CoordinateSystem.World);
+            var translation = rootInsert.InsertPoint - insertionTransform * rootInsert.Block.BlockEntity.BasePoint;
+            var expectedStart = insertionTransform * attribute.InsertPoint + translation;
+            var localEnd = DxfGeometryTransform.OcsToWorld(rawEnd, attribute.Normal);
             var expectedEnd = insertionTransform * localEnd + translation;
             var outcome = DXFLoader.Load(path);
 
@@ -1720,7 +1828,7 @@ public sealed class DxfLoaderTests
                 var projections = nestedVertices.Select(point => GpuVector3.Dot(point - origin, axis)).ToArray();
                 Assert.True(projections.Max() > baselineLength - 10,
                     $"Nested {alignment} attribute did not reach its transformed endpoint: handle={attribute.Handle}, " +
-                    $"source=({attribute.Position.X:F2},{attribute.Position.Y:F2}), start=({expectedStart.X:F2},{expectedStart.Y:F2}), " +
+                    $"source=({attribute.InsertPoint.X:F2},{attribute.InsertPoint.Y:F2}), start=({expectedStart.X:F2},{expectedStart.Y:F2}), " +
                     $"end=({expectedEnd.X:F2},{expectedEnd.Y:F2}), projection=[{projections.Min():F2},{projections.Max():F2}].");
                 Assert.True(projections.Max() - projections.Min() > baselineLength * 0.8f,
                     $"Nested {alignment} attribute span was not scaled to its transformed endpoints.");
@@ -1742,10 +1850,10 @@ public sealed class DxfLoaderTests
     [InlineData(25.0)]
     public void TopRightTextUsesTheLastGlyphExtentAndProjectsObliqueGlyphsFromTheBaseline(double obliqueAngle)
     {
-        var text = new Text("X", new netDxf.Vector2(100, 50), 10)
+        var text = new Text("X", new DxfVector2(100, 50), 10)
         {
             Alignment = TextAlignment.TopRight,
-            Style = new netDxf.Tables.TextStyle("TopRightSimplex", "simplex.shx"),
+            Style = new DxfTestTextStyle("TopRightSimplex", "simplex.shx"),
             ObliqueAngle = obliqueAngle
         };
         var path = Save(document =>
@@ -1786,7 +1894,7 @@ public sealed class DxfLoaderTests
     public void LegacyMiddleAlignmentUsesTheFontBaselineMetrics()
     {
         const float height = 25f;
-        var style = new netDxf.Tables.TextStyle("LegacyMiddleSimplex", "simplex.shx");
+        var style = new DxfTestTextStyle("LegacyMiddleSimplex", "simplex.shx");
         var withDescender = LoadMiddleBaseline("Xxp middle", height, style);
         var capitals = LoadMiddleBaseline("XXX", height, style);
         var expected = -(height - FontLoader.GetBaselineDescent("Xxp middle", SimplexShxFont.FontName, "FangSong", height)) / 2.0;
@@ -1794,9 +1902,9 @@ public sealed class DxfLoaderTests
         Assert.InRange(Math.Abs(withDescender - expected), 0, 0.01);
         Assert.InRange(Math.Abs(capitals - expected), 0, 0.01);
 
-        double LoadMiddleBaseline(string value, float height, netDxf.Tables.TextStyle style)
+        double LoadMiddleBaseline(string value, float height, DxfTestTextStyle style)
         {
-            var text = new Text(value, netDxf.Vector2.Zero, height)
+            var text = new Text(value, DxfVector2.Zero, height)
             {
                 Alignment = TextAlignment.Middle,
                 Style = style
@@ -1810,8 +1918,8 @@ public sealed class DxfLoaderTests
     public void MiddleAlignedTextPutsTheBaselineHalfATextHeightBelowTheAlignmentPoint()
     {
         const float height = 25f;
-        var style = new netDxf.Tables.TextStyle("MiddleSimplex", "simplex.shx");
-        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        var style = new DxfTestTextStyle("MiddleSimplex", "simplex.shx");
+        var text = new Text("Xpba text", DxfVector2.Zero, height)
         {
             Alignment = TextAlignment.MiddleLeft,
             Style = style
@@ -1826,8 +1934,8 @@ public sealed class DxfLoaderTests
     public void TopAlignedTextPutsTheBaselineOneTextHeightBelowTheAlignmentPoint()
     {
         const float height = 25f;
-        var style = new netDxf.Tables.TextStyle("TopSimplex", "simplex.shx");
-        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        var style = new DxfTestTextStyle("TopSimplex", "simplex.shx");
+        var text = new Text("Xpba text", DxfVector2.Zero, height)
         {
             Alignment = TextAlignment.TopLeft,
             Style = style
@@ -1842,8 +1950,8 @@ public sealed class DxfLoaderTests
     public void BottomAlignedShapeTextRaisesTheBaselineByTheFontHeaderDescent()
     {
         const float height = 25f;
-        var style = new netDxf.Tables.TextStyle("BottomSimplex", "simplex.shx");
-        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        var style = new DxfTestTextStyle("BottomSimplex", "simplex.shx");
+        var text = new Text("Xpba text", DxfVector2.Zero, height)
         {
             Alignment = TextAlignment.BottomLeft,
             Style = style
@@ -1864,8 +1972,8 @@ public sealed class DxfLoaderTests
     public void BottomAlignedOutlineTextRaisesTheBaselineByTheCellDescent()
     {
         const float height = 25f;
-        var style = new netDxf.Tables.TextStyle("BottomArial", "Arial", netDxf.Tables.FontStyle.Regular);
-        var text = new Text("Xpba text", netDxf.Vector2.Zero, height)
+        var style = new DxfTestTextStyle("BottomArial", "Arial", FontStyle.Regular);
+        var text = new Text("Xpba text", DxfVector2.Zero, height)
         {
             Alignment = TextAlignment.BottomLeft,
             Style = style
@@ -1884,13 +1992,13 @@ public sealed class DxfLoaderTests
     public void ObliqueTextShearsAroundTheBaseline(double obliqueAngle)
     {
         const float height = 10f;
-        var upright = LoadTextGeometry(new Text("A", netDxf.Vector2.Zero, height)
+        var upright = LoadTextGeometry(new Text("A", DxfVector2.Zero, height)
         {
-            Style = new netDxf.Tables.TextStyle("ObliqueUpright", "simplex.shx")
+            Style = new DxfTestTextStyle("ObliqueUpright", "simplex.shx")
         });
-        var slanted = LoadTextGeometry(new Text("A", netDxf.Vector2.Zero, height)
+        var slanted = LoadTextGeometry(new Text("A", DxfVector2.Zero, height)
         {
-            Style = new netDxf.Tables.TextStyle("ObliqueSlanted", "simplex.shx"),
+            Style = new DxfTestTextStyle("ObliqueSlanted", "simplex.shx"),
             ObliqueAngle = obliqueAngle
         });
 
@@ -1911,9 +2019,9 @@ public sealed class DxfLoaderTests
     public void StackedObliqueWalksLowerCharactersOffTheColumnAxis(double obliqueAngle)
     {
         const float height = 10f;
-        var meshes = LoadTextMeshes(new Text("II", netDxf.Vector2.Zero, height)
+        var meshes = LoadTextMeshes(new Text("II", DxfVector2.Zero, height)
         {
-            Style = new netDxf.Tables.TextStyle(obliqueAngle > 0 ? "StackedObliquePos" : "StackedObliqueNeg", "simplex.shx") { IsVertical = true },
+            Style = new DxfTestTextStyle(obliqueAngle > 0 ? "StackedObliquePos" : "StackedObliqueNeg", "simplex.shx") { IsVertical = true },
             ObliqueAngle = obliqueAngle
         });
         Assert.Equal(2, meshes.Length);
@@ -1930,8 +2038,8 @@ public sealed class DxfLoaderTests
     public void StackedShxTextPlacesCharactersDownFromTheFirstGlyphTop()
     {
         const float height = 10f;
-        var style = new netDxf.Tables.TextStyle("StackedSimplex", "simplex.shx") { IsVertical = true };
-        var meshes = LoadTextMeshes(new Text("ABC", netDxf.Vector2.Zero, height) { Style = style });
+        var style = new DxfTestTextStyle("StackedSimplex", "simplex.shx") { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("ABC", DxfVector2.Zero, height) { Style = style });
         Assert.Equal(3, meshes.Length);
 
         var ordered = meshes
@@ -1955,8 +2063,8 @@ public sealed class DxfLoaderTests
     public void StackedOutlineTextAdvancesOneEmPerCharacter()
     {
         const float height = 20f;
-        var style = new netDxf.Tables.TextStyle("StackedArial", "Arial", netDxf.Tables.FontStyle.Regular) { IsVertical = true };
-        var meshes = LoadTextMeshes(new Text("AB", netDxf.Vector2.Zero, height) { Style = style });
+        var style = new DxfTestTextStyle("StackedArial", "Arial", FontStyle.Regular) { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("AB", DxfVector2.Zero, height) { Style = style });
         Assert.Equal(2, meshes.Length);
 
         var ordered = meshes
@@ -1973,8 +2081,8 @@ public sealed class DxfLoaderTests
     public void StackedLeftCenterAndRightPlaceTheColumnAtDifferentHeights(TextAlignment alignment, double travelFraction)
     {
         const float height = 10f;
-        var style = new netDxf.Tables.TextStyle($"Stacked{alignment}", "simplex.shx") { IsVertical = true };
-        var meshes = LoadTextMeshes(new Text("ABC", netDxf.Vector2.Zero, height)
+        var style = new DxfTestTextStyle($"Stacked{alignment}", "simplex.shx") { IsVertical = true };
+        var meshes = LoadTextMeshes(new Text("ABC", DxfVector2.Zero, height)
         {
             Style = style,
             Alignment = alignment
@@ -1992,8 +2100,8 @@ public sealed class DxfLoaderTests
     [Fact]
     public void StackedTextUpsideDownReflectsAroundTheInsertionPoint()
     {
-        var insertionPoint = new netDxf.Vector2(10, 20);
-        var style = new netDxf.Tables.TextStyle("StackedMirrorSimplex", "simplex.shx") { IsVertical = true };
+        var insertionPoint = new DxfVector2(10, 20);
+        var style = new DxfTestTextStyle("StackedMirrorSimplex", "simplex.shx") { IsVertical = true };
         var original = LoadTextGeometry(new Text("ABC", insertionPoint, 8)
         {
             Style = style,
@@ -2063,12 +2171,12 @@ public sealed class DxfLoaderTests
             var path = Save(document =>
             {
                 var style = fontFamilyName == null
-                    ? new netDxf.Tables.TextStyle("FontFallback", fontFile)
-                    : new netDxf.Tables.TextStyle("FontFallback", fontFamilyName, netDxf.Tables.FontStyle.Regular);
+                    ? new DxfTestTextStyle("FontFallback", fontFile)
+                    : new DxfTestTextStyle("FontFallback", fontFamilyName, FontStyle.Regular);
                 if (bigFont != null)
                     style.BigFont = bigFont;
                 document.TextStyles.Add(style);
-                document.Entities.Add(new Text("骑", new netDxf.Vector2(0, 0), 10) { Style = style });
+                document.Entities.Add(new Text("骑", new DxfVector2(0, 0), 10) { Style = style });
             });
 
             try
@@ -2109,14 +2217,14 @@ public sealed class DxfLoaderTests
         if (!FontLoader.HasFont(latinFont) || !FontLoader.HasFont(cjkFont))
             return;
 
-        var style = new netDxf.Tables.TextStyle("MixedFontRuns", fontFile);
+        var style = new DxfTestTextStyle("MixedFontRuns", fontFile);
         if (bigFont != null)
             style.BigFont = bigFont;
         var value = "CAD骑";
         var path = Save(document =>
         {
             document.TextStyles.Add(style);
-            document.Entities.Add(new Text(value, new netDxf.Vector2(0, 0), 10) { Style = style });
+            document.Entities.Add(new Text(value, new DxfVector2(0, 0), 10) { Style = style });
         });
 
         try
@@ -2255,9 +2363,9 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            var style = new DxfTestTextStyle("ArialOutline", "arial.ttf");
             document.TextStyles.Add(style);
-            document.Entities.Add(new Text("O", new netDxf.Vector2(0, 0), 20) { Style = style });
+            document.Entities.Add(new Text("O", new DxfVector2(0, 0), 20) { Style = style });
         });
 
         try
@@ -2292,9 +2400,9 @@ public sealed class DxfLoaderTests
 
         try
         {
-            var source = DxfDocument.Load(path)!;
-            var xHandle = source.Entities.All.OfType<Text>().Single(text => text.Value == "x").Handle;
-            var gHandle = source.Entities.All.OfType<Text>().Single(text => text.Value == "g").Handle;
+            var source = DxfReader.Read(path)!;
+            var xHandle = source.Entities.OfType<TextEntity>().Single(text => text.Value == "x").Handle;
+            var gHandle = source.Entities.OfType<TextEntity>().Single(text => text.Value == "g").Handle;
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
@@ -2311,8 +2419,8 @@ public sealed class DxfLoaderTests
                 return points.Min(point => point.Y);
             }
 
-            Assert.InRange(MinY(xHandle!), -0.6f, 0.01f);
-            Assert.True(MinY(gHandle!) < -1f, "The descender in 'g' should extend below the insertion baseline.");
+            Assert.InRange(MinY(Handle(xHandle)), -0.6f, 0.01f);
+            Assert.True(MinY(Handle(gHandle)) < -1f, "The descender in 'g' should extend below the insertion baseline.");
         }
         finally
         {
@@ -2325,9 +2433,9 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            var style = new DxfTestTextStyle("ArialOutline", "arial.ttf");
             document.TextStyles.Add(style);
-            document.Entities.Add(new MText(@"First\PSecond", new netDxf.Vector2(10, 20), 5)
+            document.Entities.Add(new MText(@"First\PSecond", new DxfVector2(10, 20), 5)
             {
                 AttachmentPoint = MTextAttachmentPoint.MiddleCenter,
                 Style = style
@@ -2417,8 +2525,8 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextPreservesRepeatedSpacesWhenWrapped()
     {
-        var singleSpace = LoadTextGeometry(new MText("A B", new netDxf.Vector2(10, 20), 10, 100));
-        var repeatedSpaces = LoadTextGeometry(new MText("A   B", new netDxf.Vector2(10, 20), 10, 100));
+        var singleSpace = LoadTextGeometry(new MText("A B", new DxfVector2(10, 20), 10, 100));
+        var repeatedSpaces = LoadTextGeometry(new MText("A   B", new DxfVector2(10, 20), 10, 100));
 
         Assert.True(
             repeatedSpaces.Max(vertex => vertex.X) > singleSpace.Max(vertex => vertex.X),
@@ -2430,8 +2538,8 @@ public sealed class DxfLoaderTests
     {
         const double textHeight = 100;
         const double rectangleWidth = 375.0425161308194;
-        var style = new netDxf.Tables.TextStyle("LeadingSpaces", "simplex.shx");
-        var insertionPoint = new netDxf.Vector2(295.9263634883281, 2547.839036974598);
+        var style = new DxfTestTextStyle("LeadingSpaces", "simplex.shx");
+        var insertionPoint = new DxfVector2(295.9263634883281, 2547.839036974598);
         var spacedText = new MText(new string(' ', 23) + "spc" + new string(' ', 23) + "def", insertionPoint, textHeight, rectangleWidth)
         {
             AttachmentPoint = MTextAttachmentPoint.TopLeft,
@@ -2452,8 +2560,8 @@ public sealed class DxfLoaderTests
         const float height = 10;
         var wideGlyphWidth = FontLoader.MeasureBounds("W", "Arial", "FangSong", height).Width;
         var rectangleWidth = wideGlyphWidth * 1.3f;
-        var style = new netDxf.Tables.TextStyle("ArialWrap", "Arial", netDxf.Tables.FontStyle.Regular);
-        var geometry = LoadTextGeometry(new MText("ABCD", new netDxf.Vector2(10, 20), height, rectangleWidth)
+        var style = new DxfTestTextStyle("ArialWrap", "Arial", FontStyle.Regular);
+        var geometry = LoadTextGeometry(new MText("ABCD", new DxfVector2(10, 20), height, rectangleWidth)
         {
             Style = style
         });
@@ -2469,7 +2577,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextTopToBottomDrawingDirectionCreatesVerticalText()
     {
-        var path = Save(document => document.Entities.Add(new MText("AB", new netDxf.Vector2(10, 20), 10)
+        var path = Save(document => document.Entities.Add(new MText("AB", new DxfVector2(10, 20), 10)
         {
             DrawingDirection = MTextDrawingDirection.TopToBottom
         }));
@@ -2504,14 +2612,14 @@ public sealed class DxfLoaderTests
     public void MTextUsesFiveThirdsDefaultPitchForAllFontsAndFormattingPaths(string fontFile, bool richFormatting)
     {
         const double textHeight = 10;
-        var style = new netDxf.Tables.TextStyle("LinePitch", fontFile);
+        var style = new DxfTestTextStyle("LinePitch", fontFile);
         var oneLineValue = richFormatting ? @"{\C1;A}" : "A";
         var twoLinesValue = richFormatting ? @"{\C1;A}\P{\C1;A}" : @"A\PA";
-        var oneLine = LoadTextGeometry(new MText(oneLineValue, new netDxf.Vector2(10, 20), textHeight)
+        var oneLine = LoadTextGeometry(new MText(oneLineValue, new DxfVector2(10, 20), textHeight)
         {
             Style = style
         });
-        var twoLines = LoadTextGeometry(new MText(twoLinesValue, new netDxf.Vector2(10, 20), textHeight)
+        var twoLines = LoadTextGeometry(new MText(twoLinesValue, new DxfVector2(10, 20), textHeight)
         {
             Style = style
         });
@@ -2526,11 +2634,11 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            var style = new DxfTestTextStyle("ArialOutline", "arial.ttf");
             document.TextStyles.Add(style);
             document.Entities.Add(new MText(
                 @"{\C1;Left}\P\pxqr;{\C3;Right}\P\pxqc;{\C5;Center}\P{\C2;\H2x;Large}",
-                new netDxf.Vector2(10, 20),
+                new DxfVector2(10, 20),
                 5,
                 80) { Style = style });
         });
@@ -2549,7 +2657,7 @@ public sealed class DxfLoaderTests
 
             (float MinX, float MaxX, float MinY, float MaxY) BoundsForAci(short index)
             {
-                var color = netDxf.AciColor.FromCadIndex(index).ToColor();
+                var color = AciColor.FromCadIndex(index).ToColor();
                 var expected = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
                 var vertices = meshes
                     .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == expected)
@@ -2583,11 +2691,11 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var style = new netDxf.Tables.TextStyle("ArialOutline", "arial.ttf");
+            var style = new DxfTestTextStyle("ArialOutline", "arial.ttf");
             document.TextStyles.Add(style);
             document.Entities.Add(new MText(
                 @"{\C1;first second third fourth fifth}",
-                new netDxf.Vector2(10, 20),
+                new DxfVector2(10, 20),
                 5,
                 100) { Style = style });
         });
@@ -2648,7 +2756,7 @@ public sealed class DxfLoaderTests
 
             foreach (short aciIndex in new short[] { 1, 2, 3, 4, 5 })
             {
-                var color = netDxf.AciColor.FromCadIndex(aciIndex).ToColor();
+                var color = AciColor.FromCadIndex(aciIndex).ToColor();
                 var expected = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
                 Assert.Contains(textMeshes, mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == expected);
             }
@@ -2682,9 +2790,9 @@ public sealed class DxfLoaderTests
     public void ComplexMTextNegativeNormalMirrorsGlyphsAcrossItsBaseline()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "mtext_complex_inline_codes.dxf");
-        var document = DxfDocument.Load(path)!;
-        var upright = Assert.Single(document.Entities.All.OfType<MText>(), item => item.Handle == "9A");
-        var mirrored = Assert.Single(document.Entities.All.OfType<MText>(), item => item.Handle == "E1");
+        var document = DxfReader.Read(path)!;
+        var upright = Assert.Single(document.Entities.OfType<ACadSharp.Entities.MText>(), item => Handle(item.Handle) == "9A");
+        var mirrored = Assert.Single(document.Entities.OfType<ACadSharp.Entities.MText>(), item => Handle(item.Handle) == "E1");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -2711,8 +2819,8 @@ public sealed class DxfLoaderTests
             for (var index = 0; index < uprightVertices.Length; index++)
             {
                 var expected = new GpuVector3(
-                    uprightVertices[index].X - (float)upright.Position.X + (float)mirrored.Position.X,
-                    (float)mirrored.Position.Y - (uprightVertices[index].Y - (float)upright.Position.Y),
+                    uprightVertices[index].X - (float)upright.InsertPoint.X + (float)mirrored.InsertPoint.X,
+                    (float)mirrored.InsertPoint.Y - (uprightVertices[index].Y - (float)upright.InsertPoint.Y),
                     uprightVertices[index].Z);
                 Assert.InRange(Math.Abs(expected.X - mirroredVertices[index].X), 0, 1e-3f);
                 Assert.InRange(Math.Abs(expected.Y - mirroredVertices[index].Y), 0, 1e-3f);
@@ -2728,8 +2836,8 @@ public sealed class DxfLoaderTests
     [Fact]
     public void TextNegativeNormalMirrorsItsGlyphsAcrossTheEntityPlane()
     {
-        var upright = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10));
-        var reversed = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10)
+        var upright = LoadTextGeometry(new Text("L", DxfVector2.Zero, 10));
+        var reversed = LoadTextGeometry(new Text("L", DxfVector2.Zero, 10)
         {
             Normal = new DxfVector3(0, 0, -1)
         });
@@ -2744,7 +2852,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void TextWithTiltedNormalRendersInItsThreeDimensionalPlane()
     {
-        var vertices = LoadTextGeometry(new Text("L", netDxf.Vector2.Zero, 10)
+        var vertices = LoadTextGeometry(new Text("L", DxfVector2.Zero, 10)
         {
             Normal = new DxfVector3(0, 1, 0)
         });
@@ -2757,7 +2865,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextWithTiltedNormalRendersInItsThreeDimensionalPlane()
     {
-        var vertices = LoadTextGeometry(new MText("L", netDxf.Vector2.Zero, 10)
+        var vertices = LoadTextGeometry(new MText("L", DxfVector2.Zero, 10)
         {
             Normal = new DxfVector3(0, 1, 0)
         });
@@ -2771,14 +2879,14 @@ public sealed class DxfLoaderTests
     public void AlignedTextTransformsItsRawOcsAlignmentPointToWorldCoordinates()
     {
         var path = Save(document =>
-            document.Entities.Add(new Text("ABCDEFGHIJKL", netDxf.Vector2.Zero, 10)));
+            document.Entities.Add(new Text("ABCDEFGHIJKL", DxfVector2.Zero, 10)));
         var normal = new DxfVector3(0, 1, 0);
         var rawInsertion = new DxfVector3(1, 2, 3);
         var rawAlignment = new DxfVector3(101, 202, 3);
 
         try
         {
-            // DXF group 10/11 values are OCS; netDxf converts Text.Position to WCS when it reads the file.
+            // DXF group 10/11 values are OCS; the source fixture's parsed coordinates are compared in WCS.
             var lines = File.ReadAllLines(path).ToList();
             var textStart = Enumerable.Range(0, lines.Count - 1)
                 .Single(index => lines[index].Trim() == "0" && lines[index + 1].Trim() == "TEXT");
@@ -2817,16 +2925,8 @@ public sealed class DxfLoaderTests
             SetGroup(230, normal.Z);
             File.WriteAllLines(path, lines);
 
-            var expectedStart = netDxf.MathHelper.Transform(
-                rawInsertion,
-                normal,
-                netDxf.CoordinateSystem.Object,
-                netDxf.CoordinateSystem.World);
-            var expectedEnd = netDxf.MathHelper.Transform(
-                rawAlignment,
-                normal,
-                netDxf.CoordinateSystem.Object,
-                netDxf.CoordinateSystem.World);
+            var expectedStart = DxfGeometryTransform.OcsToWorld(rawInsertion, normal);
+            var expectedEnd = DxfGeometryTransform.OcsToWorld(rawAlignment, normal);
 
             var spans = MeasureAlignedTextSpans(path, expectedStart, expectedEnd, normal);
             Assert.True(spans.AxisSpan > 180, $"Expected aligned text along OCS X, got {spans.AxisSpan:F2} units.");
@@ -2844,10 +2944,10 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Polyline2D(
+            document.Entities.Add(new DxfTestPolyline2D(
             [
-                new Polyline2DVertex(1, 2),
-                new Polyline2DVertex(3, 2)
+                new DxfTestPolyline2DVertex(1, 2),
+                new DxfTestPolyline2DVertex(3, 2)
             ])
             {
                 Normal = new DxfVector3(0, 0, -1)
@@ -2914,7 +3014,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextColumnBreakPreservesTextAfterTheFirstColumn()
     {
-        var path = Save(document => document.Entities.Add(new MText(@"First\NSecond", new netDxf.Vector2(10, 20), 5)));
+        var path = Save(document => document.Entities.Add(new MText(@"First\NSecond", new DxfVector2(10, 20), 5)));
 
         try
         {
@@ -2942,7 +3042,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void MTextWithCaretEncodedBackslashLoadsWithoutAStyleDegradation()
     {
-        var path = Save(document => document.Entities.Add(new MText(@"\: abc^\def", new netDxf.Vector2(0, 0), 5)));
+        var path = Save(document => document.Entities.Add(new MText(@"\: abc^\def", new DxfVector2(0, 0), 5)));
 
         try
         {
@@ -3086,15 +3186,16 @@ public sealed class DxfLoaderTests
     {
         var boundary = new ClippingBoundary(new[]
         {
-            new netDxf.Vector2(10, 10),
-            new netDxf.Vector2(10, 0),
-            new netDxf.Vector2(0, 0),
-            new netDxf.Vector2(0, 10)
+            new DxfVector2(10, 10),
+            new DxfVector2(10, 0),
+            new DxfVector2(0, 0),
+            new DxfVector2(0, 10)
         });
         var wipeout = new Wipeout(boundary)
         {
-            Normal = new DxfVector3(0, 1, 0),
-            Elevation = 2
+            UVector = new DxfVector3(1, 0, 0),
+            VVector = new DxfVector3(0, 0, 1),
+            InsertPoint = new DxfVector3(0, 0, 2)
         };
         var path = Save(document => document.Entities.Add(wipeout));
 
@@ -3126,11 +3227,11 @@ public sealed class DxfLoaderTests
     [Fact]
     public void SolidHatchTessellationPreservesAnInteriorHole()
     {
-        var outer = new Polyline2D(
-            new[] { new netDxf.Vector2(0, 0), new netDxf.Vector2(100, 0), new netDxf.Vector2(100, 100), new netDxf.Vector2(0, 100) },
+        var outer = new DxfTestPolyline2D(
+            new[] { new DxfVector2(0, 0), new DxfVector2(100, 0), new DxfVector2(100, 100), new DxfVector2(0, 100) },
             true);
-        var inner = new Polyline2D(
-            new[] { new netDxf.Vector2(25, 25), new netDxf.Vector2(75, 25), new netDxf.Vector2(75, 75), new netDxf.Vector2(25, 75) },
+        var inner = new DxfTestPolyline2D(
+            new[] { new DxfVector2(25, 25), new DxfVector2(75, 25), new DxfVector2(75, 75), new DxfVector2(25, 75) },
             true);
         var pattern = HatchPattern.Solid;
         var hatch = new Hatch(
@@ -3176,10 +3277,12 @@ public sealed class DxfLoaderTests
     public void SolidOuterHatchFillsOnlyTheOutermostAreaInHatches1(string hatchHandle)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatches_1.dxf");
-        var document = DxfDocument.Load(path);
-        var hatch = Assert.Single(document.Entities.All.OfType<Hatch>(), entity => entity.Handle == hatchHandle);
-        var contours = hatch.BoundaryPaths
-            .Select(boundary => Assert.Single(boundary.Entities.OfType<Polyline2D>()))
+        var document = DxfReader.Read(path);
+        var hatch = Assert.Single(document.Entities.OfType<ACadSharp.Entities.Hatch>(), entity => Handle(entity.Handle) == hatchHandle);
+        var contours = hatch.Paths
+            .Select(boundary => boundary.GetPoints()
+                .Select(point => new DxfVector2(point.X, point.Y))
+                .ToArray())
             .ToArray();
         var expectedArea = Math.Abs(SignedArea(contours[0]));
         if (contours.Length > 1)
@@ -3208,14 +3311,13 @@ public sealed class DxfLoaderTests
             outcome.Scene?.Dispose();
         }
 
-        static double SignedArea(Polyline2D contour)
+        static double SignedArea(IReadOnlyList<DxfVector2> contour)
         {
-            var vertices = contour.Vertexes.Select(vertex => vertex.Position).ToArray();
             var area = 0.0;
-            for (var index = 0; index < vertices.Length; index++)
+            for (var index = 0; index < contour.Count; index++)
             {
-                var current = vertices[index];
-                var next = vertices[(index + 1) % vertices.Length];
+                var current = contour[index];
+                var next = contour[(index + 1) % contour.Count];
                 area += current.X * next.Y - next.X * current.Y;
             }
             return area / 2.0;
@@ -3232,7 +3334,7 @@ public sealed class DxfLoaderTests
             return path;
         }
 
-        var text = new MText("TEXT", new netDxf.Vector2(44, 56), 7);
+        var text = new MText("TEXT", new DxfVector2(44, 56), 7);
         var hatch = new Hatch(
             HatchPattern.Solid,
             [
@@ -3369,14 +3471,14 @@ public sealed class DxfLoaderTests
     [Fact]
     public void PatternHatchClipsItsPatternLinesToBoundary()
     {
-        var boundary = new Polyline2D(
-            new[] { new netDxf.Vector2(0, 0), new netDxf.Vector2(10, 0), new netDxf.Vector2(10, 10), new netDxf.Vector2(0, 10) },
+        var boundary = new DxfTestPolyline2D(
+            new[] { new DxfVector2(0, 0), new DxfVector2(10, 0), new DxfVector2(10, 10), new DxfVector2(0, 10) },
             true);
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 5)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 5)
         };
         var pattern = new HatchPattern("TEST", new[] { line });
         var hatch = new Hatch(pattern, new[] { new HatchBoundaryPath(new EntityObject[] { boundary }) }, false);
@@ -3418,12 +3520,12 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 20)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 20)
         };
         var pattern = new HatchPattern("OUT_OF_PHASE_TEST", [line])
         {
-            Origin = new netDxf.Vector2(0, 99)
+            Origin = new DxfVector2(0, 99)
         };
         var hatch = new Hatch(
             pattern,
@@ -3454,8 +3556,8 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(2, 4)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(2, 4)
         };
         line.DashPattern.AddRange([3, -2]);
         var hatch = new Hatch(
@@ -3486,8 +3588,8 @@ public sealed class DxfLoaderTests
         static HatchPatternLineDefinition Family(double angle) => new()
         {
             Angle = angle,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 5)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 5)
         };
 
         var hatch = new Hatch(
@@ -3517,13 +3619,13 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(2, 0),
-            Delta = new netDxf.Vector2(0, 5)
+            Origin = new DxfVector2(2, 0),
+            Delta = new DxfVector2(0, 5)
         };
         line.DashPattern.AddRange([3, -2]);
         var pattern = new HatchPattern("TRANSFORM_TEST", [line])
         {
-            Origin = new netDxf.Vector2(10, 0),
+            Origin = new DxfVector2(10, 0),
             Angle = 90,
             Scale = 2
         };
@@ -3552,8 +3654,8 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 5)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 5)
         };
         line.DashPattern.AddRange([20]);
         var hatch = new Hatch(
@@ -3589,8 +3691,8 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 1)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 1)
         };
         var hatch = new Hatch(
             new HatchPattern("CIRCLE_HOLE_TEST", [line]),
@@ -3627,8 +3729,8 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 5)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 5)
         };
         line.DashPattern.AddRange([0, -5]);
         var hatch = new Hatch(
@@ -3679,8 +3781,8 @@ public sealed class DxfLoaderTests
         var denseLine = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(0, 1)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(0, 1)
         };
         var dense = new Hatch(
             new HatchPattern("DENSE_TEST", [denseLine]),
@@ -3711,8 +3813,8 @@ public sealed class DxfLoaderTests
         var line = new HatchPatternLineDefinition
         {
             Angle = 0,
-            Origin = new netDxf.Vector2(0, 0),
-            Delta = new netDxf.Vector2(1, 0)
+            Origin = new DxfVector2(0, 0),
+            Delta = new DxfVector2(1, 0)
         };
         var hatch = new Hatch(
             new HatchPattern("ZERO_SPACING_TEST", [line]),
@@ -3739,15 +3841,15 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var dash = new netDxf.Tables.Linetype(
+            var dash = new DxfLineType(
                 "TEST_DASH",
-                new netDxf.Tables.LinetypeSegment[]
+                new DxfTestLineTypeSegment[]
                 {
-                    new netDxf.Tables.LinetypeSimpleSegment(5),
-                    new netDxf.Tables.LinetypeSimpleSegment(-5)
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
                 });
-            document.Linetypes.Add(dash);
-            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(20, 0, 0)) { Linetype = dash });
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(20, 0, 0)) { LineType = dash });
         });
 
         try
@@ -3779,7 +3881,7 @@ public sealed class DxfLoaderTests
         {
             var line = new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0))
             {
-                Transparency = new netDxf.Transparency(50)
+                Transparency = new Transparency(50)
             };
             document.Entities.Add(line);
         });
@@ -3804,9 +3906,9 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var layer = new netDxf.Tables.Layer("HalfTransparent")
+            var layer = new DxfTestLayer("HalfTransparent")
             {
-                Transparency = new netDxf.Transparency(50)
+                Transparency = new Transparency(50)
             };
             document.Layers.Add(layer);
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Layer = layer });
@@ -3832,8 +3934,8 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var frozen = new netDxf.Tables.Layer("Frozen") { IsFrozen = true };
-            var invisible = new netDxf.Tables.Layer("Invisible") { IsVisible = false };
+            var frozen = new DxfTestLayer("Frozen") { IsFrozen = true };
+            var invisible = new DxfTestLayer("Invisible") { IsVisible = false };
             document.Layers.Add(frozen);
             document.Layers.Add(invisible);
             document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)) { Layer = frozen });
@@ -3860,7 +3962,7 @@ public sealed class DxfLoaderTests
     [InlineData("mtext_columns_R2000.dxf", 1, 3, 20.0, 1.0)]
     [InlineData("mtext_columns_R2007.dxf", 2, 3, 20.0, 1.0)]
     [InlineData("mtext_columns_R2018.dxf", 2, 3, 20.0, 1.0)]
-    public void MTextColumnLayoutIsDecodedFromXDataAndEmbeddedObjects(
+    public void MTextColumnsAreReadFromEmbeddedObjectsAndLegacyXDataIsRetained(
         string fileName,
         int expectedColumnType,
         int expectedColumnCount,
@@ -3868,20 +3970,25 @@ public sealed class DxfLoaderTests
         double expectedGutter)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
-        var document = DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
-        var layouts = document!.Entities.All.OfType<MText>()
-            .Select(entity => entity.ColumnLayout)
-            .Where(layout => layout != null)
-            .ToArray();
-        Assert.NotEmpty(layouts);
-        Assert.Contains(layouts, layout => layout!.ColumnType == expectedColumnType && layout.ColumnCount == expectedColumnCount);
-        Assert.Contains(layouts, layout =>
-            Math.Abs(layout!.ColumnWidth - expectedWidth) < 1e-6 &&
-            Math.Abs(layout.GutterWidth - expectedGutter) < 1e-6);
-        Assert.Contains(layouts, layout => layout!.DefinedHeight > 0);
-        Assert.Contains(layouts, layout => layout!.ColumnHeights.Count == 3);
+        var entities = document!.Entities.OfType<ACadSharp.Entities.MText>().ToArray();
+        if (fileName == "mtext_columns_R2018.dxf")
+        {
+            var layouts = entities.Select(entity => entity.ColumnData).ToArray();
+            Assert.Contains(layouts, layout => (int)layout.ColumnType == expectedColumnType && layout.ColumnCount == expectedColumnCount);
+            Assert.Contains(layouts, layout =>
+                Math.Abs(layout.Width - expectedWidth) < 1e-6 &&
+                Math.Abs(layout.Gutter - expectedGutter) < 1e-6);
+            Assert.Contains(layouts, layout => layout.Heights.Count == 3);
+            return;
+        }
+
+        Assert.Contains(entities, entity =>
+            entity.ExtendedData.TryGet("ACAD", out var data) &&
+            data.Records.OfType<ExtendedDataString>().Any(record =>
+                record.Value == "ACAD_MTEXT_COLUMN_INFO_BEGIN"));
     }
 
     [Fact]
@@ -3893,25 +4000,25 @@ public sealed class DxfLoaderTests
 
         var path = Save(document =>
         {
-            var outer = new netDxf.Tables.Layer("Outer")
+            var outer = new DxfTestLayer("Outer")
             {
                 Color = new AciColor(1),
-                Lineweight = netDxf.Lineweight.W100
+                LineWeight = LineWeightType.W100
             };
-            var kept = new netDxf.Tables.Layer("Kept") { Color = new AciColor(5) };
+            var kept = new DxfTestLayer("Kept") { Color = new AciColor(5) };
             document.Layers.Add(outer);
             document.Layers.Add(kept);
 
-            var block = new Block("AdoptLayer");
+            var block = new DxfTestBlock("AdoptLayer");
             block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
             block.Entities.Add(new Line(new DxfVector3(0, 1, 0), new DxfVector3(1, 1, 0))
             {
                 Color = new AciColor(2)
             });
             block.Entities.Add(new Line(new DxfVector3(0, 2, 0), new DxfVector3(1, 2, 0)) { Layer = kept });
-            document.Blocks.Add(block);
+            document.BlockRecords.Add(block);
             document.Entities.Add(new Line(new DxfVector3(0, 10, 0), new DxfVector3(1, 10, 0)));
-            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
         });
 
         try
@@ -3952,22 +4059,22 @@ public sealed class DxfLoaderTests
 
         var path = Save(document =>
         {
-            var mid = new netDxf.Tables.Layer("Mid") { Color = new AciColor(3) };
-            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            var mid = new DxfTestLayer("Mid") { Color = new AciColor(3) };
+            var outer = new DxfTestLayer("Outer") { Color = new AciColor(1) };
             document.Layers.Add(mid);
             document.Layers.Add(outer);
 
-            var hole = new Block("Hole");
+            var hole = new DxfTestBlock("Hole");
             hole.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
-            var through = new Block("Through");
-            through.Entities.Add(new Insert(hole, new DxfVector3(0, 0, 0)));
-            var stopped = new Block("Stopped");
-            stopped.Entities.Add(new Insert(hole, new DxfVector3(0, 5, 0)) { Layer = mid });
-            document.Blocks.Add(hole);
-            document.Blocks.Add(through);
-            document.Blocks.Add(stopped);
-            document.Entities.Add(new Insert(through, new DxfVector3(0, 0, 0)) { Layer = outer });
-            document.Entities.Add(new Insert(stopped, new DxfVector3(0, 0, 0)) { Layer = outer });
+            var through = new DxfTestBlock("Through");
+            through.Entities.Add(new DxfTestInsert(hole, new DxfVector3(0, 0, 0)));
+            var stopped = new DxfTestBlock("Stopped");
+            stopped.Entities.Add(new DxfTestInsert(hole, new DxfVector3(0, 5, 0)) { Layer = mid });
+            document.BlockRecords.Add(hole);
+            document.BlockRecords.Add(through);
+            document.BlockRecords.Add(stopped);
+            document.Entities.Add(new DxfTestInsert(through, new DxfVector3(0, 0, 0)) { Layer = outer });
+            document.Entities.Add(new DxfTestInsert(stopped, new DxfVector3(0, 0, 0)) { Layer = outer });
         });
 
         try
@@ -3993,14 +4100,14 @@ public sealed class DxfLoaderTests
 
         var path = Save(document =>
         {
-            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            var outer = new DxfTestLayer("Outer") { Color = new AciColor(1) };
             document.Layers.Add(outer);
-            var block = new Block("WithAttribute");
+            var block = new DxfTestBlock("WithAttribute");
             block.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(2, 0, 0)));
-            var definition = new AttributeDefinition("TAG");
-            block.AttributeDefinitions.Add(definition);
-            document.Blocks.Add(block);
-            var insert = new Insert(block, new DxfVector3(4, 0, 0)) { Layer = outer };
+            var definition = new DxfTestAttributeDefinition("TAG");
+            block.Entities.Add(definition);
+            document.BlockRecords.Add(block);
+            var insert = new DxfTestInsert(block, new DxfVector3(4, 0, 0)) { Layer = outer };
             document.Entities.Add(insert);
         });
 
@@ -4028,13 +4135,13 @@ public sealed class DxfLoaderTests
         const uint red = (255u << 24) | 255u;
         var path = Save(document =>
         {
-            var outer = new netDxf.Tables.Layer("Outer") { Color = new AciColor(1) };
+            var outer = new DxfTestLayer("Outer") { Color = new AciColor(1) };
             document.Layers.Add(outer);
-            var block = new Block("RayAdopt");
+            var block = new DxfTestBlock("RayAdopt");
             block.Entities.Add(new Ray(new DxfVector3(0, 0, 0), new DxfVector3(1, 0, 0)));
-            document.Blocks.Add(block);
+            document.BlockRecords.Add(block);
             document.Entities.Add(new Line(new DxfVector3(-5, -5, 0), new DxfVector3(5, 5, 0)));
-            document.Entities.Add(new Insert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
+            document.Entities.Add(new DxfTestInsert(block, new DxfVector3(0, 0, 0)) { Layer = outer });
         });
 
         try
@@ -4075,13 +4182,13 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static uint ColorAt(SceneGraph scene, Layer layer, float y)
+    private static uint ColorAt(SceneGraph scene, SceneLayer layer, float y)
     {
         var mesh = layer.Drawables.Single(candidate => Math.Abs(candidate.AABB.Min.Y - y) < 0.1f);
         return scene.InstanceAttributes[(int)mesh.firstInstance].Color;
     }
 
-    private static float LineWidthAt(SceneGraph scene, Layer layer, float y)
+    private static float LineWidthAt(SceneGraph scene, SceneLayer layer, float y)
     {
         var mesh = layer.Drawables.Single(candidate => Math.Abs(candidate.AABB.Min.Y - y) < 0.1f);
         return scene.InstanceAttributes[(int)mesh.firstInstance].LineWidth;
@@ -4092,15 +4199,15 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var zeroLength = new netDxf.Tables.Linetype(
+            var zeroLength = new DxfLineType(
                 "ZERO_LENGTH",
-                new netDxf.Tables.LinetypeSegment[]
+                new DxfTestLineTypeSegment[]
                 {
-                    new netDxf.Tables.LinetypeSimpleSegment(0),
-                    new netDxf.Tables.LinetypeSimpleSegment(0)
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(0)
                 });
-            document.Linetypes.Add(zeroLength);
-            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { Linetype = zeroLength });
+            document.LineTypes.Add(zeroLength);
+            document.Entities.Add(new Line(new DxfVector3(0, 0, 0), new DxfVector3(10, 0, 0)) { LineType = zeroLength });
         });
 
         try
@@ -4204,20 +4311,20 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            var layer = new netDxf.Tables.Layer("thick") { Lineweight = Lineweight.W100 };
+            var layer = new DxfTestLayer("thick") { LineWeight = Lineweight.W100 };
             document.Layers.Add(layer);
             document.Entities.Add(new Line(DxfVector3.Zero, new DxfVector3(10, 0, 0))
             {
-                Lineweight = Lineweight.W0
+                LineWeight = Lineweight.W0
             });
             document.Entities.Add(new Line(new DxfVector3(0, 2, 0), new DxfVector3(10, 2, 0))
             {
                 Layer = layer,
-                Lineweight = Lineweight.ByLayer
+                LineWeight = Lineweight.ByLayer
             });
             document.Entities.Add(new Line(new DxfVector3(0, 4, 0), new DxfVector3(10, 4, 0))
             {
-                Lineweight = Lineweight.W211
+                LineWeight = Lineweight.W211
             });
         });
 
@@ -4284,10 +4391,10 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Polyline2D(
+            document.Entities.Add(new DxfTestPolyline2D(
             [
-                new Polyline2DVertex(0, -10, 1),
-                new Polyline2DVertex(0, 10)
+                new DxfTestPolyline2DVertex(0, -10, 1),
+                new DxfTestPolyline2DVertex(0, 10)
             ]));
         });
 
@@ -4314,10 +4421,10 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Polyline2D(
+            document.Entities.Add(new DxfTestPolyline2D(
             [
-                new Polyline2DVertex(0, 0) { StartWidth = 6, EndWidth = 2 },
-                new Polyline2DVertex(10, 0)
+                new DxfTestPolyline2DVertex(0, 0) { StartWidth = 6, EndWidth = 2 },
+                new DxfTestPolyline2DVertex(10, 0)
             ]));
         });
 
@@ -4352,15 +4459,15 @@ public sealed class DxfLoaderTests
     {
         var path = Save(document =>
         {
-            document.Entities.Add(new Polyline2D(
+            document.Entities.Add(new DxfTestPolyline2D(
             [
-                new Polyline2DVertex(0, -10, 1) { StartWidth = 4, EndWidth = 4 },
-                new Polyline2DVertex(0, 10)
+                new DxfTestPolyline2DVertex(0, -10, 1) { StartWidth = 4, EndWidth = 4 },
+                new DxfTestPolyline2DVertex(0, 10)
             ]));
-            document.Entities.Add(new Polyline2D(
+            document.Entities.Add(new DxfTestPolyline2D(
             [
-                new Polyline2DVertex(0, -10, -1) { StartWidth = 4, EndWidth = 4 },
-                new Polyline2DVertex(0, 10)
+                new DxfTestPolyline2DVertex(0, -10, -1) { StartWidth = 4, EndWidth = 4 },
+                new DxfTestPolyline2DVertex(0, 10)
             ]));
         });
 
@@ -4556,12 +4663,87 @@ public sealed class DxfLoaderTests
         throw new InvalidOperationException($"Could not find {entityType} entity matching group {matchGroupCode}='{matchValue}'.");
     }
 
-    private static string Save(Action<DxfDocument> configure)
+    private static string Handle(ulong handle) => handle.ToString("X", CultureInfo.InvariantCulture);
+
+    private static string Save(Action<CadDocument> configure)
     {
-        var document = new DxfDocument();
+        var document = new CadDocument();
         configure(document);
+        foreach (var source in document.Entities.OfType<DxfTestText>().ToArray())
+        {
+            // The DXF writer omits inherited justification codes on adapter subclasses, so serialize the native type.
+            var native = new TextEntity
+            {
+                Color = source.Color,
+                Height = source.Height,
+                HorizontalAlignment = source.HorizontalAlignment,
+                InsertPoint = source.InsertPoint,
+                Layer = source.Layer,
+                LineType = source.LineType,
+                LineTypeScale = source.LineTypeScale,
+                LineWeight = source.LineWeight,
+                Mirror = source.Mirror,
+                Normal = source.Normal,
+                ObliqueAngle = ((TextEntity)source).ObliqueAngle,
+                Rotation = ((TextEntity)source).Rotation,
+                Style = source.Style,
+                Thickness = source.Thickness,
+                Transparency = source.Transparency,
+                Value = source.Value,
+                VerticalAlignment = source.VerticalAlignment,
+                WidthFactor = source.WidthFactor
+            };
+            if (source.HasAlignmentPoint)
+                native.AlignmentPoint = source.AlignmentPoint;
+
+            document.Entities.Remove(source);
+            document.Entities.Add(native);
+        }
+        foreach (var source in document.Entities.OfType<DxfTestMText>().ToArray())
+        {
+            // Keep the DXF writer on ACadSharp's native type when adapters expose legacy enum aliases.
+            var adapter = (ACadSharp.Entities.MText)source;
+            var native = new ACadSharp.Entities.MText
+            {
+                AlignmentPoint = adapter.AlignmentPoint,
+                AttachmentPoint = adapter.AttachmentPoint,
+                BackgroundColor = adapter.BackgroundColor,
+                BackgroundFillFlags = adapter.BackgroundFillFlags,
+                BackgroundScale = adapter.BackgroundScale,
+                BackgroundTransparency = adapter.BackgroundTransparency,
+                Color = adapter.Color,
+                DrawingDirection = adapter.DrawingDirection,
+                Height = adapter.Height,
+                HorizontalWidth = adapter.HorizontalWidth,
+                InsertPoint = adapter.InsertPoint,
+                IsAnnotative = adapter.IsAnnotative,
+                Layer = adapter.Layer,
+                LineSpacing = adapter.LineSpacing,
+                LineSpacingStyle = adapter.LineSpacingStyle,
+                LineType = adapter.LineType,
+                LineTypeScale = adapter.LineTypeScale,
+                LineWeight = adapter.LineWeight,
+                Normal = adapter.Normal,
+                RectangleHeight = adapter.RectangleHeight,
+                RectangleWidth = adapter.RectangleWidth,
+                Style = adapter.Style,
+                Transparency = adapter.Transparency,
+                Value = adapter.Value
+            };
+            document.Entities.Remove(source);
+            document.Entities.Add(native);
+        }
+        foreach (var layer in document.Layers.OfType<DxfTestLayer>())
+        {
+            if (!layer.Transparency.IsByLayer && !layer.Transparency.IsByBlock)
+            {
+                var extendedData = new ExtendedData([new ExtendedDataInteger32(Transparency.ToAlphaValue(layer.Transparency))]);
+                extendedData.AddControlStrings();
+                layer.ExtendedData.Add("AcCmTransparency", extendedData);
+            }
+        }
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
-        document.Save(path);
+        DxfWriter.Write(path, document);
         return path;
     }
 
@@ -4651,8 +4833,8 @@ public sealed class DxfLoaderTests
     private static GpuVector3[] LoadTextGeometry(string value, bool multiline)
     {
         EntityObject text = multiline
-            ? new MText(value, new netDxf.Vector2(10, 20), 5)
-            : new Text(value, new netDxf.Vector2(10, 20), 5);
+            ? new MText(value, new DxfVector2(10, 20), 5)
+            : new Text(value, new DxfVector2(10, 20), 5);
         return LoadTextGeometry(text);
     }
 
@@ -4663,7 +4845,7 @@ public sealed class DxfLoaderTests
         var path = Save(document =>
         {
             if (text.Style != null)
-                document.TextStyles.Add(text.Style);
+                text.Style = RegisterTextStyle(document, text.Style);
             document.Entities.Add(text);
         });
         var outcome = DXFLoader.Load(path);
@@ -4687,9 +4869,9 @@ public sealed class DxfLoaderTests
         var path = Save(document =>
         {
             if (text is Text singleLineText && singleLineText.Style != null)
-                document.TextStyles.Add(singleLineText.Style);
+                singleLineText.Style = RegisterTextStyle(document, singleLineText.Style);
             if (text is MText multiLineText && multiLineText.Style != null)
-                document.TextStyles.Add(multiLineText.Style);
+                multiLineText.Style = RegisterTextStyle(document, multiLineText.Style);
             document.Entities.Add(text);
         });
         var outcome = DXFLoader.Load(path);
@@ -4721,18 +4903,46 @@ public sealed class DxfLoaderTests
             .ToArray();
     }
 
+    private static TextStyle RegisterTextStyle(DxfDocument document, TextStyle source)
+    {
+        var copy = new TextStyle(source.Name)
+        {
+            BigFontFilename = source.BigFontFilename,
+            Filename = source.Filename,
+            Flags = source.Flags,
+            Height = source.Height,
+            LastHeight = source.LastHeight,
+            MirrorFlag = source.MirrorFlag,
+            ObliqueAngle = source.ObliqueAngle,
+            TrueType = source.TrueType,
+            Width = source.Width
+        };
+
+        var registered = document.TextStyles.TryAdd(copy);
+        registered.BigFontFilename = copy.BigFontFilename;
+        registered.Filename = copy.Filename;
+        registered.Flags = copy.Flags;
+        registered.Height = copy.Height;
+        registered.LastHeight = copy.LastHeight;
+        registered.MirrorFlag = copy.MirrorFlag;
+        registered.ObliqueAngle = copy.ObliqueAngle;
+        registered.TrueType = copy.TrueType;
+        registered.Width = copy.Width;
+        return registered;
+    }
+
     private static DxfLoadOutcome LoadHatch(Hatch hatch, out string path)
     {
         path = Save(document => document.Entities.Add(hatch));
         return DXFLoader.Load(path);
     }
 
-    private static Polyline2D Rectangle(double minX, double minY, double maxX, double maxY) => new(
+    private static Polyline2D Rectangle(double minX, double minY, double maxX, double maxY) => new DxfTestPolyline2D(
         [
-            new netDxf.Vector2(minX, minY),
-            new netDxf.Vector2(maxX, minY),
-            new netDxf.Vector2(maxX, maxY),
-            new netDxf.Vector2(minX, maxY)
+            new DxfVector2(minX, minY),
+            new DxfVector2(maxX, minY),
+            new DxfVector2(maxX, maxY),
+            new DxfVector2(minX, maxY)
         ],
         true);
 
@@ -4795,17 +5005,17 @@ public sealed class SceneTests
     public void UpdateAabbRecomputesAfterSceneContentsChange()
     {
         var scene = new Scene();
-        var firstLayer = new Layer("first");
+        var firstLayer = new SceneLayer("first");
         scene.Layers.Add(firstLayer);
-        scene.Vertices.Add(new Vertex(100, 100, 0));
+        scene.Vertices.Add(new CadViewer3D.Scene.Vertex(100, 100, 0));
         var firstMesh = new GpuMesh { vertexOffset = 0, vertexCount = 1 };
         firstLayer.Drawables.Add(firstMesh);
         scene.UpdateAABB();
 
         scene.Reset();
-        var secondLayer = new Layer("second");
+        var secondLayer = new SceneLayer("second");
         scene.Layers.Add(secondLayer);
-        scene.Vertices.Add(new Vertex(-5, -6, 0));
+        scene.Vertices.Add(new CadViewer3D.Scene.Vertex(-5, -6, 0));
         var secondMesh = new GpuMesh { vertexOffset = 0, vertexCount = 1 };
         secondLayer.Drawables.Add(secondMesh);
         scene.UpdateAABB();

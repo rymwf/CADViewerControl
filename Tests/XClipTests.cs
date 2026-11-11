@@ -1,6 +1,9 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
+using ACadSharp.Entities;
+using ACadSharp.IO;
+using CSMath;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
 using OpenTK.Graphics.OpenGL;
@@ -81,10 +84,11 @@ public sealed class XClipTests
     public void RotatedSpatialFilterIsTransformedWithItsInsert()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
-        var source = netDxf.DxfDocument.Load(path)!;
-        var insert = source.Entities.Inserts.Single(entity => entity.Handle == "F0");
-        var transform = insert.GetTransformation();
-        netDxf.Vector3[] localBoundary =
+        var source = DxfReader.Read(path);
+        Assert.NotNull(source);
+        var insert = Assert.Single(source.Entities.OfType<Insert>(), entity => entity.Handle == ulong.Parse("F0", NumberStyles.HexNumber));
+        var transform = insert.GetTransform();
+        XYZ[] localBoundary =
         [
             new(18.544187849168 - 20, 7.045665322252 - 5, 0),
             new(28.068237430091 - 20, 7.045665322252 - 5, 0),
@@ -92,7 +96,7 @@ public sealed class XClipTests
             new(18.544187849168 - 20, 9.959491680052 - 5, 0)
         ];
         var boundary = localBoundary
-            .Select(point => transform * point + insert.Position)
+            .Select(point => transform.ApplyTransform(point))
             .Select(point => new Vector2((float)point.X, (float)point.Y))
             .ToArray();
         var outcome = DXFLoader.Load(path);

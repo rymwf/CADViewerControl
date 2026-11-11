@@ -1,9 +1,10 @@
 using System.Drawing;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using netDxf;
-using netDxf.Blocks;
-using netDxf.Entities;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.Tables;
+using CSMath;
 using CadViewer3D.Mathematics;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using GpuVector2 = OpenTK.Mathematics.Vector2;
@@ -11,6 +12,7 @@ using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
+using DxfTransform = CSMath.Transform;
 using CadViewer3D;
 
 namespace CadViewer3D.Load
@@ -26,7 +28,7 @@ namespace CadViewer3D.Load
             if (insert.Block == null)
                 return false;
 
-            if (insert.ColumnCount <= 0 || insert.RowCount <= 0)
+            if (insert.ColumnCount == 0 || insert.RowCount == 0)
             {
                 AddIssue(
                     context,
@@ -38,7 +40,7 @@ namespace CadViewer3D.Load
             }
 
             // Attribute text still goes through explode until attribute baking is implemented.
-            if (insert.Attributes.Count > 0)
+            if (insert.Attributes.Count > 0 || insert.Block.AttributeDefinitions.Any())
             {
                 context.InsertExplodeFallbacks++;
                 return AddInsertByExplode(scene, insert, sourceEntity, context);
@@ -90,27 +92,26 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var loaded = false;
-            var block = insert.Block!;
             for (var row = 0; row < insert.RowCount; row++)
             {
                 for (var column = 0; column < insert.ColumnCount; column++)
                 {
                     context.Cancellation.ThrowIfCancellationRequested();
-                    var explodedEntities = insert.Explode(row, column);
-                    var attributeStartIndex = explodedEntities.Count - insert.Attributes.Count;
+                    var cellInsert = (Insert)insert.Clone();
+                    var baseTransform = insert.GetTransform();
+                    var arrayOffset = GetInsertArrayOffset(insert, baseTransform, row, column);
+                    cellInsert.InsertPoint += arrayOffset;
+                    cellInsert.RowCount = 1;
+                    cellInsert.ColumnCount = 1;
+                    var explodedEntities = cellInsert.Explode().ToArray();
 
-                    for (var entityIndex = 0; entityIndex < explodedEntities.Count; entityIndex++)
+                    foreach (var exploded in explodedEntities)
                     {
-                        var entity = PlaceOnInsertLayer(explodedEntities[entityIndex], insert);
-                        if (entity is Text attributeText && entityIndex >= attributeStartIndex)
-                        {
-                            var attributeIndex = entityIndex - attributeStartIndex;
-                            var attribute = insert.Attributes[attributeIndex];
-                            attributeText.Width = attribute.Width;
-                            loaded |= AddEntity(scene, entity, sourceEntity, context);
-
+                        // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
+                        if (exploded is AttributeDefinition)
                             continue;
-                        }
+
+                        var entity = PlaceOnInsertLayer(exploded, insert);
 
                         if (entity is Insert nestedInsert)
                         {
@@ -120,9 +121,37 @@ namespace CadViewer3D.Load
 
                         loaded |= AddEntity(scene, entity, sourceEntity, context);
                     }
+
+                    foreach (var attribute in cellInsert.Attributes)
+                    {
+                        RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
+                        attribute.ApplyTransform(DxfTransform.CreateTranslation(arrayOffset));
+                        loaded |= AddEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
+                    }
                 }
             }
             return loaded;
+        }
+
+        private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
+        {
+            if (attribute.HasAlignmentPoint ||
+                attribute.HorizontalAlignment is not (TextHorizontalAlignment.Aligned or TextHorizontalAlignment.Fit))
+            {
+                return;
+            }
+
+            var definition = insert.Block.AttributeDefinitions.FirstOrDefault(item =>
+                string.Equals(item.Tag, attribute.Tag, StringComparison.OrdinalIgnoreCase));
+            if (definition == null || !definition.HasAlignmentPoint)
+                return;
+
+            // ATTRIB may omit group 11 even when its ATTDEF provides the aligned pen span.
+            var transform = insert.GetTransform();
+            var definitionStart = DxfGeometryTransform.OcsToWorld(definition.InsertPoint, definition.Normal);
+            var definitionEnd = DxfGeometryTransform.OcsToWorld(definition.AlignmentPoint, definition.Normal);
+            var direction = transform.ApplyTransform(definitionEnd) - transform.ApplyTransform(definitionStart);
+            attribute.AlignmentPoint = attribute.InsertPoint + direction;
         }
 
         private static EntityObject PlaceOnInsertLayer(EntityObject entity, Insert insert)
@@ -140,7 +169,7 @@ namespace CadViewer3D.Load
             return placed;
         }
 
-        private static BlockTemplate GetOrBuildBlockTemplate(Block block, LoadContext context)
+        private static BlockTemplate GetOrBuildBlockTemplate(DxfBlock block, LoadContext context)
         {
             if (context.BlockTemplates.TryGetValue(block.Name, out var cached))
                 return cached;
@@ -160,7 +189,7 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static BlockTemplate BuildBlockTemplate(Block block, LoadContext context)
+        private static BlockTemplate BuildBlockTemplate(DxfBlock block, LoadContext context)
         {
             var bakeScene = new SceneGraph();
             var bakeIssues = new List<DxfLoadIssue>();
@@ -178,6 +207,8 @@ namespace CadViewer3D.Load
             foreach (var entity in block.Entities)
             {
                 context.Cancellation.ThrowIfCancellationRequested();
+                if (entity is AttributeDefinition)
+                    continue;
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
                 bakeContext.CurrentBlockStyleInheritance = BlockStyleInheritance.FromEntity(entity);
@@ -257,19 +288,15 @@ namespace CadViewer3D.Load
             {
                 context.Issues.Add(new DxfLoadIssue(
                     issue.EntityType,
-                    string.IsNullOrWhiteSpace(sourceEntity.Handle) ? issue.EntityHandle : sourceEntity.Handle,
+                    HandleOf(sourceEntity) ?? issue.EntityHandle,
                     issue.Kind,
                     issue.Message));
             }
 
-            var transform = insert.GetTransformation();
+            var transform = insert.GetTransform();
             // MINSERT spacing is in block coordinates and follows the same transform as the block geometry.
-            var arrayOffset = transform * new netDxf.Vector3(
-                columnIndex * insert.ColumnSpacing,
-                rowIndex * insert.RowSpacing,
-                0.0);
-            var translation = insert.Position + arrayOffset;
-            var clipFilter = context.XClipFilters.TryGetValue(insert.Handle ?? string.Empty, out var xclip) && xclip.Enabled
+            var arrayOffset = GetInsertArrayOffset(insert, transform, rowIndex, columnIndex);
+            var clipFilter = context.XClipFilters.TryGetValue(HandleOf(insert) ?? string.Empty, out var xclip) && xclip.Enabled
                 ? xclip
                 : null;
             var clipBoundary = clipFilter is null
@@ -300,7 +327,7 @@ namespace CadViewer3D.Load
                 var layer = GetLayer(scene, layerName);
                 var renderState = piece.RenderState.Clone();
                 renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
-                    ? MapLineType(insert.Linetype)
+                    ? MapLineType(insert.LineType)
                     : piece.RenderState.AssignedLineType;
                 var geometry = new ViewerMesh()
                 {
@@ -317,7 +344,7 @@ namespace CadViewer3D.Load
                 foreach (var vertex in vertices)
                 {
                     scene.Vertices.Add(new ViewerVertex(
-                        TransformPoint(transform, translation, vertex.Position),
+                        TransformPoint(transform, arrayOffset, vertex.Position),
                         TransformDirection(transform, vertex.Normal),
                         vertex.TexCoord));
                 }
@@ -335,7 +362,7 @@ namespace CadViewer3D.Load
                         ? InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
                         : piece.Color;
                 var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
-                    ? GetLineWidth(insert.Lineweight, insert.Layer)
+                    ? GetLineWidth(insert.LineWeight, insert.Layer)
                     : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
                         ? GetLineWidth(Lineweight.ByLayer, insert.Layer)
                         : piece.LineWidth;
@@ -375,7 +402,7 @@ namespace CadViewer3D.Load
                     context.CurrentSceneEntityId,
                     context.CurrentEntityHandle,
                     layer,
-                    TransformPoint(transform, translation, infinite.Origin),
+                    TransformPoint(transform, arrayOffset, infinite.Origin),
                     TransformDirection(transform, infinite.Direction),
                     infinite.BothDirections,
                     colorOverride,
@@ -727,22 +754,28 @@ namespace CadViewer3D.Load
             (second.X - first.X) * (third.Y - first.Y) -
             (second.Y - first.Y) * (third.X - first.X);
 
-        private static GpuVector3 TransformPoint(netDxf.Matrix3 matrix, netDxf.Vector3 translation, GpuVector3 point)
+        private static DxfVector3 GetInsertArrayOffset(Insert insert, DxfTransform transform, int row, int column)
         {
-            var local = new netDxf.Vector3(point.X, point.Y, point.Z);
-            var world = matrix * local + translation;
+            var localOffset = new DxfVector3(column * insert.ColumnSpacing, row * insert.RowSpacing, 0.0);
+            return transform.ApplyTransform(localOffset) - transform.ApplyTransform(DxfVector3.Zero);
+        }
+
+        private static GpuVector3 TransformPoint(DxfTransform transform, DxfVector3 offset, GpuVector3 point)
+        {
+            var local = new DxfVector3(point.X, point.Y, point.Z);
+            var world = transform.ApplyTransform(local) + offset;
             return new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
         }
 
-        private static netDxf.Vector3 TransformPoint(netDxf.Matrix3 matrix, netDxf.Vector3 translation, netDxf.Vector3 point)
+        private static DxfVector3 TransformPoint(DxfTransform transform, DxfVector3 offset, DxfVector3 point)
         {
-            return matrix * point + translation;
+            return transform.ApplyTransform(point) + offset;
         }
 
-        private static GpuVector3 TransformDirection(netDxf.Matrix3 matrix, GpuVector3 direction)
+        private static GpuVector3 TransformDirection(DxfTransform transform, GpuVector3 direction)
         {
-            var local = new netDxf.Vector3(direction.X, direction.Y, direction.Z);
-            var world = matrix * local;
+            var local = new DxfVector3(direction.X, direction.Y, direction.Z);
+            var world = transform.ApplyTransform(local) - transform.ApplyTransform(DxfVector3.Zero);
             var result = new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
             if (result.LengthSquared > 1e-12f)
                 result.Normalize();
@@ -751,9 +784,9 @@ namespace CadViewer3D.Load
             return result;
         }
 
-        private static netDxf.Vector3 TransformDirection(netDxf.Matrix3 matrix, netDxf.Vector3 direction)
+        private static DxfVector3 TransformDirection(DxfTransform transform, DxfVector3 direction)
         {
-            return matrix * direction;
+            return transform.ApplyTransform(direction) - transform.ApplyTransform(DxfVector3.Zero);
         }
     }
 }

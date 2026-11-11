@@ -5,14 +5,13 @@ using System.IO;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using netDxf;
-using netDxf.Entities;
-using netDxf.Tables;
-using netDxf.Objects;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.Extensions;
+using ACadSharp.Objects;
+using ACadSharp.Tables;
+using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
-using DxfPoint = netDxf.Entities.Point;
-using DxfTrace = netDxf.Entities.Trace;
-using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -26,12 +25,14 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
+        private readonly record struct RibbonVertex(DxfVector2 Location, double Bulge, double StartWidth, double EndWidth);
+
         private static bool AddEntity(SceneGraph scene, DxfPoint point)
         {
             var layer = GetLayer(scene, point.Layer?.Name);
             var mesh = BeginMesh(scene, layer, point, PrimitiveType.Points);
             mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.AutoCad;
-            scene.Vertices.Add(new ViewerVertex(Map(point.Position)));
+            scene.Vertices.Add(new ViewerVertex(Map(point.Location)));
             mesh.vertexCount = 1;
             return true;
         }
@@ -44,65 +45,91 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Arc arc)
         {
-            return AddPolylineGeometry(scene, arc.ToPolyline2D(Precision), arc);
+            return AddLineStrip(
+                scene,
+                GetLayer(scene, arc.Layer?.Name),
+                arc.PolygonalVertexes(Precision).Select(Map).ToList(),
+                arc);
         }
 
         private static bool AddEntity(SceneGraph scene, Circle circle, LoadContext context)
         {
-            if (circle.SourceRadius is <= 0)
+            // The DXF reader can retain its default epsilon radius after rejecting an invalid source value.
+            if (!double.IsFinite(circle.Radius) || circle.Radius <= Epsilon)
             {
                 AddIssue(context, circle, circle, DxfLoadIssueKind.ConversionFailed,
-                    "Circle with a non-positive DXF radius was skipped.");
+                    "Circle radius must be greater than zero.");
                 return false;
             }
 
-            return AddPolylineGeometry(scene, circle.ToPolyline2D(Precision), circle);
+            return AddLineStrip(
+                scene,
+                GetLayer(scene, circle.Layer?.Name),
+                circle.PolygonalVertexes(Precision).Select(Map).ToList(),
+                circle,
+                close: true);
         }
 
         private static bool AddEntity(SceneGraph scene, Ellipse ellipse)
         {
-            return AddPolylineGeometry(scene, ellipse.ToPolyline2D(Precision), ellipse);
+            return AddLineStrip(
+                scene,
+                GetLayer(scene, ellipse.Layer?.Name),
+                ellipse.PolygonalVertexes(Precision).Select(Map).ToList(),
+                ellipse,
+                close: ellipse.IsFullEllipse);
         }
 
-        private static bool AddPolylineGeometry(SceneGraph scene, Polyline2D polyline, EntityObject styleSource)
+        private static bool AddPolylineGeometry(SceneGraph scene, IPolyline polyline, EntityObject styleSource)
         {
-            var vertices = polyline.PolygonalVertexes(Precision);
+            var vertices = polyline.GetPoints<DxfVector2>(Precision);
             var points = vertices.Select(vertex => Map(vertex, polyline.Normal, polyline.Elevation)).ToList();
-            var layer = GetLayer(scene, styleSource.Layer?.Name ?? polyline.Layer?.Name);
+            var layer = GetLayer(scene, styleSource.Layer?.Name);
             return AddLineStrip(scene, layer, points, styleSource, polyline.IsClosed);
         }
 
         private static bool AddEntity(SceneGraph scene, Polyline2D polyline)
         {
+            var ribbonVertices = polyline.Vertices.Select(CreateRibbonVertex).ToArray();
             // Spline-fit polylines are expanded by PolygonalVertexes; width there is not a per-segment ribbon.
-            if (polyline.SmoothType == PolylineSmoothType.NoSmooth && HasPolylineWidth(polyline))
-                return AddWidePolyline(scene, polyline);
+            if (polyline.SmoothSurface == SmoothSurfaceType.NoSmooth && HasPolylineWidth(ribbonVertices))
+                return AddWidePolyline(scene, polyline, ribbonVertices, polyline);
             return AddPolylineGeometry(scene, polyline, polyline);
         }
 
-        private static bool HasPolylineWidth(Polyline2D polyline)
+        private static bool AddEntity(SceneGraph scene, LwPolyline polyline)
         {
-            foreach (var vertex in polyline.Vertexes)
-            {
-                if (vertex.StartWidth > Epsilon || vertex.EndWidth > Epsilon)
-                    return true;
-            }
-
-            return false;
+            var ribbonVertices = polyline.Vertices.Select(CreateRibbonVertex).ToArray();
+            if (HasPolylineWidth(ribbonVertices))
+                return AddWidePolyline(scene, polyline, ribbonVertices, polyline);
+            return AddPolylineGeometry(scene, polyline, polyline);
         }
+
+        private static RibbonVertex CreateRibbonVertex(Vertex vertex) =>
+            new(new DxfVector2(vertex.Location.X, vertex.Location.Y), vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
+
+        private static RibbonVertex CreateRibbonVertex(LwPolyline.Vertex vertex) =>
+            new(vertex.Location, vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
+
+        private static bool HasPolylineWidth(IEnumerable<RibbonVertex> vertices) =>
+            vertices.Any(vertex => vertex.StartWidth > Epsilon || vertex.EndWidth > Epsilon);
 
         // Segment width is world-space geometry. Each segment is its own butt-capped ribbon
         // (straight taper, or a radial offset along a bulge). Those caps are what DXF extents
         // measure; neighboring segments are not mitered. The fill stays up in wireframe styles,
         // and tessellation spokes are not emitted as the entity outline.
-        private static bool AddWidePolyline(SceneGraph scene, Polyline2D polyline)
+        private static bool AddWidePolyline(
+            SceneGraph scene,
+            IPolyline polyline,
+            IEnumerable<RibbonVertex> sourceVertices,
+            EntityObject styleSource)
         {
-            var vertices = polyline.Vertexes;
-            if (vertices.Count < 2)
+            var vertices = sourceVertices.ToArray();
+            if (vertices.Length < 2)
                 return false;
 
-            var segmentCount = polyline.IsClosed ? vertices.Count : vertices.Count - 1;
-            var layer = GetLayer(scene, polyline.Layer?.Name);
+            var segmentCount = polyline.IsClosed ? vertices.Length : vertices.Length - 1;
+            var layer = GetLayer(scene, styleSource.Layer?.Name);
             var centerline = new List<GpuVector3>();
             var fill = new List<GpuVector3>();
             var loaded = false;
@@ -110,15 +137,18 @@ namespace CadViewer3D.Load
             void FlushCenterline()
             {
                 if (centerline.Count >= 2)
-                    loaded |= AddLineStrip(scene, layer, centerline, polyline);
+                    loaded |= AddLineStrip(scene, layer, centerline, styleSource);
                 centerline.Clear();
             }
 
             for (var i = 0; i < segmentCount; i++)
             {
                 var start = vertices[i];
-                var end = vertices[(i + 1) % vertices.Count];
-                var samples = SampleRibbon(start.Position, end.Position, start.Bulge);
+                var end = vertices[(i + 1) % vertices.Length];
+                var samples = SampleRibbon(
+                    start.Location,
+                    end.Location,
+                    start.Bulge);
                 if (samples.Count < 2)
                     continue;
 
@@ -138,7 +168,7 @@ namespace CadViewer3D.Load
                 {
                     var previous = samples[sampleIndex - 1];
                     var current = samples[sampleIndex];
-                    AppendWideQuad(fill, polyline, previous, current, start.StartWidth, start.EndWidth);
+                    AppendWideQuad(fill, polyline.Normal, polyline.Elevation, previous, current, start.StartWidth, start.EndWidth);
                 }
             }
 
@@ -149,7 +179,7 @@ namespace CadViewer3D.Load
                     scene,
                     layer,
                     fill,
-                    polyline,
+                    styleSource,
                     keepFilledInWireframe: true,
                     generateMeshEdges: false);
             }
@@ -157,9 +187,9 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private readonly record struct RibbonSample(netDxf.Vector2 Point, double LeftX, double LeftY, double Parameter);
+        private readonly record struct RibbonSample(DxfVector2 Point, double LeftX, double LeftY, double Parameter);
 
-        private static List<RibbonSample> SampleRibbon(netDxf.Vector2 start, netDxf.Vector2 end, double bulge)
+        private static List<RibbonSample> SampleRibbon(DxfVector2 start, DxfVector2 end, double bulge)
         {
             var samples = new List<RibbonSample>();
             var dx = end.X - start.X;
@@ -188,7 +218,7 @@ namespace CadViewer3D.Load
                 var angle = startAngle + sweep * t;
                 var radialX = Math.Cos(angle);
                 var radialY = Math.Sin(angle);
-                var point = new netDxf.Vector2(center.X + radialX * radius, center.Y + radialY * radius);
+                var point = new DxfVector2(center.X + radialX * radius, center.Y + radialY * radius);
                 var tangentX = -radialY * direction;
                 var tangentY = radialX * direction;
                 samples.Add(new RibbonSample(point, -tangentY, tangentX, t));
@@ -200,11 +230,11 @@ namespace CadViewer3D.Load
         // bulge = tan(includedAngle / 4). A negative bulge is clockwise; the signed radius
         // carries that direction into the center so the arc leaves the start vertex correctly.
         private static bool TryGetBulgeArc(
-            netDxf.Vector2 start,
-            netDxf.Vector2 end,
+            DxfVector2 start,
+            DxfVector2 end,
             double bulge,
             double chord,
-            out netDxf.Vector2 center,
+            out DxfVector2 center,
             out double radius,
             out double startAngle,
             out double sweep)
@@ -223,7 +253,7 @@ namespace CadViewer3D.Load
 
             var chordAngle = Math.Atan2(end.Y - start.Y, end.X - start.X);
             var centerAngle = chordAngle + (Math.PI / 2 - Math.Atan(bulge) * 2);
-            center = new netDxf.Vector2(
+            center = new DxfVector2(
                 start.X + Math.Cos(centerAngle) * signedRadius,
                 start.Y + Math.Sin(centerAngle) * signedRadius);
             startAngle = Math.Atan2(start.Y - center.Y, start.X - center.X);
@@ -233,7 +263,8 @@ namespace CadViewer3D.Load
 
         private static void AppendWideQuad(
             List<GpuVector3> fill,
-            Polyline2D polyline,
+            DxfVector3 normal,
+            double elevation,
             RibbonSample previous,
             RibbonSample current,
             double startWidth,
@@ -252,8 +283,6 @@ namespace CadViewer3D.Load
                 (bLeft, bRight) = (bRight, bLeft);
             }
 
-            var normal = polyline.Normal;
-            var elevation = polyline.Elevation;
             fill.Add(Map(aRight, normal, elevation));
             fill.Add(Map(bRight, normal, elevation));
             fill.Add(Map(bLeft, normal, elevation));
@@ -262,9 +291,9 @@ namespace CadViewer3D.Load
             fill.Add(Map(aLeft, normal, elevation));
         }
 
-        private static netDxf.Vector2 Offset(RibbonSample sample, double signedHalfWidth)
+        private static DxfVector2 Offset(RibbonSample sample, double signedHalfWidth)
         {
-            return new netDxf.Vector2(
+            return new DxfVector2(
                 sample.Point.X + sample.LeftX * signedHalfWidth,
                 sample.Point.Y + sample.LeftY * signedHalfWidth);
         }
@@ -276,8 +305,7 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Polyline3D polyline)
         {
-            var vertices = polyline.PolygonalVertexes(Precision);
-            var points = vertices.Select(Map).ToList();
+            var points = polyline.Vertices.Select(vertex => Map(vertex.Location)).ToList();
             var layer = GetLayer(scene, polyline.Layer?.Name);
             return AddLineStrip(scene, layer, points, polyline, polyline.IsClosed);
         }
@@ -294,7 +322,7 @@ namespace CadViewer3D.Load
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 ray, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
-                GetLayer(scene, ray.Layer?.Name), ray.Origin, ray.Direction, false,
+                GetLayer(scene, ray.Layer?.Name), ray.StartPoint, ray.Direction, false,
                 styleInheritance: context.CaptureBlockStyleInheritance ? context.CurrentBlockStyleInheritance : null));
             return true;
         }
@@ -303,7 +331,7 @@ namespace CadViewer3D.Load
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 xline, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
-                GetLayer(scene, xline.Layer?.Name), xline.Origin, xline.Direction, true,
+                GetLayer(scene, xline.Layer?.Name), xline.FirstPoint, xline.Direction, true,
                 styleInheritance: context.CaptureBlockStyleInheritance ? context.CurrentBlockStyleInheritance : null));
             return true;
         }

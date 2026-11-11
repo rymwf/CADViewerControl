@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Text;
-using netDxf;
+using CSMath;
 
 namespace CadViewer3D.Load
 {
@@ -16,7 +16,7 @@ namespace CadViewer3D.Load
             var filters = new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             var filterExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var filterTransforms = new Dictionary<string, List<double>>(StringComparer.OrdinalIgnoreCase);
-            var invertedClipBoundaries = new Dictionary<string, List<netDxf.Vector3>>(StringComparer.OrdinalIgnoreCase);
+            var invertedClipBoundaries = new Dictionary<string, List<DxfVector3>>(StringComparer.OrdinalIgnoreCase);
 
             using var stream = File.OpenRead(file);
             var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
@@ -30,7 +30,7 @@ namespace CadViewer3D.Load
                 headerLength += read;
             }
 
-            // netDxf currently skips OBJECTS/SPATIAL_FILTER records. Binary DXF has no
+            // ACadSharp does not expose OBJECTS/SPATIAL_FILTER records here. Binary DXF has no
             // line-oriented fallback, so leave those files on the existing load path.
             if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == BinaryDxfSignature)
                 return new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
@@ -45,8 +45,8 @@ namespace CadViewer3D.Load
             string? filterExtensionDictionary = null;
             var insideFilterExtensionDictionary = false;
             var children = new List<string>();
-            var boundary = new List<netDxf.Vector3>();
-            var invertedBoundary = new List<netDxf.Vector3>();
+            var boundary = new List<DxfVector3>();
+            var invertedBoundary = new List<DxfVector3>();
             double? pendingX = null;
             double? pendingY = null;
             double pendingZ = 0;
@@ -60,7 +60,7 @@ namespace CadViewer3D.Load
             void FlushBoundaryPoint()
             {
                 if (pendingX.HasValue && pendingY.HasValue)
-                    boundary.Add(new netDxf.Vector3(pendingX.Value, pendingY.Value, pendingZ));
+                    boundary.Add(new DxfVector3(pendingX.Value, pendingY.Value, pendingZ));
                 pendingX = null;
                 pendingY = null;
                 pendingZ = 0;
@@ -69,7 +69,7 @@ namespace CadViewer3D.Load
             void FlushInvertedBoundaryPoint()
             {
                 if (invertedPendingX.HasValue && invertedPendingY.HasValue)
-                    invertedBoundary.Add(new netDxf.Vector3(invertedPendingX.Value, invertedPendingY.Value, invertedPendingZ));
+                    invertedBoundary.Add(new DxfVector3(invertedPendingX.Value, invertedPendingY.Value, invertedPendingZ));
                 invertedPendingX = null;
                 invertedPendingY = null;
                 invertedPendingZ = 0;
@@ -301,8 +301,8 @@ namespace CadViewer3D.Load
         private static bool TryFindInvertedClipBoundary(
             string start,
             IReadOnlyDictionary<string, List<string>> dictionaryChildren,
-            IReadOnlyDictionary<string, List<netDxf.Vector3>> invertedClipBoundaries,
-            out List<netDxf.Vector3> boundary)
+            IReadOnlyDictionary<string, List<DxfVector3>> invertedClipBoundaries,
+            out List<DxfVector3> boundary)
         {
             var pending = new Stack<string>();
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -351,7 +351,7 @@ namespace CadViewer3D.Load
         }
 
         private static XClipFilter? CreateXClipFilter(
-            IReadOnlyList<netDxf.Vector3> rawBoundary,
+            IReadOnlyList<DxfVector3> rawBoundary,
             IReadOnlyList<double> transform,
             bool enabled)
         {
@@ -362,8 +362,8 @@ namespace CadViewer3D.Load
             return new XClipFilter { Boundary = boundary, Enabled = enabled };
         }
 
-        private static List<netDxf.Vector2>? TransformXClipBoundary(
-            IReadOnlyList<netDxf.Vector3> rawBoundary,
+        private static List<DxfVector2>? TransformXClipBoundary(
+            IReadOnlyList<DxfVector3> rawBoundary,
             IReadOnlyList<double> transform)
         {
             if (rawBoundary.Count < 2)
@@ -377,14 +377,14 @@ namespace CadViewer3D.Load
                 var second = rawBoundary[1];
                 source =
                 [
-                    new netDxf.Vector3(first.X, first.Y, first.Z),
-                    new netDxf.Vector3(second.X, first.Y, first.Z),
-                    new netDxf.Vector3(second.X, second.Y, second.Z),
-                    new netDxf.Vector3(first.X, second.Y, second.Z)
+                    new DxfVector3(first.X, first.Y, first.Z),
+                    new DxfVector3(second.X, first.Y, first.Z),
+                    new DxfVector3(second.X, second.Y, second.Z),
+                    new DxfVector3(first.X, second.Y, second.Z)
                 ];
             }
 
-            var boundary = new List<netDxf.Vector2>(source.Count);
+            var boundary = new List<DxfVector2>(source.Count);
             foreach (var point in source)
             {
                 var x = affine[0] * point.X + affine[1] * point.Y + affine[2] * point.Z + affine[3];
@@ -392,7 +392,7 @@ namespace CadViewer3D.Load
                 if (!double.IsFinite(x) || !double.IsFinite(y) ||
                     Math.Abs(x) > float.MaxValue || Math.Abs(y) > float.MaxValue)
                     return null;
-                boundary.Add(new netDxf.Vector2(x, y));
+                boundary.Add(new DxfVector2(x, y));
             }
 
             return boundary;

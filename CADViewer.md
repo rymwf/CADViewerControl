@@ -60,7 +60,7 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 
 ## 加载流程
 
-成功加载 AutoCAD 2000–2018 DXF 后，可从返回的 `netDxf.DxfDocument` 读取 `RawGroupCodes`，按文件顺序查看所有组码和值，包括 netDxf 未映射为类型化对象的记录；重复组码会保留。文本 DXF 的 `Value` 是原始值字符串，二进制 DXF 的值按组码类型解码。未识别字段保留在这份有序列表中，不会自动成为实体属性；要给它们赋予语义，仍需按实体类型和组码增加解码逻辑。`HasRawData` 表示文档持有输入数据，`CopyOriginalTo(stream)` 会写出加载时的原始字节，不会重新序列化文档；因此它反映原始文件，不包含加载后的对象修改。该数据与 `CADViewerControl.LoadDxf` 生成的场景和实体属性快照分开。
+控件加载 AutoCAD 2000–2018 DXF 并把模型空间对象转换为场景几何；解析器文档不会通过公开 API 返回。当前 API 不提供完整有序 group-code 列表或原始文件字节访问。
 
 DXF 加载分两段：**CPU 解析/几何化**（可后台）与 **GPU 上传/换景**（必须在控件 Dispatcher + GL 上下文）。公开入口是 `LoadDxf`（同步）与 `LoadDxfAsync`（推荐）；拖放 `.dxf` 也会走异步路径。
 
@@ -73,7 +73,7 @@ flowchart TD
   B -->|是| C[取消上一次未完成加载]
   C --> D[DXFLoader.Load]
   D --> E[校验扩展名与 DXF 版本 ≥ AC2000]
-  E --> F[netDxf 解析 DxfDocument]
+  E --> F[ACadSharp 解析 CadDocument]
   F --> G[建图层表]
   G --> H[遍历模型空间实体 AddEntity]
   H --> I[保留 Ray / XLine 原点与方向]
@@ -114,7 +114,7 @@ flowchart TD
 | 阶段 | 内容 |
 | --- | --- |
 | 校验 | 仅 `.dxf`；`CheckDxfFileVersion` ≥ AutoCAD 2000 |
-| Parse | `DxfDocument.Load`；激活模型空间布局 |
+| Parse | `DxfReader.Read`；读取 `CadDocument.ModelSpace` |
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
 | Entities | 遍历 `document.Entities.All`，逐个 `AddEntity` |
 | Infinite | 保存挂起的 Ray/XLine；每帧按相机视锥裁剪可见线段 |

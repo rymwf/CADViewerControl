@@ -5,14 +5,12 @@ using System.IO;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using netDxf;
-using netDxf.Entities;
-using netDxf.Tables;
-using netDxf.Objects;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.Objects;
+using ACadSharp.Tables;
+using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
-using DxfPoint = netDxf.Entities.Point;
-using DxfTrace = netDxf.Entities.Trace;
-using DxfImage = netDxf.Entities.Image;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -31,10 +29,10 @@ namespace CadViewer3D.Load
             var layer = GetLayer(scene, face.Layer?.Name);
             var vertices = new[]
             {
-                Map(face.FirstVertex), Map(face.SecondVertex), Map(face.ThirdVertex), Map(face.FourthVertex)
+                Map(face.FirstCorner), Map(face.SecondCorner), Map(face.ThirdCorner), Map(face.FourthCorner)
             };
-            var hasFourthVertex = !SamePoint(face.ThirdVertex, face.FourthVertex) &&
-                                  !SamePoint(face.FirstVertex, face.FourthVertex);
+            var hasFourthVertex = !SamePoint(face.ThirdCorner, face.FourthCorner) &&
+                                  !SamePoint(face.FirstCorner, face.FourthCorner);
             var triangles = new List<GpuVector3> { vertices[0], vertices[1], vertices[2] };
             if (hasFourthVertex)
                 triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
@@ -43,18 +41,25 @@ namespace CadViewer3D.Load
             AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true);
 
             var visibleEdges = new List<GpuVector3>(8);
-            AddVisibleEdge(Face3DEdgeFlags.First, vertices[0], vertices[1]);
-            AddVisibleEdge(Face3DEdgeFlags.Second, vertices[1], vertices[2]);
-            AddVisibleEdge(Face3DEdgeFlags.Third, vertices[2], vertices[3]);
-            AddVisibleEdge(Face3DEdgeFlags.Fourth, vertices[3], vertices[0]);
+            AddVisibleEdge(InvisibleEdgeFlags.First, vertices[0], vertices[1]);
+            AddVisibleEdge(InvisibleEdgeFlags.Second, vertices[1], vertices[2]);
+            if (hasFourthVertex)
+            {
+                AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[3]);
+                AddVisibleEdge(InvisibleEdgeFlags.Fourth, vertices[3], vertices[0]);
+            }
+            else
+            {
+                AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[0]);
+            }
             AddLineSegments(scene, layer, visibleEdges, face);
 
             // An empty result can be a valid zero-area or fully hidden face, not an unsupported entity.
             return true;
 
-            void AddVisibleEdge(Face3DEdgeFlags edgeFlag, GpuVector3 start, GpuVector3 end)
+            void AddVisibleEdge(InvisibleEdgeFlags edgeFlag, GpuVector3 start, GpuVector3 end)
             {
-                if ((face.EdgeFlags & edgeFlag) != 0 || (end - start).LengthSquared <= 1e-12f)
+                if (face.Flags.HasFlag(edgeFlag) || (end - start).LengthSquared <= 1e-12f)
                     return;
 
                 for (var index = 0; index < visibleEdges.Count; index += 2)
@@ -78,32 +83,33 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Solid solid)
         {
-            var first = Map(solid.FirstVertex, solid.Normal, solid.Elevation);
-            var second = Map(solid.SecondVertex, solid.Normal, solid.Elevation);
-            var third = Map(solid.ThirdVertex, solid.Normal, solid.Elevation);
-            var fourth = Map(solid.FourthVertex, solid.Normal, solid.Elevation);
+            // ACadSharp represents both SOLID and TRACE as four OCS corners, with elevation in each corner's Z.
+            var first = Map(new DxfVector2(solid.FirstCorner.X, solid.FirstCorner.Y), solid.Normal, solid.FirstCorner.Z);
+            var second = Map(new DxfVector2(solid.SecondCorner.X, solid.SecondCorner.Y), solid.Normal, solid.SecondCorner.Z);
+            var third = Map(new DxfVector2(solid.ThirdCorner.X, solid.ThirdCorner.Y), solid.Normal, solid.ThirdCorner.Z);
+            var fourth = Map(new DxfVector2(solid.FourthCorner.X, solid.FourthCorner.Y), solid.Normal, solid.FourthCorner.Z);
             var points = new List<GpuVector3> { first, second, third };
             if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
                 points.AddRange([second, third, fourth]);
             return AddTriangles(scene, GetLayer(scene, solid.Layer?.Name), points, solid);
         }
 
-        private static bool AddEntity(SceneGraph scene, netDxf.Entities.Mesh dxfMesh)
+        private static bool AddEntity(SceneGraph scene, Mesh dxfMesh)
         {
             var points = new List<GpuVector3>();
             foreach (var face in dxfMesh.Faces)
             {
                 if (face.Length < 3)
                     continue;
-                if (face.Any(index => index < 0 || index >= dxfMesh.Vertexes.Count))
+                if (face.Any(index => index < 0 || index >= dxfMesh.Vertices.Count))
                     throw new InvalidDataException("Mesh contains a vertex index outside its vertex list.");
 
-                var v0 = Map(dxfMesh.Vertexes[face[0]]);
-                var v1 = Map(dxfMesh.Vertexes[face[1]]);
-                var v2 = Map(dxfMesh.Vertexes[face[2]]);
+                var v0 = Map(dxfMesh.Vertices[face[0]]);
+                var v1 = Map(dxfMesh.Vertices[face[1]]);
+                var v2 = Map(dxfMesh.Vertices[face[2]]);
                 points.AddRange([v0, v1, v2]);
                 if (face.Length >= 4)
-                    points.AddRange([v0, v2, Map(dxfMesh.Vertexes[face[3]])]);
+                    points.AddRange([v0, v2, Map(dxfMesh.Vertices[face[3]])]);
             }
             return AddTriangles(scene, GetLayer(scene, dxfMesh.Layer?.Name), points, dxfMesh);
         }
@@ -111,13 +117,18 @@ namespace CadViewer3D.Load
         private static bool AddEntity(SceneGraph scene, PolyfaceMesh polyFaceMesh)
         {
             var layer = GetLayer(scene, polyFaceMesh.Layer?.Name);
-            var sourceVertices = polyFaceMesh.Vertexes.ToArray();
+            var sourceVertices = polyFaceMesh.Vertices
+                .Select(vertex => Map(vertex.Location))
+                .ToArray();
             var visibleEdges = new List<GpuVector3>();
             var fillLoaded = false;
 
             foreach (var face in polyFaceMesh.Faces)
             {
-                var indexes = face.VertexIndexes;
+                // A zero fourth index omits that corner; remove it before closing the triangle perimeter.
+                var indexes = new[] { face.Index1, face.Index2, face.Index3, face.Index4 }
+                    .Where(index => index != 0)
+                    .ToArray();
                 var faceVertices = new List<GpuVector3>();
                 for (var i = 0; i < indexes.Length; i++)
                 {
@@ -128,12 +139,11 @@ namespace CadViewer3D.Load
                     if (current != 0 && (currentIndex < 0 || currentIndex >= sourceVertices.Length) ||
                         next != 0 && (nextIndex < 0 || nextIndex >= sourceVertices.Length))
                         throw new InvalidDataException("Polyface mesh contains a vertex index outside its vertex list.");
-                    if (current != 0)
-                        faceVertices.Add(Map(sourceVertices[currentIndex]));
-                    if (current > 0 && next != 0)
+                    faceVertices.Add(sourceVertices[currentIndex]);
+                    if (current > 0)
                     {
-                        visibleEdges.Add(Map(sourceVertices[currentIndex]));
-                        visibleEdges.Add(Map(sourceVertices[nextIndex]));
+                        visibleEdges.Add(sourceVertices[currentIndex]);
+                        visibleEdges.Add(sourceVertices[nextIndex]);
                     }
                 }
 
@@ -156,56 +166,92 @@ namespace CadViewer3D.Load
             EntityObject sourceEntity,
             LoadContext context)
         {
+            var layer = GetLayer(scene, sourceEntity.Layer?.Name);
+            var styleElements = mline.Style?.Elements.ToArray() ?? [];
+            if (styleElements.Length == 0 || mline.Vertices.Count < 2)
+                return false;
+
             var loaded = false;
-            foreach (var entity in mline.Explode())
-                loaded |= AddEntity(scene, entity, sourceEntity, context);
+            for (var elementIndex = 0; elementIndex < styleElements.Length; elementIndex++)
+            {
+                var points = new List<GpuVector3>(mline.Vertices.Count);
+                foreach (var vertex in mline.Vertices)
+                {
+                    var offset = vertex.Segments.Count > elementIndex && vertex.Segments[elementIndex].Parameters.Count > 0
+                        ? vertex.Segments[elementIndex].Parameters[0]
+                        : styleElements[elementIndex].Offset * mline.ScaleFactor;
+                    points.Add(Map(vertex.Position + vertex.Miter * offset));
+                }
+                loaded |= AddLineStrip(scene, layer, points, sourceEntity);
+            }
+
             return loaded;
         }
 
         private static bool AddEntity(SceneGraph scene, PolygonMesh polygonMesh)
         {
-            // netDxf already handles U/V wrapping and converts each grid cell to a Mesh.
-            return AddEntity(scene, polygonMesh.ToMesh());
-        }
+            var vertices = polygonMesh.Vertices.Select(vertex => Map(vertex.Location)).ToArray();
+            var columns = polygonMesh.MVertexCount;
+            var rows = polygonMesh.NVertexCount;
+            if (columns < 2 || rows < 2 || vertices.Length < columns * rows)
+                return false;
 
-
-        private static bool AddEntity(SceneGraph scene, DxfTrace trace)
-        {
-            var points = new[]
+            var closeColumns = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolylineOrClosedPolygonMeshInM);
+            var closeRows = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolygonMeshInN);
+            var columnCells = closeColumns ? columns : columns - 1;
+            var rowCells = closeRows ? rows : rows - 1;
+            var triangles = new List<GpuVector3>(rowCells * columnCells * 6);
+            for (var row = 0; row < rowCells; row++)
             {
-                Map(trace.FirstVertex, trace.Normal, trace.Elevation),
-                Map(trace.SecondVertex, trace.Normal, trace.Elevation),
-                Map(trace.ThirdVertex, trace.Normal, trace.Elevation),
-                Map(trace.FourthVertex, trace.Normal, trace.Elevation)
-            };
-            return AddTriangles(scene, GetLayer(scene, trace.Layer?.Name), [points[0], points[1], points[2], points[0], points[2], points[3]], trace);
+                var nextRow = (row + 1) % rows;
+                for (var column = 0; column < columnCells; column++)
+                {
+                    var nextColumn = (column + 1) % columns;
+                    var a = vertices[row * columns + column];
+                    var b = vertices[row * columns + nextColumn];
+                    var c = vertices[nextRow * columns + nextColumn];
+                    var d = vertices[nextRow * columns + column];
+                    triangles.AddRange([a, b, c, a, c, d]);
+                }
+            }
+
+            return AddTriangles(scene, GetLayer(scene, polygonMesh.Layer?.Name), triangles, polygonMesh);
         }
+
 
         private static bool AddEntity(SceneGraph scene, Wipeout wipeout, LoadContext context)
         {
-            var boundary = wipeout.ClippingBoundary;
-            if (boundary?.Vertexes == null || boundary.Vertexes.Count == 0)
+            var points = wipeout.ClipBoundaryVertices;
+            if (points == null || points.Count == 0)
                 return false;
 
-            IReadOnlyList<netDxf.Vector2> points = boundary.Vertexes;
+            if (points.Count < 2)
+                points = [new DxfVector2(-0.5, -0.5), new DxfVector2(wipeout.Size.X - 0.5, wipeout.Size.Y - 0.5)];
             if (points.Count == 2)
             {
                 // DXF rectangular wipeouts store opposite clipping corners instead of a closed polygon.
                 var first = points[0];
                 var second = points[1];
-                points = new[]
-                {
-                    new netDxf.Vector2(first.X, first.Y),
-                    new netDxf.Vector2(second.X, first.Y),
-                    new netDxf.Vector2(second.X, second.Y),
-                    new netDxf.Vector2(first.X, second.Y)
-                };
+                points =
+                [
+                    new DxfVector2(first.X, first.Y),
+                    new DxfVector2(second.X, first.Y),
+                    new DxfVector2(second.X, second.Y),
+                    new DxfVector2(first.X, second.Y)
+                ];
             }
             if (points.Count < 3)
                 return false;
 
             var layer = GetLayer(scene, wipeout.Layer?.Name);
-            var triangles = TriangulatePolygon(points, wipeout.Normal, wipeout.Elevation);
+            var triangulated = TriangulatePolygon(points, new DxfVector3(0, 0, 1), 0);
+            var triangles = triangulated.Select(point =>
+            {
+                var wcs = wipeout.InsertPoint +
+                    wipeout.UVector * (point.X + 0.5) +
+                    wipeout.VVector * (point.Y + 0.5);
+                return Map(wcs);
+            }).ToList();
             var loaded = AddTriangles(scene, layer, triangles, wipeout, Common.PackUnorm4x8(255, 255, 255, GetAlpha(wipeout.Layer, wipeout.Transparency)));
             if (loaded)
                 AddIssue(context, wipeout, wipeout, DxfLoadIssueKind.StyleDegraded,
@@ -214,8 +260,8 @@ namespace CadViewer3D.Load
         }
 
         private static List<GpuVector3> TriangulatePolygon(
-            IReadOnlyList<netDxf.Vector2> points,
-            netDxf.Vector3 normal,
+            IReadOnlyList<DxfVector2> points,
+            DxfVector3 normal,
             double elevation)
         {
             var contours = new List<List<PointF>>
@@ -224,7 +270,7 @@ namespace CadViewer3D.Load
             };
             Common.Triangulate(contours, LibTessDotNet.WindingRule.EvenOdd, out var tessellated);
             return tessellated.Chunk(2)
-                .Select(pair => Map(new netDxf.Vector2(pair[0], pair[1]), normal, elevation))
+                .Select(pair => Map(new DxfVector2(pair[0], pair[1]), normal, elevation))
                 .ToList();
         }
 

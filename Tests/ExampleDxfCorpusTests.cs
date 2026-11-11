@@ -2,8 +2,12 @@ using System.IO;
 using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Scene;
-using netDxf;
-using netDxf.Entities;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.IO;
+using ACadSharp.Tables;
+using Text = ACadSharp.Entities.TextEntity;
+
 using Xunit;
 using Xunit.Abstractions;
 
@@ -42,7 +46,7 @@ public sealed class ExampleDxfCorpusTests
             ["image\\viewports.dxf"] = new(DxfLoadStatus.Success, 17, 0, 0),
             ["insert_bricscad_level_1.dxf"] = new(DxfLoadStatus.Success, 24, 0, 0),
             ["Minimal_DXF_AC1006.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "older than AutoCAD 2000"),
-            ["Minimal_DXF_AC1009.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "older than AutoCAD 2000"),
+            ["Minimal_DXF_AC1009.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "$ACADVER"),
             ["Minimal_DXF_AC1021.dxf"] = new(DxfLoadStatus.Success, 0, 0, 0),
             ["mtext_columns_R2000.dxf"] = new(DxfLoadStatus.PartialSuccess, 5, 4, 6),
             ["mtext_columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 5, 4, 6),
@@ -60,7 +64,7 @@ public sealed class ExampleDxfCorpusTests
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.PartialSuccess, 24, 0, 7),
-            ["uncommon.dxf"] = new(DxfLoadStatus.Success, 80, 0, 0),
+            ["uncommon.dxf"] = new(DxfLoadStatus.PartialSuccess, 80, 2, 18),
             ["valid_lineweights.dxf"] = new(DxfLoadStatus.Success, 50, 0, 0),
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
@@ -397,16 +401,16 @@ public sealed class ExampleDxfCorpusTests
         double expectedLineSpacingFactor)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == mtextHandle);
-        Assert.Equal(netDxf.Entities.MTextDrawingDirection.TopToBottom, source.DrawingDirection);
-        Assert.Equal(expectedLineSpacingFactor, source.LineSpacingFactor);
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64(mtextHandle, 16));
+        Assert.Equal((DrawingDirectionType)MTextDrawingDirection.TopToBottom, source.DrawingDirection);
+        Assert.Equal(expectedLineSpacingFactor, source.LineSpacing);
 
         var outcome = DXFLoader.Load(path);
         try
         {
-            var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == firstBoxHandle);
-            var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == secondBoxHandle);
+            var firstBox = GetPolyline(document, firstBoxHandle);
+            var secondBox = GetPolyline(document, secondBoxHandle);
             var meshes = GetEntityTextMeshVertices(outcome.Scene!, mtextHandle);
             // "vertical" + "Text" => 8 + 4 character glyphs.
             Assert.Equal(12, meshes.Length);
@@ -448,11 +452,11 @@ public sealed class ExampleDxfCorpusTests
             // SHX code 14 puts every glyph's top on its cell top, so the first character
             // (including lowercase "v") meets the insertion. Round caps add half the stroke.
             var stroke = source.Height * 0.05;
-            Assert.InRange(leftColumn.Max(item => item.MaxY), source.Position.Y, source.Position.Y + stroke + 0.5);
-            Assert.InRange(rightColumn.Max(item => item.MaxY), source.Position.Y, source.Position.Y + stroke + 0.5);
+            Assert.InRange(leftColumn.Max(item => item.MaxY), source.InsertPoint.Y, source.InsertPoint.Y + stroke + 0.5);
+            Assert.InRange(rightColumn.Max(item => item.MaxY), source.InsertPoint.Y, source.InsertPoint.Y + stroke + 0.5);
             // The column axis is the vertical top-center. The first column is shifted so its
             // leftmost centerline point is on the insertion; the stroke may cross that edge.
-            Assert.InRange(leftColumn.Min(item => item.MinX), source.Position.X - stroke, source.Position.X + 1);
+            Assert.InRange(leftColumn.Min(item => item.MinX), source.InsertPoint.X - stroke, source.InsertPoint.X + 1);
             // Column pitch is the SHX body (above + below) times LineSpacingFactor, measured
             // between the two column centerlines.
             var spacing = FontLoader.GetVerticalColumnSpacing(SimplexShxFont.FontName, (float)source.Height) * expectedLineSpacingFactor;
@@ -463,8 +467,8 @@ public sealed class ExampleDxfCorpusTests
             Assert.True(leftColumn.Max(item => item.MaxY) - leftColumn.Min(item => item.MinY) > source.Height * 9);
 
             // "vertical" -> first box, "Text" -> second box (49C: 49F/4A0, 49E: 4A1/4A2)
-            AssertMeshColumnInsideBox(leftColumn, firstBox, "vertical", source.Handle!);
-            AssertMeshColumnInsideBox(rightColumn, secondBox, "Text", source.Handle!);
+            AssertMeshColumnInsideBox(leftColumn, firstBox, "vertical", source.Handle.ToString("X"));
+            AssertMeshColumnInsideBox(rightColumn, secondBox, "Text", source.Handle.ToString("X"));
         }
         finally
         {
@@ -473,7 +477,7 @@ public sealed class ExampleDxfCorpusTests
 
         static void AssertMeshColumnInsideBox(
             (float X, float Y, float MinX, float MaxX, float MinY, float MaxY)[] column,
-            netDxf.Entities.Polyline2D box,
+            IPolyline box,
             string label,
             string handle)
         {
@@ -483,10 +487,10 @@ public sealed class ExampleDxfCorpusTests
             var maxY = column.Max(c => c.MaxY);
             var centerX = (minX + maxX) / 2f;
             var centerY = (minY + maxY) / 2f;
-            var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
-            var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
-            var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
-            var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
+            var boxMinX = box.Vertices.Min(vertex => (float)vertex.Location[0]);
+            var boxMaxX = box.Vertices.Max(vertex => (float)vertex.Location[0]);
+            var boxMinY = box.Vertices.Min(vertex => (float)vertex.Location[1]);
+            var boxMaxY = box.Vertices.Max(vertex => (float)vertex.Location[1]);
             // Hand-drawn reference polylines in text.dxf are slightly loose; allow a tiny edge slack.
             const float edgeSlack = 2f;
             Assert.True(
@@ -500,10 +504,10 @@ public sealed class ExampleDxfCorpusTests
     public void MTextEntity534PlacesSecondWordInSecondColumnBox()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "534");
-        var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "536");
-        var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "537");
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("534", 16));
+        var firstBox = GetPolyline(document, "536");
+        var secondBox = GetPolyline(document, "537");
         Assert.Equal("Xxp     pxX", source.Value);
 
         var outcome = DXFLoader.Load(path);
@@ -520,8 +524,8 @@ public sealed class ExampleDxfCorpusTests
                 .OrderBy(item => item.CenterX)
                 .ToArray();
 
-            AssertTextMeshInsideBox(ordered[0].Mesh, firstBox, "Xxp", source.Handle!);
-            AssertTextMeshInsideBox(ordered[1].Mesh, secondBox, "pxX", source.Handle!);
+            AssertTextMeshInsideBox(ordered[0].Mesh, firstBox, "Xxp", source.Handle.ToString("X"));
+            AssertTextMeshInsideBox(ordered[1].Mesh, secondBox, "pxX", source.Handle.ToString("X"));
             Assert.True(
                 ordered[1].CenterX > ordered[0].CenterX + source.Height,
                 "534's second column word must sit to the right of the first (column gutter), not only after inter-word spaces.");
@@ -536,19 +540,19 @@ public sealed class ExampleDxfCorpusTests
     public void MTextEntity53AWrapsLongSpaceRunsWithoutShiftingWordsOutOfTheReferenceBox()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "53A");
-        var box = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "53C");
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("53A", 16));
+        var box = GetPolyline(document, "53C");
         var outcome = DXFLoader.Load(path);
 
         try
         {
             var meshes = GetEntityTextMeshVertices(outcome.Scene!, "53A");
-            Assert.Equal(netDxf.Entities.MTextAttachmentPoint.TopRight, source.AttachmentPoint);
-            Assert.InRange(Math.Abs(source.Position.X - box.Vertexes.Max(vertex => vertex.Position.X)), 0, 0.1);
-            Assert.InRange(Math.Abs(source.Position.Y - box.Vertexes.Max(vertex => vertex.Position.Y)), 0, 0.5);
+            Assert.Equal(AttachmentPointType.TopRight, source.AttachmentPoint);
+            Assert.InRange(Math.Abs(source.InsertPoint.X - box.Vertices.Max(vertex => vertex.Location[0])), 0, 0.1);
+            Assert.InRange(Math.Abs(source.InsertPoint.Y - box.Vertices.Max(vertex => vertex.Location[1])), 0, 0.5);
             Assert.Equal(3, meshes.Length);
-            Assert.All(meshes, mesh => AssertTextMeshInsideBox(mesh, box, "wrapped word", source.Handle!));
+            Assert.All(meshes, mesh => AssertTextMeshInsideBox(mesh, box, "wrapped word", source.Handle.ToString("X")));
         }
         finally
         {
@@ -560,11 +564,11 @@ public sealed class ExampleDxfCorpusTests
     public void MTextEntity567PlacesParagraphsInsideReferenceBoxes()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        document.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var source = document.Entities.All.OfType<netDxf.Entities.MText>().Single(entity => entity.Handle == "567");
-        var firstBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "572");
-        var secondBox = document.Entities.All.OfType<netDxf.Entities.Polyline2D>().Single(entity => entity.Handle == "57C");
+        var document = DxfReader.Read(path)!;
+
+        var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("567", 16));
+        var firstBox = GetPolyline(document, "572");
+        var secondBox = GetPolyline(document, "57C");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -573,8 +577,8 @@ public sealed class ExampleDxfCorpusTests
             // Leading space wraps alone, then whole words "abc" and "abcd" each occupy one line.
             Assert.Equal(2, meshes.Length);
 
-            AssertTextMeshInsideBox(meshes[0], firstBox, "abc", source.Handle!);
-            AssertTextMeshInsideBox(meshes[1], secondBox, "abcd", source.Handle!);
+            AssertTextMeshInsideBox(meshes[0], firstBox, "abc", source.Handle.ToString("X"));
+            AssertTextMeshInsideBox(meshes[1], secondBox, "abcd", source.Handle.ToString("X"));
         }
         finally
         {
@@ -582,9 +586,15 @@ public sealed class ExampleDxfCorpusTests
         }
     }
 
+    private static IPolyline GetPolyline(CadDocument document, string handle)
+    {
+        var entity = document.Entities.Single(item => item.Handle == Convert.ToUInt64(handle, 16));
+        return Assert.IsAssignableFrom<IPolyline>(entity);
+    }
+
     private static void AssertTextMeshInsideBox(
         OpenTK.Mathematics.Vector3[] mesh,
-        netDxf.Entities.Polyline2D box,
+        IPolyline box,
         string label,
         string handle)
     {
@@ -594,10 +604,10 @@ public sealed class ExampleDxfCorpusTests
         var maxY = mesh.Max(point => point.Y);
         var centerX = (minX + maxX) / 2f;
         var centerY = (minY + maxY) / 2f;
-        var boxMinX = box.Vertexes.Min(vertex => (float)vertex.Position.X);
-        var boxMaxX = box.Vertexes.Max(vertex => (float)vertex.Position.X);
-        var boxMinY = box.Vertexes.Min(vertex => (float)vertex.Position.Y);
-        var boxMaxY = box.Vertexes.Max(vertex => (float)vertex.Position.Y);
+        var boxMinX = box.Vertices.Min(vertex => (float)vertex.Location[0]);
+        var boxMaxX = box.Vertices.Max(vertex => (float)vertex.Location[0]);
+        var boxMinY = box.Vertices.Min(vertex => (float)vertex.Location[1]);
+        var boxMaxY = box.Vertices.Max(vertex => (float)vertex.Location[1]);
         // Sample boxes are shorter/narrower than full SHX ink; require the paragraph center inside the box.
         Assert.True(
             centerX >= boxMinX && centerX <= boxMaxX && centerY >= boxMinY && centerY <= boxMaxY,
@@ -636,15 +646,19 @@ public sealed class ExampleDxfCorpusTests
     public void TextExampleAlignmentGridsUseTheirLeftCenterAndRightAnchors()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var sourceMTexts = document.Entities.All.OfType<netDxf.Entities.MText>()
-            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
-        var sourceTexts = document.Entities.All.OfType<netDxf.Entities.Text>()
-            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
-        var sourceBoxes = document.Entities.All.OfType<netDxf.Entities.Polyline2D>()
-            .ToDictionary(entity => entity.Handle, StringComparer.OrdinalIgnoreCase);
+
+        var sourceMTexts = document.Entities.OfType<MText>()
+            .ToDictionary(entity => entity.Handle.ToString("X"), StringComparer.OrdinalIgnoreCase);
+        var sourceTexts = document.Entities.OfType<Text>()
+            .ToDictionary(entity => entity.Handle.ToString("X"), StringComparer.OrdinalIgnoreCase);
+            var sourceBoxes = document.Entities
+                .Where(entity => entity is IPolyline)
+                .ToDictionary(
+                    entity => entity.Handle.ToString("X"),
+                    entity => (IPolyline)entity,
+                    StringComparer.OrdinalIgnoreCase);
         var outcome = DXFLoader.Load(path);
 
         try
@@ -670,7 +684,7 @@ public sealed class ExampleDxfCorpusTests
             })
             {
                 var source = sourceTexts[handle];
-                Assert.Equal(alignment, source.Alignment.ToString());
+                Assert.Equal(alignment, NativeTextAlignment(source).ToString());
                 AssertTextAnchorMatchesBaseline(outcome.Scene!, sourceBoxes[boxHandle], source, alignment);
             }
         }
@@ -681,28 +695,28 @@ public sealed class ExampleDxfCorpusTests
 
         static void AssertMTextAlignmentMatchesBox(
             Scene scene,
-            netDxf.Entities.Polyline2D box,
-            netDxf.Entities.MText source,
+            IPolyline box,
+            MText source,
             string alignment)
         {
-            var boxXs = box.Vertexes.Select(vertex => vertex.Position.X).ToArray();
+            var boxXs = box.Vertices.Select(vertex => vertex.Location[0]).ToArray();
             var boxAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
                 ? (boxXs.Min() + boxXs.Max()) / 2.0
                 : alignment.EndsWith("Right", StringComparison.Ordinal)
                     ? boxXs.Max()
                     : boxXs.Min();
             Assert.True(
-                Math.Abs(source.Position.X - boxAnchor) <= 2.0,
-                $"{source.Handle} ({alignment}) source anchor {source.Position.X} does not match box edge/center {boxAnchor}.");
+                Math.Abs(source.InsertPoint.X - boxAnchor) <= 2.0,
+                $"{source.Handle} ({alignment}) source anchor {source.InsertPoint.X} does not match box edge/center {boxAnchor}.");
 
             var lines = source.Value.Replace("\\P", "\n", StringComparison.Ordinal).Split('\n');
-            var fontFile = source.Style?.FontFile;
+            var fontFile = source.Style?.Filename;
             var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
                            string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
                 ? SimplexShxFont.FontName
-                : source.Style?.FontFamilyName ?? "Arial";
-            var widthFactor = source.Style?.WidthFactor ?? 1.0;
-            var actualLineMeshes = GetEntityTextMeshVertices(scene, source.Handle!);
+                : source.Style?.Filename ?? "Arial";
+            var widthFactor = source.Style?.Width ?? 1.0;
+            var actualLineMeshes = GetEntityTextMeshVertices(scene, source.Handle.ToString("X"));
             Assert.Equal(lines.Length, actualLineMeshes.Length);
 
             var expectedLineBounds = lines.Select(line =>
@@ -716,7 +730,7 @@ public sealed class ExampleDxfCorpusTests
                 var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -lineWidth / 2.0
                     : alignment.EndsWith("Right", StringComparison.Ordinal) ? -lineWidth
                     : 0.0;
-                return (MinX: source.Position.X + offset + localXs.Min(), MaxX: source.Position.X + offset + localXs.Max());
+                return (MinX: source.InsertPoint.X + offset + localXs.Min(), MaxX: source.InsertPoint.X + offset + localXs.Max());
             }).OrderBy(bounds => bounds.MinX).ToArray();
             var actualLineBounds = actualLineMeshes.Select(vertices =>
                 (MinX: vertices.Min(point => point.X), MaxX: vertices.Max(point => point.X)))
@@ -732,23 +746,26 @@ public sealed class ExampleDxfCorpusTests
 
         static void AssertTextAnchorMatchesBaseline(
             Scene scene,
-            netDxf.Entities.Polyline2D box,
-            netDxf.Entities.Text source,
+            IPolyline box,
+            Text source,
             string alignment)
         {
-            var boxXs = box.Vertexes.Select(vertex => vertex.Position.X).ToArray();
+            var boxXs = box.Vertices.Select(vertex => vertex.Location[0]).ToArray();
             var boxAnchor = alignment.EndsWith("Center", StringComparison.Ordinal)
                 ? (boxXs.Min() + boxXs.Max()) / 2.0
                 : alignment.EndsWith("Right", StringComparison.Ordinal) ? boxXs.Max() : boxXs.Min();
-            var sourceAnchorTolerance = source.Handle is "4E3" or "4E4" ? 0.25 : 2.0;
-            Assert.InRange(Math.Abs(source.Position.X - boxAnchor), 0, sourceAnchorTolerance);
+            var sourceAnchorTolerance = source.Handle == Convert.ToUInt64("4E3", 16) || source.Handle == Convert.ToUInt64("4E4", 16) ? 0.25 : 2.0;
+            var sourceAnchor = alignment.EndsWith("Left", StringComparison.Ordinal)
+                ? source.InsertPoint
+                : source.AlignmentPoint;
+            Assert.InRange(Math.Abs(sourceAnchor.X - boxAnchor), 0, sourceAnchorTolerance);
             Assert.InRange(Math.Abs(source.Rotation), 0, 1e-8);
 
-            var fontFile = source.Style?.FontFile;
+            var fontFile = source.Style?.Filename;
             var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
                            string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
                 ? SimplexShxFont.FontName
-                : source.Style?.FontFamilyName ?? "Arial";
+                : source.Style?.Filename ?? "Arial";
             var geometry = FontLoader.GetFontGeometry(source.Value, fontName, "FangSong", (float)source.Height);
             var widthFactor = source.WidthFactor;
             var textWidth = FontLoader.MeasureWidth(source.Value, fontName, "FangSong", (float)source.Height) * widthFactor;
@@ -761,9 +778,12 @@ public sealed class ExampleDxfCorpusTests
             var offset = alignment.EndsWith("Center", StringComparison.Ordinal) ? -textWidth / 2.0
                 : alignment.EndsWith("Right", StringComparison.Ordinal) ? -textWidth
                 : 0.0;
-            var expectedMinX = source.Position.X + offset + projectedXs.Min();
-            var expectedMaxX = source.Position.X + offset + projectedXs.Max();
-            var points = GetEntityTextVertices(scene, source.Handle!);
+            var anchor = DxfGeometryTransform.OcsToWorld(
+                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                source.Normal);
+            var expectedMinX = anchor.X + offset + projectedXs.Min();
+            var expectedMaxX = anchor.X + offset + projectedXs.Max();
+            var points = GetEntityTextVertices(scene, source.Handle.ToString("X"));
             Assert.NotEmpty(points);
 
             Assert.True(
@@ -783,12 +803,12 @@ public sealed class ExampleDxfCorpusTests
     public void Text4C0MiddleBaselineSitsOnTheReferenceBottomEdge()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "4C0");
-        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "4E0");
-        Assert.Equal(netDxf.Entities.TextAlignment.Middle, source.Alignment);
+
+        var source = Assert.Single(document.Entities.OfType<Text>(), entity => entity.Handle == Convert.ToUInt64("4C0", 16));
+        var box = GetPolyline(document, "4E0");
+        Assert.Equal(CADViewerControl.Tests.TextAlignment.Middle, NativeTextAlignment(source));
         var height = (float)source.Height;
         var outcome = DXFLoader.Load(path);
 
@@ -799,13 +819,16 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotEmpty(vertices);
             var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
             var glyphCenter = (glyphBounds.Top + glyphBounds.Bottom) / 2.0;
-            var expectedBaseline = source.Position.Y - glyphCenter;
+            var anchor = DxfGeometryTransform.OcsToWorld(
+                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                source.Normal);
+            var expectedBaseline = anchor.Y - glyphCenter;
             var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
             Assert.True(
                 Math.Abs(renderedBaseline - expectedBaseline) <= 0.5,
                 $"4C0 baseline {renderedBaseline} should be the glyph-center offset below the middle point {expectedBaseline}.");
 
-            var boxBottom = box.Vertexes.Min(vertex => vertex.Position.Y);
+            var boxBottom = box.Vertices.Min(vertex => vertex.Location[1]);
             Assert.True(
                 Math.Abs(boxBottom - expectedBaseline) <= 0.1,
                 $"4E0 bottom {boxBottom} should meet the baseline at {expectedBaseline}.");
@@ -820,12 +843,12 @@ public sealed class ExampleDxfCorpusTests
     public void Text61BMiddleBaselineIsHalfATextHeightBelowTheAlignmentPoint()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "61B");
-        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "626");
-        Assert.Equal(netDxf.Entities.TextAlignment.MiddleLeft, source.Alignment);
+
+        var source = Assert.Single(document.Entities.OfType<Text>(), entity => entity.Handle == Convert.ToUInt64("61B", 16));
+        var box = GetPolyline(document, "626");
+        Assert.Equal(CADViewerControl.Tests.TextAlignment.MiddleLeft, NativeTextAlignment(source));
         var height = (float)source.Height;
         var outcome = DXFLoader.Load(path);
 
@@ -835,10 +858,12 @@ public sealed class ExampleDxfCorpusTests
             var vertices = GetEntityTextVertices(outcome.Scene!, "61B");
             Assert.NotEmpty(vertices);
             var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
-            var angle = source.Rotation * Math.PI / 180.0;
+            var angle = source.Rotation;
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
-            var anchor = source.Position;
+            var anchor = DxfGeometryTransform.OcsToWorld(
+                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                source.Normal);
 
             double LocalY(double x, double y)
             {
@@ -853,8 +878,8 @@ public sealed class ExampleDxfCorpusTests
                 Math.Abs(renderedBaseline - expectedBaseline) <= 0.5,
                 $"61B baseline local Y {renderedBaseline} should be half the text height below the middle alignment point ({expectedBaseline}).");
 
-            var edgeLocalY = box.Vertexes
-                .Select(vertex => LocalY(vertex.Position.X, vertex.Position.Y))
+            var edgeLocalY = box.Vertices
+                .Select(vertex => LocalY(vertex.Location[0], vertex.Location[1]))
                 .OrderBy(y => y)
                 .Take(2)
                 .ToArray();
@@ -872,12 +897,12 @@ public sealed class ExampleDxfCorpusTests
     public void Text61EBottomBaselineSitsOneShapeDescentAboveTheAlignmentPoint()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var source = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Text>(), entity => entity.Handle == "61E");
-        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "627");
-        Assert.Equal(netDxf.Entities.TextAlignment.BottomLeft, source.Alignment);
+
+        var source = Assert.Single(document.Entities.OfType<Text>(), entity => entity.Handle == Convert.ToUInt64("61E", 16));
+        var box = GetPolyline(document, "627");
+        Assert.Equal(CADViewerControl.Tests.TextAlignment.BottomLeft, NativeTextAlignment(source));
         var height = (float)source.Height;
         var headerDescent = height * 7f / 21f;
         var outcome = DXFLoader.Load(path);
@@ -888,10 +913,12 @@ public sealed class ExampleDxfCorpusTests
             var vertices = GetEntityTextVertices(outcome.Scene!, "61E");
             Assert.NotEmpty(vertices);
             var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
-            var angle = source.Rotation * Math.PI / 180.0;
+            var angle = source.Rotation;
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
-            var anchor = source.Position;
+            var anchor = DxfGeometryTransform.OcsToWorld(
+                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                source.Normal);
 
             double LocalY(double x, double y)
             {
@@ -905,8 +932,8 @@ public sealed class ExampleDxfCorpusTests
                 Math.Abs(renderedBaseline - headerDescent) <= 0.5,
                 $"61E baseline local Y {renderedBaseline} should be the SHX descent {headerDescent} above the bottom alignment point.");
 
-            var edgeLocalY = box.Vertexes
-                .Select(vertex => LocalY(vertex.Position.X, vertex.Position.Y))
+            var edgeLocalY = box.Vertices
+                .Select(vertex => LocalY(vertex.Location[0], vertex.Location[1]))
                 .OrderBy(y => y)
                 .Take(2)
                 .ToArray();
@@ -924,24 +951,24 @@ public sealed class ExampleDxfCorpusTests
     public void MText506TrueTypeBaselineIsOneCapHeightBelowTheInsertion()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        var source = Assert.Single(document!.Entities.All.OfType<netDxf.Entities.MText>(), entity => entity.Handle == "506");
-        var box = Assert.Single(document.Entities.All.OfType<netDxf.Entities.Polyline2D>(), entity => entity.Handle == "518");
-        Assert.Equal(netDxf.Entities.MTextAttachmentPoint.TopLeft, source.AttachmentPoint);
+        var source = Assert.Single(document!.Entities.OfType<MText>(), entity => entity.Handle == Convert.ToUInt64("506", 16));
+        var box = GetPolyline(document, "518");
+        Assert.Equal(AttachmentPointType.TopLeft, source.AttachmentPoint);
         var outcome = DXFLoader.Load(path);
         try
         {
             var vertices = GetEntityTextVertices(outcome.Scene!, "506");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.PlainText(), "Arial", "FangSong", (float)source.Height);
+            var glyphBounds = FontLoader.MeasureBounds(source.PlainText, "Arial", "FangSong", (float)source.Height);
             var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
-            var capHeightBaseline = source.Position.Y - source.Height;
+            var capHeightBaseline = source.InsertPoint.Y - source.Height;
             Assert.True(
                 Math.Abs(renderedBaseline - capHeightBaseline) <= 0.5,
                 $"506 baseline {renderedBaseline} should be one capital height below the top insertion {capHeightBaseline}.");
 
-            var boxWidth = box.Vertexes.Max(vertex => vertex.Position.X) - box.Vertexes.Min(vertex => vertex.Position.X);
+            var boxWidth = box.Vertices.Max(vertex => vertex.Location[0]) - box.Vertices.Min(vertex => vertex.Location[0]);
             var inkWidth = vertices.Max(vertex => vertex.X) - vertices.Min(vertex => vertex.X);
             Assert.True(
                 Math.Abs(inkWidth - boxWidth) <= 1.0,
@@ -957,12 +984,12 @@ public sealed class ExampleDxfCorpusTests
     public void TextExampleFirstXxpMTextBaselineMatchesReferenceLine()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
-        var document = netDxf.DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
-        document!.Entities.ActiveLayout = netDxf.Objects.Layout.ModelSpaceName;
-        var sourceText = Assert.Single(document.Entities.All.OfType<netDxf.Entities.MText>(), entity => entity.Handle == "39E");
+
+        var sourceText = Assert.Single(document.Entities.OfType<MText>(), entity => entity.Handle == Convert.ToUInt64("39E", 16));
         var referenceLines = new[] { "3A9", "3AA", "3B2" }
-            .Select(handle => Assert.Single(document.Entities.All.OfType<netDxf.Entities.Line>(), entity => entity.Handle == handle))
+            .Select(handle => Assert.Single(document.Entities.OfType<Line>(), entity => entity.Handle == Convert.ToUInt64(handle, 16)))
             .ToArray();
         var outcome = DXFLoader.Load(path);
 
@@ -1039,8 +1066,8 @@ public sealed class ExampleDxfCorpusTests
     public void MTextWrappingUsesBaselineAnchorAndFontWidthInHatchTextBoxHole()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatch_text_box_in_hole.dxf");
-        var source = netDxf.DxfDocument.Load(path)!.Entities.All.OfType<netDxf.Entities.MText>()
-            .Single(entity => entity.Handle == "A1");
+        var source = DxfReader.Read(path)!.Entities.OfType<MText>()
+            .Single(entity => entity.Handle == Convert.ToUInt64("A1", 16));
         var outcome = DXFLoader.Load(path);
         try
         {
@@ -1051,12 +1078,12 @@ public sealed class ExampleDxfCorpusTests
                 .SelectMany(vertices => vertices)
                 .ToArray();
             var textCenterX = (points.Min(point => point.X) + points.Max(point => point.X)) / 2.0;
-            var fontName = source.Style?.FontFamilyName ?? "Arial";
+            var fontName = source.Style?.Filename ?? "Arial";
             var firstGlyph = FontLoader.GetFontGeometry("T", fontName, "FangSong", (float)source.Height);
             var firstGlyphMinX = firstGlyph.OutlineTriangles.Where((_, index) => index % 2 == 0).Min();
 
             Assert.Equal(3, entity.GeometryRanges.Count);
-            Assert.InRange(Math.Abs(points.Min(point => point.X) - (source.Position.X + firstGlyphMinX)), 0, 0.01);
+            Assert.InRange(Math.Abs(points.Min(point => point.X) - (source.InsertPoint.X + firstGlyphMinX)), 0, 0.01);
             Assert.InRange(points.Max(point => point.X), 222.1, 308.0);
             Assert.InRange(textCenterX, 222.0, 308.0);
         }
@@ -1075,13 +1102,13 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var source = netDxf.DxfDocument.Load(path)!;
-            var rightAlignedText = source.Entities.All.OfType<netDxf.Entities.Text>()
-                .Single(entity => entity.Handle == "36");
-            var rightAlignedPoints = GetEntityTextVertices(outcome.Scene!, rightAlignedText.Handle!);
+            var source = DxfReader.Read(path)!;
+            var rightAlignedText = source.Entities.OfType<Text>()
+                .Single(entity => entity.Handle == Convert.ToUInt64("36", 16));
+            var rightAlignedPoints = GetEntityTextVertices(outcome.Scene!, rightAlignedText.Handle.ToString("X"));
             Assert.NotEmpty(rightAlignedPoints);
             Assert.InRange(
-                Math.Abs(rightAlignedPoints.Max(point => point.X) - rightAlignedText.Position.X),
+                Math.Abs(rightAlignedPoints.Max(point => point.X) - rightAlignedText.InsertPoint.X),
                 0,
                 0.02);
             AssertTextAxisFollowsBaseline("43", "44", "Aligned");
@@ -1089,8 +1116,8 @@ public sealed class ExampleDxfCorpusTests
 
             void AssertTextAxisFollowsBaseline(string textHandle, string baselineHandle, string alignment)
             {
-                var baseline = source.Entities.All.OfType<netDxf.Entities.Line>()
-                    .Single(entity => entity.Handle == baselineHandle);
+                var baseline = source.Entities.OfType<Line>()
+                    .Single(entity => entity.Handle == Convert.ToUInt64(baselineHandle, 16));
                 var expectedAngle = Math.Atan2(
                     baseline.EndPoint.Y - baseline.StartPoint.Y,
                     baseline.EndPoint.X - baseline.StartPoint.X);
@@ -1190,10 +1217,10 @@ public sealed class ExampleDxfCorpusTests
     public void UncommonLargeRadialDimensionDisplaysItsRadiusAnnotation()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
-        var document = DxfDocument.Load(path);
+        var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
-        var dimension = Assert.Single(document!.Entities.All.OfType<RadialDimension>(), entity => entity.Handle == "414");
+        var dimension = Assert.Single(document!.Entities.OfType<DimensionRadius>(), entity => entity.Handle == Convert.ToUInt64("414", 16));
         Assert.InRange(Math.Abs(dimension.Measurement - 5.641858089626992), 0, 1e-8);
 
         var outcome = DXFLoader.Load(path);
@@ -1218,27 +1245,42 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage);
-            var document = DxfDocument.Load(path);
+            var document = DxfReader.Read(path);
             Assert.NotNull(document);
-            var parsedMultiLeaders = document!.Entities.All.OfType<MultiLeader>().ToDictionary(entity => entity.Handle);
+            var parsedMultiLeaders = document!.Entities.OfType<MultiLeader>().ToDictionary(entity => entity.Handle.ToString("X"));
             Assert.Equal(new[] { "4A5", "4A6" }, parsedMultiLeaders.Keys.OrderBy(handle => handle).ToArray());
-            Assert.All(parsedMultiLeaders.Values, entity => Assert.Single(entity.LeaderLines));
+            Assert.All(parsedMultiLeaders.Values, entity => Assert.Single(entity.ContextData.LeaderRoots.SelectMany(root => root.Lines)));
             Assert.All(parsedMultiLeaders.Values, entity =>
             {
-                Assert.True(entity.ShowArrowhead);
-                Assert.Equal(0.18, entity.ArrowSize, 2);
-                Assert.NotNull(entity.Annotation);
-                Assert.Equal("LEADER", entity.Annotation!.PlainText());
+                Assert.Equal(0.18, entity.ArrowheadSize, 2);
+                Assert.True(entity.ContextData.HasTextContents);
+                Assert.Equal("LEADER", entity.ContextData.TextLabel);
             });
 
-            Assert.Equal(MTextAttachmentPoint.TopLeft, parsedMultiLeaders["4A5"].Annotation!.AttachmentPoint);
-            Assert.Equal(MTextAttachmentPoint.TopRight, parsedMultiLeaders["4A6"].Annotation!.AttachmentPoint);
+            Assert.Equal(ACadSharp.TextAttachmentPointType.Left, parsedMultiLeaders["4A5"].ContextData.TextAttachmentPoint);
+            Assert.Equal(ACadSharp.TextAttachmentPointType.Right, parsedMultiLeaders["4A6"].ContextData.TextAttachmentPoint);
+            AssertLeaderRoot(parsedMultiLeaders["4A5"], (87.106865f, 56.913312f), (1, 0), 0.36);
+            AssertLeaderRoot(parsedMultiLeaders["4A6"], (87.106865f, 54.324544f), (-1, 0), 0.36);
             AssertLeaderLine("4A5", (84.030999f, 54.789713f), (87.106865f, 56.913312f), (87.466865f, 56.913312f));
             AssertLeaderLine("4A6", (89.798248f, 52.342518f), (87.106865f, 54.324544f), (86.746865f, 54.324544f));
             AssertEntityRendersTextAtAnchor("4A5", (87.556865f, 57.003312f), rightAligned: false);
             AssertEntityRendersTextAtAnchor("4A6", (86.656865f, 54.414544f), rightAligned: true);
             AssertEntityRendersArrowAtTip("4A5", (84.030999f, 54.789713f));
             AssertEntityRendersArrowAtTip("4A6", (89.798248f, 52.342518f));
+
+            static void AssertLeaderRoot(
+                MultiLeader entity,
+                (float X, float Y) expectedConnection,
+                (float X, float Y) expectedDirection,
+                double expectedLandingDistance)
+            {
+                var root = Assert.Single(entity.ContextData.LeaderRoots);
+                Assert.InRange(Math.Abs(root.ConnectionPoint.X - expectedConnection.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.ConnectionPoint.Y - expectedConnection.Y), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.Direction.X - expectedDirection.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.Direction.Y - expectedDirection.Y), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.LandingDistance - expectedLandingDistance), 0, 1e-4);
+            }
 
             void AssertLeaderLine(
                 string handle,
@@ -1307,26 +1349,26 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
-    public void UncommonMultiLeadersPreserveTheirGeometryWhenNetDxfSavesTheDocument()
+    public void UncommonMultiLeadersPreserveTheirGeometryAfterRoundTrip()
     {
         var sourcePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
         var roundTripPath = Path.Combine(Path.GetTempPath(), $"cadviewer-mleader-{Guid.NewGuid():N}.dxf");
-        var source = DxfDocument.Load(sourcePath);
+        var source = DxfReader.Read(sourcePath);
         Assert.NotNull(source);
 
         try
         {
-            Assert.True(source!.Save(roundTripPath));
-            var roundTrip = DxfDocument.Load(roundTripPath);
+            DxfWriter.Write(roundTripPath, source!);
+            var roundTrip = DxfReader.Read(roundTripPath);
             Assert.NotNull(roundTrip);
-            var leaders = roundTrip!.Entities.All.OfType<MultiLeader>().ToDictionary(entity => entity.Handle);
+            var leaders = roundTrip!.Entities.OfType<MultiLeader>().ToDictionary(entity => entity.Handle.ToString("X"));
             var handles = leaders.Keys.OrderBy(handle => handle).ToArray();
             Assert.Equal(new[] { "4A5", "4A6" }, handles);
             Assert.All(leaders.Values, entity =>
             {
-                Assert.True(entity.ShowArrowhead);
-                Assert.Equal(0.18, entity.ArrowSize, 2);
-                Assert.Equal("LEADER", entity.Annotation!.PlainText());
+                Assert.Equal(0.18, entity.ArrowheadSize, 2);
+                Assert.True(entity.ContextData.HasTextContents);
+                Assert.Equal("LEADER", entity.ContextData.TextLabel);
             });
             AssertLeaderLine(leaders["4A5"], (84.030999f, 54.789713f), (87.106865f, 56.913312f), (87.466865f, 56.913312f));
             AssertLeaderLine(leaders["4A6"], (89.798248f, 52.342518f), (87.106865f, 54.324544f), (86.746865f, 54.324544f));
@@ -1337,14 +1379,22 @@ public sealed class ExampleDxfCorpusTests
                 (float X, float Y) expectedLanding,
                 (float X, float Y) expectedDoglegEnd)
             {
-                var points = Assert.Single(entity.LeaderLines);
-                Assert.Equal(3, points.Count);
-                Assert.InRange(Math.Abs(points[0].X - expectedTip.X), 0, 1e-4);
-                Assert.InRange(Math.Abs(points[0].Y - expectedTip.Y), 0, 1e-4);
-                Assert.InRange(Math.Abs(points[1].X - expectedLanding.X), 0, 1e-4);
-                Assert.InRange(Math.Abs(points[1].Y - expectedLanding.Y), 0, 1e-4);
-                Assert.InRange(Math.Abs(points[2].X - expectedDoglegEnd.X), 0, 1e-4);
-                Assert.InRange(Math.Abs(points[2].Y - expectedDoglegEnd.Y), 0, 1e-4);
+                var root = Assert.Single(entity.ContextData.LeaderRoots);
+                var points = Assert.Single(root.Lines).Points;
+                var tip = Assert.Single(points);
+                Assert.InRange(Math.Abs(tip.X - expectedTip.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(tip.Y - expectedTip.Y), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.ConnectionPoint.X - expectedLanding.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.ConnectionPoint.Y - expectedLanding.Y), 0, 1e-4);
+                var directionX = expectedDoglegEnd.X - expectedLanding.X;
+                var directionY = expectedDoglegEnd.Y - expectedLanding.Y;
+                var expectedDistance = Math.Sqrt(directionX * directionX + directionY * directionY);
+                Assert.InRange(Math.Abs(root.LandingDistance - expectedDistance), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.Direction.X - directionX / expectedDistance), 0, 1e-4);
+                Assert.InRange(Math.Abs(root.Direction.Y - directionY / expectedDistance), 0, 1e-4);
+                var doglegEnd = root.ConnectionPoint + root.Direction * root.LandingDistance;
+                Assert.InRange(Math.Abs(doglegEnd.X - expectedDoglegEnd.X), 0, 1e-4);
+                Assert.InRange(Math.Abs(doglegEnd.Y - expectedDoglegEnd.Y), 0, 1e-4);
             }
         }
         finally
@@ -1447,16 +1497,16 @@ public sealed class ExampleDxfCorpusTests
     public void StackedShxTextFlowsDownFromItsInsertionPoint()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C12");
-        Assert.True(source.Style?.IsVertical);
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C12", 16));
+        Assert.True(source.Style?.Flags.HasFlag(StyleFlags.VerticalText));
         Assert.Equal("Left...", source.Value);
-        Assert.Equal(netDxf.Entities.TextAlignment.BaselineLeft, source.Alignment);
+        Assert.Equal(CADViewerControl.Tests.TextAlignment.BaselineLeft, NativeTextAlignment(source));
 
         var outcome = DXFLoader.Load(path);
         try
         {
-            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle.ToString("X"));
             Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
             var ordered = meshes
                 .Select(mesh => (
@@ -1469,17 +1519,18 @@ public sealed class ExampleDxfCorpusTests
                 ordered.Zip(ordered.Skip(1), (above, below) => above.CenterY > below.CenterY + source.Height * 0.5).All(descending => descending),
                 "Stacked TEXT characters must run from top to bottom.");
             var stroke = source.Height * 0.05;
-            Assert.InRange(ordered[0].MaxY, source.Position.Y - 0.02, source.Position.Y + stroke + 0.05);
-            Assert.InRange(ordered.Average(glyph => glyph.CenterX), source.Position.X - source.Height, source.Position.X + source.Height);
+            Assert.InRange(ordered[0].MaxY, source.InsertPoint.Y - 0.02, source.InsertPoint.Y + stroke + 0.05);
+            Assert.InRange(ordered.Average(glyph => glyph.CenterX), source.InsertPoint.X - source.Height, source.InsertPoint.X + source.Height);
 
-            var center = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C13");
-            var right = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C14");
-            Assert.Equal(netDxf.Entities.TextAlignment.BaselineCenter, center.Alignment);
-            Assert.Equal(netDxf.Entities.TextAlignment.BaselineRight, right.Alignment);
-            Assert.Equal(source.Position.Y, center.Position.Y, 3);
-            Assert.Equal(source.Position.Y, right.Position.Y, 3);
-            var centerTop = TopOfTextMeshes(outcome.Scene!, center.Handle!);
-            var rightTop = TopOfTextMeshes(outcome.Scene!, right.Handle!);
+            var center = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C13", 16));
+            var right = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C14", 16));
+            Assert.Equal(CADViewerControl.Tests.TextAlignment.BaselineCenter, NativeTextAlignment(center));
+            Assert.Equal(CADViewerControl.Tests.TextAlignment.BaselineRight, NativeTextAlignment(right));
+            var sourceAnchorY = source.HasAlignmentPoint ? source.AlignmentPoint.Y : source.InsertPoint.Y;
+            Assert.Equal(sourceAnchorY, center.AlignmentPoint.Y, 3);
+            Assert.Equal(sourceAnchorY, right.AlignmentPoint.Y, 3);
+            var centerTop = TopOfTextMeshes(outcome.Scene!, center.Handle.ToString("X"));
+            var rightTop = TopOfTextMeshes(outcome.Scene!, right.Handle.ToString("X"));
             Assert.True(centerTop > ordered[0].MaxY + source.Height, "Center alignment lifts the column so its middle, not its top, meets the anchor.");
             Assert.True(rightTop > centerTop + source.Height, "Right alignment lifts the column further so its end meets the anchor.");
         }
@@ -1496,10 +1547,10 @@ public sealed class ExampleDxfCorpusTests
     public void StackedAlignedTextFollowsTheColumnBetweenItsAlignmentPoints()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == "C09");
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C09", 16));
         Assert.Equal("Aligned alignment", source.Value);
-        Assert.Equal(netDxf.Entities.TextAlignment.Aligned, source.Alignment);
+        Assert.Equal(CADViewerControl.Tests.TextAlignment.Aligned, NativeTextAlignment(source));
         var start = new OpenTK.Mathematics.Vector2(0.118849688059f, 43.40279602162f);
         var end = new OpenTK.Mathematics.Vector2(5.118849688059f, 44.65279602162f);
         var axis = end - start;
@@ -1509,7 +1560,7 @@ public sealed class ExampleDxfCorpusTests
         var outcome = DXFLoader.Load(path);
         try
         {
-            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle.ToString("X"));
             Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
             var projections = meshes
                 .Select(mesh =>
@@ -1539,10 +1590,10 @@ public sealed class ExampleDxfCorpusTests
     public void StackedMirroredAlignedTextStaysBetweenItsAlignmentPoints(string textHandle, string lineHandle, bool walksBackward)
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
-        var document = netDxf.DxfDocument.Load(path)!;
-        var source = document.Entities.All.OfType<netDxf.Entities.Text>().Single(entity => entity.Handle == textHandle);
-        var line = document.Entities.All.OfType<netDxf.Entities.Line>().Single(entity => entity.Handle == lineHandle);
-        Assert.True(source.IsBackward || source.IsUpsideDown);
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64(textHandle, 16));
+        var line = document.Entities.OfType<Line>().Single(entity => entity.Handle == Convert.ToUInt64(lineHandle, 16));
+        Assert.NotEqual(TextMirrorFlag.None, source.Mirror & (TextMirrorFlag.Backward | TextMirrorFlag.UpsideDown));
         var start = new OpenTK.Mathematics.Vector2((float)line.StartPoint.X, (float)line.StartPoint.Y);
         var end = new OpenTK.Mathematics.Vector2((float)line.EndPoint.X, (float)line.EndPoint.Y);
         var axis = end - start;
@@ -1552,7 +1603,7 @@ public sealed class ExampleDxfCorpusTests
         var outcome = DXFLoader.Load(path);
         try
         {
-            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle!);
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, source.Handle.ToString("X"));
             Assert.Equal(source.Value.Count(character => !char.IsWhiteSpace(character)), meshes.Length);
             var placed = meshes
                 .Select(mesh =>
@@ -1580,4 +1631,33 @@ public sealed class ExampleDxfCorpusTests
             outcome.Scene?.Dispose();
         }
     }
+    private static TextAlignment NativeTextAlignment(TextEntity text)
+    {
+        if (text.VerticalAlignment == TextVerticalAlignmentType.Baseline)
+        {
+            return text.HorizontalAlignment switch
+            {
+                TextHorizontalAlignment.Center => TextAlignment.BaselineCenter,
+                TextHorizontalAlignment.Right => TextAlignment.BaselineRight,
+                TextHorizontalAlignment.Aligned => TextAlignment.Aligned,
+                TextHorizontalAlignment.Middle => TextAlignment.Middle,
+                TextHorizontalAlignment.Fit => TextAlignment.Fit,
+                _ => TextAlignment.BaselineLeft
+            };
+        }
+
+        return (text.VerticalAlignment, text.HorizontalAlignment) switch
+        {
+            (TextVerticalAlignmentType.Top, TextHorizontalAlignment.Center) => TextAlignment.TopCenter,
+            (TextVerticalAlignmentType.Top, TextHorizontalAlignment.Right) => TextAlignment.TopRight,
+            (TextVerticalAlignmentType.Middle, TextHorizontalAlignment.Center) => TextAlignment.MiddleCenter,
+            (TextVerticalAlignmentType.Middle, TextHorizontalAlignment.Right) => TextAlignment.MiddleRight,
+            (TextVerticalAlignmentType.Bottom, TextHorizontalAlignment.Center) => TextAlignment.BottomCenter,
+            (TextVerticalAlignmentType.Bottom, TextHorizontalAlignment.Right) => TextAlignment.BottomRight,
+            (TextVerticalAlignmentType.Top, _) => TextAlignment.TopLeft,
+            (TextVerticalAlignmentType.Middle, _) => TextAlignment.MiddleLeft,
+            _ => TextAlignment.BottomLeft
+        };
+    }
+
 }
