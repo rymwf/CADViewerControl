@@ -3,7 +3,7 @@
 - [ ] 3dFace
 - [x] ArArc
 - [x] Circle
-- [ ] Dimensions (aligned, linear, radial, diametric, 3 point angular, 2 line angular, arc length, and ordinate)
+- [x] Dimensions (aligned, linear, radial, diametric, 3 point angular, 2 line angular, arc length, and ordinate)
 - [x] Ellipse
 - [ ] Hatch (including Gradient patterns)
 - [ ] Image

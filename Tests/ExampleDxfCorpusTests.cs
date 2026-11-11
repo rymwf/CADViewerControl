@@ -60,7 +60,7 @@ public sealed class ExampleDxfCorpusTests
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.PartialSuccess, 24, 0, 7),
-            ["uncommon.dxf"] = new(DxfLoadStatus.Success, 78, 0, 0),
+            ["uncommon.dxf"] = new(DxfLoadStatus.Success, 80, 0, 0),
             ["valid_lineweights.dxf"] = new(DxfLoadStatus.Success, 50, 0, 0),
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
@@ -1179,6 +1179,29 @@ public sealed class ExampleDxfCorpusTests
             Assert.Contains(segments, segment =>
                 Math.Abs(segment.Start.X - segment.End.X) < 1e-4f &&
                 Math.Abs(segment.Start.Y - segment.End.Y) > 1e-3f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void UncommonLargeRadialDimensionDisplaysItsRadiusAnnotation()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var document = DxfDocument.Load(path);
+        Assert.NotNull(document);
+
+        var dimension = Assert.Single(document!.Entities.All.OfType<RadialDimension>(), entity => entity.Handle == "414");
+        Assert.InRange(Math.Abs(dimension.Measurement - 5.641858089626992), 0, 1e-8);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.NotEmpty(GetEntityLineSegments(outcome.Scene!, "414"));
+            Assert.NotEmpty(GetEntityTextVertices(outcome.Scene!, "414"));
         }
         finally
         {
