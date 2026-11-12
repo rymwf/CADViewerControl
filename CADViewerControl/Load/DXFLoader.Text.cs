@@ -2131,7 +2131,18 @@ namespace CadViewer3D.Load
                         child.Layer is { PlotFlag: false } pointLayer &&
                         string.Equals(pointLayer.Name, "Defpoints", StringComparison.OrdinalIgnoreCase))
                         continue;
-                    loaded |= AddEntity(scene, child, dimension, context);
+
+                    var dimensionChild = child;
+                    if (child.Color.IsByBlock)
+                    {
+                        // Anonymous dimension blocks store their generated geometry as BYBLOCK.
+                        // Resolve it against the owning DIMENSION before rendering, without mutating
+                        // the document's shared block entities.
+                        dimensionChild = (Entity)child.Clone();
+                        dimensionChild.Color = dimension.GetActiveColor();
+                    }
+
+                    loaded |= AddEntity(scene, dimensionChild, dimension, context);
                 }
                 return loaded;
             }

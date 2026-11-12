@@ -1240,6 +1240,35 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void UncommonRadialDimensionBlockAnnotationsInheritDimensionColor()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            foreach (var handle in new[] { "346", "37C" })
+            {
+                var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
+                var triangleMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles &&
+                                   mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id && range.VertexCount > 0))
+                    .ToArray();
+
+                Assert.NotEmpty(triangleMeshes);
+                Assert.All(triangleMeshes, mesh =>
+                    Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)mesh.firstInstance].Color));
+            }
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void UncommonMultiLeadersKeepTheirLeaderLineGeometry()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");

@@ -242,7 +242,7 @@
                           Background="#FFD0D0D0"
                           ResizeBehavior="PreviousAndNext"/>
 
-            <Border Grid.Column="2" Background="Black">
+            <Border Grid.Column="2" Background="#FF212830">
                 <cadViewerControl:CADViewerControl
                     x:Name="CADViewerControl"
                     Focusable="True"

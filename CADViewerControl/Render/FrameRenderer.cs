@@ -18,7 +18,7 @@ namespace CadViewer3D.Render
             RenderScene? compassScene = null,
             RenderScene? selectionScene = null)
         {
-            GL.ClearColor(0, 0, 0, 0);
+            GL.ClearColor(33f / 255f, 40f / 255f, 48f / 255f, 1f);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Viewport(0, 0, camera.Width, camera.Height);
 
