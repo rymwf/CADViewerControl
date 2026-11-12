@@ -516,7 +516,7 @@ public sealed class DxfLoaderTests
 
             var loadedText = Assert.Single(loaded!.Entities.OfType<TextEntity>());
             Assert.Equal(expectedAlignmentPoint, loadedText.AlignmentPoint);
-            Assert.True(loadedText.HasAlignmentPoint);
+            Assert.NotEqual(DxfVector3.Zero, loadedText.AlignmentPoint);
             Assert.Equal(7, Assert.Single(loaded.Entities.OfType<Circle>()).Radius);
         }
         finally
@@ -2976,8 +2976,40 @@ public sealed class DxfLoaderTests
     [InlineData(true)]
     public void CaretEncodedPrintableCharactersMatchTheirDecodedText(bool multiline)
     {
-        var encodedGeometry = LoadTextGeometry("abc^adef", multiline);
         var decodedGeometry = LoadTextGeometry("abc!def", multiline);
+        GpuVector3[] encodedGeometry;
+
+        if (multiline)
+        {
+            encodedGeometry = LoadTextGeometry("abc^adef", multiline: true);
+        }
+        else
+        {
+            // The ACadSharp writer escapes literal carets as "^ ". Replace the serialized
+            // value so this case exercises a raw DXF caret code rather than the writer escape.
+            var path = Save(document => document.Entities.Add(new Text("abc!def", new DxfVector2(10, 20), 5)));
+            try
+            {
+                var lines = File.ReadAllLines(path);
+                var found = false;
+                for (var index = 0; index + 1 < lines.Length; index += 2)
+                {
+                    if (lines[index].Trim() != "1" || lines[index + 1] != "abc!def")
+                        continue;
+
+                    lines[index + 1] = "abc^adef";
+                    found = true;
+                    break;
+                }
+                Assert.True(found, "The serialized TEXT value was not found in the DXF fixture.");
+                File.WriteAllLines(path, lines);
+                encodedGeometry = LoadTextGeometryFromPath(path);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
 
         Assert.Equal(decodedGeometry, encodedGeometry);
     }
@@ -4827,6 +4859,23 @@ public sealed class DxfLoaderTests
         finally
         {
             scene.Dispose();
+        }
+    }
+
+    private static GpuVector3[] LoadTextGeometryFromPath(string path)
+    {
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var entity = Assert.Single(outcome.Scene!.EntityMappings.Values);
+            return GetTextMeshRanges(outcome.Scene, entity).SelectMany(vertices => vertices).ToArray();
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
         }
     }
 

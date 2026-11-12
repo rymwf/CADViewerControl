@@ -135,7 +135,7 @@ namespace CadViewer3D.Load
 
         private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
         {
-            if (attribute.HasAlignmentPoint ||
+            if (HasAlignmentPoint(attribute) ||
                 attribute.HorizontalAlignment is not (TextHorizontalAlignment.Aligned or TextHorizontalAlignment.Fit))
             {
                 return;
@@ -143,7 +143,7 @@ namespace CadViewer3D.Load
 
             var definition = insert.Block.AttributeDefinitions.FirstOrDefault(item =>
                 string.Equals(item.Tag, attribute.Tag, StringComparison.OrdinalIgnoreCase));
-            if (definition == null || !definition.HasAlignmentPoint)
+            if (definition == null || !HasAlignmentPoint(definition))
                 return;
 
             // ATTRIB may omit group 11 even when its ATTDEF provides the aligned pen span.

@@ -6,6 +6,7 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
 using ACadSharp.Tables;
+using CSMath;
 using Text = ACadSharp.Entities.TextEntity;
 
 using Xunit;
@@ -15,6 +16,8 @@ namespace CADViewerControl.Tests;
 
 public sealed class ExampleDxfCorpusTests
 {
+    private static bool HasAlignmentPoint(TextEntity text) => !text.AlignmentPoint.Equals(XYZ.Zero);
+
     private sealed record ExpectedOutcome(
         DxfLoadStatus Status,
         int LoadedEntityCount,
@@ -779,7 +782,7 @@ public sealed class ExampleDxfCorpusTests
                 : alignment.EndsWith("Right", StringComparison.Ordinal) ? -textWidth
                 : 0.0;
             var anchor = DxfGeometryTransform.OcsToWorld(
-                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                HasAlignmentPoint(source) ? source.AlignmentPoint : source.InsertPoint,
                 source.Normal);
             var expectedMinX = anchor.X + offset + projectedXs.Min();
             var expectedMaxX = anchor.X + offset + projectedXs.Max();
@@ -820,7 +823,7 @@ public sealed class ExampleDxfCorpusTests
             var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
             var glyphCenter = (glyphBounds.Top + glyphBounds.Bottom) / 2.0;
             var anchor = DxfGeometryTransform.OcsToWorld(
-                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                HasAlignmentPoint(source) ? source.AlignmentPoint : source.InsertPoint,
                 source.Normal);
             var expectedBaseline = anchor.Y - glyphCenter;
             var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
@@ -862,7 +865,7 @@ public sealed class ExampleDxfCorpusTests
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             var anchor = DxfGeometryTransform.OcsToWorld(
-                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                HasAlignmentPoint(source) ? source.AlignmentPoint : source.InsertPoint,
                 source.Normal);
 
             double LocalY(double x, double y)
@@ -917,7 +920,7 @@ public sealed class ExampleDxfCorpusTests
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
             var anchor = DxfGeometryTransform.OcsToWorld(
-                source.HasAlignmentPoint ? source.AlignmentPoint : source.InsertPoint,
+                HasAlignmentPoint(source) ? source.AlignmentPoint : source.InsertPoint,
                 source.Normal);
 
             double LocalY(double x, double y)
@@ -1526,7 +1529,7 @@ public sealed class ExampleDxfCorpusTests
             var right = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C14", 16));
             Assert.Equal(CADViewerControl.Tests.TextAlignment.BaselineCenter, NativeTextAlignment(center));
             Assert.Equal(CADViewerControl.Tests.TextAlignment.BaselineRight, NativeTextAlignment(right));
-            var sourceAnchorY = source.HasAlignmentPoint ? source.AlignmentPoint.Y : source.InsertPoint.Y;
+            var sourceAnchorY = HasAlignmentPoint(source) ? source.AlignmentPoint.Y : source.InsertPoint.Y;
             Assert.Equal(sourceAnchorY, center.AlignmentPoint.Y, 3);
             Assert.Equal(sourceAnchorY, right.AlignmentPoint.Y, 3);
             var centerTop = TopOfTextMeshes(outcome.Scene!, center.Handle.ToString("X"));

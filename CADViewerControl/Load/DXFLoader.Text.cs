@@ -104,7 +104,7 @@ namespace CadViewer3D.Load
             out DxfVector3 start,
             out DxfVector3 end)
         {
-            if (!text.HasAlignmentPoint)
+            if (!HasAlignmentPoint(text))
             {
                 start = default;
                 end = default;
@@ -121,6 +121,13 @@ namespace CadViewer3D.Load
             }
 
             return true;
+        }
+
+        private static bool HasAlignmentPoint(TextEntity text)
+        {
+            // ACadSharp leaves an omitted optional DXF group 11 at the default zero vector.
+            // It no longer exposes the separate presence flag used by the previous dependency.
+            return !text.AlignmentPoint.Equals(DxfVector3.Zero);
         }
 
         private static DxfVector3 TextEntityPointToWorld(TextEntity text, DxfVector3 point) =>
@@ -177,7 +184,7 @@ namespace CadViewer3D.Load
             var alignment = GetTextAlignment(text);
             // Center/right and vertical justifications use DXF group 11 as their anchor;
             // Aligned/Fit need group 10 as the span start and group 11 as the span end.
-            var rawInsertionPoint = text.HasAlignmentPoint &&
+            var rawInsertionPoint = HasAlignmentPoint(text) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
@@ -272,7 +279,7 @@ namespace CadViewer3D.Load
             var mirrorX = text.Mirror.HasFlag(TextMirrorFlag.Backward) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.Backward) == true;
             var mirrorY = text.Mirror.HasFlag(TextMirrorFlag.UpsideDown) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.UpsideDown) == true;
             var alignment = GetTextAlignment(text);
-            var rawInsertionPoint = text.HasAlignmentPoint &&
+            var rawInsertionPoint = HasAlignmentPoint(text) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
@@ -506,8 +513,7 @@ namespace CadViewer3D.Load
                 Style = definition.Style
             };
 
-            if (definition.HasAlignmentPoint)
-                text.AlignmentPoint = definition.AlignmentPoint;
+            text.AlignmentPoint = definition.AlignmentPoint;
 
             return text;
         }
