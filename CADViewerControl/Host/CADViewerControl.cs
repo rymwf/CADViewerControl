@@ -524,6 +524,24 @@ namespace CadViewer3D
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseRightButtonUp(pos);
         }
+        protected override void OnMouseDown(MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
+            {
+                var pos = Map2Pixel(e.GetPosition(this));
+                mainCameraController.OnMouseMiddleButtonDown(pos);
+            }
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseUp(MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
+            {
+                var pos = Map2Pixel(e.GetPosition(this));
+                mainCameraController.OnMouseMiddleButtonUp(pos);
+            }
+            base.OnMouseUp(e);
+        }
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             if (resourcesReleased) return;

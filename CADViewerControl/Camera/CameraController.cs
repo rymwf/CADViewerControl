@@ -17,6 +17,7 @@ namespace CadViewer3D.Camera
 
         private bool leftBuffonDown = false;
         private bool rightBuffonDown = false;
+        private bool middleButtonDown = false;
         private Point preMousePos;
 
         public float MoveSpeed3D { get; set; } = 1.0f;
@@ -50,7 +51,7 @@ namespace CadViewer3D.Camera
         {
             if (Camera.IsOrtho)
             {
-                if (leftBuffonDown)
+                if (rightBuffonDown || middleButtonDown)
                 {
                     var dPos = pos - preMousePos;
                     //2D
@@ -63,7 +64,7 @@ namespace CadViewer3D.Camera
                 }
             } else
             {
-                if (leftBuffonDown || rightBuffonDown)
+                if (leftBuffonDown || rightBuffonDown || middleButtonDown)
                 {
                     var dPos = pos - preMousePos;
                     if (leftBuffonDown)
@@ -72,7 +73,7 @@ namespace CadViewer3D.Camera
                         Camera.ParentTransform.Rotation = Quaternion.FromAxisAngle((0f, -1f, 0f), (float)dPos.X * 0.01f) * Camera.ParentTransform.Rotation;
                         Camera.ParentTransform.Rotation *= Quaternion.FromAxisAngle((-1f, 0f, 0f), (float)dPos.Y * 0.01f);
                     }
-                    if (rightBuffonDown)
+                    if (rightBuffonDown || middleButtonDown)
                     {
                         Camera.LocalTransform.Translation +=
                             (-(float)dPos.X * MoveSpeed3D, (float)dPos.Y * MoveSpeed3D, 0f);
@@ -98,6 +99,15 @@ namespace CadViewer3D.Camera
         public void OnMouseRightButtonUp(Point pos)
         {
             rightBuffonDown = false;
+        }
+        public void OnMouseMiddleButtonDown(Point pos)
+        {
+            middleButtonDown = true;
+            preMousePos = pos;
+        }
+        public void OnMouseMiddleButtonUp(Point pos)
+        {
+            middleButtonDown = false;
         }
         public void OnMouseWheel(int delta)
         {
