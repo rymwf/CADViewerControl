@@ -25,9 +25,9 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private readonly record struct RibbonVertex(DxfVector2 Location, double Bulge, double StartWidth, double EndWidth);
+        private readonly record struct RibbonVertex(XY Location, double Bulge, double StartWidth, double EndWidth);
 
-        private static bool AddEntity(SceneGraph scene, DxfPoint point)
+        private static bool AddEntity(SceneGraph scene, ACadSharp.Entities.Point point)
         {
             var layer = GetLayer(scene, point.Layer?.Name);
             var mesh = BeginMesh(scene, layer, point, PrimitiveType.Points);
@@ -80,9 +80,9 @@ namespace CadViewer3D.Load
                 close: ellipse.IsFullEllipse);
         }
 
-        private static bool AddPolylineGeometry(SceneGraph scene, IPolyline polyline, EntityObject styleSource)
+        private static bool AddPolylineGeometry(SceneGraph scene, IPolyline polyline, Entity styleSource)
         {
-            var vertices = polyline.GetPoints<DxfVector2>(Precision);
+            var vertices = polyline.GetPoints<XY>(Precision);
             var points = vertices.Select(vertex => Map(vertex, polyline.Normal, polyline.Elevation)).ToList();
             var layer = GetLayer(scene, styleSource.Layer?.Name);
             return AddLineStrip(scene, layer, points, styleSource, polyline.IsClosed);
@@ -106,7 +106,7 @@ namespace CadViewer3D.Load
         }
 
         private static RibbonVertex CreateRibbonVertex(Vertex vertex) =>
-            new(new DxfVector2(vertex.Location.X, vertex.Location.Y), vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
+            new(new XY(vertex.Location.X, vertex.Location.Y), vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
 
         private static RibbonVertex CreateRibbonVertex(LwPolyline.Vertex vertex) =>
             new(vertex.Location, vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
@@ -122,7 +122,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             IPolyline polyline,
             IEnumerable<RibbonVertex> sourceVertices,
-            EntityObject styleSource)
+            Entity styleSource)
         {
             var vertices = sourceVertices.ToArray();
             if (vertices.Length < 2)
@@ -187,9 +187,9 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private readonly record struct RibbonSample(DxfVector2 Point, double LeftX, double LeftY, double Parameter);
+        private readonly record struct RibbonSample(XY Point, double LeftX, double LeftY, double Parameter);
 
-        private static List<RibbonSample> SampleRibbon(DxfVector2 start, DxfVector2 end, double bulge)
+        private static List<RibbonSample> SampleRibbon(XY start, XY end, double bulge)
         {
             var samples = new List<RibbonSample>();
             var dx = end.X - start.X;
@@ -218,7 +218,7 @@ namespace CadViewer3D.Load
                 var angle = startAngle + sweep * t;
                 var radialX = Math.Cos(angle);
                 var radialY = Math.Sin(angle);
-                var point = new DxfVector2(center.X + radialX * radius, center.Y + radialY * radius);
+                var point = new XY(center.X + radialX * radius, center.Y + radialY * radius);
                 var tangentX = -radialY * direction;
                 var tangentY = radialX * direction;
                 samples.Add(new RibbonSample(point, -tangentY, tangentX, t));
@@ -230,11 +230,11 @@ namespace CadViewer3D.Load
         // bulge = tan(includedAngle / 4). A negative bulge is clockwise; the signed radius
         // carries that direction into the center so the arc leaves the start vertex correctly.
         private static bool TryGetBulgeArc(
-            DxfVector2 start,
-            DxfVector2 end,
+            XY start,
+            XY end,
             double bulge,
             double chord,
-            out DxfVector2 center,
+            out XY center,
             out double radius,
             out double startAngle,
             out double sweep)
@@ -253,7 +253,7 @@ namespace CadViewer3D.Load
 
             var chordAngle = Math.Atan2(end.Y - start.Y, end.X - start.X);
             var centerAngle = chordAngle + (Math.PI / 2 - Math.Atan(bulge) * 2);
-            center = new DxfVector2(
+            center = new XY(
                 start.X + Math.Cos(centerAngle) * signedRadius,
                 start.Y + Math.Sin(centerAngle) * signedRadius);
             startAngle = Math.Atan2(start.Y - center.Y, start.X - center.X);
@@ -263,7 +263,7 @@ namespace CadViewer3D.Load
 
         private static void AppendWideQuad(
             List<GpuVector3> fill,
-            DxfVector3 normal,
+            XYZ normal,
             double elevation,
             RibbonSample previous,
             RibbonSample current,
@@ -291,9 +291,9 @@ namespace CadViewer3D.Load
             fill.Add(Map(aLeft, normal, elevation));
         }
 
-        private static DxfVector2 Offset(RibbonSample sample, double signedHalfWidth)
+        private static XY Offset(RibbonSample sample, double signedHalfWidth)
         {
-            return new DxfVector2(
+            return new XY(
                 sample.Point.X + sample.LeftX * signedHalfWidth,
                 sample.Point.Y + sample.LeftY * signedHalfWidth);
         }
@@ -318,7 +318,7 @@ namespace CadViewer3D.Load
         }
 
 
-        private static bool AddEntity(SceneGraph scene, Ray ray, EntityObject rootEntity, LoadContext context)
+        private static bool AddEntity(SceneGraph scene, Ray ray, Entity rootEntity, LoadContext context)
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 ray, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,
@@ -327,7 +327,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool AddEntity(SceneGraph scene, XLine xline, EntityObject rootEntity, LoadContext context)
+        private static bool AddEntity(SceneGraph scene, XLine xline, Entity rootEntity, LoadContext context)
         {
             context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                 xline, rootEntity, context.CurrentSceneEntityId, context.CurrentEntityHandle,

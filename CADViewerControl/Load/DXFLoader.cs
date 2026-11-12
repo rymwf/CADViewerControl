@@ -98,14 +98,14 @@ namespace CadViewer3D.Load
             bool TransparencyFollowsLayer)
         {
             internal static BlockStyleInheritance FromEntity(
-                EntityObject entity,
+                Entity entity,
                 bool hasColorOverride = false,
                 bool hasLineWidthOverride = false) => new(
                     !hasColorOverride && entity.Color.IsByBlock,
                     !hasColorOverride && entity.Color.IsByLayer,
-                    !hasLineWidthOverride && entity.LineWeight == Lineweight.ByBlock,
-                    !hasLineWidthOverride && entity.LineWeight == Lineweight.ByLayer,
-                    entity.LineType?.Name.Equals(DxfLineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true,
+                    !hasLineWidthOverride && entity.LineWeight == LineWeightType.ByBlock,
+                    !hasLineWidthOverride && entity.LineWeight == LineWeightType.ByLayer,
+                    entity.LineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true,
                     FollowsLayerTransparency(entity.Transparency));
 
             internal BlockStyleInheritance ResolveLayerAdoption(bool adoptsLayer) => adoptsLayer
@@ -121,32 +121,32 @@ namespace CadViewer3D.Load
         private sealed class BlockInfiniteLine
         {
             internal required string LayerName { get; init; }
-            internal required DxfVector3 Origin { get; init; }
-            internal required DxfVector3 Direction { get; init; }
+            internal required XYZ Origin { get; init; }
+            internal required XYZ Direction { get; init; }
             internal required bool BothDirections { get; init; }
             internal required BlockStyleInheritance StyleInheritance { get; init; }
             internal uint? ResolvedColor { get; init; }
             internal float? ResolvedLineWidth { get; init; }
-            internal required EntityObject StyleSource { get; init; }
+            internal required Entity StyleSource { get; init; }
         }
 
         private sealed class XClipFilter
         {
-            internal required List<DxfVector2> Boundary { get; init; }
-            internal List<DxfVector2>? ExcludedBoundary { get; init; }
+            internal required List<XY> Boundary { get; init; }
+            internal List<XY>? ExcludedBoundary { get; init; }
             internal bool Enabled { get; init; }
         }
 
         private sealed class PendingInfiniteLine
         {
             internal PendingInfiniteLine(
-                EntityObject source,
-                EntityObject rootEntity,
+                Entity source,
+                Entity rootEntity,
                 int sceneEntityId,
                 string? entityHandle,
                 ViewerLayer layer,
-                DxfVector3 origin,
-                DxfVector3 direction,
+                XYZ origin,
+                XYZ direction,
                 bool bothDirections,
                 uint? colorOverride = null,
                 float? lineWidthOverride = null,
@@ -165,8 +165,8 @@ namespace CadViewer3D.Load
                 StyleInheritance = styleInheritance;
             }
 
-            internal EntityObject Source { get; }
-            internal EntityObject RootEntity { get; }
+            internal Entity Source { get; }
+            internal Entity RootEntity { get; }
             internal int SceneEntityId { get; }
             internal string? EntityHandle { get; }
             internal bool RootHasFiniteGeometry { get; set; }
@@ -174,63 +174,63 @@ namespace CadViewer3D.Load
             internal uint? ColorOverride { get; }
             internal float? LineWidthOverride { get; }
             internal BlockStyleInheritance? StyleInheritance { get; }
-            internal DxfVector3 Origin { get; }
-            internal DxfVector3 Direction { get; }
+            internal XYZ Origin { get; }
+            internal XYZ Direction { get; }
             internal bool BothDirections { get; }
         }
 
-        private static GpuVector3 Map(DxfVector3 value)
+        private static GpuVector3 Map(XYZ value)
         {
             return new GpuVector3((float)value.X, (float)value.Y, (float)value.Z);
         }
 
-        private static GpuVector3 Map(DxfVector2 value, DxfVector3 normal, double elevation)
+        private static GpuVector3 Map(XY value, XYZ normal, double elevation)
         {
             return Map(DxfGeometryTransform.OcsToWorld(value, normal, elevation));
         }
 
-        private static DxfVector3 TransformOcsOffsetToWorld(double x, double y, DxfVector3 normal)
+        private static XYZ TransformOcsOffsetToWorld(double x, double y, XYZ normal)
         {
             if (Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon)
-                return new DxfVector3(normal.Z < 0 ? -x : x, y, 0);
+                return new XYZ(normal.Z < 0 ? -x : x, y, 0);
 
-            return DxfGeometryTransform.OcsToWorld(new DxfVector2(x, y), normal);
+            return DxfGeometryTransform.OcsToWorld(new XY(x, y), normal);
         }
 
-        private static DxfVector3 TransformPlanarOffsetToWorld(
+        private static XYZ TransformPlanarOffsetToWorld(
             double x,
             double y,
             double rotation,
-            DxfVector3 normal)
+            XYZ normal)
         {
             // Loader text/layout helpers use degrees; ACadSharp entity angles are converted at their call sites.
             var angle = Common.Deg2Rad(rotation);
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
-            var rotated = new DxfVector2(x * cos - y * sin, x * sin + y * cos);
+            var rotated = new XY(x * cos - y * sin, x * sin + y * cos);
             return TransformOcsOffsetToWorld(rotated.X, rotated.Y, normal);
         }
 
-        private static DxfVector3 AddPlanarOffsetToWorld(
-            DxfVector3 origin,
+        private static XYZ AddPlanarOffsetToWorld(
+            XYZ origin,
             double x,
             double y,
             double rotation,
-            DxfVector3 normal)
+            XYZ normal)
         {
             // Entity insertion points are already in WCS; only their rotated local offsets need the OCS basis.
             var offset = TransformPlanarOffsetToWorld(x, y, rotation, normal);
-            return new DxfVector3(origin.X + offset.X, origin.Y + offset.Y, origin.Z + offset.Z);
+            return new XYZ(origin.X + offset.X, origin.Y + offset.Y, origin.Z + offset.Z);
         }
 
-        private static GpuVector3 Map(DxfVector2 value)
+        private static GpuVector3 Map(XY value)
         {
             return new GpuVector3((float)value.X, (float)value.Y, 0f);
         }
 
         private static uint GetColor(
-            AciColor color,
-            DxfLayer? layer,
+            ACadSharp.Color color,
+            ACadSharp.Tables.Layer? layer,
             Transparency? transparency = null)
         {
             var value = System.Drawing.Color.FromArgb(color.R, color.G, color.B);
@@ -241,13 +241,13 @@ namespace CadViewer3D.Load
             return Common.PackUnorm4x8(value.R, value.G, value.B, alpha);
         }
 
-        private static int GetAlpha(DxfLayer? layer, Transparency? transparency)
+        private static int GetAlpha(ACadSharp.Tables.Layer? layer, Transparency? transparency)
         {
             return GetEffectiveAlpha(layer, transparency);
         }
 
         private static int GetEffectiveAlpha(
-            DxfLayer? layer,
+            ACadSharp.Tables.Layer? layer,
             Transparency? transparency)
         {
             if (transparency.HasValue && !transparency.Value.IsByLayer && !transparency.Value.IsByBlock)
@@ -263,7 +263,7 @@ namespace CadViewer3D.Load
             return 255;
         }
 
-        private static Transparency GetLayerTransparency(DxfLayer? layer)
+        private static Transparency GetLayerTransparency(ACadSharp.Tables.Layer? layer)
         {
             if (layer == null)
                 return Transparency.Opaque;
@@ -304,16 +304,16 @@ namespace CadViewer3D.Load
         private static bool AdoptsInsertLayer(string? definitionLayerName, string effectiveLayerName) =>
             IsLayerZero(definitionLayerName) && !IsLayerZero(effectiveLayerName);
 
-        private static uint InheritByLayerColor(uint bakedColor, bool transparencyFollowsLayer, DxfLayer? layer)
+        private static uint InheritByLayerColor(uint bakedColor, bool transparencyFollowsLayer, ACadSharp.Tables.Layer? layer)
         {
-            var inherited = GetColor(AciColor.ByLayer, layer, Transparency.ByLayer);
+            var inherited = GetColor(ACadSharp.Color.ByLayer, layer, Transparency.ByLayer);
             if (transparencyFollowsLayer)
                 return inherited;
 
             return (bakedColor & 0xFF000000u) | (inherited & 0x00FFFFFFu);
         }
 
-        private static float GetLineWidth(Lineweight lineweight, DxfLayer? layer)
+        private static float GetLineWidth(LineWeightType lineweight, ACadSharp.Tables.Layer? layer)
         {
             return LineweightMapping.ToScreenPixels((int)ResolveLineweight(lineweight, layer));
         }
@@ -323,33 +323,33 @@ namespace CadViewer3D.Load
         /// weight, follow AutoCAD's 0.25 mm default. ByBlock is resolved by the insert;
         /// an unresolved one falls back to that same default.
         /// </summary>
-        private static Lineweight ResolveLineweight(Lineweight lineweight, DxfLayer? layer)
+        private static LineWeightType ResolveLineweight(LineWeightType lineweight, ACadSharp.Tables.Layer? layer)
         {
-            if (lineweight == Lineweight.ByLayer)
+            if (lineweight == LineWeightType.ByLayer)
             {
-                var layerWeight = layer?.LineWeight ?? Lineweight.Default;
+                var layerWeight = layer?.LineWeight ?? LineWeightType.Default;
                 if (IsExplicitLineweight(layerWeight))
                     return layerWeight;
 
-                return Lineweight.W25;
+                return LineWeightType.W25;
             }
 
-            if (lineweight == Lineweight.ByBlock || lineweight == Lineweight.Default)
-                return Lineweight.W25;
+            if (lineweight == LineWeightType.ByBlock || lineweight == LineWeightType.Default)
+                return LineWeightType.W25;
 
             return lineweight;
         }
 
-        private static bool IsExplicitLineweight(Lineweight lineweight) =>
-            lineweight != Lineweight.ByLayer &&
-            lineweight != Lineweight.ByBlock &&
-            lineweight != Lineweight.Default;
+        private static bool IsExplicitLineweight(LineWeightType lineweight) =>
+            lineweight != LineWeightType.ByLayer &&
+            lineweight != LineWeightType.ByBlock &&
+            lineweight != LineWeightType.Default;
 
-        private static CadViewer3D.Mathematics.LineType MapLineType(Linetype? lineType)
+        private static CadViewer3D.Mathematics.LineType MapLineType(ACadSharp.Tables.LineType? lineType)
         {
-            if (lineType == null || lineType.Name.Equals(DxfLineType.ByLayerName, StringComparison.OrdinalIgnoreCase))
+            if (lineType == null || lineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase))
                 return CadViewer3D.Mathematics.LineType.ByLayer;
-            if (lineType.Name.Equals(DxfLineType.ByBlockName, StringComparison.OrdinalIgnoreCase))
+            if (lineType.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase))
                 return CadViewer3D.Mathematics.LineType.ByBlock;
 
             return lineType.Name.ToUpperInvariant() switch
@@ -623,8 +623,8 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(
             SceneGraph scene,
-            EntityObject entity,
-            EntityObject sourceEntity,
+            Entity entity,
+            Entity sourceEntity,
             LoadContext context)
         {
             if (entity == null)
@@ -748,8 +748,8 @@ namespace CadViewer3D.Load
 
         private static void AddIssue(
             LoadContext context,
-            EntityObject sourceEntity,
-            EntityObject entity,
+            Entity sourceEntity,
+            Entity entity,
             DxfLoadIssueKind kind,
             string message)
         {
@@ -757,7 +757,7 @@ namespace CadViewer3D.Load
             context.Issues.Add(new DxfLoadIssue(entity.ObjectName, handle, kind, message));
         }
 
-        private static void AddLinetypeDiagnostic(EntityObject entity, LoadContext context, int issueCount)
+        private static void AddLinetypeDiagnostic(Entity entity, LoadContext context, int issueCount)
         {
             if (context.Issues.Count != issueCount)
                 return;
@@ -770,19 +770,19 @@ namespace CadViewer3D.Load
                     $"Linetype '{lineType.Name}' has no non-zero segment lengths; it was rendered continuously.");
         }
 
-        private static Linetype? ResolveLinetype(EntityObject entity)
+        private static ACadSharp.Tables.LineType? ResolveLinetype(Entity entity)
         {
-            if (entity.LineType == null || entity.LineType.Name.Equals(DxfLineType.ByLayerName, StringComparison.OrdinalIgnoreCase))
+            if (entity.LineType == null || entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase))
                 return entity.Layer?.LineType;
-            if (entity.LineType.Name.Equals(DxfLineType.ByBlockName, StringComparison.OrdinalIgnoreCase))
+            if (entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase))
                 return entity.Layer?.LineType;
             return entity.LineType;
         }
 
         private static bool AddEntityCore(
             SceneGraph scene,
-            EntityObject entity,
-            EntityObject sourceEntity,
+            Entity entity,
+            Entity sourceEntity,
             LoadContext context)
         {
             return entity switch
@@ -793,7 +793,7 @@ namespace CadViewer3D.Load
                 Ellipse ellipse => AddEntity(scene, ellipse),
                 Face3D face => AddEntity(scene, face),
                 Hatch hatch => AddEntity(scene, hatch, context),
-                DxfImage image => AddEntity(scene, image, context),
+                RasterImage image => AddEntity(scene, image, context),
                 Insert insert => AddEntity(scene, insert, sourceEntity, context),
                 Leader leader => AddEntity(scene, leader, context),
                 MultiLeader multiLeader => AddEntity(scene, multiLeader, context),
@@ -801,7 +801,7 @@ namespace CadViewer3D.Load
                 Mesh mesh => AddEntity(scene, mesh),
                 MLine mline => AddEntity(scene, mline, sourceEntity, context),
                 MText mtext => AddEntity(scene, mtext, context),
-                DxfPoint point => AddEntity(scene, point),
+                ACadSharp.Entities.Point point => AddEntity(scene, point),
                 PolyfaceMesh polyface => AddEntity(scene, polyface),
                 PolygonMesh polygonMesh => AddEntity(scene, polygonMesh),
                 Polyline2D polyline2D => AddEntity(scene, polyline2D),
@@ -811,7 +811,7 @@ namespace CadViewer3D.Load
                 Shape shape => AddEntity(scene, shape, context),
                 Solid solid => AddEntity(scene, solid),
                 Spline spline => AddEntity(scene, spline),
-                Text text => AddEntity(scene, text, context),
+                TextEntity text => AddEntity(scene, text, context),
                 Tolerance tolerance => AddEntity(scene, tolerance),
                 PdfUnderlay underlay => AddEntity(scene, underlay, context),
                 Viewport => false,
@@ -821,16 +821,16 @@ namespace CadViewer3D.Load
             };
         }
 
-        private static string? HandleOf(EntityObject? entity) =>
+        private static string? HandleOf(Entity? entity) =>
             entity == null || entity.Handle == 0
                 ? null
                 : entity.Handle.ToString("X", CultureInfo.InvariantCulture);
 
-        private static string GetEntityTypeName(EntityObject entity) => entity switch
+        private static string GetEntityTypeName(Entity entity) => entity switch
         {
             AttributeDefinition => "AttributeDefinition",
-            Text => "Text",
-            DxfImage => "Image",
+            TextEntity => "Text",
+            RasterImage => "Image",
             _ => entity.GetType().Name
         };
 
@@ -849,7 +849,7 @@ namespace CadViewer3D.Load
         private static ViewerMesh BeginMesh(
             SceneGraph scene,
             ViewerLayer layer,
-            EntityObject entity,
+            Entity entity,
             PrimitiveType primitiveType,
             uint? color = null,
             float? lineWidth = null)
@@ -880,7 +880,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
-            EntityObject entity,
+            Entity entity,
             bool close = false,
             uint? color = null,
             float? lineWidth = null)
@@ -912,7 +912,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
-            EntityObject entity)
+            Entity entity)
         {
             if (points.Count < 2)
                 return false;
@@ -927,7 +927,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
-            EntityObject entity,
+            Entity entity,
             double[] pattern,
             bool close,
             uint? color,
@@ -994,11 +994,11 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
-            EntityObject entity,
+            Entity entity,
             uint? color = null,
             bool keepFilledInWireframe = false,
             bool generateMeshEdges = true,
-            EntityObject? styleEntity = null,
+            Entity? styleEntity = null,
             bool inheritLayerStyle = true,
             bool isFace3DFill = false,
             LoadContext? context = null)
@@ -1071,9 +1071,9 @@ namespace CadViewer3D.Load
                 min = scene.AABB.Min - new GpuVector3(margin);
                 max = scene.AABB.Max + new GpuVector3(margin);
             }
-            var unresolvedRoots = new HashSet<EntityObject>(ReferenceEqualityComparer.Instance);
-            var resolvedRoots = new HashSet<EntityObject>(ReferenceEqualityComparer.Instance);
-            var rootsWithFiniteGeometry = new HashSet<EntityObject>(
+            var unresolvedRoots = new HashSet<Entity>(ReferenceEqualityComparer.Instance);
+            var resolvedRoots = new HashSet<Entity>(ReferenceEqualityComparer.Instance);
+            var rootsWithFiniteGeometry = new HashSet<Entity>(
                 context.PendingInfiniteLines.Where(pending => pending.RootHasFiniteGeometry).Select(pending => pending.RootEntity),
                 ReferenceEqualityComparer.Instance);
 
@@ -1192,7 +1192,7 @@ namespace CadViewer3D.Load
             return Path.GetFullPath(path.Trim().Trim('"'), baseDirectory);
         }
 
-        private static bool SamePoint(DxfVector3 a, DxfVector3 b)
+        private static bool SamePoint(XYZ a, XYZ b)
         {
             return Math.Abs(a.X - b.X) <= Epsilon && Math.Abs(a.Y - b.Y) <= Epsilon && Math.Abs(a.Z - b.Z) <= Epsilon;
         }

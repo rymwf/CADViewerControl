@@ -100,9 +100,9 @@ namespace CadViewer3D.Load
         }
 
         private static bool TryGetTextAlignmentEndpoints(
-            Text text,
-            out DxfVector3 start,
-            out DxfVector3 end)
+            TextEntity text,
+            out XYZ start,
+            out XYZ end)
         {
             if (!HasAlignmentPoint(text))
             {
@@ -127,10 +127,10 @@ namespace CadViewer3D.Load
         {
             // ACadSharp leaves an omitted optional DXF group 11 at the default zero vector.
             // It no longer exposes the separate presence flag used by the previous dependency.
-            return !text.AlignmentPoint.Equals(DxfVector3.Zero);
+            return !text.AlignmentPoint.Equals(XYZ.Zero);
         }
 
-        private static DxfVector3 TextEntityPointToWorld(TextEntity text, DxfVector3 point) =>
+        private static XYZ TextEntityPointToWorld(TextEntity text, XYZ point) =>
             text is AttributeEntity
                 ? point
                 : DxfGeometryTransform.OcsToWorld(point, text.Normal);
@@ -165,7 +165,7 @@ namespace CadViewer3D.Load
             };
         }
 
-        private static bool AddEntity(SceneGraph scene, Text text, LoadContext context)
+        private static bool AddEntity(SceneGraph scene, TextEntity text, LoadContext context)
         {
             var layer = GetLayer(scene, text.Layer?.Name);
             var fontName = GetFontName(text.Style);
@@ -193,7 +193,7 @@ namespace CadViewer3D.Load
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
-                var worldDirection = new DxfVector3(
+                var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,
                     alignmentEnd.Y - alignmentStart.Y,
                     alignmentEnd.Z - alignmentStart.Z);
@@ -264,7 +264,7 @@ namespace CadViewer3D.Load
         private static bool AddStackedText(
             SceneGraph scene,
             ViewerLayer layer,
-            Text text,
+            TextEntity text,
             LoadContext context,
             string value,
             string fontName,
@@ -288,7 +288,7 @@ namespace CadViewer3D.Load
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
                 TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
-                var worldDirection = new DxfVector3(
+                var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,
                     alignmentEnd.Y - alignmentStart.Y,
                     alignmentEnd.Z - alignmentStart.Z);
@@ -490,9 +490,9 @@ namespace CadViewer3D.Load
             return hasInk;
         }
 
-        private static Text CreateAttributeText(AttributeDefinition definition)
+        private static TextEntity CreateAttributeText(AttributeDefinition definition)
         {
-            var text = new Text
+            var text = new TextEntity
             {
                 Value = definition.Value,
                 InsertPoint = definition.InsertPoint,
@@ -803,14 +803,14 @@ namespace CadViewer3D.Load
             return (Common.Rad2Deg(mtext.Rotation), true);
         }
 
-        private static bool UsesWorldXYPlane(DxfVector3 normal) =>
+        private static bool UsesWorldXYPlane(XYZ normal) =>
             Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon;
 
         // MTEXT already encodes its +/-Z mirroring in rotation and MirrorY; tilted normals need the OCS basis too.
-        private static DxfVector3? GetMTextPathNormal(MText mtext) =>
+        private static XYZ? GetMTextPathNormal(MText mtext) =>
             UsesWorldXYPlane(mtext.Normal) ? null : mtext.Normal;
 
-        private static DxfVector3 GetMTextWorldPosition(
+        private static XYZ GetMTextWorldPosition(
             MText mtext,
             double localX,
             double localY,
@@ -820,7 +820,7 @@ namespace CadViewer3D.Load
                 localY = -localY;
 
             // Keep the legacy +/-Z placement convention while mapping tilted planes through their actual normal.
-            var normal = UsesWorldXYPlane(mtext.Normal) ? DxfVector3.AxisZ : mtext.Normal;
+            var normal = UsesWorldXYPlane(mtext.Normal) ? XYZ.AxisZ : mtext.Normal;
             return AddPlanarOffsetToWorld(mtext.InsertPoint, localX, localY, orientation.Rotation, normal);
         }
 
@@ -1347,12 +1347,12 @@ namespace CadViewer3D.Load
                                 {
                                     Color = colorValue is 0 or 256
                                         ? defaultColor
-                                        : GetColor(new AciColor((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
+                                        : GetColor(new ACadSharp.Color((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
                                 };
                             }
                             else
                             {
-                                var trueColor = AciColor.FromTrueColor((uint)colorValue);
+                                var trueColor = ACadSharp.Color.FromTrueColor((uint)colorValue);
                                 var rgb = trueColor.GetRgb();
                                 style = style with
                                 {
@@ -1678,7 +1678,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             string value,
-            DxfVector3 position,
+            XYZ position,
             double height,
             double rotation,
             double widthFactor,
@@ -1691,8 +1691,8 @@ namespace CadViewer3D.Load
             double mirrorOriginY = 0,
             bool vertical = false,
             double obliqueAngle = 0,
-            EntityObject? styleEntity = null,
-            DxfVector3? normal = null)
+            Entity? styleEntity = null,
+            XYZ? normal = null)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1709,7 +1709,7 @@ namespace CadViewer3D.Load
             var angle = Common.Deg2Rad(rotation);
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
-            var textNormal = normal ?? DxfVector3.AxisZ;
+            var textNormal = normal ?? XYZ.AxisZ;
             // Positive oblique leans +Y toward +X. Width factor scales x first; the shear
             // offset stays in unscaled font space, and y = 0 (the baseline) does not move.
             var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
@@ -1729,7 +1729,7 @@ namespace CadViewer3D.Load
                     var rotatedX = x * cos - y * sin;
                     var rotatedY = x * sin + y * cos;
                     var offset = TransformOcsOffsetToWorld(rotatedX, rotatedY, textNormal);
-                    points.Add(Map(new DxfVector3(
+                    points.Add(Map(new XYZ(
                         position.X + offset.X,
                         position.Y + offset.Y,
                         position.Z + offset.Z)));
@@ -1770,7 +1770,7 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
             uint color,
-            EntityObject? styleEntity)
+            Entity? styleEntity)
         {
             if (points.Count < 2)
                 return false;
@@ -2073,7 +2073,7 @@ namespace CadViewer3D.Load
                 var annotation = new MText(data.TextLabel)
                 {
                     InsertPoint = data.TextLocation,
-                    AlignmentPoint = new DxfVector3(Math.Cos(radians), Math.Sin(radians), 0),
+                    AlignmentPoint = new XYZ(Math.Cos(radians), Math.Sin(radians), 0),
                     Height = data.TextHeight > 0 ? data.TextHeight : multiLeader.Style?.TextHeight ?? 1,
                     RectangleWidth = data.BoundaryWidth,
                     AttachmentPoint = data.TextAttachmentPoint switch
@@ -2084,7 +2084,7 @@ namespace CadViewer3D.Load
                     },
                     Normal = data.TextNormal.X * data.TextNormal.X + data.TextNormal.Y * data.TextNormal.Y + data.TextNormal.Z * data.TextNormal.Z > Epsilon
                         ? data.TextNormal
-                        : DxfVector3.AxisZ,
+                        : XYZ.AxisZ,
                     Style = data.TextStyle ?? multiLeader.TextStyle,
                     Color = data.TextColor.IsByBlock ? multiLeader.Color : data.TextColor,
                     Layer = multiLeader.Layer,
@@ -2127,7 +2127,7 @@ namespace CadViewer3D.Load
                 {
                     // DimensionBlock keeps reference points on the non-plotting Defpoints layer;
                     // they are construction data and must not become visible POINT geometry.
-                    if (child is DxfPoint &&
+                    if (child is ACadSharp.Entities.Point &&
                         child.Layer is { PlotFlag: false } pointLayer &&
                         string.Equals(pointLayer.Name, "Defpoints", StringComparison.OrdinalIgnoreCase))
                         continue;

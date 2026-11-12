@@ -12,7 +12,6 @@ using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
-using DxfTransform = CSMath.Transform;
 using CadViewer3D;
 
 namespace CadViewer3D.Load
@@ -22,7 +21,7 @@ namespace CadViewer3D.Load
         private static bool AddEntity(
             SceneGraph scene,
             Insert insert,
-            EntityObject sourceEntity,
+            Entity sourceEntity,
             LoadContext context)
         {
             if (insert.Block == null)
@@ -88,7 +87,7 @@ namespace CadViewer3D.Load
         private static bool AddInsertByExplode(
             SceneGraph scene,
             Insert insert,
-            EntityObject sourceEntity,
+            Entity sourceEntity,
             LoadContext context)
         {
             var loaded = false;
@@ -125,7 +124,7 @@ namespace CadViewer3D.Load
                     foreach (var attribute in cellInsert.Attributes)
                     {
                         RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
-                        attribute.ApplyTransform(DxfTransform.CreateTranslation(arrayOffset));
+                        attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
                         loaded |= AddEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
                     }
                 }
@@ -154,7 +153,7 @@ namespace CadViewer3D.Load
             attribute.AlignmentPoint = attribute.InsertPoint + direction;
         }
 
-        private static EntityObject PlaceOnInsertLayer(EntityObject entity, Insert insert)
+        private static Entity PlaceOnInsertLayer(Entity entity, Insert insert)
         {
             if (!IsLayerZero(entity.Layer?.Name))
                 return entity;
@@ -164,12 +163,12 @@ namespace CadViewer3D.Load
                 return entity;
 
             // Explode is expected to return clones. Copy first if this entity is still owned by the block.
-            var placed = entity.Owner == null ? entity : (EntityObject)entity.Clone();
+            var placed = entity.Owner == null ? entity : (Entity)entity.Clone();
             placed.Layer = target;
             return placed;
         }
 
-        private static BlockTemplate GetOrBuildBlockTemplate(DxfBlock block, LoadContext context)
+        private static BlockTemplate GetOrBuildBlockTemplate(BlockRecord block, LoadContext context)
         {
             if (context.BlockTemplates.TryGetValue(block.Name, out var cached))
                 return cached;
@@ -189,7 +188,7 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static BlockTemplate BuildBlockTemplate(DxfBlock block, LoadContext context)
+        private static BlockTemplate BuildBlockTemplate(BlockRecord block, LoadContext context)
         {
             var bakeScene = new SceneGraph();
             var bakeIssues = new List<DxfLoadIssue>();
@@ -279,7 +278,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             BlockTemplate template,
             Insert insert,
-            EntityObject sourceEntity,
+            Entity sourceEntity,
             int rowIndex,
             int columnIndex,
             LoadContext context)
@@ -364,7 +363,7 @@ namespace CadViewer3D.Load
                 var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
                     ? GetLineWidth(insert.LineWeight, insert.Layer)
                     : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
-                        ? GetLineWidth(Lineweight.ByLayer, insert.Layer)
+                        ? GetLineWidth(LineWeightType.ByLayer, insert.Layer)
                         : piece.LineWidth;
                 scene.InstanceAttributes.Add(new ViewerInstanceAttribute
                 {
@@ -381,20 +380,20 @@ namespace CadViewer3D.Load
                 var adoptsLayer = AdoptsInsertLayer(infinite.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
                 var styleSource = infinite.StyleInheritance.ColorIsByBlock || infinite.StyleInheritance.LineWidthIsByBlock
-                    ? (EntityObject)insert
+                    ? (Entity)insert
                     : infinite.StyleSource;
                 var colorOverride = infinite.ResolvedColor;
                 var lineWidthOverride = infinite.ResolvedLineWidth;
                 if (adoptsLayer && infinite.StyleInheritance.ColorIsByLayer && !infinite.StyleInheritance.ColorIsByBlock)
                 {
                     colorOverride = GetColor(
-                        AciColor.ByLayer,
+                        ACadSharp.Color.ByLayer,
                         insert.Layer,
                         infinite.StyleInheritance.TransparencyFollowsLayer ? Transparency.ByLayer : infinite.StyleSource.Transparency);
                 }
 
                 if (adoptsLayer && infinite.StyleInheritance.LineWidthIsByLayer && !infinite.StyleInheritance.LineWidthIsByBlock)
-                    lineWidthOverride = GetLineWidth(Lineweight.ByLayer, insert.Layer);
+                    lineWidthOverride = GetLineWidth(LineWeightType.ByLayer, insert.Layer);
 
                 context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                     styleSource,
@@ -754,28 +753,28 @@ namespace CadViewer3D.Load
             (second.X - first.X) * (third.Y - first.Y) -
             (second.Y - first.Y) * (third.X - first.X);
 
-        private static DxfVector3 GetInsertArrayOffset(Insert insert, DxfTransform transform, int row, int column)
+        private static XYZ GetInsertArrayOffset(Insert insert, CSMath.Transform transform, int row, int column)
         {
-            var localOffset = new DxfVector3(column * insert.ColumnSpacing, row * insert.RowSpacing, 0.0);
-            return transform.ApplyTransform(localOffset) - transform.ApplyTransform(DxfVector3.Zero);
+            var localOffset = new XYZ(column * insert.ColumnSpacing, row * insert.RowSpacing, 0.0);
+            return transform.ApplyTransform(localOffset) - transform.ApplyTransform(XYZ.Zero);
         }
 
-        private static GpuVector3 TransformPoint(DxfTransform transform, DxfVector3 offset, GpuVector3 point)
+        private static GpuVector3 TransformPoint(CSMath.Transform transform, XYZ offset, GpuVector3 point)
         {
-            var local = new DxfVector3(point.X, point.Y, point.Z);
+            var local = new XYZ(point.X, point.Y, point.Z);
             var world = transform.ApplyTransform(local) + offset;
             return new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
         }
 
-        private static DxfVector3 TransformPoint(DxfTransform transform, DxfVector3 offset, DxfVector3 point)
+        private static XYZ TransformPoint(CSMath.Transform transform, XYZ offset, XYZ point)
         {
             return transform.ApplyTransform(point) + offset;
         }
 
-        private static GpuVector3 TransformDirection(DxfTransform transform, GpuVector3 direction)
+        private static GpuVector3 TransformDirection(CSMath.Transform transform, GpuVector3 direction)
         {
-            var local = new DxfVector3(direction.X, direction.Y, direction.Z);
-            var world = transform.ApplyTransform(local) - transform.ApplyTransform(DxfVector3.Zero);
+            var local = new XYZ(direction.X, direction.Y, direction.Z);
+            var world = transform.ApplyTransform(local) - transform.ApplyTransform(XYZ.Zero);
             var result = new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
             if (result.LengthSquared > 1e-12f)
                 result.Normalize();
@@ -784,9 +783,9 @@ namespace CadViewer3D.Load
             return result;
         }
 
-        private static DxfVector3 TransformDirection(DxfTransform transform, DxfVector3 direction)
+        private static XYZ TransformDirection(CSMath.Transform transform, XYZ direction)
         {
-            return transform.ApplyTransform(direction) - transform.ApplyTransform(DxfVector3.Zero);
+            return transform.ApplyTransform(direction) - transform.ApplyTransform(XYZ.Zero);
         }
     }
 }

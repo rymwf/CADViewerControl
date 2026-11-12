@@ -84,10 +84,10 @@ namespace CadViewer3D.Load
         private static bool AddEntity(SceneGraph scene, Solid solid)
         {
             // ACadSharp represents both SOLID and TRACE as four OCS corners, with elevation in each corner's Z.
-            var first = Map(new DxfVector2(solid.FirstCorner.X, solid.FirstCorner.Y), solid.Normal, solid.FirstCorner.Z);
-            var second = Map(new DxfVector2(solid.SecondCorner.X, solid.SecondCorner.Y), solid.Normal, solid.SecondCorner.Z);
-            var third = Map(new DxfVector2(solid.ThirdCorner.X, solid.ThirdCorner.Y), solid.Normal, solid.ThirdCorner.Z);
-            var fourth = Map(new DxfVector2(solid.FourthCorner.X, solid.FourthCorner.Y), solid.Normal, solid.FourthCorner.Z);
+            var first = Map(new XY(solid.FirstCorner.X, solid.FirstCorner.Y), solid.Normal, solid.FirstCorner.Z);
+            var second = Map(new XY(solid.SecondCorner.X, solid.SecondCorner.Y), solid.Normal, solid.SecondCorner.Z);
+            var third = Map(new XY(solid.ThirdCorner.X, solid.ThirdCorner.Y), solid.Normal, solid.ThirdCorner.Z);
+            var fourth = Map(new XY(solid.FourthCorner.X, solid.FourthCorner.Y), solid.Normal, solid.FourthCorner.Z);
             var points = new List<GpuVector3> { first, second, third };
             if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
                 points.AddRange([second, third, fourth]);
@@ -163,7 +163,7 @@ namespace CadViewer3D.Load
         private static bool AddEntity(
             SceneGraph scene,
             MLine mline,
-            EntityObject sourceEntity,
+            Entity sourceEntity,
             LoadContext context)
         {
             var layer = GetLayer(scene, sourceEntity.Layer?.Name);
@@ -226,7 +226,7 @@ namespace CadViewer3D.Load
                 return false;
 
             if (points.Count < 2)
-                points = [new DxfVector2(-0.5, -0.5), new DxfVector2(wipeout.Size.X - 0.5, wipeout.Size.Y - 0.5)];
+                points = [new XY(-0.5, -0.5), new XY(wipeout.Size.X - 0.5, wipeout.Size.Y - 0.5)];
             if (points.Count == 2)
             {
                 // DXF rectangular wipeouts store opposite clipping corners instead of a closed polygon.
@@ -234,17 +234,17 @@ namespace CadViewer3D.Load
                 var second = points[1];
                 points =
                 [
-                    new DxfVector2(first.X, first.Y),
-                    new DxfVector2(second.X, first.Y),
-                    new DxfVector2(second.X, second.Y),
-                    new DxfVector2(first.X, second.Y)
+                    new XY(first.X, first.Y),
+                    new XY(second.X, first.Y),
+                    new XY(second.X, second.Y),
+                    new XY(first.X, second.Y)
                 ];
             }
             if (points.Count < 3)
                 return false;
 
             var layer = GetLayer(scene, wipeout.Layer?.Name);
-            var triangulated = TriangulatePolygon(points, new DxfVector3(0, 0, 1), 0);
+            var triangulated = TriangulatePolygon(points, new XYZ(0, 0, 1), 0);
             var triangles = triangulated.Select(point =>
             {
                 var wcs = wipeout.InsertPoint +
@@ -260,8 +260,8 @@ namespace CadViewer3D.Load
         }
 
         private static List<GpuVector3> TriangulatePolygon(
-            IReadOnlyList<DxfVector2> points,
-            DxfVector3 normal,
+            IReadOnlyList<XY> points,
+            XYZ normal,
             double elevation)
         {
             var contours = new List<List<PointF>>
@@ -270,7 +270,7 @@ namespace CadViewer3D.Load
             };
             Common.Triangulate(contours, LibTessDotNet.WindingRule.EvenOdd, out var tessellated);
             return tessellated.Chunk(2)
-                .Select(pair => Map(new DxfVector2(pair[0], pair[1]), normal, elevation))
+                .Select(pair => Map(new XY(pair[0], pair[1]), normal, elevation))
                 .ToList();
         }
 

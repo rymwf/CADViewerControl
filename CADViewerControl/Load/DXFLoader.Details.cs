@@ -1,13 +1,14 @@
 using System.Globalization;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
+using CSMath;
 using CadViewer3D;
 
 namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private static IReadOnlyList<ViewerEntityProperty> CaptureEntityProperties(EntityObject entity)
+        private static IReadOnlyList<ViewerEntityProperty> CaptureEntityProperties(Entity entity)
         {
             var properties = new List<ViewerEntityProperty>();
 
@@ -18,7 +19,7 @@ namespace CadViewer3D.Load
             }
 
             string Format(double value) => value.ToString("G6", CultureInfo.InvariantCulture);
-            string FormatVector3(DxfVector3 point) => $"({Format(point.X)}, {Format(point.Y)}, {Format(point.Z)})";
+            string FormatVector3(XYZ point) => $"({Format(point.X)}, {Format(point.Y)}, {Format(point.Z)})";
 
             switch (entity)
             {
@@ -38,10 +39,10 @@ namespace CadViewer3D.Load
                     Add("Center", FormatVector3(circle.Center));
                     Add("Radius", Format(circle.Radius));
                     break;
-                case DxfPoint point:
+                case ACadSharp.Entities.Point point:
                     Add("Position", FormatVector3(point.Location));
                     break;
-                case Text text:
+                case TextEntity text:
                     Add("Text", text.Value);
                     Add("Position", FormatVector3(text.InsertPoint));
                     Add("Height", Format(text.Height));

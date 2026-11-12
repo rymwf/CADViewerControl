@@ -45,7 +45,7 @@ namespace CadViewer3D.Load
 
                 // Edges are the serialized HATCH boundary; associated source entities are optional.
                 var points = boundary.GetPoints(Precision)
-                    .Select(point => new DxfVector2(point.X, point.Y))
+                    .Select(point => new XY(point.X, point.Y))
                     .ToList();
                 if (points.Count == 0)
                 {
@@ -65,20 +65,20 @@ namespace CadViewer3D.Load
             {
                 var solidContours = contours;
                 LibTessDotNet.WindingRule windingRule;
-                if (hatch.Style == HatchStyle.Outer)
+                if (hatch.Style == HatchStyleType.Outer)
                 {
                     // Outer fills only the first region inside each external contour. Keep its
                     // immediate island boundary, but discard any deeper nested boundaries.
                     solidContours = SelectOutermostAreaContours(contours);
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 }
-                else if (hatch.Style == HatchStyle.Ignore)
+                else if (hatch.Style == HatchStyleType.Ignore)
                     windingRule = LibTessDotNet.WindingRule.AbsGeqTwo;
                 else
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 Common.Triangulate(solidContours, windingRule, out var tessellated);
                 var triangles = tessellated.Chunk(2)
-                    .Select(pair => Map(new DxfVector2(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
+                    .Select(pair => Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
                     .ToList();
                 AddTriangles(scene, layer, triangles, hatch);
             }
@@ -298,8 +298,8 @@ namespace CadViewer3D.Load
                 var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Lines);
                 foreach (var (start, end) in lineSegments)
                 {
-                    scene.Vertices.Add(new ViewerVertex(Map(new DxfVector2(start.X, start.Y), hatch.Normal, hatch.Elevation)));
-                    scene.Vertices.Add(new ViewerVertex(Map(new DxfVector2(end.X, end.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(Map(new XY(start.X, start.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(Map(new XY(end.X, end.Y), hatch.Normal, hatch.Elevation)));
                 }
                 mesh.vertexCount = (uint)(lineSegments.Count * 2);
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
@@ -309,7 +309,7 @@ namespace CadViewer3D.Load
             {
                 var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Points);
                 foreach (var point in dots)
-                    scene.Vertices.Add(new ViewerVertex(Map(new DxfVector2(point.X, point.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(Map(new XY(point.X, point.Y), hatch.Normal, hatch.Elevation)));
                 mesh.vertexCount = (uint)dots.Count;
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             }
@@ -418,7 +418,7 @@ namespace CadViewer3D.Load
             PointF origin,
             PointF direction,
             IReadOnlyList<List<PointF>> contours,
-            HatchStyle style)
+            HatchStyleType style)
         {
             var intersections = new List<double>();
             foreach (var contour in contours)
@@ -466,7 +466,7 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours, HatchStyle style)
+        private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours, HatchStyleType style)
         {
             var containingContours = 0;
             foreach (var contour in contours)
@@ -476,8 +476,8 @@ namespace CadViewer3D.Load
             }
             return style switch
             {
-                HatchStyle.Outer => containingContours == 1,
-                HatchStyle.Ignore => containingContours > 0,
+                HatchStyleType.Outer => containingContours == 1,
+                HatchStyleType.Ignore => containingContours > 0,
                 _ => containingContours % 2 == 1,
             };
         }
@@ -560,85 +560,85 @@ namespace CadViewer3D.Load
             return low <= high;
         }
 
-        private static void AppendBoundaryEdge(List<DxfVector2> points, HatchBoundaryPath.Edge edge)
+        private static void AppendBoundaryEdge(List<XY> points, Hatch.BoundaryPath.Edge edge)
         {
             switch (edge)
             {
-                case HatchBoundaryPath.Line line:
+                case Hatch.BoundaryPath.Line line:
                     AppendPoint(points, line.Start);
                     AppendPoint(points, line.End);
                     break;
-                case HatchBoundaryPath.Arc arc:
+                case Hatch.BoundaryPath.Arc arc:
                     // Clockwise HATCH arcs encode their angles on the mirrored side of the axis.
                     // Reflect both angles as well as reversing the sweep so their endpoints join adjacent edges.
                     var startAngle = Common.Rad2Deg(arc.CounterClockWise ? arc.StartAngle : -arc.StartAngle);
                     var endAngle = Common.Rad2Deg(arc.CounterClockWise ? arc.EndAngle : -arc.EndAngle);
-                    AppendArc(points, new DxfVector2(arc.Center.X, arc.Center.Y), arc.Radius, startAngle, endAngle, arc.CounterClockWise);
+                    AppendArc(points, new XY(arc.Center.X, arc.Center.Y), arc.Radius, startAngle, endAngle, arc.CounterClockWise);
                     break;
-                case HatchBoundaryPath.Ellipse ellipse:
+                case Hatch.BoundaryPath.Ellipse ellipse:
                     AppendEllipse(
                         points,
-                        new DxfVector2(ellipse.Center.X, ellipse.Center.Y),
-                        new DxfVector2(ellipse.MajorAxisEndPoint.X, ellipse.MajorAxisEndPoint.Y),
+                        new XY(ellipse.Center.X, ellipse.Center.Y),
+                        new XY(ellipse.MajorAxisEndPoint.X, ellipse.MajorAxisEndPoint.Y),
                         ellipse.RadiusRatio,
                         Common.Rad2Deg(ellipse.StartAngle),
                         Common.Rad2Deg(ellipse.EndAngle),
                         ellipse.CounterClockWise);
                     break;
-                case HatchBoundaryPath.Polyline polyline:
+                case Hatch.BoundaryPath.Polyline polyline:
                     if (polyline.ToEntity() is Polyline2D hatchPolyline)
-                        foreach (var point in hatchPolyline.GetPoints<DxfVector2>(Precision))
+                        foreach (var point in hatchPolyline.GetPoints<XY>(Precision))
                             AppendPoint(points, point);
                     break;
-                case HatchBoundaryPath.Spline spline:
+                case Hatch.BoundaryPath.Spline spline:
                     foreach (var point in spline.PolygonalVertexes(Precision))
-                        AppendPoint(points, new DxfVector2(point.X, point.Y));
+                        AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
         }
 
-        private static void AppendBoundaryEntity(List<DxfVector2> points, EntityObject entity)
+        private static void AppendBoundaryEntity(List<XY> points, Entity entity)
         {
             switch (entity)
             {
                 case Line line:
-                    AppendPoint(points, new DxfVector2(line.StartPoint.X, line.StartPoint.Y));
-                    AppendPoint(points, new DxfVector2(line.EndPoint.X, line.EndPoint.Y));
+                    AppendPoint(points, new XY(line.StartPoint.X, line.StartPoint.Y));
+                    AppendPoint(points, new XY(line.EndPoint.X, line.EndPoint.Y));
                     break;
                 case Arc arc:
                     AppendArc(
                         points,
-                        new DxfVector2(arc.Center.X, arc.Center.Y),
+                        new XY(arc.Center.X, arc.Center.Y),
                         arc.Radius,
                         Common.Rad2Deg(arc.StartAngle),
                         Common.Rad2Deg(arc.EndAngle),
                         true);
                     break;
                 case Circle circle:
-                    AppendArc(points, new DxfVector2(circle.Center.X, circle.Center.Y), circle.Radius, 0, 360, true);
+                    AppendArc(points, new XY(circle.Center.X, circle.Center.Y), circle.Radius, 0, 360, true);
                     break;
                 case Ellipse ellipse:
                     foreach (var point in ellipse.PolygonalVertexes(Precision))
-                        AppendPoint(points, new DxfVector2(point.X, point.Y));
+                        AppendPoint(points, new XY(point.X, point.Y));
                     break;
                 case Polyline2D polyline:
-                    foreach (var point in polyline.GetPoints<DxfVector2>(Precision))
+                    foreach (var point in polyline.GetPoints<XY>(Precision))
                         AppendPoint(points, point);
                     break;
                 case LwPolyline polyline:
-                    foreach (var point in polyline.GetPoints<DxfVector2>(Precision))
+                    foreach (var point in polyline.GetPoints<XY>(Precision))
                         AppendPoint(points, point);
                     break;
                 case Spline spline:
                     foreach (var point in spline.PolygonalVertexes(Precision))
-                        AppendPoint(points, new DxfVector2(point.X, point.Y));
+                        AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
         }
 
         private static void AppendArc(
-            List<DxfVector2> points,
-            DxfVector2 center,
+            List<XY> points,
+            XY center,
             double radius,
             double startAngle,
             double endAngle,
@@ -659,14 +659,14 @@ namespace CadViewer3D.Load
             for (var i = 0; i <= count; i++)
             {
                 var angle = start + delta * i / count;
-                AppendPoint(points, new DxfVector2(center.X + radius * Math.Cos(angle), center.Y + radius * Math.Sin(angle)));
+                AppendPoint(points, new XY(center.X + radius * Math.Cos(angle), center.Y + radius * Math.Sin(angle)));
             }
         }
 
         private static void AppendEllipse(
-            List<DxfVector2> points,
-            DxfVector2 center,
-            DxfVector2 majorAxis,
+            List<XY> points,
+            XY center,
+            XY majorAxis,
             double minorRatio,
             double startAngle,
             double endAngle,
@@ -683,24 +683,24 @@ namespace CadViewer3D.Load
             {
                 while (delta > 0) delta -= Math.PI * 2;
             }
-            var minorAxis = new DxfVector2(-majorAxis.Y * minorRatio, majorAxis.X * minorRatio);
+            var minorAxis = new XY(-majorAxis.Y * minorRatio, majorAxis.X * minorRatio);
             var count = Math.Max(4, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * Precision));
             for (var i = 0; i <= count; i++)
             {
                 var angle = start + delta * i / count;
-                AppendPoint(points, new DxfVector2(
+                AppendPoint(points, new XY(
                     center.X + majorAxis.X * Math.Cos(angle) + minorAxis.X * Math.Sin(angle),
                     center.Y + majorAxis.Y * Math.Cos(angle) + minorAxis.Y * Math.Sin(angle)));
             }
         }
 
-        private static void AppendPoint(List<DxfVector2> points, DxfVector2 point)
+        private static void AppendPoint(List<XY> points, XY point)
         {
             if (points.Count == 0 || Math.Abs(points[^1].X - point.X) > Epsilon || Math.Abs(points[^1].Y - point.Y) > Epsilon)
                 points.Add(point);
         }
 
-        private static void RemoveAdjacentDuplicates(List<DxfVector2> points)
+        private static void RemoveAdjacentDuplicates(List<XY> points)
         {
             for (var i = points.Count - 1; i > 0; i--)
             {
@@ -712,7 +712,7 @@ namespace CadViewer3D.Load
         }
 
 
-        private static bool AddEntity(SceneGraph scene, DxfImage image, LoadContext context)
+        private static bool AddEntity(SceneGraph scene, RasterImage image, LoadContext context)
         {
             var resourcePath = image.Definition == null ? null : ResolvePath(context.BaseDirectory, image.Definition.FileName);
             ViewerImageTexture? texture = null;
@@ -792,15 +792,15 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static GpuVector3 ImagePosition(DxfImage image, double width, double height, float u, float v)
+        private static GpuVector3 ImagePosition(RasterImage image, double width, double height, float u, float v)
         {
-            return Map(new DxfVector3(
+            return Map(new XYZ(
                 image.InsertPoint.X + image.UVector.X * width * u + image.VVector.X * height * v,
                 image.InsertPoint.Y + image.UVector.Y * width * u + image.VVector.Y * height * v,
                 image.InsertPoint.Z + image.UVector.Z * width * u + image.VVector.Z * height * v));
         }
 
-        private static ViewerImageTexture LoadImageTexture(string path, DxfImage image)
+        private static ViewerImageTexture LoadImageTexture(string path, RasterImage image)
         {
             using var source = new Bitmap(path);
             using var bitmap = new Bitmap(source.Width, source.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -858,7 +858,7 @@ namespace CadViewer3D.Load
 
             var local = underlay.ClipBoundaryVertices;
             if (local == null || local.Count < 3)
-                local = [new DxfVector2(0, 0), new DxfVector2(1, 0), new DxfVector2(1, 1), new DxfVector2(0, 1)];
+                local = [new XY(0, 0), new XY(1, 0), new XY(1, 1), new XY(0, 1)];
             var points = local.Select(point => Map(AddPlanarOffsetToWorld(
                 underlay.InsertPoint,
                 point.X * underlay.XScale,
