@@ -2070,6 +2070,12 @@ namespace CadViewer3D.Load
             if (multiLeader.ContentType == LeaderContentType.MText && !string.IsNullOrWhiteSpace(data.TextLabel))
             {
                 var radians = data.TextRotation;
+                var textColor = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.TextColor)
+                    ? data.TextColor
+                    : multiLeader.Style?.TextColor ?? multiLeader.TextColor;
+                if (textColor.IsByBlock)
+                    textColor = multiLeader.Color;
+
                 var annotation = new MText(data.TextLabel)
                 {
                     InsertPoint = data.TextLocation,
@@ -2086,7 +2092,7 @@ namespace CadViewer3D.Load
                         ? data.TextNormal
                         : XYZ.AxisZ,
                     Style = data.TextStyle ?? multiLeader.TextStyle,
-                    Color = data.TextColor.IsByBlock ? multiLeader.Color : data.TextColor,
+                    Color = textColor,
                     Layer = multiLeader.Layer,
                     Transparency = multiLeader.Transparency
                 };

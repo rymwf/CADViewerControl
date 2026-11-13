@@ -1320,8 +1320,8 @@ public sealed class ExampleDxfCorpusTests
             AssertLeaderRoot(parsedMultiLeaders["4A6"], (87.106865f, 54.324544f), (-1, 0), 0.36);
             AssertLeaderLine("4A5", (84.030999f, 54.789713f), (87.106865f, 56.913312f), (87.466865f, 56.913312f));
             AssertLeaderLine("4A6", (89.798248f, 52.342518f), (87.106865f, 54.324544f), (86.746865f, 54.324544f));
-            AssertEntityRendersTextAtAnchor("4A5", (87.556865f, 57.003312f), rightAligned: false);
-            AssertEntityRendersTextAtAnchor("4A6", (86.656865f, 54.414544f), rightAligned: true);
+            AssertEntityRendersTextAtAnchor("4A5", (87.556865f, 57.003312f), rightAligned: false, expectedColor: 0xFFFFFFFFu);
+            AssertEntityRendersTextAtAnchor("4A6", (86.656865f, 54.414544f), rightAligned: true, expectedColor: 0xFFFFFFFFu);
             AssertEntityRendersArrowAtTip("4A5", (84.030999f, 54.789713f));
             AssertEntityRendersArrowAtTip("4A6", (89.798248f, 52.342518f));
 
@@ -1358,21 +1358,38 @@ public sealed class ExampleDxfCorpusTests
                     Math.Abs(segment.End.Y - expectedDoglegEnd.Y) < 1e-4f);
             }
 
-            void AssertEntityRendersTextAtAnchor(string handle, (float X, float Y) anchor, bool rightAligned)
+            void AssertEntityRendersTextAtAnchor(
+                string handle,
+                (float X, float Y) anchor,
+                bool rightAligned,
+                uint expectedColor)
             {
-                var entity = Assert.Single(outcome.Scene!.EntityMappings.Values, item => item.Handle == handle);
-                var vertices = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
+                var scene = outcome.Scene!;
+                var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
+                var textRanges = scene.Layers.SelectMany(layer => layer.Drawables)
                     .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
                     .SelectMany(mesh => mesh.EntityRanges
                         .Where(range => ReferenceEquals(range.Entity, entity))
-                        .SelectMany(range => outcome.Scene.Vertices
+                        .Select(range => new
+                        {
+                            Color = scene.InstanceAttributes[(int)mesh.firstInstance].Color,
+                            Vertices = scene.Vertices
                             .Skip(mesh.vertexOffset + (int)range.FirstVertex)
                             .Take((int)range.VertexCount)
-                            .Select(vertex => vertex.Position)))
+                            .Select(vertex => vertex.Position)
+                            .ToArray()
+                        }))
+                    .Where(range => range.Vertices.Any(vertex =>
+                        vertex.X > anchor.X - 1 && vertex.X < anchor.X + 1 &&
+                        vertex.Y > anchor.Y - 0.25f && vertex.Y < anchor.Y + 0.01f))
+                    .ToArray();
+                var vertices = textRanges.SelectMany(range => range.Vertices)
                     .Where(vertex => vertex.X > anchor.X - 1 && vertex.X < anchor.X + 1 &&
                                      vertex.Y > anchor.Y - 0.25f && vertex.Y < anchor.Y + 0.01f)
                     .ToArray();
                 Assert.NotEmpty(vertices);
+                Assert.NotEmpty(textRanges);
+                Assert.All(textRanges, range => Assert.Equal(expectedColor, range.Color));
                 var edge = rightAligned ? vertices.Max(vertex => vertex.X) : vertices.Min(vertex => vertex.X);
                 Assert.True(edge >= anchor.X - 0.05f && edge <= anchor.X + 0.05f,
                     $"{(rightAligned ? "Right" : "Left")}-attached MTEXT {handle}: DXF x={anchor.X}, rendered edge={edge}.");
