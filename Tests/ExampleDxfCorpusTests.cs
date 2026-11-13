@@ -1232,6 +1232,8 @@ public sealed class ExampleDxfCorpusTests
             Assert.Contains(segments, segment =>
                 Math.Abs(segment.Start.X - segment.End.X) > 1e-4f &&
                 Math.Abs(segment.Start.Y - segment.End.Y) > 1e-4f);
+            Assert.DoesNotContain(segments.SelectMany(segment => new[] { segment.Start, segment.End }), point =>
+                Math.Abs(point.X) < 1e-4f && Math.Abs(point.Y) < 1e-4f && Math.Abs(point.Z) < 1e-4f);
         }
         finally
         {

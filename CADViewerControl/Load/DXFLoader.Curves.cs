@@ -423,7 +423,16 @@ namespace CadViewer3D.Load
             try
             {
                 var start = spline.PointOnSpline(0);
-                var end = spline.PointOnSpline(1);
+                var closed = spline.IsClosed || spline.IsPeriodic;
+                // ACadSharp's PointOnSpline(1) subtracts double.Epsilon, which rounds
+                // back to 1.0 and can evaluate the final NURBS basis interval as zero.
+                // PolygonalVertexes uses the final control point for open splines, so
+                // keep the same endpoint here and close periodic splines back to start.
+                var end = closed
+                    ? start
+                    : spline.ControlPoints.Count > 0
+                        ? spline.ControlPoints[^1]
+                        : spline.PointOnSpline(1.0 - 1e-9);
                 if (!IsFiniteSplinePoint(start) || !IsFiniteSplinePoint(end))
                     return false;
 
@@ -439,7 +448,7 @@ namespace CadViewer3D.Load
                     ref segmentCount,
                     points);
 
-                if (spline.IsClosed || spline.IsPeriodic)
+                if (closed)
                 {
                     if (points.Count > 1)
                         points.RemoveAt(points.Count - 1);
