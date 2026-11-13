@@ -1217,6 +1217,29 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void UncommonSplineUsesDenseAdaptiveCurveTessellation()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var segments = GetEntityLineSegments(outcome.Scene!, "251").ToArray();
+            Assert.True(
+                segments.Length >= 128,
+                $"Expected dense spline tessellation, but found {segments.Length} line segments.");
+            Assert.Contains(segments, segment =>
+                Math.Abs(segment.Start.X - segment.End.X) > 1e-4f &&
+                Math.Abs(segment.Start.Y - segment.End.Y) > 1e-4f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void UncommonLargeRadialDimensionDisplaysItsRadiusAnnotation()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");

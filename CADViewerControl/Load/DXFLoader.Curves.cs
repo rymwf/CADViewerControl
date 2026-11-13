@@ -25,6 +25,10 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
+        private const int SplineMaxSegments = 256;
+        private const int SplineMaxSubdivisionDepth = 8;
+        private const double SplineFlatnessRatio = 0.01;
+
         private readonly record struct RibbonVertex(XY Location, double Bulge, double StartWidth, double EndWidth);
 
         private static bool AddEntity(SceneGraph scene, ACadSharp.Entities.Point point)
@@ -310,11 +314,213 @@ namespace CadViewer3D.Load
             return AddLineStrip(scene, layer, points, polyline, polyline.IsClosed);
         }
 
+        private static bool IsFiniteSplinePoint(XYZ point) =>
+            double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z);
+
+        private static bool NearlySame(XYZ first, XYZ second) =>
+            Math.Abs(first.X - second.X) <= Epsilon &&
+            Math.Abs(first.Y - second.Y) <= Epsilon &&
+            Math.Abs(first.Z - second.Z) <= Epsilon;
+
+        private static List<XYZ> NormalizeSplinePoints(IEnumerable<XYZ> source)
+        {
+            var points = new List<XYZ>();
+            foreach (var point in source)
+            {
+                if (!IsFiniteSplinePoint(point))
+                    continue;
+                if (points.Count == 0 || !NearlySame(points[^1], point))
+                    points.Add(point);
+            }
+            return points;
+        }
+
+        private static double PointToSegmentDistance(XYZ point, XYZ start, XYZ end)
+        {
+            var dx = end.X - start.X;
+            var dy = end.Y - start.Y;
+            var dz = end.Z - start.Z;
+            var lengthSquared = dx * dx + dy * dy + dz * dz;
+            if (lengthSquared <= Epsilon * Epsilon)
+            {
+                var pointDx = point.X - start.X;
+                var pointDy = point.Y - start.Y;
+                var pointDz = point.Z - start.Z;
+                return Math.Sqrt(pointDx * pointDx + pointDy * pointDy + pointDz * pointDz);
+            }
+
+            var offsetX = point.X - start.X;
+            var offsetY = point.Y - start.Y;
+            var offsetZ = point.Z - start.Z;
+            var parameter = (offsetX * dx + offsetY * dy + offsetZ * dz) / lengthSquared;
+            parameter = Math.Clamp(parameter, 0, 1);
+
+            var closestX = start.X + dx * parameter;
+            var closestY = start.Y + dy * parameter;
+            var closestZ = start.Z + dz * parameter;
+            var distanceX = point.X - closestX;
+            var distanceY = point.Y - closestY;
+            var distanceZ = point.Z - closestZ;
+            return Math.Sqrt(distanceX * distanceX + distanceY * distanceY + distanceZ * distanceZ);
+        }
+
+        private static void AppendSplineSegment(
+            Spline spline,
+            double startParameter,
+            XYZ start,
+            double endParameter,
+            XYZ end,
+            int depth,
+            ref int segmentCount,
+            List<XYZ> points)
+        {
+            if (depth >= SplineMaxSubdivisionDepth || segmentCount >= SplineMaxSegments)
+            {
+                points.Add(end);
+                return;
+            }
+
+            var middleParameter = (startParameter + endParameter) * 0.5;
+            var middle = spline.PointOnSpline(middleParameter);
+            if (!IsFiniteSplinePoint(middle))
+                throw new InvalidOperationException("Spline evaluation produced a non-finite point.");
+            var chordLength = Math.Sqrt(
+                Math.Pow(end.X - start.X, 2) +
+                Math.Pow(end.Y - start.Y, 2) +
+                Math.Pow(end.Z - start.Z, 2));
+            var flatness = PointToSegmentDistance(middle, start, end);
+            var tolerance = Math.Max(Epsilon, chordLength * SplineFlatnessRatio);
+            if (flatness <= tolerance)
+            {
+                points.Add(end);
+                return;
+            }
+
+            segmentCount++;
+            AppendSplineSegment(
+                spline,
+                startParameter,
+                start,
+                middleParameter,
+                middle,
+                depth + 1,
+                ref segmentCount,
+                points);
+            AppendSplineSegment(
+                spline,
+                middleParameter,
+                middle,
+                endParameter,
+                end,
+                depth + 1,
+                ref segmentCount,
+                points);
+        }
+
+        private static bool TryAdaptiveSplinePoints(Spline spline, out List<XYZ> points)
+        {
+            points = [];
+            try
+            {
+                var start = spline.PointOnSpline(0);
+                var end = spline.PointOnSpline(1);
+                if (!IsFiniteSplinePoint(start) || !IsFiniteSplinePoint(end))
+                    return false;
+
+                var segmentCount = 1;
+                points.Add(start);
+                AppendSplineSegment(
+                    spline,
+                    0,
+                    start,
+                    1,
+                    end,
+                    0,
+                    ref segmentCount,
+                    points);
+
+                if (spline.IsClosed || spline.IsPeriodic)
+                {
+                    if (points.Count > 1)
+                        points.RemoveAt(points.Count - 1);
+                }
+
+                points = NormalizeSplinePoints(points);
+                return points.Count >= 2;
+            }
+            catch (Exception)
+            {
+                points.Clear();
+                return false;
+            }
+        }
+
+        private static List<XYZ> GetSplineFallbackPoints(IEnumerable<XYZ> controlPoints, IEnumerable<XYZ> fitPoints)
+        {
+            var controls = NormalizeSplinePoints(controlPoints);
+            if (controls.Count >= 2)
+                return controls;
+            return NormalizeSplinePoints(fitPoints);
+        }
+
+        private static bool AreSplinePointsUsable(Spline spline, IReadOnlyList<XYZ> points)
+        {
+            if (points.Count < 2 || points.Any(point => !IsFiniteSplinePoint(point)))
+                return false;
+            if (points.Count > 2 || spline.ControlPoints.Count < 3 || spline.IsClosed || spline.IsPeriodic)
+                return true;
+
+            var chordLength = Math.Sqrt(
+                Math.Pow(points[^1].X - points[0].X, 2) +
+                Math.Pow(points[^1].Y - points[0].Y, 2) +
+                Math.Pow(points[^1].Z - points[0].Z, 2));
+            var tolerance = Math.Max(Epsilon, chordLength * SplineFlatnessRatio);
+            return spline.ControlPoints
+                .Where(IsFiniteSplinePoint)
+                .All(controlPoint => PointToSegmentDistance(controlPoint, points[0], points[^1]) <= tolerance);
+        }
+
+        private static List<XYZ> GetSplinePoints(Spline spline)
+        {
+            if (TryAdaptiveSplinePoints(spline, out var adaptivePoints) && AreSplinePointsUsable(spline, adaptivePoints))
+                return adaptivePoints;
+
+            if (spline.TryPolygonalVertexes(SplineMaxSegments, out var polygonalPoints))
+            {
+                var normalized = NormalizeSplinePoints(polygonalPoints);
+                if (AreSplinePointsUsable(spline, normalized))
+                    return normalized;
+            }
+
+            return GetSplineFallbackPoints(spline.ControlPoints, spline.FitPoints);
+        }
+
+        private static List<XYZ> GetSplinePoints(Hatch.BoundaryPath.Spline spline)
+        {
+            try
+            {
+                if (spline.ToEntity() is Spline entity)
+                    return GetSplinePoints(entity);
+            }
+            catch (Exception)
+            {
+                // Preserve the boundary through the control/fit point fallback below.
+            }
+
+            return GetSplineFallbackPoints(
+                spline.ControlPoints.Select(point => new XYZ(point.X, point.Y, 0)),
+                spline.FitPoints.Select(point => new XYZ(point.X, point.Y, 0)));
+        }
 
         private static bool AddEntity(SceneGraph scene, Spline spline)
         {
-            var points = spline.PolygonalVertexes(Precision).Select(Map).ToList();
-            return AddLineStrip(scene, GetLayer(scene, spline.Layer?.Name), points, spline);
+            var points = GetSplinePoints(spline).Select(Map).ToList();
+            return AddLineStrip(
+                scene,
+                GetLayer(scene, spline.Layer?.Name),
+                points,
+                spline,
+                close: spline.IsClosed || spline.IsPeriodic);
         }
 
 

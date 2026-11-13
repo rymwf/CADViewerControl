@@ -3212,6 +3212,88 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void SplineFallsBackToControlPointsWhenEvaluationIsInvalid()
+    {
+        var controlPoints = new[]
+        {
+            new XYZ(0, 0, 0),
+            new XYZ(2, 3, 0),
+            new XYZ(4, 0, 0)
+        };
+        var path = Save(document =>
+        {
+            var spline = new Spline(controlPoints) { Degree = 10 };
+            document.Entities.Add(spline);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Spline");
+            var positions = outcome.Scene.Layers
+                .SelectMany(layer => layer.Drawables)
+                .SelectMany(mesh => mesh.EntityRanges
+                    .Where(range => ReferenceEquals(range.Entity, entity))
+                    .SelectMany(range => outcome.Scene.Vertices
+                        .Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                        .Take((int)range.VertexCount)
+                        .Select(vertex => vertex.Position)))
+                .ToArray();
+
+            Assert.Contains(positions, point =>
+                Math.Abs(point.X - 2f) < 1e-4f && Math.Abs(point.Y - 3f) < 1e-4f);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ClosedSplineClosesItsRenderedPath()
+    {
+        var path = Save(document =>
+        {
+            var spline = new Spline([
+                new XYZ(0, 0, 0),
+                new XYZ(2, 3, 0),
+                new XYZ(4, 0, 0),
+                new XYZ(2, -2, 0)])
+            {
+                Degree = 3,
+                IsClosed = true
+            };
+            document.Entities.Add(spline);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Spline");
+            var mesh = Assert.Single(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.EntityRanges.Any(range => ReferenceEquals(range.Entity, entity)));
+            var range = Assert.Single(mesh.EntityRanges, candidate => ReferenceEquals(candidate.Entity, entity));
+            var first = outcome.Scene.Vertices[mesh.vertexOffset + (int)range.FirstVertex].Position;
+            var last = outcome.Scene.Vertices[mesh.vertexOffset + (int)range.FirstVertex + (int)range.VertexCount - 1].Position;
+
+            Assert.True(range.VertexCount > 2);
+            Assert.InRange((last - first).Length, 0, 1e-4f);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void WipeoutTriangulatesClockwiseBoundaryAndReportsMaskingLimitations()
     {
         var boundary = new ClippingBoundary(new[]

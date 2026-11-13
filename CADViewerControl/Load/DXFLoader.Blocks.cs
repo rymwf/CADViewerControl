@@ -44,9 +44,11 @@ namespace CadViewer3D.Load
                     continue;
 
                 // Edges are the serialized HATCH boundary; associated source entities are optional.
-                var points = boundary.GetPoints(Precision)
-                    .Select(point => new XY(point.X, point.Y))
-                    .ToList();
+                var points = boundary.Edges.Any(edge => edge is Hatch.BoundaryPath.Spline)
+                    ? GetBoundaryEdgePoints(boundary)
+                    : boundary.GetPoints(Precision)
+                        .Select(point => new XY(point.X, point.Y))
+                        .ToList();
                 if (points.Count == 0)
                 {
                     foreach (var entity in boundary.Entities)
@@ -591,10 +593,18 @@ namespace CadViewer3D.Load
                             AppendPoint(points, point);
                     break;
                 case Hatch.BoundaryPath.Spline spline:
-                    foreach (var point in spline.PolygonalVertexes(Precision))
+                    foreach (var point in GetSplinePoints(spline))
                         AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
+        }
+
+        private static List<XY> GetBoundaryEdgePoints(Hatch.BoundaryPath boundary)
+        {
+            var points = new List<XY>();
+            foreach (var edge in boundary.Edges)
+                AppendBoundaryEdge(points, edge);
+            return points;
         }
 
         private static void AppendBoundaryEntity(List<XY> points, Entity entity)
@@ -630,7 +640,7 @@ namespace CadViewer3D.Load
                         AppendPoint(points, point);
                     break;
                 case Spline spline:
-                    foreach (var point in spline.PolygonalVertexes(Precision))
+                    foreach (var point in GetSplinePoints(spline))
                         AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
