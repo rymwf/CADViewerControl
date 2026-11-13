@@ -198,6 +198,27 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void WipeoutDoorModelSpaceByBlockLineUsesItsLayerColor()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == "509"));
+
+            Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)mesh.firstInstance].Color);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void WipeoutDoorSortentsTableKeepsWallGeometryInFrontOfMask()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");

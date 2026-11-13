@@ -241,6 +241,19 @@ namespace CadViewer3D.Load
             return Common.PackUnorm4x8(value.R, value.G, value.B, alpha);
         }
 
+        private static uint GetEntityColor(Entity entity)
+        {
+            var color = entity.Color;
+            if (color.IsByBlock && entity.Owner is ACadSharp.Tables.BlockRecord owner &&
+                owner.Name.Equals(ACadSharp.Tables.BlockRecord.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            {
+                // Model-space entities have no INSERT color to inherit; resolve BYBLOCK through the model-space record.
+                color = entity.GetActiveColor();
+            }
+
+            return GetColor(color, entity.Layer, entity.Transparency);
+        }
+
         private static int GetAlpha(ACadSharp.Tables.Layer? layer, Transparency? transparency)
         {
             return GetEffectiveAlpha(layer, transparency);
@@ -869,7 +882,7 @@ namespace CadViewer3D.Load
 
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
             {
-                Color = color ?? GetColor(entity.Color, entity.Layer, entity.Transparency),
+                Color = color ?? GetEntityColor(entity),
                 LineWidth = lineWidth ?? GetLineWidth(entity.LineWeight, entity.Layer),
                 primitiveType = (int)primitiveType
             });
