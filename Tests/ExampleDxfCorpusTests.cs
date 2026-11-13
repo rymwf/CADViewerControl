@@ -127,6 +127,8 @@ public sealed class ExampleDxfCorpusTests
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "4B") &&
                         mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.Equal(CadViewer3D.Render.ViewportBackground.DefaultPackedColor,
+                outcome.Scene.InstanceAttributes[(int)mesh.firstInstance].Color);
             var positions = outcome.Scene.Vertices
                 .Skip(mesh.vertexOffset)
                 .Take(checked((int)mesh.vertexCount))

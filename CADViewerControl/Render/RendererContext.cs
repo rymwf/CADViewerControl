@@ -53,6 +53,7 @@ namespace CadViewer3D.Render
 
         internal SceneData Data { get; }
         internal SceneGpuResources Resources { get; }
+        internal uint? WipeoutMaskColor { get; set; }
 
         internal RenderScene(SceneData data, SceneGpuResources resources)
         {

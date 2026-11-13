@@ -87,6 +87,11 @@ public sealed class VisualStyleTests
 
             Assert.Equal(MainPresenter.StyleTwoDWireframe, presenter.SelectedVisualStyleOption);
             Assert.Equal(VisualStyle.TwoDWireframe, viewer.VisualStyle);
+            Assert.Equal(System.Windows.Media.Color.FromRgb(33, 40, 48), viewer.ViewportBackgroundColor);
+
+            var viewportColor = System.Windows.Media.Color.FromRgb(18, 52, 86);
+            viewer.ViewportBackgroundColor = viewportColor;
+            Assert.Equal(viewportColor, viewer.ViewportBackgroundColor);
         });
     }
 

@@ -3337,6 +3337,55 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void WipeoutUsesViewportBackgroundColorForTheMaskFill()
+    {
+        var boundary = new ClippingBoundary(new[]
+        {
+            new XY(0, 0),
+            new XY(10, 0),
+            new XY(10, 10),
+            new XY(0, 10)
+        });
+        var wipeout = new Wipeout(boundary)
+        {
+            Color = new AciColor(1),
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            InsertPoint = new XYZ(0, 0, 0)
+        };
+        var path = Save(document => document.Entities.Add(wipeout));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.RenderState.IsWipeout);
+
+            Assert.Equal(CadViewer3D.Render.ViewportBackground.DefaultPackedColor,
+                scene.InstanceAttributes[(int)mesh.firstInstance].Color);
+
+            var runtimeColor = CadViewer3D.Render.ViewportBackground.PackColor(
+                System.Windows.Media.Color.FromRgb(18, 52, 86));
+            var changedInstances = CadViewer3D.Render.Passes.WipeoutPass.UpdateWipeoutInstanceColors(scene, runtimeColor);
+            Assert.Single(changedInstances);
+            Assert.Equal(runtimeColor, scene.InstanceAttributes[(int)mesh.firstInstance].Color);
+            Assert.Empty(CadViewer3D.Render.Passes.WipeoutPass.UpdateWipeoutInstanceColors(scene, runtimeColor));
+
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("opaque viewport-background mask", StringComparison.Ordinal));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void SolidHatchTessellationPreservesAnInteriorHole()
     {
         var outer = new DxfTestPolyline2D(

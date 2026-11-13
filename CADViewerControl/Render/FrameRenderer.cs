@@ -3,6 +3,7 @@ using CadViewer3D.Camera;
 using CadViewer3D.Render.Passes;
 using CadViewer3D.Render.VisualStyles;
 using CameraType = CadViewer3D.Camera.Camera;
+using MediaColor = System.Windows.Media.Color;
 
 namespace CadViewer3D.Render
 {
@@ -14,11 +15,16 @@ namespace CadViewer3D.Render
             RenderScene scene,
             VisualStyleDescriptor descriptor,
             bool showGrid,
+            MediaColor backgroundColor,
             RenderScene? ucsScene = null,
             RenderScene? compassScene = null,
             RenderScene? selectionScene = null)
         {
-            GL.ClearColor(33f / 255f, 40f / 255f, 48f / 255f, 1f);
+            GL.ClearColor(
+                backgroundColor.R / 255f,
+                backgroundColor.G / 255f,
+                backgroundColor.B / 255f,
+                1f);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Viewport(0, 0, camera.Width, camera.Height);
 
@@ -48,7 +54,12 @@ namespace CadViewer3D.Render
                 GL.DepthMask(true);
             }
 
-            WipeoutPass.Execute(renderer, scene, frustum);
+            WipeoutPass.Execute(
+                renderer,
+                scene,
+                frustum,
+                descriptor,
+                ViewportBackground.PackColor(backgroundColor));
 
             OverlayPass.Execute(renderer, descriptor, ucsScene, compassScene, frustum, selectionScene);
         }

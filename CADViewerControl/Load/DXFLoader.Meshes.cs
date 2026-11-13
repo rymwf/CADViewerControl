@@ -12,6 +12,7 @@ using ACadSharp.Tables;
 using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
@@ -252,10 +253,10 @@ namespace CadViewer3D.Load
                     wipeout.VVector * (point.Y + 0.5);
                 return Map(wcs);
             }).ToList();
-            var loaded = AddTriangles(scene, layer, triangles, wipeout, Common.PackUnorm4x8(255, 255, 255, GetAlpha(wipeout.Layer, wipeout.Transparency)));
+            var loaded = AddTriangles(scene, layer, triangles, wipeout, ViewportBackground.DefaultPackedColor);
             if (loaded)
                 AddIssue(context, wipeout, wipeout, DxfLoadIssueKind.StyleDegraded,
-                    "WIPEOUT is rendered as a transparent clipping mask; its DXF frame is not drawn.");
+                    "WIPEOUT is rendered as an opaque viewport-background mask; its DXF frame is not drawn.");
             return loaded;
         }
 

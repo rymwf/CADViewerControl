@@ -42,6 +42,7 @@ namespace CadViewer3D
         private bool resourcesReleased;
         private bool showGrid = true;
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
+        private System.Windows.Media.Color viewportBackgroundColor = ViewportBackground.DefaultColor;
         private ViewerEntityDetails? selectedEntity;
         private Point? leftClickStart;
         private bool leftClickMoved;
@@ -83,6 +84,21 @@ namespace CadViewer3D
             {
                 VerifyDispatcherAccess();
                 visualStyle = value;
+            }
+        }
+
+        /// <summary>Opaque viewport background color, also used to fill WIPEOUT masks.</summary>
+        public System.Windows.Media.Color ViewportBackgroundColor
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return viewportBackgroundColor;
+            }
+            set
+            {
+                VerifyDispatcherAccess();
+                viewportBackgroundColor = value;
             }
         }
 
@@ -524,6 +540,7 @@ namespace CadViewer3D
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseRightButtonUp(pos);
         }
+
         protected override void OnMouseDown(MouseButtonEventArgs e)
         {
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
@@ -580,6 +597,7 @@ namespace CadViewer3D
                 testRenderScene,
                 descriptor,
                 ShowGrid,
+                ViewportBackgroundColor,
                 ucsScene: axisScene,
                 compassScene: compassScene,
                 selectionScene: selectionRenderScene);
