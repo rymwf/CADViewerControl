@@ -59,6 +59,7 @@ namespace CadViewer3D.Load
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
+            internal bool ApplySortEntitiesTable { get; set; }
             internal bool CaptureBlockStyleInheritance { get; set; }
             internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
             internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
@@ -450,9 +451,9 @@ namespace CadViewer3D.Load
                 var modelSpaceEntities = modelSpaceRecords
                     .Where(entity => entity is not AttributeEntity and not Seqend)
                     .ToArray();
-                var drawOrderBiases = ReadDrawOrderBiases(
+                var applySortEntitiesTable = SortEntitiesTableAppliesToRegen(
                     file,
-                    modelSpaceEntities.Select(entity => HandleOf(entity) ?? string.Empty).ToArray(),
+                    document.Header.EntitySortingFlags,
                     cancellationToken);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
@@ -476,6 +477,7 @@ namespace CadViewer3D.Load
                     issues,
                     cancellationToken,
                     xclipFilters: xclipFilters);
+                context.ApplySortEntitiesTable = applySortEntitiesTable;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -500,17 +502,6 @@ namespace CadViewer3D.Load
                         loadedEntityCount++;
                     else
                         skippedEntityCount++;
-
-                    if (drawOrderBiases.TryGetValue(entityHandle ?? string.Empty, out var drawOrderBias))
-                    {
-                        // Each top-level entity gets one effective order; INSERT geometry inherits its INSERT's position.
-                        for (var vertexIndex = firstVertex; vertexIndex < scene.Vertices.Count; vertexIndex++)
-                        {
-                            var vertex = scene.Vertices[vertexIndex];
-                            vertex.DrawOrderBias = drawOrderBias;
-                            scene.Vertices[vertexIndex] = vertex;
-                        }
-                    }
 
                     // Infinite children count with their owning top-level entity, including block inserts.
                     var rootHasFiniteGeometry = scene.Vertices.Count > firstVertex || scene.ImageTextures.Count > firstTexture;

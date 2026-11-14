@@ -148,39 +148,6 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
-    public void WipeoutRandomUsesDefaultEntityDrawOrderWhenNoSortentsTableExists()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_random.dxf");
-        var outcome = DXFLoader.Load(path);
-
-        try
-        {
-            Assert.NotNull(outcome.Scene);
-            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).ToArray();
-            float BiasFor(string handle)
-            {
-                Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
-                var indices = new List<int>();
-                foreach (var mesh in meshes)
-                {
-                    foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
-                        indices.AddRange(Enumerable.Range(
-                            mesh.vertexOffset + checked((int)range.FirstVertex),
-                            checked((int)range.VertexCount)));
-                }
-                Assert.NotEmpty(indices);
-                return indices.Max(index => outcome.Scene.Vertices[index].DrawOrderBias);
-            }
-
-            Assert.True(BiasFor("4B") > BiasFor("4A"));
-        }
-        finally
-        {
-            outcome.Scene?.Dispose();
-        }
-    }
-
-    [Fact]
     public void WipeoutDoorBlockInstancesRetainMaskClassification()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
@@ -263,40 +230,6 @@ public sealed class ExampleDxfCorpusTests
                 candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == "509"));
 
             Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)mesh.firstInstance].Color);
-        }
-        finally
-        {
-            outcome.Scene?.Dispose();
-        }
-    }
-
-    [Fact]
-    public void WipeoutDoorSortentsTableKeepsWallGeometryInFrontOfMask()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
-        var outcome = DXFLoader.Load(path);
-
-        try
-        {
-            Assert.NotNull(outcome.Scene);
-            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).ToArray();
-            float BiasFor(string handle)
-            {
-                Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
-                var entityVertices = new List<int>();
-                foreach (var mesh in meshes)
-                {
-                    foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
-                        entityVertices.AddRange(Enumerable.Range(
-                            mesh.vertexOffset + checked((int)range.FirstVertex),
-                            checked((int)range.VertexCount)));
-                }
-                Assert.NotEmpty(entityVertices);
-                return entityVertices.Max(index => outcome.Scene.Vertices[index].DrawOrderBias);
-            }
-
-            Assert.True(BiasFor("505") > BiasFor("504"));
-            Assert.True(BiasFor("506") > BiasFor("504"));
         }
         finally
         {

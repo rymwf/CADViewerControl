@@ -200,14 +200,17 @@ namespace CadViewer3D.Load
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
                 context.XClipFilters);
+            bakeContext.ApplySortEntitiesTable = context.ApplySortEntitiesTable;
             bakeContext.CaptureBlockStyleInheritance = true;
 
+            // Preserve the block record's DXF redraw order while baking its child geometry.
+            var orderedEntities = GetBlockEntitiesInDrawOrder(block, bakeContext.ApplySortEntitiesTable);
+
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
-            foreach (var entity in block.Entities)
+            for (var entityIndex = 0; entityIndex < orderedEntities.Length; entityIndex++)
             {
                 context.Cancellation.ThrowIfCancellationRequested();
-                if (entity is AttributeDefinition)
-                    continue;
+                var entity = orderedEntities[entityIndex];
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
                 bakeContext.CurrentBlockStyleInheritance = BlockStyleInheritance.FromEntity(entity);
@@ -272,6 +275,22 @@ namespace CadViewer3D.Load
 
             bakeScene.Dispose();
             return template;
+        }
+
+        private static Entity[] GetBlockEntitiesInDrawOrder(BlockRecord block, bool applySortEntitiesTable)
+        {
+            var sortEntitiesTable = applySortEntitiesTable ? block.SortEntitiesTable : null;
+            return block.Entities
+                .Where(entity => entity is not AttributeDefinition)
+                .Select((entity, index) =>
+                {
+                    var sortHandle = sortEntitiesTable?.GetSorterHandle(entity) ?? entity.Handle;
+                    return (entity, index, sortHandle: sortHandle == 0 ? ulong.MaxValue : sortHandle);
+                })
+                .OrderBy(item => item.sortHandle)
+                .ThenBy(item => item.index)
+                .Select(item => item.entity)
+                .ToArray();
         }
 
         private static bool InstantiateBlockTemplate(

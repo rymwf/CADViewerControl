@@ -5,50 +5,65 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private static Dictionary<string, float> ReadDrawOrderBiases(
+        private static bool SortEntitiesTableAppliesToRegen(
             string file,
-            IReadOnlyList<string> defaultEntityOrder,
+            ACadSharp.Header.ObjectSortingFlags parsedFlags,
             CancellationToken cancellationToken)
         {
-            var pairs = new List<(string Entity, string SortHandle)>();
+            var flags = ReadSortEntitiesFlags(file, parsedFlags, cancellationToken);
+            // SORTENTS bit 4 (Redraw) is obsolete; AutoCAD applies the table on REGEN (bit 16).
+            return flags.HasFlag(ACadSharp.Header.ObjectSortingFlags.Regen);
+        }
+
+        private static ACadSharp.Header.ObjectSortingFlags ReadSortEntitiesFlags(
+            string file,
+            ACadSharp.Header.ObjectSortingFlags parsedFlags,
+            CancellationToken cancellationToken)
+        {
             var lines = File.ReadLines(file).GetEnumerator();
+            var inHeader = false;
+            var foundVariable = false;
             try
             {
                 while (lines.MoveNext())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!int.TryParse(lines.Current.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code) ||
-                        code != 0 || !lines.MoveNext() || !lines.Current.Trim().Equals("SORTENTSTABLE", StringComparison.OrdinalIgnoreCase))
-                        continue;
+                    var groupCode = lines.Current.Trim();
+                    if (!lines.MoveNext())
+                        break;
+                    var value = lines.Current.Trim();
 
-                    var inSortentsTable = false;
-                    string? entityHandle = null;
-                    while (lines.MoveNext())
+                    if (groupCode == "0" && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
                     {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var typeLine = lines.Current.Trim();
                         if (!lines.MoveNext())
                             break;
-                        var value = lines.Current.Trim();
-                        if (typeLine == "0")
+                        var sectionGroupCode = lines.Current.Trim();
+                        if (!lines.MoveNext())
                             break;
-
-                        if (typeLine == "100" && value.Equals("AcDbSortentsTable", StringComparison.Ordinal))
-                        {
-                            inSortentsTable = true;
-                            continue;
-                        }
-                        if (!inSortentsTable)
-                            continue;
-
-                        if (typeLine == "331")
-                            entityHandle = value;
-                        else if (typeLine == "5" && entityHandle != null)
-                        {
-                            pairs.Add((entityHandle, value));
-                            entityHandle = null;
-                        }
+                        var sectionName = lines.Current.Trim();
+                        inHeader = sectionGroupCode == "2" && sectionName.Equals("HEADER", StringComparison.OrdinalIgnoreCase);
+                        continue;
                     }
+
+                    if (groupCode == "0" && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (inHeader)
+                            break;
+                        inHeader = false;
+                        continue;
+                    }
+
+                    if (!inHeader || groupCode != "9" || !value.Equals("$SORTENTS", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    foundVariable = true;
+                    if (!lines.MoveNext())
+                        break;
+                    var sortingGroupCode = lines.Current.Trim();
+                    if (!lines.MoveNext())
+                        break;
+                    if (sortingGroupCode == "280" && byte.TryParse(lines.Current.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawFlags))
+                        return (ACadSharp.Header.ObjectSortingFlags)rawFlags;
                 }
             }
             finally
@@ -56,41 +71,9 @@ namespace CadViewer3D.Load
                 lines.Dispose();
             }
 
-            if (defaultEntityOrder.Count == 0)
-                return new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
-
-            var defaultPositions = defaultEntityOrder
-                .Select((handle, index) => (handle, index))
-                .ToDictionary(item => item.handle, item => item.index, StringComparer.OrdinalIgnoreCase);
-            var finalPositions = defaultEntityOrder
-                .Select((handle, index) => (handle, index))
-                .ToDictionary(item => item.handle, item => item.index, StringComparer.OrdinalIgnoreCase);
-
-            // SORTENTSTABLE reorders its listed entities within their existing draw-order slots.
-            var listedEntities = pairs
-                .Where(pair => defaultPositions.ContainsKey(pair.Entity))
-                .GroupBy(pair => pair.Entity, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.Last())
-                // SORTENTSTABLE uses ascending redraw order; larger sort handles are
-                // redrawn later and therefore appear in front. Scene draw-order bias
-                // increases toward the front, so preserve the ascending order here.
-                .OrderBy(pair => ParseHandle(pair.SortHandle))
-                .ToArray();
-            var listedSlots = listedEntities
-                .Select(pair => defaultPositions[pair.Entity])
-                .OrderBy(index => index)
-                .ToArray();
-            for (var i = 0; i < listedEntities.Length; i++)
-                finalPositions[listedEntities[i].Entity] = listedSlots[i];
-
-            var maxPosition = Math.Max(1, defaultEntityOrder.Count - 1);
-            return finalPositions.ToDictionary(
-                pair => pair.Key,
-                pair => pair.Value / (float)maxPosition * 1e-4f,
-                StringComparer.OrdinalIgnoreCase);
+            // DXF/AutoCAD's default $SORTENTS value is 127 when the variable is absent.
+            return foundVariable ? parsedFlags : ACadSharp.Header.ObjectSortingFlags.All;
         }
 
-        private static ulong ParseHandle(string handle) =>
-            ulong.TryParse(handle, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed) ? parsed : 0UL;
     }
 }
