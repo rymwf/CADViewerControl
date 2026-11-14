@@ -60,6 +60,7 @@ namespace CadViewer3D.Load
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal bool ApplySortEntitiesTable { get; set; }
+            internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
             internal bool CaptureBlockStyleInheritance { get; set; }
             internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
             internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
@@ -88,6 +89,8 @@ namespace CadViewer3D.Load
             internal required List<ushort> Indices { get; init; }
             internal required uint Color { get; init; }
             internal required float LineWidth { get; init; }
+            internal EntityDrawOrderKey? DrawOrderKey { get; init; }
+            internal bool IsPlanar2D { get; init; }
         }
 
         private readonly record struct BlockStyleInheritance(
@@ -448,13 +451,16 @@ namespace CadViewer3D.Load
                     }
                 }
 
-                var modelSpaceEntities = modelSpaceRecords
-                    .Where(entity => entity is not AttributeEntity and not Seqend)
-                    .ToArray();
                 var applySortEntitiesTable = SortEntitiesTableAppliesToRegen(
                     file,
                     document.Header.EntitySortingFlags,
                     cancellationToken);
+                var modelSpaceEntities = GetBlockEntitiesInDrawOrder(
+                        document.ModelSpace,
+                        applySortEntitiesTable,
+                        excludeAttributeDefinitions: false)
+                    .Where(entity => entity is not AttributeEntity and not Seqend)
+                    .ToArray();
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -481,9 +487,10 @@ namespace CadViewer3D.Load
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
-                foreach (var entity in modelSpaceEntities)
+                for (var drawOrderIndex = 0; drawOrderIndex < modelSpaceEntities.Length; drawOrderIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    var entity = modelSpaceEntities[drawOrderIndex];
 
                     var typeName = GetEntityTypeName(entity);
                     entityTypeCounts[typeName] = entityTypeCounts.TryGetValue(typeName, out var count)
@@ -493,6 +500,7 @@ namespace CadViewer3D.Load
                     var entityHandle = HandleOf(entity);
                     context.CurrentSceneEntityId = scene.RegisterSceneEntity(entityHandle, typeName, entity.Layer?.Name);
                     context.CurrentEntityHandle = entityHandle;
+                    context.CurrentDrawOrderPath = new EntityDrawOrderKey(drawOrderIndex);
                     // Preserve source metadata even when conversion skips an entity or it has no drawable mesh.
                     scene.SetSceneEntityProperties(context.CurrentSceneEntityId, CaptureEntityProperties(entity));
                     var firstVertex = scene.Vertices.Count;
@@ -515,6 +523,7 @@ namespace CadViewer3D.Load
                 var entityConversionMilliseconds = stageWatch.ElapsedMilliseconds;
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;
+                context.CurrentDrawOrderPath = null;
 
                 // Infinite entities are seeded after finite geometry establishes the initial drawing extent;
                 // their final endpoints are recomputed from the camera frustum during rendering.
@@ -655,7 +664,7 @@ namespace CadViewer3D.Load
                 var loaded = AddEntityCore(scene, entity, sourceEntity, context);
                 if (loaded)
                 {
-                    AssignSceneEntity(scene, context, layers, meshCounts);
+                    AssignSceneEntity(scene, context, layers, meshCounts, entity);
                     AddLinetypeDiagnostic(sourceEntity, context, issueCount);
                 }
                 if (!loaded)
@@ -687,9 +696,28 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static void AssignSceneEntity(SceneGraph scene, LoadContext context, ViewerLayer[] originalLayers, int[] originalMeshCounts)
+        private static void AssignSceneEntity(
+            SceneGraph scene,
+            LoadContext context,
+            ViewerLayer[] originalLayers,
+            int[] originalMeshCounts,
+            Entity sourceEntity)
         {
             scene.TryGetSceneEntity(context.CurrentSceneEntityId, out var sceneEntity);
+
+            var newMeshes = new List<ViewerMesh>();
+            for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
+            {
+                var layer = scene.Layers[layerIndex];
+                var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
+                    ? originalMeshCounts[layerIndex]
+                    : 0;
+                for (var meshIndex = firstMesh; meshIndex < layer.Drawables.Count; meshIndex++)
+                    newMeshes.Add(layer.Drawables[meshIndex]);
+            }
+
+            var planar2D = sourceEntity is not Insert && IsPlanar2DEntity(scene, sourceEntity, newMeshes);
+            var newMeshOrder = 0;
 
             for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
             {
@@ -700,21 +728,193 @@ namespace CadViewer3D.Load
                 for (var meshIndex = firstMesh; meshIndex < layer.Drawables.Count; meshIndex++)
                 {
                     var geometry = layer.Drawables[meshIndex];
+                    if (geometry.DrawOrderKey == null && context.CurrentDrawOrderPath is { } currentDrawOrderPath)
+                        geometry.DrawOrderKey = currentDrawOrderPath.Append(newMeshOrder);
+                    if (sourceEntity is not Insert)
+                        geometry.IsPlanar2D = planar2D;
+                    newMeshOrder++;
+
                     if (context.CaptureBlockStyleInheritance)
                         context.BlockStyleByGeometry.TryAdd(geometry, context.CurrentBlockStyleInheritance);
 
                     if (sceneEntity == null || geometry.vertexCount == 0 && geometry.indexCount == 0)
                         continue;
 
-                    geometry.EntityRanges.Add(new CadViewer3D.Scene.EntityGeometryRange(
-                        sceneEntity,
-                        0,
-                        geometry.vertexCount,
-                        0,
-                        geometry.indexCount));
+                    var alreadyAssigned = geometry.EntityRanges.Any(range =>
+                        ReferenceEquals(range.Entity, sceneEntity) &&
+                        SameDrawOrderPath(range.DrawOrderKey, geometry.DrawOrderKey));
+                    if (!alreadyAssigned)
+                        geometry.EntityRanges.Add(new CadViewer3D.Scene.EntityGeometryRange(
+                            sceneEntity,
+                            0,
+                            geometry.vertexCount,
+                            0,
+                            geometry.indexCount,
+                            drawOrderKey: geometry.DrawOrderKey,
+                            isPlanar2D: geometry.IsPlanar2D));
                     sceneEntity.LayerName ??= layer.Name;
                 }
             }
+        }
+
+        private static bool SameDrawOrderPath(EntityDrawOrderKey? left, EntityDrawOrderKey? right)
+        {
+            if (left == null || right == null)
+                return left == right;
+            return left.CompareTo(right) == 0;
+        }
+
+        private static bool IsPlanar2DEntity(SceneGraph scene, Entity entity, IReadOnlyList<ViewerMesh> meshes)
+        {
+            if (meshes.Count == 0 || !HasPlanarEntitySemantics(entity))
+                return false;
+
+            var positions = new List<GpuVector3>();
+            foreach (var mesh in meshes)
+            {
+                if (mesh.indexCount > 0)
+                {
+                    for (var index = 0; index < mesh.indexCount; index++)
+                    {
+                        var vertexIndex = mesh.vertexOffset + scene.Indices[(int)mesh.firstIndex + index];
+                        positions.Add(scene.Vertices[vertexIndex].Position);
+                    }
+                }
+                else
+                {
+                    for (var index = 0; index < mesh.vertexCount; index++)
+                        positions.Add(scene.Vertices[mesh.vertexOffset + (int)index].Position);
+                }
+            }
+
+            if (positions.Count < 2 || positions.Any(point =>
+                    !float.IsFinite(point.X) || !float.IsFinite(point.Y) || !float.IsFinite(point.Z)))
+                return false;
+
+            var scale = Math.Max(1d, positions.Max(point => Math.Max(Math.Abs((double)point.X),
+                Math.Max(Math.Abs((double)point.Y), Math.Abs((double)point.Z)))));
+            var floatScale = (float)Math.Min(scale, float.MaxValue);
+            var roundingUnit = MathF.BitIncrement(floatScale) - floatScale;
+            if (!float.IsFinite(roundingUnit))
+                roundingUnit = floatScale - MathF.BitDecrement(floatScale);
+            var planeTolerance = Math.Max(double.Epsilon, roundingUnit * 32d);
+
+            if (TryGetEntityPlaneNormal(entity, out var entityNormal) &&
+                LiesOnPlane(positions, positions[0], entityNormal.X, entityNormal.Y, entityNormal.Z, planeTolerance))
+                return true;
+
+            return TryFitPlane(positions, planeTolerance);
+        }
+
+        private static bool HasPlanarEntitySemantics(Entity entity) => entity switch
+        {
+            Line line => Math.Abs(line.Thickness) <= Epsilon,
+            Circle circle => Math.Abs(circle.Thickness) <= Epsilon,
+            Ellipse => true,
+            LwPolyline polyline => Math.Abs(polyline.Thickness) <= Epsilon,
+            Polyline2D polyline => Math.Abs(polyline.Thickness) <= Epsilon,
+            TextEntity => true,
+            MText => true,
+            Dimension => true,
+            Hatch => true,
+            Leader => true,
+            MLine => true,
+            MultiLeader => true,
+            Solid solid => Math.Abs(solid.Thickness) <= Epsilon,
+            Spline spline => spline.Flags.HasFlag(SplineFlags.Planar),
+            RasterImage => true,
+            Wipeout => true,
+            PdfUnderlay => true,
+            _ => false,
+        };
+
+        private static bool TryGetEntityPlaneNormal(Entity entity, out XYZ normal)
+        {
+            normal = entity switch
+            {
+                Line value => value.Normal,
+                Circle value => value.Normal,
+                Ellipse value => value.Normal,
+                LwPolyline value => value.Normal,
+                Polyline2D value => value.Normal,
+                TextEntity value => value.Normal,
+                MText value => value.Normal,
+                Dimension value => value.Normal,
+                Hatch value => value.Normal,
+                Leader value => value.Normal,
+                MLine value => value.Normal,
+                Solid value => value.Normal,
+                Spline value => value.Normal,
+                PdfUnderlay value => value.Normal,
+                _ => XYZ.Zero,
+            };
+            return double.IsFinite(normal.X) && double.IsFinite(normal.Y) && double.IsFinite(normal.Z) &&
+                   Math.Sqrt(normal.X * normal.X + normal.Y * normal.Y + normal.Z * normal.Z) > Epsilon;
+        }
+
+        private static bool LiesOnPlane(
+            IReadOnlyList<GpuVector3> positions,
+            GpuVector3 origin,
+            double normalX,
+            double normalY,
+            double normalZ,
+            double tolerance)
+        {
+            var length = Math.Sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
+            if (!double.IsFinite(length) || length <= Epsilon)
+                return false;
+            normalX /= length;
+            normalY /= length;
+            normalZ /= length;
+
+            foreach (var point in positions)
+            {
+                var distance = ((double)point.X - origin.X) * normalX +
+                               ((double)point.Y - origin.Y) * normalY +
+                               ((double)point.Z - origin.Z) * normalZ;
+                if (!double.IsFinite(distance) || Math.Abs(distance) > tolerance)
+                    return false;
+            }
+            return true;
+        }
+
+        private static bool TryFitPlane(IReadOnlyList<GpuVector3> positions, double tolerance)
+        {
+            var origin = positions[0];
+            var secondIndex = -1;
+            for (var index = 1; index < positions.Count; index++)
+            {
+                var dx = (double)positions[index].X - origin.X;
+                var dy = (double)positions[index].Y - origin.Y;
+                var dz = (double)positions[index].Z - origin.Z;
+                if (dx * dx + dy * dy + dz * dz > tolerance * tolerance)
+                {
+                    secondIndex = index;
+                    break;
+                }
+            }
+            if (secondIndex < 0)
+                return false;
+
+            var firstX = (double)positions[secondIndex].X - origin.X;
+            var firstY = (double)positions[secondIndex].Y - origin.Y;
+            var firstZ = (double)positions[secondIndex].Z - origin.Z;
+            for (var index = secondIndex + 1; index < positions.Count; index++)
+            {
+                var secondX = (double)positions[index].X - origin.X;
+                var secondY = (double)positions[index].Y - origin.Y;
+                var secondZ = (double)positions[index].Z - origin.Z;
+                var normalX = firstY * secondZ - firstZ * secondY;
+                var normalY = firstZ * secondX - firstX * secondZ;
+                var normalZ = firstX * secondY - firstY * secondX;
+                var normalLength = Math.Sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
+                if (!double.IsFinite(normalLength) || normalLength <= tolerance * Math.Sqrt(firstX * firstX + firstY * firstY + firstZ * firstZ))
+                    continue;
+                return LiesOnPlane(positions, origin, normalX, normalY, normalZ, tolerance);
+            }
+
+            // Two points alone do not define a unique entity plane. Keep it in the 3D path.
+            return false;
         }
 
         private static void RollbackEntity(

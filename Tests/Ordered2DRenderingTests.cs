@@ -1,0 +1,556 @@
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.Header;
+using ACadSharp.IO;
+using ACadSharp.Tables;
+using CSMath;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using CadViewer3D.Camera;
+using CadViewer3D.Load;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+using CadViewer3D.Render.VisualStyles;
+using CadViewer3D.Scene;
+using OpenTK;
+using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
+using System.IO;
+using Xunit;
+using ViewerLayer = CadViewer3D.Scene.Layer;
+using ViewerVertex = CadViewer3D.Scene.Vertex;
+
+namespace CADViewerControl.Tests;
+
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class OpenGlRenderingCollection
+{
+    public const string Name = "OpenGL rendering";
+}
+
+[Collection(OpenGlRenderingCollection.Name)]
+public sealed class Ordered2DRenderingTests
+{
+    private static readonly VisualStyleDescriptor OpaqueStyle = new()
+    {
+        FaceMode = FaceMode.Solid,
+        LightingModel = LightingModel.Off,
+        EdgeMode = EdgeMode.MeshEdges,
+    };
+
+    [Fact]
+    public void WipeoutDoorInsertHandlesKeepPlanarRangesAndHierarchicalOrder()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(fixture);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+
+        try
+        {
+            var geometryById = scene.Layers.SelectMany(layer => layer.Drawables).ToDictionary(mesh => mesh.Id);
+            foreach (var handle in new[] { "364", "423" })
+            {
+                Assert.True(scene.TryGetSceneEntityId(handle, out var entityId));
+                Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
+                Assert.NotEmpty(entity!.GeometryRanges);
+                Assert.All(entity.GeometryRanges, range => Assert.NotNull(range.DrawOrderKey));
+                Assert.Contains(entity.GeometryRanges, range =>
+                    range.IsPlanar2D && range.DrawOrderKey!.Components.Count >= 3);
+            }
+
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.RenderState.IsWipeout && mesh.EntityRanges.Any(range => range.IsPlanar2D && range.DrawOrderKey != null));
+
+            var firstInsert = Assert.Single(scene.Entities, entity => entity.Handle == "364");
+            var secondInsert = Assert.Single(scene.Entities, entity => entity.Handle == "423");
+            var firstPath = firstInsert.GeometryRanges.Where(range => range.IsPlanar2D)
+                .MinBy(range => range.DrawOrderKey)!.DrawOrderKey!;
+            var secondPath = secondInsert.GeometryRanges.Where(range => range.IsPlanar2D)
+                .MinBy(range => range.DrawOrderKey)!.DrawOrderKey!;
+            Assert.True(
+                secondPath.Components[0] < firstPath.Components[0],
+                $"Unexpected SORTENTS order: handle 423 path [{string.Join(',', secondPath.Components)}], handle 364 path [{string.Join(',', firstPath.Components)}].");
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
+    [Fact]
+    public void RegenSortentsControlsModelAndNestedBlockRangeOrder()
+    {
+        var nestedBlock = new BlockRecord("NestedOrder");
+        var lowerLine = new Line(new XYZ(0, 0, 0), new XYZ(2, 0, 0));
+        var upperLine = new Line(new XYZ(0, 1, 0), new XYZ(2, 1, 0));
+        nestedBlock.Entities.Add(lowerLine);
+        nestedBlock.Entities.Add(upperLine);
+        var nestedSort = nestedBlock.CreateSortEntitiesTable();
+        nestedSort.Add(lowerLine, 20);
+        nestedSort.Add(upperLine, 10);
+
+        var outerBlock = new BlockRecord("OuterOrder");
+        outerBlock.Entities.Add(new Insert(nestedBlock));
+        var insert = new Insert(outerBlock);
+        var modelLine = new Line(new XYZ(0, 3, 0), new XYZ(2, 3, 0));
+
+        var document = new CadDocument();
+        document.Header.EntitySortingFlags = ObjectSortingFlags.Regen;
+        document.BlockRecords.Add(nestedBlock);
+        document.BlockRecords.Add(outerBlock);
+        document.Entities.Add(modelLine);
+        document.Entities.Add(insert);
+        var modelSort = document.ModelSpace.CreateSortEntitiesTable();
+        modelSort.Add(modelLine, 20);
+        modelSort.Add(insert, 10);
+
+        var path = Path.Combine(Path.GetTempPath(), $"ordered-sortents-{Guid.NewGuid():N}.dxf");
+        DxfWriter.Write(path, document);
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+
+        try
+        {
+            var insertRoot = Assert.Single(scene.Entities, entity => entity.EntityType == "Insert");
+            var modelLineRoot = Assert.Single(scene.Entities, entity => entity.EntityType == "Line");
+            var insertKey = insertRoot.GeometryRanges.MinBy(range => range.DrawOrderKey)!.DrawOrderKey!;
+            var modelLineKey = Assert.Single(modelLineRoot.GeometryRanges).DrawOrderKey!;
+            Assert.True(insertKey.CompareTo(modelLineKey) < 0);
+
+            var nestedRanges = insertRoot.GeometryRanges
+                .Where(range => range.IsPlanar2D)
+                .OrderBy(range => range.DrawOrderKey)
+                .ToArray();
+            Assert.Equal(2, nestedRanges.Length);
+            Assert.All(nestedRanges, range => Assert.True(range.DrawOrderKey!.Components.Count >= 5));
+            Assert.Equal(new[] { 1f, 0f }, nestedRanges.Select(range => range.Bounds.Min.Y).ToArray());
+        }
+        finally
+        {
+            scene.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void OffscreenRendererAppliesWipeoutInEntityOrderAndKeeps3DOcclusion()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "wall", -3f, -3f, 3f, 3f, 0f, 0xFF00C800u, true, new EntityDrawOrderKey(0));
+        AddQuad(scene, layer, "3d behind", 0.5f, 0.5f, 1.3f, 1.3f, -1f, 0xFFC800C8u, false, null);
+        AddQuad(scene, layer, "3d foreground", -1.25f, 0.75f, -0.75f, 1.25f, 1f, 0xFFC80000u, false, null);
+        AddQuad(scene, layer, "wipeout", -1.5f, -1.5f, 1.5f, 1.5f, 0f, 0xFFFFFFFFu, true, new EntityDrawOrderKey(1), GeometryRenderRole.Wipeout);
+        AddLine(scene, layer, "door frame", -1.25f, 0.0625f, 1.25f, 0.0625f, 0f, 0xFF0000FFu, new EntityDrawOrderKey(2));
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = 64,
+            Height = 64,
+            IsOrtho = true,
+            OrthoScale = 0.125f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                OpaqueStyle,
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+
+            AssertPixel(ReadPixel(32, 40), 33, 40, 48, "A planar wall before the WIPEOUT must be masked.");
+            AssertPixel(ReadPixel(38, 38), 33, 40, 48, "A 3D surface behind the WIPEOUT must be masked.");
+            AssertPixel(ReadPixel(32, 32), 255, 0, 0, "A later door-frame line must paint over the WIPEOUT.");
+            AssertPixel(ReadPixel(24, 40), 0, 0, 200, "A foreground 3D surface must occlude the WIPEOUT.");
+            AssertPixel(ReadPixel(48, 48), 0, 200, 0, "The wall outside the WIPEOUT must remain visible.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    private static void AddQuad(
+        Scene scene,
+        ViewerLayer layer,
+        string handle,
+        float minX,
+        float minY,
+        float maxX,
+        float maxY,
+        float z,
+        uint color,
+        bool planar,
+        EntityDrawOrderKey? drawOrderKey,
+        GeometryRenderRole role = GeometryRenderRole.Standard)
+    {
+        var entityId = scene.RegisterSceneEntity(handle, "TEST");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
+        var geometry = new SceneGeometry
+        {
+            vertexOffset = scene.Vertices.Count,
+            firstIndex = (uint)scene.Indices.Count,
+            firstInstance = (uint)scene.InstanceAttributes.Count,
+            primitiveType = PrimitiveType.Triangles,
+            RenderState = new GeometryRenderState { Role = role },
+            DrawOrderKey = drawOrderKey,
+            IsPlanar2D = planar,
+        };
+        scene.Vertices.Add(new ViewerVertex(new Vector3(minX, minY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vector3(maxX, minY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vector3(maxX, maxY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vector3(minX, maxY, z), Vector3.UnitZ));
+        var firstIndex = (uint)scene.Indices.Count;
+        scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
+        geometry.vertexCount = 4;
+        geometry.indexCount = 6;
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)PrimitiveType.Triangles });
+        geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 4, 0, 6, drawOrderKey: drawOrderKey, isPlanar2D: planar));
+        layer.Drawables.Add(geometry);
+    }
+
+    private static void AddLine(
+        Scene scene,
+        ViewerLayer layer,
+        string handle,
+        float startX,
+        float startY,
+        float endX,
+        float endY,
+        float z,
+        uint color,
+        EntityDrawOrderKey drawOrderKey)
+    {
+        var entityId = scene.RegisterSceneEntity(handle, "LINE");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
+        var geometry = new SceneGeometry
+        {
+            vertexOffset = scene.Vertices.Count,
+            firstInstance = (uint)scene.InstanceAttributes.Count,
+            primitiveType = PrimitiveType.Lines,
+            RenderState = new GeometryRenderState(),
+            DrawOrderKey = drawOrderKey,
+            IsPlanar2D = true,
+        };
+        scene.Vertices.Add(new ViewerVertex(new Vector3(startX, startY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vector3(endX, endY, z), Vector3.UnitZ));
+        geometry.vertexCount = 2;
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)PrimitiveType.Lines });
+        geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 2, 0, 0, drawOrderKey: drawOrderKey, isPlanar2D: true));
+        layer.Drawables.Add(geometry);
+    }
+
+    private static byte[] ReadPixel(int x, int y)
+    {
+        var pixel = new byte[4];
+        GL.ReadPixels(x, y, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pixel);
+        return pixel;
+    }
+
+    private static void AssertPixel(byte[] actual, byte red, byte green, byte blue, string message)
+    {
+        Assert.True(Math.Abs(actual[0] - red) <= 2 && Math.Abs(actual[1] - green) <= 2 && Math.Abs(actual[2] - blue) <= 2,
+            $"{message} Expected RGB ({red}, {green}, {blue}), got ({actual[0]}, {actual[1]}, {actual[2]}).");
+    }
+
+    private sealed class OffscreenFramebuffer : IDisposable
+    {
+        private readonly int colorTexture;
+        private readonly int depthStencil;
+
+        internal OffscreenFramebuffer(int width, int height)
+        {
+            Handle = GL.GenFramebuffer();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, Handle);
+
+            colorTexture = GL.GenTexture();
+            GL.BindTexture(TextureTarget.Texture2D, colorTexture);
+            GL.TexImage2D(
+                TextureTarget.Texture2D,
+                0,
+                PixelInternalFormat.Rgba8,
+                width,
+                height,
+                0,
+                PixelFormat.Rgba,
+                PixelType.UnsignedByte,
+                IntPtr.Zero);
+            GL.FramebufferTexture2D(
+                FramebufferTarget.Framebuffer,
+                FramebufferAttachment.ColorAttachment0,
+                TextureTarget.Texture2D,
+                colorTexture,
+                0);
+
+            depthStencil = GL.GenRenderbuffer();
+            GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, depthStencil);
+            GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth24Stencil8, width, height);
+            GL.FramebufferRenderbuffer(
+                FramebufferTarget.Framebuffer,
+                FramebufferAttachment.DepthStencilAttachment,
+                RenderbufferTarget.Renderbuffer,
+                depthStencil);
+
+            GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
+            Assert.Equal(FramebufferErrorCode.FramebufferComplete, GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer));
+        }
+
+        internal int Handle { get; }
+
+        public void Dispose()
+        {
+            GL.DeleteRenderbuffer(depthStencil);
+            GL.DeleteTexture(colorTexture);
+            GL.DeleteFramebuffer(Handle);
+        }
+    }
+
+    private sealed class WglOffscreenContext : IBindingsContext, IDisposable
+    {
+        private const uint OwnDeviceContext = 0x0020;
+        private const uint DrawToWindow = 0x00000004;
+        private const uint SupportOpenGl = 0x00000020;
+        private const uint DoubleBuffer = 0x00000001;
+        private const byte RgbaPixelType = 0;
+        private const byte MainPlane = 0;
+        private const int WglContextMajorVersion = 0x2091;
+        private const int WglContextMinorVersion = 0x2092;
+        private const int WglContextProfileMask = 0x9126;
+        private const int WglContextCoreProfileBit = 0x00000001;
+
+        private readonly string className = $"CADViewerControl-{Guid.NewGuid():N}";
+        private readonly WindowProcedure windowProcedure;
+        private readonly IntPtr instance;
+        private ushort registeredClass;
+        private IntPtr window;
+        private IntPtr deviceContext;
+        private IntPtr renderContext;
+
+        internal WglOffscreenContext()
+        {
+            windowProcedure = DefWindowProc;
+            instance = GetModuleHandle(null);
+            var windowClass = new WindowClassEx
+            {
+                Size = (uint)Marshal.SizeOf<WindowClassEx>(),
+                Style = OwnDeviceContext,
+                WindowProcedure = windowProcedure,
+                Instance = instance,
+                ClassName = className,
+            };
+            registeredClass = RegisterClassEx(ref windowClass);
+            if (registeredClass == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not register the hidden WGL test window class.");
+
+            window = CreateWindowEx(0, className, "", 0x80000000, 0, 0, 1, 1, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            if (window == IntPtr.Zero)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the hidden WGL test window.");
+
+            deviceContext = GetDC(window);
+            var pixelFormat = new PixelFormatDescriptor
+            {
+                Size = (ushort)Marshal.SizeOf<PixelFormatDescriptor>(),
+                Version = 1,
+                Flags = DrawToWindow | SupportOpenGl | DoubleBuffer,
+                PixelType = RgbaPixelType,
+                ColorBits = 32,
+                DepthBits = 24,
+                StencilBits = 8,
+                LayerType = MainPlane,
+            };
+            var format = ChoosePixelFormat(deviceContext, ref pixelFormat);
+            if (format == 0 || !SetPixelFormat(deviceContext, format, ref pixelFormat))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not select an RGBA8/D24S8 WGL pixel format.");
+
+            var legacyContext = WglCreateContext(deviceContext);
+            if (legacyContext == IntPtr.Zero || !WglMakeCurrent(deviceContext, legacyContext))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the WGL extension bootstrap context.");
+
+            var createContextAddress = ResolveWglAddress("wglCreateContextAttribsARB");
+            if (createContextAddress == IntPtr.Zero)
+                throw new InvalidOperationException("The installed OpenGL driver does not expose WGL_ARB_create_context.");
+
+            var createContext = Marshal.GetDelegateForFunctionPointer<CreateContextAttribs>(createContextAddress);
+            var attributes = new[]
+            {
+                WglContextMajorVersion, 4,
+                WglContextMinorVersion, 5,
+                WglContextProfileMask, WglContextCoreProfileBit,
+                0,
+            };
+            renderContext = createContext(deviceContext, IntPtr.Zero, attributes);
+            WglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+            WglDeleteContext(legacyContext);
+            if (renderContext == IntPtr.Zero || !WglMakeCurrent(deviceContext, renderContext))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the OpenGL 4.5 core test context.");
+
+            GL.LoadBindings(this);
+        }
+
+        public IntPtr GetProcAddress(string procName) => ResolveWglAddress(procName);
+
+        private static IntPtr ResolveWglAddress(string procName)
+        {
+            var address = WglGetProcAddress(procName);
+            if (address != IntPtr.Zero && address != new IntPtr(1) && address != new IntPtr(2) &&
+                address != new IntPtr(3) && address != new IntPtr(-1))
+                return address;
+
+            var module = GetModuleHandle("opengl32.dll");
+            return module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module, procName);
+        }
+
+        public void Dispose()
+        {
+            if (renderContext != IntPtr.Zero)
+            {
+                WglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
+                WglDeleteContext(renderContext);
+                renderContext = IntPtr.Zero;
+            }
+            if (deviceContext != IntPtr.Zero && window != IntPtr.Zero)
+            {
+                ReleaseDC(window, deviceContext);
+                deviceContext = IntPtr.Zero;
+            }
+            if (window != IntPtr.Zero)
+            {
+                DestroyWindow(window);
+                window = IntPtr.Zero;
+            }
+            if (registeredClass != 0)
+            {
+                UnregisterClass(className, instance);
+                registeredClass = 0;
+            }
+            GC.KeepAlive(windowProcedure);
+        }
+
+        private delegate IntPtr WindowProcedure(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+        private delegate IntPtr CreateContextAttribs(IntPtr deviceContext, IntPtr shareContext, int[] attributes);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WindowClassEx
+        {
+            internal uint Size;
+            internal uint Style;
+            [MarshalAs(UnmanagedType.FunctionPtr)] internal WindowProcedure? WindowProcedure;
+            internal int ClassExtra;
+            internal int WindowExtra;
+            internal IntPtr Instance;
+            internal IntPtr Icon;
+            internal IntPtr Cursor;
+            internal IntPtr Background;
+            internal IntPtr MenuName;
+            [MarshalAs(UnmanagedType.LPWStr)] internal string? ClassName;
+            internal IntPtr SmallIcon;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PixelFormatDescriptor
+        {
+            internal ushort Size;
+            internal ushort Version;
+            internal uint Flags;
+            internal byte PixelType;
+            internal byte ColorBits;
+            internal byte RedBits;
+            internal byte RedShift;
+            internal byte GreenBits;
+            internal byte GreenShift;
+            internal byte BlueBits;
+            internal byte BlueShift;
+            internal byte AlphaBits;
+            internal byte AlphaShift;
+            internal byte AccumBits;
+            internal byte AccumRedBits;
+            internal byte AccumGreenBits;
+            internal byte AccumBlueBits;
+            internal byte AccumAlphaBits;
+            internal byte DepthBits;
+            internal byte StencilBits;
+            internal byte AuxBuffers;
+            internal byte LayerType;
+            internal byte Reserved;
+            internal uint LayerMask;
+            internal uint VisibleMask;
+            internal uint DamageMask;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string? moduleName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
+        private static extern IntPtr GetProcAddress(IntPtr module, string procName);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern ushort RegisterClassEx(ref WindowClassEx windowClass);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool UnregisterClass(string className, IntPtr instance);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateWindowEx(
+            uint extendedStyle,
+            string className,
+            string windowName,
+            uint style,
+            int x,
+            int y,
+            int width,
+            int height,
+            IntPtr parent,
+            IntPtr menu,
+            IntPtr instance,
+            IntPtr parameter);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool DestroyWindow(IntPtr window);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr GetDC(IntPtr window);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int ReleaseDC(IntPtr window, IntPtr deviceContext);
+
+        [DllImport("user32.dll", EntryPoint = "DefWindowProcW", SetLastError = true)]
+        private static extern IntPtr DefWindowProc(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern int ChoosePixelFormat(IntPtr deviceContext, ref PixelFormatDescriptor pixelFormat);
+
+        [DllImport("gdi32.dll", SetLastError = true)]
+        private static extern bool SetPixelFormat(IntPtr deviceContext, int format, ref PixelFormatDescriptor pixelFormat);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglCreateContext", SetLastError = true)]
+        private static extern IntPtr WglCreateContext(IntPtr deviceContext);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglDeleteContext", SetLastError = true)]
+        private static extern bool WglDeleteContext(IntPtr renderContext);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglMakeCurrent", SetLastError = true)]
+        private static extern bool WglMakeCurrent(IntPtr deviceContext, IntPtr renderContext);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglGetProcAddress", CharSet = CharSet.Ansi, SetLastError = true)]
+        private static extern IntPtr WglGetProcAddress(string procName);
+    }
+}

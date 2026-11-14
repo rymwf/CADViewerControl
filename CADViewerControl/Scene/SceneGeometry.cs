@@ -4,6 +4,55 @@ using OpenTK.Mathematics;
 
 namespace CadViewer3D.Scene
 {
+    /// <summary>
+    /// A lexicographic path through model-space and nested block draw order. Components
+    /// are assigned from each owning block's effective SORTENTS order, after stable ties
+    /// have been resolved by the source entity order.
+    /// </summary>
+    internal sealed class EntityDrawOrderKey : IComparable<EntityDrawOrderKey>
+    {
+        private readonly int[] components;
+
+        internal EntityDrawOrderKey(params int[] components)
+        {
+            this.components = (int[])components.Clone();
+        }
+
+        internal EntityDrawOrderKey Append(int component)
+        {
+            var appended = new int[components.Length + 1];
+            Array.Copy(components, appended, components.Length);
+            appended[^1] = component;
+            return new EntityDrawOrderKey(appended);
+        }
+
+        internal EntityDrawOrderKey Append(EntityDrawOrderKey suffix)
+        {
+            var appended = new int[components.Length + suffix.components.Length];
+            Array.Copy(components, appended, components.Length);
+            Array.Copy(suffix.components, 0, appended, components.Length, suffix.components.Length);
+            return new EntityDrawOrderKey(appended);
+        }
+
+        internal IReadOnlyList<int> Components => components;
+
+        public int CompareTo(EntityDrawOrderKey? other)
+        {
+            if (other is null)
+                return 1;
+
+            var sharedLength = Math.Min(components.Length, other.components.Length);
+            for (var index = 0; index < sharedLength; index++)
+            {
+                var compare = components[index].CompareTo(other.components[index]);
+                if (compare != 0)
+                    return compare;
+            }
+
+            return components.Length.CompareTo(other.components.Length);
+        }
+    }
+
     internal enum GeometryRenderRole : byte
     {
         Standard = 0,
@@ -75,7 +124,9 @@ namespace CadViewer3D.Scene
             uint vertexCount,
             uint firstIndex,
             uint indexCount,
-            AABB bounds = default)
+            AABB bounds = default,
+            EntityDrawOrderKey? drawOrderKey = null,
+            bool isPlanar2D = false)
         {
             Entity = entity;
             FirstVertex = firstVertex;
@@ -83,6 +134,8 @@ namespace CadViewer3D.Scene
             FirstIndex = firstIndex;
             IndexCount = indexCount;
             Bounds = bounds;
+            DrawOrderKey = drawOrderKey;
+            IsPlanar2D = isPlanar2D;
         }
 
         internal SceneEntity Entity { get; }
@@ -92,6 +145,8 @@ namespace CadViewer3D.Scene
         internal uint IndexCount { get; }
         internal int GeometryId { get; set; } = -1;
         internal AABB Bounds { get; set; }
+        internal EntityDrawOrderKey? DrawOrderKey { get; }
+        internal bool IsPlanar2D { get; }
         internal bool IsVisible => Entity.Visible;
     }
 
@@ -117,6 +172,8 @@ namespace CadViewer3D.Scene
 
         internal GeometryRenderState RenderState { get; set; } = new();
         internal InfiniteLineDefinition? InfiniteLine { get; set; }
+        internal EntityDrawOrderKey? DrawOrderKey { get; set; }
+        internal bool IsPlanar2D { get; set; }
         internal List<EntityGeometryRange> EntityRanges { get; } = [];
         public AABB AABB = new AABB();
 

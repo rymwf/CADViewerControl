@@ -6,6 +6,7 @@ using ACadSharp.Entities;
 using ACadSharp.Tables;
 using CSMath;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using GpuVector2 = OpenTK.Mathematics.Vector2;
 using SceneGraph = CadViewer3D.Scene.Scene;
@@ -91,43 +92,56 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var loaded = false;
-            for (var row = 0; row < insert.RowCount; row++)
+            var parentDrawOrderPath = context.CurrentDrawOrderPath;
+            try
             {
-                for (var column = 0; column < insert.ColumnCount; column++)
+                for (var row = 0; row < insert.RowCount; row++)
                 {
-                    context.Cancellation.ThrowIfCancellationRequested();
-                    var cellInsert = (Insert)insert.Clone();
-                    var baseTransform = insert.GetTransform();
-                    var arrayOffset = GetInsertArrayOffset(insert, baseTransform, row, column);
-                    cellInsert.InsertPoint += arrayOffset;
-                    cellInsert.RowCount = 1;
-                    cellInsert.ColumnCount = 1;
-                    var explodedEntities = cellInsert.Explode().ToArray();
-
-                    foreach (var exploded in explodedEntities)
+                    for (var column = 0; column < insert.ColumnCount; column++)
                     {
-                        // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
-                        if (exploded is AttributeDefinition)
-                            continue;
+                        context.Cancellation.ThrowIfCancellationRequested();
+                        var cellInsert = (Insert)insert.Clone();
+                        var baseTransform = insert.GetTransform();
+                        var arrayOffset = GetInsertArrayOffset(insert, baseTransform, row, column);
+                        cellInsert.InsertPoint += arrayOffset;
+                        cellInsert.RowCount = 1;
+                        cellInsert.ColumnCount = 1;
+                        var explodedEntities = cellInsert.Explode().ToArray();
 
-                        var entity = PlaceOnInsertLayer(exploded, insert);
-
-                        if (entity is Insert nestedInsert)
+                        var cellOrder = row * insert.ColumnCount + column;
+                        for (var explodedIndex = 0; explodedIndex < explodedEntities.Length; explodedIndex++)
                         {
-                            loaded |= AddEntity(scene, nestedInsert, sourceEntity, context);
-                            continue;
+                            var exploded = explodedEntities[explodedIndex];
+                            // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
+                            if (exploded is AttributeDefinition)
+                                continue;
+
+                            context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedIndex);
+                            var entity = PlaceOnInsertLayer(exploded, insert);
+
+                            if (entity is Insert nestedInsert)
+                            {
+                                loaded |= AddEntity(scene, nestedInsert, sourceEntity, context);
+                                continue;
+                            }
+
+                            loaded |= AddEntity(scene, entity, sourceEntity, context);
                         }
 
-                        loaded |= AddEntity(scene, entity, sourceEntity, context);
-                    }
-
-                    foreach (var attribute in cellInsert.Attributes)
-                    {
-                        RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
-                        attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
-                        loaded |= AddEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
+                        for (var attributeIndex = 0; attributeIndex < cellInsert.Attributes.Count; attributeIndex++)
+                        {
+                            var attribute = cellInsert.Attributes[attributeIndex];
+                            RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
+                            attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
+                            context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedEntities.Length + attributeIndex);
+                            loaded |= AddEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
+                        }
                     }
                 }
+            }
+            finally
+            {
+                context.CurrentDrawOrderPath = parentDrawOrderPath;
             }
             return loaded;
         }
@@ -213,6 +227,7 @@ namespace CadViewer3D.Load
                 var entity = orderedEntities[entityIndex];
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
+                bakeContext.CurrentDrawOrderPath = new EntityDrawOrderKey(entityIndex);
                 bakeContext.CurrentBlockStyleInheritance = BlockStyleInheritance.FromEntity(entity);
                 AddEntity(bakeScene, entity, entity, bakeContext);
             }
@@ -251,6 +266,8 @@ namespace CadViewer3D.Load
                         Indices = indices,
                         Color = instance.Color,
                         LineWidth = instance.LineWidth,
+                        DrawOrderKey = mesh.DrawOrderKey,
+                        IsPlanar2D = mesh.IsPlanar2D,
                     });
                 }
             }
@@ -277,11 +294,15 @@ namespace CadViewer3D.Load
             return template;
         }
 
-        private static Entity[] GetBlockEntitiesInDrawOrder(BlockRecord block, bool applySortEntitiesTable)
+        private static Entity[] GetBlockEntitiesInDrawOrder(
+            BlockRecord block,
+            bool applySortEntitiesTable,
+            bool excludeAttributeDefinitions = true)
         {
             var sortEntitiesTable = applySortEntitiesTable ? block.SortEntitiesTable : null;
             return block.Entities
-                .Where(entity => entity is not AttributeDefinition)
+                .Where(entity => (entity is not AttributeDefinition || !excludeAttributeDefinitions) &&
+                                 entity is not AttributeEntity and not Seqend)
                 .Select((entity, index) =>
                 {
                     var sortHandle = sortEntitiesTable?.GetSorterHandle(entity) ?? entity.Handle;
@@ -325,6 +346,7 @@ namespace CadViewer3D.Load
                 : null;
 
             var loaded = false;
+            var cellOrder = rowIndex * insert.ColumnCount + columnIndex;
             foreach (var piece in template.GeometryPieces)
             {
                 var primitiveType = piece.PrimitiveType;
@@ -353,7 +375,11 @@ namespace CadViewer3D.Load
                     firstIndex = (uint)scene.Indices.Count,
                     primitiveType = primitiveType,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
-                    RenderState = renderState
+                    RenderState = renderState,
+                    DrawOrderKey = context.CurrentDrawOrderPath is { } parentOrder && piece.DrawOrderKey is { } pieceOrder
+                        ? parentOrder.Append(cellOrder).Append(pieceOrder)
+                        : null,
+                    IsPlanar2D = piece.IsPlanar2D,
                 };
                 layer.Drawables.Add(geometry);
                 if (context.CaptureBlockStyleInheritance)

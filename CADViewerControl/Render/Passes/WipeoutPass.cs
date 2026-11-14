@@ -32,8 +32,15 @@ namespace CadViewer3D.Render.Passes
                     UploadMaskColorChanges(scene, changedInstances);
                     scene.WipeoutMaskColor = maskColor;
                 }
-                // Keep the mask equal to the viewport background regardless of visual-style shading or color mode.
-                renderer.Pipelines.ApplyDescriptor(new VisualStyleDescriptor
+
+                var orderedBatches = scene.CollectVisibleOrderedBatches(frustum);
+                GL.Enable(EnableCap.DepthTest);
+                // Keep 3D depth as the occlusion test, while preventing one ordered
+                // planar entity from changing the depth seen by the next entity.
+                GL.DepthFunc(DepthFunction.Lequal);
+                GL.DepthMask(false);
+
+                var maskDescriptor = new VisualStyleDescriptor
                 {
                     FaceMode = FaceMode.Solid,
                     LightingModel = LightingModel.Off,
@@ -43,18 +50,69 @@ namespace CadViewer3D.Render.Passes
                     SketchyEnabled = false,
                     ShowUcsIcon = false,
                     ShowCompass = false,
-                });
-                GL.Enable(EnableCap.Blend);
-                GL.BlendFuncSeparate(
-                    BlendingFactorSrc.SrcAlpha,
-                    BlendingFactorDest.OneMinusSrcAlpha,
-                    BlendingFactorSrc.One,
-                    BlendingFactorDest.OneMinusSrcAlpha);
-                GL.Enable(EnableCap.DepthTest);
-                // Draw the mask at its DXF draw-order depth; foreground entities fail this test.
-                GL.DepthFunc(DepthFunction.Lequal);
-                GL.DepthMask(true);
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.WipeoutsOnly);
+                };
+                var maskDescriptorActive = false;
+                foreach (var batch in orderedBatches)
+                {
+                    var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges;
+                    if (isMeshEdges && descriptor.EdgeMode == EdgeMode.Off)
+                        continue;
+
+                    var isWipeout = batch.Key.RenderKey.Role == GeometryRenderRole.Wipeout;
+                    if (isWipeout != maskDescriptorActive)
+                    {
+                        renderer.Pipelines.ApplyDescriptor(isWipeout ? maskDescriptor : descriptor);
+                        maskDescriptorActive = isWipeout;
+                    }
+
+                    if (!isWipeout && !isMeshEdges && descriptor.FaceMode == FaceMode.None &&
+                        (batch.Key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan) &&
+                        batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
+                        continue;
+
+                    if (isWipeout)
+                    {
+                        GL.Enable(EnableCap.Blend);
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                    }
+                    else
+                    {
+                        GL.BlendFuncSeparate(
+                            (BlendingFactorSrc)previousBlendSourceRgb,
+                            (BlendingFactorDest)previousBlendDestinationRgb,
+                            (BlendingFactorSrc)previousBlendSourceAlpha,
+                            (BlendingFactorDest)previousBlendDestinationAlpha);
+                        if (blendWasEnabled)
+                            GL.Enable(EnableCap.Blend);
+                        else
+                            GL.Disable(EnableCap.Blend);
+                    }
+
+                    if (isMeshEdges)
+                    {
+                        var width = descriptor.ShowLineweightAndLinetype ? 1f : descriptor.SketchyEnabled ? 2f : 1f;
+                        LineRasterState.SetWidth(width);
+                        try
+                        {
+                            if (descriptor.FaceOpacity >= 0.999f)
+                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch }));
+                            else
+                                SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch });
+                        }
+                        finally
+                        {
+                            LineRasterState.SetWidth(1f);
+                        }
+                    }
+                    else
+                    {
+                        SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch });
+                    }
+                }
             }
             finally
             {

@@ -12,6 +12,7 @@ namespace CadViewer3D.Render
         private int vertexBuffer;
         private int instanceBuffer;
         private int indexBuffer;
+        private readonly GpuBuffer orderedDrawCommandBuffer = new();
         private readonly int[] textureHandles;
         private readonly Dictionary<int, GpuBuffer> indirectCommandBuffers = [];
         private bool disposed;
@@ -41,6 +42,7 @@ namespace CadViewer3D.Render
         internal int VertexBuffer => vertexBuffer;
         internal int InstanceBuffer => instanceBuffer;
         internal int IndexBuffer => indexBuffer;
+        internal int OrderedDrawCommandBuffer => orderedDrawCommandBuffer.Handle;
 
         internal int GetTextureHandle(int textureIndex) =>
             textureIndex >= 0 && textureIndex < textureHandles.Length ? textureHandles[textureIndex] : 0;
@@ -81,6 +83,22 @@ namespace CadViewer3D.Render
                 buffer.Update(chunk.ArrayCommands);
                 buffer.Update(chunk.ElementCommands, elementOffset);
             }
+        }
+
+        internal void UploadOrderedDrawCommands(
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands)
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(SceneGpuResources));
+            if (arrayCommands.Count == 0 && elementCommands.Count == 0)
+                return;
+
+            var elementOffset = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            var totalSize = elementOffset + elementCommands.Count * Unsafe.SizeOf<ChunkDrawElementsCommand>();
+            orderedDrawCommandBuffer.Allocate(totalSize);
+            orderedDrawCommandBuffer.Update(arrayCommands);
+            orderedDrawCommandBuffer.Update(elementCommands, elementOffset);
         }
 
         internal void UpdateVertices(SceneData scene, IReadOnlyList<SceneGeometry> geometryRanges)
@@ -178,6 +196,7 @@ namespace CadViewer3D.Render
             foreach (var buffer in indirectCommandBuffers.Values)
                 buffer.Dispose();
             indirectCommandBuffers.Clear();
+            orderedDrawCommandBuffer.Dispose();
 
             foreach (var handle in textureHandles)
                 if (handle > 0)

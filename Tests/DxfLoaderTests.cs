@@ -420,10 +420,12 @@ public sealed class DxfLoaderTests
                 new GpuVector3(5, 10, 10), -GpuVector3.UnitZ, _ => 0.1f, out var secondPickedId));
             Assert.Equal(secondId, secondPickedId);
 
-            var visible = new List<ChunkDrawBatch>();
+            var visible = new List<OrderedDrawBatch>();
+            var arrays = new List<ChunkDrawArraysCommand>();
+            var elements = new List<ChunkDrawElementsCommand>();
             var frustum = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
                 -5, 15, -5, 15, -20, 20));
-            scene.CollectVisibleBatches(frustum, visible);
+            scene.SpatialIndex!.CollectVisibleOrderedBatches(frustum, scene.Layers, visible, arrays, elements);
             Assert.Equal(1, visible.Sum(batch => batch.CommandCount));
             scene.Dispose();
         }

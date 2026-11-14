@@ -203,6 +203,8 @@ namespace CadViewer3D.Scene
                 primitiveType = geometry.primitiveType,
                 RenderState = geometry.RenderState.Clone(),
                 InfiniteLine = geometry.InfiniteLine,
+                DrawOrderKey = geometry.DrawOrderKey,
+                IsPlanar2D = geometry.IsPlanar2D,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,
@@ -217,7 +219,9 @@ namespace CadViewer3D.Scene
                     range.VertexCount,
                     range.FirstIndex,
                     range.IndexCount,
-                    range.Bounds));
+                    range.Bounds,
+                    range.DrawOrderKey,
+                    range.IsPlanar2D));
 
             for (var i = 0; i < geometry.vertexCount; i++)
                 newVertices.Add(sourceVertices[geometry.vertexOffset + i]);
@@ -279,7 +283,15 @@ namespace CadViewer3D.Scene
                     var vertexCount = (uint)(newVertices.Count - packed.vertexOffset) - firstVertex;
                     packed.AABB.Merge(bounds);
                     if (vertexCount > 0)
-                        packed.EntityRanges.Add(new EntityGeometryRange(sourceRange.Entity, firstVertex, vertexCount, 0, 0, bounds));
+                        packed.EntityRanges.Add(new EntityGeometryRange(
+                            sourceRange.Entity,
+                            firstVertex,
+                            vertexCount,
+                            0,
+                            0,
+                            bounds,
+                            sourceRange.DrawOrderKey,
+                            sourceRange.IsPlanar2D));
                 }
             }
 

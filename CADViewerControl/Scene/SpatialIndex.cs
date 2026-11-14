@@ -159,6 +159,15 @@ namespace CadViewer3D.Scene
         MeshEdges = 1,
     }
 
+    internal sealed class OrderedDrawBatch
+    {
+        internal required Layer Layer { get; init; }
+        internal required DrawBatchKey Key { get; init; }
+        internal int CommandOffsetBytes { get; set; }
+        internal int CommandCount { get; set; }
+        internal int FirstCommand { get; set; }
+    }
+
     internal readonly record struct DrawBatchKey(
         GeometryRenderKey RenderKey,
         PrimitiveType PrimitiveType,
@@ -205,7 +214,8 @@ namespace CadViewer3D.Scene
             {
                 if (key.Kind == DrawBatchKind.MeshEdges)
                 {
-                    if (geometry.EntityRanges.Count > 0 && !geometry.EntityRanges.Any(range => range.IsVisible))
+                    if (geometry.EntityRanges.Count > 0 &&
+                        !geometry.EntityRanges.Any(range => range.IsVisible && !range.IsPlanar2D))
                         continue;
                     ElementCommands.Add(new ChunkDrawElementsCommand
                     {
@@ -228,7 +238,7 @@ namespace CadViewer3D.Scene
 
                     foreach (var range in geometry.EntityRanges)
                     {
-                        if (range.IsVisible && range.IndexCount > 0)
+                        if (range.IsVisible && !range.IsPlanar2D && range.IndexCount > 0)
                             AddElements(geometry.firstIndex + range.FirstIndex, range.IndexCount);
                     }
 
@@ -251,7 +261,7 @@ namespace CadViewer3D.Scene
 
                     foreach (var range in geometry.EntityRanges)
                     {
-                        if (range.IsVisible && range.VertexCount > 0)
+                        if (range.IsVisible && !range.IsPlanar2D && range.VertexCount > 0)
                             AddArrays((uint)geometry.vertexOffset + range.FirstVertex, range.VertexCount);
                     }
 
@@ -276,6 +286,8 @@ namespace CadViewer3D.Scene
                     : offset * Unsafe.SizeOf<ChunkDrawArraysCommand>(),
                 CommandCount = (key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count) - offset
             });
+            if (Batches[^1].CommandCount == 0)
+                Batches.RemoveAt(Batches.Count - 1);
         }
 
     }
@@ -398,6 +410,160 @@ namespace CadViewer3D.Scene
                 }
             }
             output.Sort(CompareBatches);
+        }
+
+        /// <summary>
+        /// Collects planar entity ranges in DXF order while retaining the same BVH
+        /// chunk culling used by the depth-rendered geometry path.
+        /// </summary>
+        internal void CollectVisibleOrderedBatches(
+            ViewFrustum frustum,
+            IReadOnlyList<Layer> currentLayers,
+            List<OrderedDrawBatch> output,
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands)
+        {
+            output.Clear();
+            arrayCommands.Clear();
+            elementCommands.Clear();
+            visibleChunks.Clear();
+            activeLayers.Clear();
+            foreach (var layer in currentLayers)
+                if (layer.Enable && !layer.Frozen)
+                    activeLayers.Add(layer);
+
+            if (++generation == int.MaxValue)
+            {
+                Array.Clear(visibleChunkGeneration);
+                generation = 1;
+            }
+
+            if (!frustum.IsValid)
+            {
+                foreach (var chunk in chunks)
+                    MarkVisible(chunk);
+            }
+            else
+            {
+                var visitedNodes = 0;
+                if (root >= 0)
+                    Visit(root, frustum, ref visitedNodes);
+                foreach (var chunk in chunks)
+                    if (chunk.AlwaysVisible)
+                        MarkVisible(chunk);
+            }
+
+            var orderedRanges = new List<(SceneGeometry Geometry, Layer Layer, EntityGeometryRange Range, EntityDrawOrderKey Key, int RangeOrder)>();
+            foreach (var chunk in visibleChunks)
+            foreach (var geometryId in chunk.GeometryIds)
+            {
+                if (!geometryById.TryGetValue(geometryId, out var geometry) ||
+                    !layerByGeometryId.TryGetValue(geometryId, out var layer) ||
+                    !activeLayers.Contains(layer) || geometry.EntityRanges.Count == 0)
+                    continue;
+
+                for (var rangeIndex = 0; rangeIndex < geometry.EntityRanges.Count; rangeIndex++)
+                {
+                    var range = geometry.EntityRanges[rangeIndex];
+                    if (!range.IsVisible || !range.IsPlanar2D || range.DrawOrderKey is not { } drawOrderKey)
+                        continue;
+                    if (frustum.IsValid && HasFiniteBounds(range.Bounds) && !frustum.Intersects(range.Bounds))
+                        continue;
+                    if (range.IndexCount == 0 && range.VertexCount == 0)
+                        continue;
+
+                    orderedRanges.Add((geometry, layer, range, drawOrderKey, rangeIndex));
+                }
+            }
+
+            orderedRanges.Sort((left, right) =>
+            {
+                var compare = left.Key.CompareTo(right.Key);
+                if (compare == 0)
+                    compare = left.Geometry.Id.CompareTo(right.Geometry.Id);
+                if (compare == 0)
+                    compare = left.RangeOrder.CompareTo(right.RangeOrder);
+                return compare;
+            });
+
+            OrderedDrawBatch? currentBatch = null;
+            void AddOrderedCommand(DrawBatchKey key, Layer layer, Action appendCommand)
+            {
+                if (currentBatch == null || currentBatch.Key != key)
+                {
+                    currentBatch = new OrderedDrawBatch
+                    {
+                        Layer = layer,
+                        Key = key,
+                        FirstCommand = key.UsesIndices ? elementCommands.Count : arrayCommands.Count
+                    };
+                    output.Add(currentBatch);
+                }
+
+                appendCommand();
+                currentBatch.CommandCount++;
+            }
+
+            foreach (var item in orderedRanges)
+            {
+                var usesIndices = item.Range.IndexCount > 0;
+                var key = new DrawBatchKey(
+                    item.Geometry.RenderState.CreateBatchKey(item.Layer),
+                    item.Geometry.primitiveType,
+                    usesIndices);
+
+                if (usesIndices)
+                {
+                    AddOrderedCommand(key, item.Layer, () => elementCommands.Add(new ChunkDrawElementsCommand
+                    {
+                        IndexCount = item.Range.IndexCount,
+                        InstanceCount = item.Geometry.instanceCount,
+                        FirstIndex = item.Geometry.firstIndex + item.Range.FirstIndex,
+                        VertexOffset = item.Geometry.vertexOffset,
+                        FirstInstance = item.Geometry.firstInstance
+                    }));
+                }
+                else
+                {
+                    AddOrderedCommand(key, item.Layer, () => arrayCommands.Add(new ChunkDrawArraysCommand
+                    {
+                        VertexCount = item.Range.VertexCount,
+                        InstanceCount = item.Geometry.instanceCount,
+                        FirstVertex = (uint)item.Geometry.vertexOffset + item.Range.FirstVertex,
+                        FirstInstance = item.Geometry.firstInstance
+                    }));
+                }
+
+                if (!item.Geometry.HasMeshEdges || item.Geometry.RenderState.EdgePolicy != GeometryEdgePolicy.Generate)
+                    continue;
+
+                var edgeKey = new DrawBatchKey(
+                    item.Geometry.RenderState.CreateBatchKey(item.Layer) with
+                    {
+                        TextureIndex = -1,
+                        Role = GeometryRenderRole.Standard,
+                        PointMarkerStyle = PointMarkerStyle.Native
+                    },
+                    PrimitiveType.Lines,
+                    true,
+                    DrawBatchKind.MeshEdges);
+                AddOrderedCommand(edgeKey, item.Layer, () => elementCommands.Add(new ChunkDrawElementsCommand
+                {
+                    IndexCount = item.Geometry.edgeIndexCount,
+                    InstanceCount = item.Geometry.instanceCount,
+                    FirstIndex = item.Geometry.edgeFirstIndex,
+                    VertexOffset = item.Geometry.vertexOffset,
+                    FirstInstance = item.Geometry.firstInstance
+                }));
+            }
+
+            var arrayBytes = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            foreach (var batch in output)
+            {
+                batch.CommandOffsetBytes = batch.Key.UsesIndices
+                    ? arrayBytes + batch.FirstCommand * Unsafe.SizeOf<ChunkDrawElementsCommand>()
+                    : batch.FirstCommand * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            }
         }
 
         internal void CollectRayCandidates(

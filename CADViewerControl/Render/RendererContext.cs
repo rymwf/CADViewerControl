@@ -49,6 +49,9 @@ namespace CadViewer3D.Render
     {
         private readonly List<ChunkDrawBatch> visibleBatches = [];
         private readonly List<SceneGeometry> changedInfiniteLines = [];
+        private readonly List<OrderedDrawBatch> orderedDrawBatches = [];
+        private readonly List<ChunkDrawArraysCommand> orderedArrayCommands = [];
+        private readonly List<ChunkDrawElementsCommand> orderedElementCommands = [];
         private bool disposed;
 
         internal SceneData Data { get; }
@@ -73,6 +76,28 @@ namespace CadViewer3D.Render
 
         internal List<ChunkDrawBatch> CollectVisibleBatches(ViewFrustum frustum) =>
             Data.CollectVisibleBatches(frustum, visibleBatches);
+
+        internal List<OrderedDrawBatch> CollectVisibleOrderedBatches(ViewFrustum frustum)
+        {
+            if (Data.SpatialIndex is { } spatialIndex)
+            {
+                spatialIndex.CollectVisibleOrderedBatches(
+                    frustum,
+                    Data.Layers,
+                    orderedDrawBatches,
+                    orderedArrayCommands,
+                    orderedElementCommands);
+                Resources.UploadOrderedDrawCommands(orderedArrayCommands, orderedElementCommands);
+            }
+            else
+            {
+                orderedDrawBatches.Clear();
+                orderedArrayCommands.Clear();
+                orderedElementCommands.Clear();
+            }
+
+            return orderedDrawBatches;
+        }
 
         internal void UpdateInfiniteLineGeometry(ViewFrustum frustum)
         {
@@ -141,6 +166,62 @@ namespace CadViewer3D.Render
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
                 GL.BindBuffer(BufferTarget.DrawIndirectBuffer, resources.GetIndirectCommandHandle(batch.Chunk.Id));
+                if (batch.Key.UsesIndices)
+                {
+                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                    GL.MultiDrawElementsIndirect(
+                        batch.Key.PrimitiveType,
+                        DrawElementsType.UnsignedShort,
+                        (IntPtr)batch.CommandOffsetBytes,
+                        batch.CommandCount,
+                        Unsafe.SizeOf<ChunkDrawElementsCommand>());
+                }
+                else
+                {
+                    GL.MultiDrawArraysIndirect(
+                        batch.Key.PrimitiveType,
+                        (IntPtr)batch.CommandOffsetBytes,
+                        batch.CommandCount,
+                        Unsafe.SizeOf<ChunkDrawArraysCommand>());
+                }
+                submitted++;
+            }
+
+            scene.RecordSubmittedBatchCount(submitted);
+        }
+
+        internal static void DrawOrdered2D(
+            RendererContext renderer,
+            RenderScene renderScene,
+            IReadOnlyList<OrderedDrawBatch> batches)
+        {
+            var scene = renderScene.Data;
+            var resources = renderScene.Resources;
+            var pipelines = renderer.Pipelines;
+            var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
+            GraphicsPipeline? boundPipeline = null;
+            var submitted = 0;
+
+            foreach (var batch in batches)
+            {
+                var textureHandle = resources.GetTextureHandle(batch.Key.RenderKey.TextureIndex);
+                var pipeline = pipelines.GetPipeline(
+                    batch.Key.RenderKey.LineType,
+                    batch.Key.PrimitiveType,
+                    textureHandle != 0,
+                    pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true,
+                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+                if (!ReferenceEquals(boundPipeline, pipeline))
+                {
+                    boundPipeline = pipeline;
+                    pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                }
+                if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
+                    pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
+
+                GL.ActiveTexture(TextureUnit.Texture0);
+                GL.BindTexture(TextureTarget.Texture2D, textureHandle);
+                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, resources.OrderedDrawCommandBuffer);
                 if (batch.Key.UsesIndices)
                 {
                     GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
