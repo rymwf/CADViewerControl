@@ -246,11 +246,20 @@ namespace CadViewer3D.Load
 
             var layer = GetLayer(scene, wipeout.Layer?.Name);
             var triangulated = TriangulatePolygon(points, new XYZ(0, 0, 1), 0);
+            // WIPEOUT/IMAGE clipping points use a local pixel coordinate system:
+            // (0, 0) is the image's top-left corner, X follows U, and Y grows
+            // opposite V. InsertPoint is the lower-left WCS corner. This is the
+            // WCS conversion used by the IMAGE/WIPEOUT format, including the
+            // half-pixel edge offsets.
+            var imageOrigin = wipeout.InsertPoint +
+                wipeout.UVector * 0.5 -
+                wipeout.VVector * 0.5;
+            var imageHeight = wipeout.Size.Y;
             var triangles = triangulated.Select(point =>
             {
-                var wcs = wipeout.InsertPoint +
-                    wipeout.UVector * (point.X + 0.5) +
-                    wipeout.VVector * (point.Y + 0.5);
+                var wcs = imageOrigin +
+                    wipeout.UVector * point.X +
+                    wipeout.VVector * (imageHeight - point.Y);
                 return Map(wcs);
             }).ToList();
             var loaded = AddTriangles(scene, layer, triangles, wipeout, ViewportBackground.DefaultPackedColor);

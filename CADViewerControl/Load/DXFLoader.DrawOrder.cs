@@ -71,6 +71,9 @@ namespace CadViewer3D.Load
                 .Where(pair => defaultPositions.ContainsKey(pair.Entity))
                 .GroupBy(pair => pair.Entity, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.Last())
+                // SORTENTSTABLE uses ascending redraw order; larger sort handles are
+                // redrawn later and therefore appear in front. Scene draw-order bias
+                // increases toward the front, so preserve the ascending order here.
                 .OrderBy(pair => ParseHandle(pair.SortHandle))
                 .ToArray();
             var listedSlots = listedEntities

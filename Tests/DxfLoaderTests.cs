@@ -3337,6 +3337,48 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void WipeoutClipBoundaryUsesTopLeftPixelCoordinates()
+    {
+        var wipeout = new Wipeout(new ClippingBoundary(new[]
+        {
+            new XY(-0.5, -0.5),
+            new XY(1.5, -0.5),
+            new XY(1.5, 2.5),
+            new XY(-0.5, 2.5)
+        }))
+        {
+            ClippingState = true,
+            InsertPoint = new XYZ(100, 200, 0),
+            UVector = new XYZ(10, 0, 0),
+            VVector = new XYZ(0, 20, 0),
+            Size = new XY(2, 3)
+        };
+        var path = Save(document => document.Entities.Add(wipeout));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.RenderState.IsWipeout);
+            var positions = Enumerable.Range(mesh.vertexOffset, checked((int)mesh.vertexCount))
+                .Select(index => outcome.Scene.Vertices[index].Position)
+                .ToArray();
+
+            Assert.Equal(100f, positions.Min(point => point.X));
+            Assert.Equal(120f, positions.Max(point => point.X));
+            Assert.Equal(200f, positions.Min(point => point.Y));
+            Assert.Equal(260f, positions.Max(point => point.Y));
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void WipeoutUsesViewportBackgroundColorForTheMaskFill()
     {
         var boundary = new ClippingBoundary(new[]

@@ -198,6 +198,58 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void WipeoutDoorMaskCoordinatesCoverTheWallOpening()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var meshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            (float MinX, float MinY, float MaxX, float MaxY) BoundsFor(string handle)
+            {
+                Assert.True(outcome.Scene.TryGetSceneEntityId(handle, out var entityId));
+                var positions = new List<(float X, float Y)>();
+                foreach (var mesh in meshes)
+                {
+                    foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))
+                    {
+                        foreach (var index in Enumerable.Range(
+                            mesh.vertexOffset + checked((int)range.FirstVertex),
+                            checked((int)range.VertexCount)))
+                        {
+                            var position = outcome.Scene.Vertices[index].Position;
+                            positions.Add((position.X, position.Y));
+                        }
+                    }
+                }
+                Assert.NotEmpty(positions);
+                return (
+                    positions.Min(point => point.X),
+                    positions.Min(point => point.Y),
+                    positions.Max(point => point.X),
+                    positions.Max(point => point.Y));
+            }
+
+            static void AssertNear(float expected, float actual) =>
+                Assert.InRange(MathF.Abs(expected - actual), 0f, 0.01f);
+
+            var mask = BoundsFor("504");
+            var leftWall = BoundsFor("506");
+            var rightWall = BoundsFor("505");
+            AssertNear(leftWall.MinX, mask.MinX);
+            AssertNear(rightWall.MaxX, mask.MaxX);
+            AssertNear(leftWall.MinY, mask.MinY);
+            AssertNear(leftWall.MaxY, mask.MaxY);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void WipeoutDoorModelSpaceByBlockLineUsesItsLayerColor()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
