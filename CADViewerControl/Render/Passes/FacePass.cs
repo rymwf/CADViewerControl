@@ -14,7 +14,8 @@ namespace CadViewer3D.Render.Passes
                 GL.ColorMask(false, false, false, false);
                 scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.SolidFacesOnly with
                 {
-                    ExcludeFace3DFill = !descriptor.ShowFace3DFill
+                    ExcludeFace3DFill = !descriptor.ShowFace3DFill,
+                    ExcludeSurfaceMeshFill = !descriptor.ShowSurfaceMeshFill
                 });
                 GL.ColorMask(true, true, true, true);
                 return;
@@ -37,21 +38,44 @@ namespace CadViewer3D.Render.Passes
             }
 
             var xray = descriptor.FaceOpacity < 0.999f;
-            if (xray)
+            var materialTransparency = descriptor.LightingModel == LightingModel.Material && scene.Data.HasTransparentMaterials;
+            var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
+            GL.GetBoolean(GetPName.DepthWritemask, out var previousDepthWriteMask);
+            GL.GetInteger(GetPName.BlendSrcRgb, out var previousBlendSourceRgb);
+            GL.GetInteger(GetPName.BlendDstRgb, out var previousBlendDestinationRgb);
+            GL.GetInteger(GetPName.BlendSrcAlpha, out var previousBlendSourceAlpha);
+            GL.GetInteger(GetPName.BlendDstAlpha, out var previousBlendDestinationAlpha);
+            if (xray || materialTransparency)
             {
                 GL.DepthMask(false);
                 GL.Enable(EnableCap.Blend);
+                GL.BlendFuncSeparate(
+                    BlendingFactorSrc.SrcAlpha,
+                    BlendingFactorDest.OneMinusSrcAlpha,
+                    BlendingFactorSrc.One,
+                    BlendingFactorDest.OneMinusSrcAlpha);
             }
 
             // Style-affected geometry only; annotation fills are drawn stably below.
             LineRasterState.DrawWithLequalDepth(() =>
                 scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
                 {
-                    ExcludeFace3DFill = !descriptor.ShowFace3DFill
+                    ExcludeFace3DFill = !descriptor.ShowFace3DFill,
+                    ExcludeSurfaceMeshFill = !descriptor.ShowSurfaceMeshFill,
+                    ExcludeMaterialFaces = materialTransparency && scene.Data.HasWipeouts
                 }));
 
-            if (xray)
-                GL.DepthMask(true);
+            if (xray || materialTransparency)
+            {
+                GL.DepthMask(previousDepthWriteMask);
+                GL.BlendFuncSeparate(
+                    (BlendingFactorSrc)previousBlendSourceRgb,
+                    (BlendingFactorDest)previousBlendDestinationRgb,
+                    (BlendingFactorSrc)previousBlendSourceAlpha,
+                    (BlendingFactorDest)previousBlendDestinationAlpha);
+                if (!blendWasEnabled)
+                    GL.Disable(EnableCap.Blend);
+            }
 
             LineRasterState.SetWidth(1f);
 
@@ -75,6 +99,8 @@ namespace CadViewer3D.Render.Passes
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.Off,
                 FaceOpacity = 1f,
+                ShowFace3DFill = true,
+                ShowSurfaceMeshFill = true,
                 ColorMode = descriptor.ColorMode,
                 SketchyEnabled = false,
                 SketchyAmount = 0f,

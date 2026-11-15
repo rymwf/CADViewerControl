@@ -1999,7 +1999,7 @@ namespace CadViewer3D.Load
                     side.Normalize();
                     var size = (float)(leader.Style?.ArrowSize ?? 1.0);
                     if (size > 1e-6f)
-                        AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color);
+                        AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, context: context);
                 }
             }
             if (leader.AssociatedAnnotation != null)
@@ -2061,7 +2061,8 @@ namespace CadViewer3D.Load
                                 layer,
                                 [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
                                 multiLeader,
-                                color);
+                                color,
+                                context: context);
                         }
                     }
                 }

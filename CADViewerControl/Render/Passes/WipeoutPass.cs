@@ -15,6 +15,9 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor descriptor,
             uint maskColor)
         {
+            if (!scene.Data.Layers.SelectMany(layer => layer.Drawables).Any(mesh => mesh.RenderState.IsWipeout))
+                return;
+
             var depthWasEnabled = GL.IsEnabled(EnableCap.DepthTest);
             var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
             GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
@@ -46,6 +49,8 @@ namespace CadViewer3D.Render.Passes
                     LightingModel = LightingModel.Off,
                     EdgeMode = EdgeMode.Off,
                     FaceOpacity = 1f,
+                    ShowFace3DFill = true,
+                    ShowSurfaceMeshFill = true,
                     ColorMode = ColorMode.Object,
                     SketchyEnabled = false,
                     ShowUcsIcon = false,
@@ -54,7 +59,8 @@ namespace CadViewer3D.Render.Passes
                 var maskDescriptorActive = false;
                 foreach (var batch in orderedBatches)
                 {
-                    var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges;
+                    var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges ||
+                                      batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshEdge;
                     if (isMeshEdges && descriptor.EdgeMode == EdgeMode.Off)
                         continue;
 
@@ -81,15 +87,30 @@ namespace CadViewer3D.Render.Passes
                     }
                     else
                     {
-                        GL.BlendFuncSeparate(
-                            (BlendingFactorSrc)previousBlendSourceRgb,
-                            (BlendingFactorDest)previousBlendDestinationRgb,
-                            (BlendingFactorSrc)previousBlendSourceAlpha,
-                            (BlendingFactorDest)previousBlendDestinationAlpha);
-                        if (blendWasEnabled)
+                        var blendMaterial = !isMeshEdges && descriptor.LightingModel == LightingModel.Material &&
+                                            descriptor.FaceOpacity >= 0.999f && scene.Data.HasTransparentMaterials &&
+                                            batch.Key.RenderKey.HasMaterial;
+                        if (blendMaterial)
+                        {
+                            GL.BlendFuncSeparate(
+                                BlendingFactorSrc.SrcAlpha,
+                                BlendingFactorDest.OneMinusSrcAlpha,
+                                BlendingFactorSrc.One,
+                                BlendingFactorDest.OneMinusSrcAlpha);
                             GL.Enable(EnableCap.Blend);
+                        }
                         else
-                            GL.Disable(EnableCap.Blend);
+                        {
+                            GL.BlendFuncSeparate(
+                                (BlendingFactorSrc)previousBlendSourceRgb,
+                                (BlendingFactorDest)previousBlendDestinationRgb,
+                                (BlendingFactorSrc)previousBlendSourceAlpha,
+                                (BlendingFactorDest)previousBlendDestinationAlpha);
+                            if (blendWasEnabled)
+                                GL.Enable(EnableCap.Blend);
+                            else
+                                GL.Disable(EnableCap.Blend);
+                        }
                     }
 
                     if (isMeshEdges)

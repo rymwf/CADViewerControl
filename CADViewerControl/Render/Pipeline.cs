@@ -201,6 +201,8 @@ namespace CadViewer3D.Render
         private int _colorModeLocation = int.MinValue;
         private int _faceOpacityLocation = int.MinValue;
         private int _sketchyAmountLocation = int.MinValue;
+        private int _materialColorLocation = int.MinValue;
+        private int _hasMaterialLocation = int.MinValue;
         private int _pointModeLocation = int.MinValue;
         private int _pointSizeLocation = int.MinValue;
 
@@ -249,6 +251,20 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_faceOpacityLocation, opacity);
             if (_sketchyAmountLocation >= 0)
                 GL.Uniform1(_sketchyAmountLocation, sketchy);
+        }
+
+        public void ApplyMaterial(bool hasMaterial, uint materialColor)
+        {
+            if (_materialColorLocation == int.MinValue)
+            {
+                _materialColorLocation = GL.GetUniformLocation(Program, "uMaterialColor");
+                _hasMaterialLocation = GL.GetUniformLocation(Program, "uHasMaterial");
+            }
+
+            if (_materialColorLocation >= 0)
+                GL.Uniform1(_materialColorLocation, materialColor);
+            if (_hasMaterialLocation >= 0)
+                GL.Uniform1(_hasMaterialLocation, hasMaterial ? 1 : 0);
         }
 
         /// <summary>Updates the AutoCAD point marker settings for the currently bound program.</summary>
@@ -348,6 +364,8 @@ layout(location=1) in vec3 vsNormal;
 uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
+uniform uint uMaterialColor;
+uniform int uHasMaterial;
 
 vec3 applyLighting(vec3 color, vec3 normal)
 {
@@ -373,13 +391,14 @@ void main()
 {
     // DXF/ACI colors are display-space; GLWpfControl's DXGI target is not sRGB-capable,
     // so write them directly (FramebufferSrgb would be a no-op here).
-    vec3 color = applyLighting(vsColor.rgb, vsNormal);
+    vec4 baseColor = uHasMaterial != 0 ? unpackUnorm4x8(uMaterialColor) : vsColor;
+    vec3 color = applyLighting(baseColor.rgb, vsNormal);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
         color = vec3(g);
     }
-    oColor = vec4(color, vsColor.a * uFaceOpacity);
+    oColor = vec4(color, baseColor.a * uFaceOpacity);
 }
 ";
 
@@ -755,6 +774,8 @@ layout(binding=0) uniform sampler2D imageTexture;
 uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
+uniform uint uMaterialColor;
+uniform int uHasMaterial;
 
 vec3 applyLighting(vec3 color, vec3 normal)
 {
@@ -778,7 +799,8 @@ vec3 applyLighting(vec3 color, vec3 normal)
 
 void main()
 {
-    vec4 color = texture(imageTexture, vsTexCoord) * vsColor;
+    vec4 baseColor = uHasMaterial != 0 ? unpackUnorm4x8(uMaterialColor) : vsColor;
+    vec4 color = texture(imageTexture, vsTexCoord) * baseColor;
     if (color.a <= 0.001)
         discard;
     color.rgb = applyLighting(color.rgb, vsNormal);

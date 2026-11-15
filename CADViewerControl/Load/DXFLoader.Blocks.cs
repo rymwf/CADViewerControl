@@ -82,7 +82,7 @@ namespace CadViewer3D.Load
                 var triangles = tessellated.Chunk(2)
                     .Select(pair => Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
                     .ToList();
-                AddTriangles(scene, layer, triangles, hatch);
+                AddTriangles(scene, layer, triangles, hatch, context: context);
             }
 
             var lineCount = 0;

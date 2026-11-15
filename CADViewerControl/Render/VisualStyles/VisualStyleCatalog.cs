@@ -17,6 +17,7 @@ namespace CadViewer3D.Render.VisualStyles
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
                 ShowFace3DFill = false,
+                ShowSurfaceMeshFill = false,
                 ShowUcsIcon = false,
                 ShowCompass = false,
                 ShowLineweightAndLinetype = true,
@@ -78,6 +79,19 @@ namespace CadViewer3D.Render.VisualStyles
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.Off,
                 FaceOpacity = 0.35f,
+            },
+            [VisualStyle.ConceptualWithEdges] = new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.Solid,
+                LightingModel = LightingModel.Conceptual,
+                EdgeMode = EdgeMode.MeshEdges,
+            },
+            [VisualStyle.GrayscaleWithEdges] = new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.Solid,
+                LightingModel = LightingModel.Flat,
+                EdgeMode = EdgeMode.MeshEdges,
+                ColorMode = ColorMode.Grayscale,
             },
         };
 

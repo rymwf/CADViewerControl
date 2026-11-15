@@ -63,6 +63,8 @@ namespace CadViewer3D.Render.Passes
             LightingModel = descriptor.LightingModel,
             EdgeMode = descriptor.EdgeMode,
             FaceOpacity = descriptor.FaceOpacity,
+            ShowFace3DFill = descriptor.ShowFace3DFill,
+            ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
             ColorMode = descriptor.ColorMode,
             SketchyEnabled = descriptor.SketchyEnabled,
             SketchyAmount = descriptor.SketchyAmount,

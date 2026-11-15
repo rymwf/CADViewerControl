@@ -29,11 +29,15 @@ namespace CadViewer3D.Scene
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<SceneGeometry> pickCandidates = [];
         private int nextGeometryId;
+        private bool hasTransparentMaterials;
+        private bool hasWipeouts;
 
         internal IReadOnlyDictionary<int, SceneEntity> EntityMappings => entitiesById;
         internal IEnumerable<SceneEntity> Entities => entitiesById.Values;
         internal SceneSpatialIndex? SpatialIndex => spatialIndex;
         internal bool HasInfiniteLines => Layers.Any(layer => layer.Drawables.Any(geometry => geometry.InfiniteLine.HasValue));
+        internal bool HasTransparentMaterials => hasTransparentMaterials;
+        internal bool HasWipeouts => hasWipeouts;
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
@@ -206,6 +210,8 @@ namespace CadViewer3D.Scene
             LastVisibleMeshCount = 0;
             LastVisitedSpatialNodeCount = 0;
             LastSubmittedBatchCount = 0;
+            hasTransparentMaterials = false;
+            hasWipeouts = false;
         }
 
         public Layer GetLayer(string name)
@@ -289,7 +295,8 @@ namespace CadViewer3D.Scene
                 if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
                     geometry.RenderState.IsAnnotationFill || geometry.RenderState.IsWipeout)
                     continue;
-                if (IsTriangleMesh(geometry.primitiveType) && geometry.vertexCount >= 3 && !geometry.HasMeshEdges)
+                if (IsTriangleMesh(geometry.primitiveType) && geometry.vertexCount >= 3 &&
+                    !geometry.HasMeshEdges && !geometry.HasExplicitEdgeTopology)
                     return true;
             }
             return false;
@@ -297,11 +304,25 @@ namespace CadViewer3D.Scene
 
         internal void PrepareForRendering()
         {
+            RefreshRenderFeatureFlags();
             if (spatialIndex == null || NeedsMeshEdgeRebuild())
             {
                 UpdateAABB();
                 MeshEdgeBuilder.BuildAll(this);
                 BuildSpatialIndex();
+            }
+        }
+
+        internal void RefreshRenderFeatureFlags()
+        {
+            hasTransparentMaterials = false;
+            hasWipeouts = false;
+            foreach (var geometry in Layers.SelectMany(layer => layer.Drawables))
+            {
+                hasTransparentMaterials |= geometry.RenderState.MaterialHasTransparency;
+                hasWipeouts |= geometry.RenderState.IsWipeout;
+                if (hasTransparentMaterials && hasWipeouts)
+                    break;
             }
         }
 
@@ -374,6 +395,8 @@ namespace CadViewer3D.Scene
             public bool IncludeNativeLines { get; init; }
             public bool IncludeMeshEdges { get; init; }
             public bool ExcludeFace3DFill { get; init; }
+            public bool ExcludeSurfaceMeshFill { get; init; }
+            public bool ExcludeMaterialFaces { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -462,14 +485,21 @@ namespace CadViewer3D.Scene
             public bool Accepts(ChunkDrawBatch batch)
             {
                 var role = batch.Key.RenderKey.Role;
+                if (ExcludeMaterialFaces && batch.Key.RenderKey.HasMaterial)
+                    return false;
                 if (WipeoutFilter is bool wipeoutOnly && (role == GeometryRenderRole.Wipeout) != wipeoutOnly)
                     return false;
 
                 // The 3DFACE perimeter is separate native line geometry, so filtering affects only its fill.
                 if (ExcludeFace3DFill && role == GeometryRenderRole.Face3DFill)
                     return false;
+                if (ExcludeSurfaceMeshFill && role == GeometryRenderRole.SurfaceMeshFill)
+                    return false;
 
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
+                    return IncludeMeshEdges;
+
+                if (role == GeometryRenderRole.SurfaceMeshEdge)
                     return IncludeMeshEdges;
 
                 if (IsLinePrimitive(batch.Key.PrimitiveType))

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 using CadViewer3D.Camera;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using CameraType = CadViewer3D.Camera.Camera;
 using SceneData = CadViewer3D.Scene.Scene;
@@ -67,6 +68,7 @@ namespace CadViewer3D.Render
         internal void RebuildDrawBatches()
         {
             ThrowIfDisposed();
+            Data.RefreshRenderFeatureFlags();
             Data.RebuildDrawBatches();
             Resources.UploadDrawCommands(Data);
         }
@@ -147,7 +149,11 @@ namespace CadViewer3D.Render
                 if (!filter.Accepts(batch))
                     continue;
 
-                var textureHandle = resources.GetTextureHandle(batch.Key.RenderKey.TextureIndex);
+                var hasMaterial = IsMaterialBatch(batch.Key, pipelines.ActiveDescriptor);
+                var textureIndex = hasMaterial && batch.Key.RenderKey.MaterialTextureIndex >= 0
+                    ? batch.Key.RenderKey.MaterialTextureIndex
+                    : batch.Key.RenderKey.TextureIndex;
+                var textureHandle = resources.GetTextureHandle(textureIndex);
                 var widenLines = pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true;
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
@@ -162,6 +168,7 @@ namespace CadViewer3D.Render
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
+                pipeline.ApplyMaterial(hasMaterial, batch.Key.RenderKey.MaterialColor);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
@@ -204,7 +211,11 @@ namespace CadViewer3D.Render
 
             foreach (var batch in batches)
             {
-                var textureHandle = resources.GetTextureHandle(batch.Key.RenderKey.TextureIndex);
+                var hasMaterial = IsMaterialBatch(batch.Key, pipelines.ActiveDescriptor);
+                var textureIndex = hasMaterial && batch.Key.RenderKey.MaterialTextureIndex >= 0
+                    ? batch.Key.RenderKey.MaterialTextureIndex
+                    : batch.Key.RenderKey.TextureIndex;
+                var textureHandle = resources.GetTextureHandle(textureIndex);
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
                     batch.Key.PrimitiveType,
@@ -218,6 +229,7 @@ namespace CadViewer3D.Render
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
+                pipeline.ApplyMaterial(hasMaterial, batch.Key.RenderKey.MaterialColor);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
@@ -245,5 +257,12 @@ namespace CadViewer3D.Render
 
             scene.RecordSubmittedBatchCount(submitted);
         }
+
+        private static bool IsMaterialBatch(DrawBatchKey key, VisualStyleDescriptor? descriptor) =>
+            key.Kind == DrawBatchKind.Geometry &&
+            descriptor?.LightingModel == LightingModel.Material &&
+            key.RenderKey.HasMaterial &&
+            key.RenderKey.Role is not (GeometryRenderRole.SurfaceMeshEdge or GeometryRenderRole.Wipeout) &&
+            key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan;
     }
 }

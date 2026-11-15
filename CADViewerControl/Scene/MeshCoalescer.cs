@@ -205,6 +205,8 @@ namespace CadViewer3D.Scene
                 InfiniteLine = geometry.InfiniteLine,
                 DrawOrderKey = geometry.DrawOrderKey,
                 IsPlanar2D = geometry.IsPlanar2D,
+                ExplicitEdgeIndices = geometry.ExplicitEdgeIndices is null ? null : new List<ushort>(geometry.ExplicitEdgeIndices),
+                HasExplicitEdgeTopology = geometry.HasExplicitEdgeTopology,
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,

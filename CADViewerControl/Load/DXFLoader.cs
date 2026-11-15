@@ -1,9 +1,6 @@
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Text;
 using OpenTK.Graphics.OpenGL;
@@ -61,6 +58,7 @@ namespace CadViewer3D.Load
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal bool ApplySortEntitiesTable { get; set; }
             internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
+            internal Entity? CurrentSourceEntity { get; set; }
             internal bool CaptureBlockStyleInheritance { get; set; }
             internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
             internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
@@ -91,6 +89,8 @@ namespace CadViewer3D.Load
             internal required float LineWidth { get; init; }
             internal EntityDrawOrderKey? DrawOrderKey { get; init; }
             internal bool IsPlanar2D { get; init; }
+            internal List<ushort>? ExplicitEdgeIndices { get; init; }
+            internal bool HasExplicitEdgeTopology { get; init; }
         }
 
         private readonly record struct BlockStyleInheritance(
@@ -408,7 +408,12 @@ namespace CadViewer3D.Load
                     return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
 
                 versionStream.Position = 0;
-                var document = DxfReader.Read(versionStream);
+#pragma warning disable CS0618 // ACadSharp currently exposes no replacement for enabling decoded proxy graphics.
+                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration
+                {
+                    IgnoreProxyGraphics = false
+                });
+#pragma warning restore CS0618
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
@@ -642,6 +647,8 @@ namespace CadViewer3D.Load
         {
             if (entity == null)
                 return false;
+
+            context.CurrentSourceEntity = sourceEntity;
 
             if (entity.IsInvisible)
             {
@@ -995,25 +1002,28 @@ namespace CadViewer3D.Load
                 Circle circle => AddEntity(scene, circle, context),
                 Dimension dimension => AddEntity(scene, dimension, context),
                 Ellipse ellipse => AddEntity(scene, ellipse),
-                Face3D face => AddEntity(scene, face),
+                Face3D face => AddEntity(scene, face, context),
+                Solid3D solid3D => AddEntity(scene, solid3D, context),
+                ACadSharp.Entities.Region region => AddEntity(scene, region, context),
+                CadBody body => AddEntity(scene, body, context),
                 Hatch hatch => AddEntity(scene, hatch, context),
                 RasterImage image => AddEntity(scene, image, context),
                 Insert insert => AddEntity(scene, insert, sourceEntity, context),
                 Leader leader => AddEntity(scene, leader, context),
                 MultiLeader multiLeader => AddEntity(scene, multiLeader, context),
                 Line line => AddEntity(scene, line),
-                Mesh mesh => AddEntity(scene, mesh),
+                Mesh mesh => AddEntity(scene, mesh, context),
                 MLine mline => AddEntity(scene, mline, sourceEntity, context),
                 MText mtext => AddEntity(scene, mtext, context),
                 ACadSharp.Entities.Point point => AddEntity(scene, point),
-                PolyfaceMesh polyface => AddEntity(scene, polyface),
-                PolygonMesh polygonMesh => AddEntity(scene, polygonMesh),
+                PolyfaceMesh polyface => AddEntity(scene, polyface, context),
+                PolygonMesh polygonMesh => AddEntity(scene, polygonMesh, context),
                 Polyline2D polyline2D => AddEntity(scene, polyline2D),
                 Polyline3D polyline3D => AddEntity(scene, polyline3D),
                 LwPolyline lwPolyline => AddEntity(scene, lwPolyline),
                 Ray ray => AddEntity(scene, ray, sourceEntity, context),
                 Shape shape => AddEntity(scene, shape, context),
-                Solid solid => AddEntity(scene, solid),
+                Solid solid => AddEntity(scene, solid, context),
                 Spline spline => AddEntity(scene, spline),
                 TextEntity text => AddEntity(scene, text, context),
                 Tolerance tolerance => AddEntity(scene, tolerance),
@@ -1116,11 +1126,13 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
-            Entity entity)
+            Entity entity,
+            GeometryRenderRole role = GeometryRenderRole.Standard)
         {
             if (points.Count < 2)
                 return false;
             var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines);
+            mesh.RenderState.Role = role;
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             mesh.vertexCount = (uint)points.Count;
@@ -1205,7 +1217,8 @@ namespace CadViewer3D.Load
             Entity? styleEntity = null,
             bool inheritLayerStyle = true,
             bool isFace3DFill = false,
-            LoadContext? context = null)
+            LoadContext? context = null,
+            bool surfaceMeshFill = false)
         {
             if (points.Count < 3)
                 return false;
@@ -1221,8 +1234,15 @@ namespace CadViewer3D.Load
                     mesh.RenderState.Role = GeometryRenderRole.Face3DFill;
                 else if (keepFilledInWireframe)
                     mesh.RenderState.Role = GeometryRenderRole.AnnotationFill;
+                else if (surfaceMeshFill)
+                    mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
             }
             mesh.RenderState.EdgePolicy = generateMeshEdges ? GeometryEdgePolicy.Generate : GeometryEdgePolicy.Suppress;
+            if (!mesh.RenderState.IsWipeout && mesh.RenderState.Role != GeometryRenderRole.AnnotationFill && context != null)
+                ApplyMaterial(scene, mesh, styleEntity ?? entity, context);
+
+            var hasMaterialTexture = mesh.RenderState.MaterialTextureIndex >= 0;
+            var planarBounds = hasMaterialTexture ? BoundsOf(points) : default;
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];
@@ -1232,9 +1252,9 @@ namespace CadViewer3D.Load
                 if (normal.LengthSquared < 1e-12f)
                     continue;
                 normal.Normalize();
-                scene.Vertices.Add(new ViewerVertex(a, normal));
-                scene.Vertices.Add(new ViewerVertex(b, normal));
-                scene.Vertices.Add(new ViewerVertex(c, normal));
+                scene.Vertices.Add(new ViewerVertex(a, normal, hasMaterialTexture ? ProjectUv(a, planarBounds) : default));
+                scene.Vertices.Add(new ViewerVertex(b, normal, hasMaterialTexture ? ProjectUv(b, planarBounds) : default));
+                scene.Vertices.Add(new ViewerVertex(c, normal, hasMaterialTexture ? ProjectUv(c, planarBounds) : default));
             }
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
@@ -1258,6 +1278,35 @@ namespace CadViewer3D.Load
                     };
             }
             return true;
+        }
+
+        private static AABB BoundsOf(IReadOnlyList<GpuVector3> points)
+        {
+            var bounds = new AABB();
+            foreach (var point in points)
+                bounds.Merge(point);
+            return bounds;
+        }
+
+        private static OpenTK.Mathematics.Vector2 ProjectUv(GpuVector3 point, AABB bounds)
+        {
+            var size = bounds.Size();
+            if (size.X >= size.Y && size.X >= size.Z)
+                return new OpenTK.Mathematics.Vector2(
+                    size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0,
+                    size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
+            if (size.Y >= size.Z)
+                return new OpenTK.Mathematics.Vector2(
+                    size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
+                    size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
+            return new OpenTK.Mathematics.Vector2(
+                size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
+                size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
+        }
+
+        private static void ApplyMaterial(SceneGraph scene, ViewerMesh mesh, Entity entity, LoadContext context)
+        {
+            MaterialSceneBinder.Apply(scene, mesh, entity, context.CurrentSourceEntity, context.BaseDirectory, context.Issues);
         }
 
         private static int ResolvePendingInfiniteLines(SceneGraph scene, LoadContext context)

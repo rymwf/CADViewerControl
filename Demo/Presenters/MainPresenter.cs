@@ -21,6 +21,8 @@ namespace Demo.Presenters
         public const string StyleGrayscale = "灰度";
         public const string StyleSketchy = "勾画";
         public const string StyleXRay = "X 射线";
+        public const string StyleConceptualWithEdges = "概念带边";
+        public const string StyleGrayscaleWithEdges = "灰度带边";
         public const string UnspecifiedLayerLabel = "(未指定图层)";
 
         private readonly CADViewerControl _viewer;
@@ -60,6 +62,8 @@ namespace Demo.Presenters
                 StyleGrayscale,
                 StyleSketchy,
                 StyleXRay,
+                StyleConceptualWithEdges,
+                StyleGrayscaleWithEdges,
             };
             _showGrid = viewer.ShowGrid;
             _isOrtho = viewer.IsOrtho;
@@ -589,6 +593,8 @@ namespace Demo.Presenters
             VisualStyle.Grayscale => StyleGrayscale,
             VisualStyle.Sketchy => StyleSketchy,
             VisualStyle.XRay => StyleXRay,
+            VisualStyle.ConceptualWithEdges => StyleConceptualWithEdges,
+            VisualStyle.GrayscaleWithEdges => StyleGrayscaleWithEdges,
             _ => StyleShaded
         };
 
@@ -603,6 +609,8 @@ namespace Demo.Presenters
             StyleGrayscale => VisualStyle.Grayscale,
             StyleSketchy => VisualStyle.Sketchy,
             StyleXRay => VisualStyle.XRay,
+            StyleConceptualWithEdges => VisualStyle.ConceptualWithEdges,
+            StyleGrayscaleWithEdges => VisualStyle.GrayscaleWithEdges,
             _ => VisualStyle.TwoDWireframe
         };
 

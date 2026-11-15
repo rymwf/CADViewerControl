@@ -240,6 +240,14 @@ namespace CadViewer3D.Load
                 return new BlockTemplate { RequiresExplode = true };
             }
 
+            if (bakeScene.Layers.SelectMany(layer => layer.Drawables)
+                .Any(geometry => geometry.RenderState.MaterialIsByBlock ||
+                                 geometry.RenderState.HasMaterial && geometry.RenderState.MaterialFollowsLayer))
+            {
+                bakeScene.Dispose();
+                return new BlockTemplate { RequiresExplode = true };
+            }
+
             var template = new BlockTemplate();
             template.Issues.AddRange(bakeIssues);
 
@@ -268,6 +276,8 @@ namespace CadViewer3D.Load
                         LineWidth = instance.LineWidth,
                         DrawOrderKey = mesh.DrawOrderKey,
                         IsPlanar2D = mesh.IsPlanar2D,
+                        ExplicitEdgeIndices = mesh.ExplicitEdgeIndices is null ? null : new List<ushort>(mesh.ExplicitEdgeIndices),
+                        HasExplicitEdgeTopology = mesh.HasExplicitEdgeTopology,
                     });
                 }
             }
@@ -376,6 +386,8 @@ namespace CadViewer3D.Load
                     primitiveType = primitiveType,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                     RenderState = renderState,
+                    ExplicitEdgeIndices = piece.ExplicitEdgeIndices is null ? null : new List<ushort>(piece.ExplicitEdgeIndices),
+                    HasExplicitEdgeTopology = piece.HasExplicitEdgeTopology,
                     DrawOrderKey = context.CurrentDrawOrderPath is { } parentOrder && piece.DrawOrderKey is { } pieceOrder
                         ? parentOrder.Append(cellOrder).Append(pieceOrder)
                         : null,

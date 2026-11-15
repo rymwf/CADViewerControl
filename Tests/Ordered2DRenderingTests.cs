@@ -4,6 +4,7 @@ using ACadSharp.Header;
 using ACadSharp.IO;
 using ACadSharp.Tables;
 using CSMath;
+using CadViewer3D;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using CadViewer3D.Camera;
@@ -179,6 +180,88 @@ public sealed class Ordered2DRenderingTests
             AssertPixel(ReadPixel(32, 32), 255, 0, 0, "A later door-frame line must paint over the WIPEOUT.");
             AssertPixel(ReadPixel(24, 40), 0, 0, 200, "A foreground 3D surface must occlude the WIPEOUT.");
             AssertPixel(ReadPixel(48, 48), 0, 200, 0, "The wall outside the WIPEOUT must remain visible.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void RealisticUsesMaterialTextureWhileShadedUsesEntityColor()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "material-background", -3f, -3f, 3f, 3f, -1f, 0xFF0000C8u, false, null);
+        AddQuad(scene, layer, "material-quad", -3f, -3f, 3f, 3f, 0f, 0xFF00C800u, false, null);
+        var geometry = Assert.Single(layer.Drawables, item => item.EntityRanges.Any(range => range.Entity.Handle == "material-quad"));
+        geometry.RenderState.HasMaterial = true;
+        geometry.RenderState.MaterialColor = 0xFFFFFFFFu;
+        geometry.RenderState.MaterialTextureIndex = 0;
+        scene.ImageTextures.Add(new SceneImageTexture(1, 1, [0, 0, 240, 255]));
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = 64,
+            Height = 64,
+            IsOrtho = true,
+            OrthoScale = 0.125f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Shaded),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+            AssertPixel(ReadPixel(32, 32), 0, 200, 0, "Non-Realistic shading must keep entity color and ignore material textures.");
+
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Realistic),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+            var realistic = ReadPixel(32, 32);
+            Assert.True(realistic[0] < 5 && realistic[1] < 5 && realistic[2] > 180,
+                $"Realistic must use the diffuse map. Expected a blue pixel, got ({realistic[0]}, {realistic[1]}, {realistic[2]}).");
+
+            geometry.RenderState.MaterialColor = 0x80FFFFFFu;
+            geometry.RenderState.MaterialHasTransparency = true;
+            renderScene.RebuildDrawBatches();
+            GL.BlendFuncSeparate(
+                BlendingFactorSrc.SrcAlpha,
+                BlendingFactorDest.OneMinusSrcAlpha,
+                BlendingFactorSrc.One,
+                BlendingFactorDest.OneMinusSrcAlpha);
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Realistic),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+            var transparent = ReadPixel(32, 32);
+            Assert.True(transparent[0] is >= 80 and <= 90 && transparent[1] < 5 && transparent[2] is >= 97 and <= 105,
+                $"Material opacity should reveal and blend with geometry behind it. Got ({transparent[0]}, {transparent[1]}, {transparent[2]}).");
         }
         finally
         {

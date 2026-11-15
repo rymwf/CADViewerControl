@@ -649,9 +649,12 @@ namespace CadViewer3D.Scene
                             usesIndices))
                         .OrderBy(group => group.Key.RenderKey.LineType)
                         .ThenBy(group => group.Key.RenderKey.TextureIndex)
+                        .ThenBy(group => group.Key.RenderKey.MaterialTextureIndex)
+                        .ThenBy(group => group.Key.RenderKey.MaterialColor)
                         .ThenBy(group => group.Key.PrimitiveType)
                         .ThenBy(group => group.Key.RenderKey.Role)
-                        .ThenBy(group => group.Key.RenderKey.PointMarkerStyle);
+                        .ThenBy(group => group.Key.RenderKey.PointMarkerStyle)
+                        .ThenBy(group => group.Key.RenderKey.HasMaterial);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
 
@@ -664,6 +667,9 @@ namespace CadViewer3D.Scene
                             geometry.RenderState.CreateBatchKey(layer) with
                             {
                                 TextureIndex = -1,
+                                MaterialTextureIndex = -1,
+                                MaterialColor = 0,
+                                HasMaterial = false,
                                 Role = GeometryRenderRole.Standard,
                                 PointMarkerStyle = PointMarkerStyle.Native
                             },
@@ -689,11 +695,17 @@ namespace CadViewer3D.Scene
             if (result == 0)
                 result = left.Key.RenderKey.TextureIndex.CompareTo(right.Key.RenderKey.TextureIndex);
             if (result == 0)
+                result = left.Key.RenderKey.MaterialTextureIndex.CompareTo(right.Key.RenderKey.MaterialTextureIndex);
+            if (result == 0)
+                result = left.Key.RenderKey.MaterialColor.CompareTo(right.Key.RenderKey.MaterialColor);
+            if (result == 0)
                 result = left.Key.PrimitiveType.CompareTo(right.Key.PrimitiveType);
             if (result == 0)
                 result = left.Key.RenderKey.Role.CompareTo(right.Key.RenderKey.Role);
             if (result == 0)
                 result = left.Key.RenderKey.PointMarkerStyle.CompareTo(right.Key.RenderKey.PointMarkerStyle);
+            if (result == 0)
+                result = left.Key.RenderKey.HasMaterial.CompareTo(right.Key.RenderKey.HasMaterial);
             return result != 0 ? result : left.Chunk.Id.CompareTo(right.Chunk.Id);
         }
 

@@ -13,6 +13,7 @@ using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
+using CadViewer3D.Scene;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
@@ -25,7 +26,7 @@ namespace CadViewer3D.Load
 {
     internal static partial class DXFLoader
     {
-        private static bool AddEntity(SceneGraph scene, Face3D face)
+        private static bool AddEntity(SceneGraph scene, Face3D face, LoadContext context)
         {
             var layer = GetLayer(scene, face.Layer?.Name);
             var vertices = new[]
@@ -39,7 +40,7 @@ namespace CadViewer3D.Load
                 triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
 
             // The DXF perimeter carries hidden-edge flags; deriving lines from triangles adds the fill diagonal.
-            AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true);
+            AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
 
             var visibleEdges = new List<GpuVector3>(8);
             AddVisibleEdge(InvisibleEdgeFlags.First, vertices[0], vertices[1]);
@@ -82,7 +83,7 @@ namespace CadViewer3D.Load
                 (left - right).LengthSquared <= 1e-12f;
         }
 
-        private static bool AddEntity(SceneGraph scene, Solid solid)
+        private static bool AddEntity(SceneGraph scene, Solid solid, LoadContext context)
         {
             // ACadSharp represents both SOLID and TRACE as four OCS corners, with elevation in each corner's Z.
             var first = Map(new XY(solid.FirstCorner.X, solid.FirstCorner.Y), solid.Normal, solid.FirstCorner.Z);
@@ -92,30 +93,34 @@ namespace CadViewer3D.Load
             var points = new List<GpuVector3> { first, second, third };
             if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
                 points.AddRange([second, third, fourth]);
-            return AddTriangles(scene, GetLayer(scene, solid.Layer?.Name), points, solid);
+            return AddTriangles(scene, GetLayer(scene, solid.Layer?.Name), points, solid, context: context);
         }
 
-        private static bool AddEntity(SceneGraph scene, Mesh dxfMesh)
+        private static bool AddEntity(SceneGraph scene, Mesh dxfMesh, LoadContext context)
         {
-            var points = new List<GpuVector3>();
-            foreach (var face in dxfMesh.Faces)
-            {
-                if (face.Length < 3)
-                    continue;
-                if (face.Any(index => index < 0 || index >= dxfMesh.Vertices.Count))
+            var vertices = dxfMesh.Vertices.Select(Map).ToArray();
+            var faces = dxfMesh.Faces.Where(face => face.Length >= 3).ToArray();
+            foreach (var face in faces)
+                if (face.Any(index => index < 0 || index >= vertices.Length))
                     throw new InvalidDataException("Mesh contains a vertex index outside its vertex list.");
 
-                var v0 = Map(dxfMesh.Vertices[face[0]]);
-                var v1 = Map(dxfMesh.Vertices[face[1]]);
-                var v2 = Map(dxfMesh.Vertices[face[2]]);
-                points.AddRange([v0, v1, v2]);
-                if (face.Length >= 4)
-                    points.AddRange([v0, v2, Map(dxfMesh.Vertices[face[3]])]);
-            }
-            return AddTriangles(scene, GetLayer(scene, dxfMesh.Layer?.Name), points, dxfMesh);
+            var edges = dxfMesh.Edges.Count > 0
+                ? dxfMesh.Edges.Select(edge => (edge.Start, edge.End)).ToList()
+                : CollectFaceBoundaryEdges(faces);
+            return AddIndexedSurfaceMesh(
+                scene,
+                GetLayer(scene, dxfMesh.Layer?.Name),
+                vertices,
+                faces,
+                edges,
+                dxfMesh,
+                context,
+                dxfMesh.TextureCoordinates
+                    .Select(uv => new OpenTK.Mathematics.Vector2((float)uv.X, (float)uv.Y))
+                    .ToArray());
         }
 
-        private static bool AddEntity(SceneGraph scene, PolyfaceMesh polyFaceMesh)
+        private static bool AddEntity(SceneGraph scene, PolyfaceMesh polyFaceMesh, LoadContext context)
         {
             var layer = GetLayer(scene, polyFaceMesh.Layer?.Name);
             var sourceVertices = polyFaceMesh.Vertices
@@ -153,11 +158,18 @@ namespace CadViewer3D.Load
                     var triangles = new List<GpuVector3> { faceVertices[0], faceVertices[1], faceVertices[2] };
                     if (faceVertices.Count >= 4)
                         triangles.AddRange([faceVertices[0], faceVertices[2], faceVertices[3]]);
-                    fillLoaded |= AddTriangles(scene, layer, triangles, polyFaceMesh, generateMeshEdges: false);
+                    fillLoaded |= AddTriangles(
+                        scene,
+                        layer,
+                        triangles,
+                        polyFaceMesh,
+                        generateMeshEdges: false,
+                        context: context,
+                        surfaceMeshFill: true);
                 }
             }
 
-            var edgesLoaded = AddLineSegments(scene, layer, visibleEdges, polyFaceMesh);
+            var edgesLoaded = AddLineSegments(scene, layer, visibleEdges, polyFaceMesh, GeometryRenderRole.SurfaceMeshEdge);
             return fillLoaded || edgesLoaded;
         }
 
@@ -189,7 +201,7 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private static bool AddEntity(SceneGraph scene, PolygonMesh polygonMesh)
+        private static bool AddEntity(SceneGraph scene, PolygonMesh polygonMesh, LoadContext context)
         {
             var vertices = polygonMesh.Vertices.Select(vertex => Map(vertex.Location)).ToArray();
             var columns = polygonMesh.MVertexCount;
@@ -201,22 +213,181 @@ namespace CadViewer3D.Load
             var closeRows = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolygonMeshInN);
             var columnCells = closeColumns ? columns : columns - 1;
             var rowCells = closeRows ? rows : rows - 1;
-            var triangles = new List<GpuVector3>(rowCells * columnCells * 6);
+            var faces = new List<int[]>(rowCells * columnCells);
             for (var row = 0; row < rowCells; row++)
             {
                 var nextRow = (row + 1) % rows;
                 for (var column = 0; column < columnCells; column++)
                 {
                     var nextColumn = (column + 1) % columns;
-                    var a = vertices[row * columns + column];
-                    var b = vertices[row * columns + nextColumn];
-                    var c = vertices[nextRow * columns + nextColumn];
-                    var d = vertices[nextRow * columns + column];
-                    triangles.AddRange([a, b, c, a, c, d]);
+                    faces.Add([
+                        row * columns + column,
+                        row * columns + nextColumn,
+                        nextRow * columns + nextColumn,
+                        nextRow * columns + column
+                    ]);
                 }
             }
 
-            return AddTriangles(scene, GetLayer(scene, polygonMesh.Layer?.Name), triangles, polygonMesh);
+            var edges = new List<(int Start, int End)>();
+            for (var row = 0; row < rows; row++)
+            {
+                var nextRow = (row + 1) % rows;
+                for (var column = 0; column < columns; column++)
+                {
+                    var nextColumn = (column + 1) % columns;
+                    if (column < columns - 1 || closeColumns)
+                        edges.Add((row * columns + column, row * columns + nextColumn));
+                    if (row < rows - 1 || closeRows)
+                        edges.Add((row * columns + column, nextRow * columns + column));
+                }
+            }
+
+            return AddIndexedSurfaceMesh(
+                scene,
+                GetLayer(scene, polygonMesh.Layer?.Name),
+                vertices,
+                faces,
+                edges,
+                polygonMesh,
+                context);
+        }
+
+        private static bool AddEntity(SceneGraph scene, ModelerGeometry modelerGeometry, LoadContext context)
+        {
+            var provider = new ProxyModelerGeometryProvider();
+            if (!provider.TryGetGeometry(modelerGeometry, out var data))
+            {
+                AddIssue(context, modelerGeometry, modelerGeometry, DxfLoadIssueKind.StyleDegraded,
+                    "No supported proxy or wireframe geometry is available; SAT/SAB modeler data was not evaluated.");
+                return false;
+            }
+
+            var layer = GetLayer(scene, modelerGeometry.Layer?.Name);
+            var loaded = false;
+            if (data.Vertices.Count >= 3 && data.Faces.Count > 0)
+            {
+                var vertices = data.Vertices.Select(Map).ToArray();
+                var edges = CollectFaceBoundaryEdges(data.Faces);
+                loaded |= AddIndexedSurfaceMesh(scene, layer, vertices, data.Faces, edges, modelerGeometry, context);
+            }
+
+            foreach (var (wirePoints, closed) in data.Wires)
+            {
+                var firstDrawable = layer.Drawables.Count;
+                if (!AddLineStrip(scene, layer, wirePoints.Select(Map).ToArray(), modelerGeometry, close: closed))
+                    continue;
+                for (var index = firstDrawable; index < layer.Drawables.Count; index++)
+                    layer.Drawables[index].RenderState.Role = GeometryRenderRole.SurfaceMeshEdge;
+                loaded = true;
+            }
+
+            if (modelerGeometry.AcisData is { Length: > 0 })
+                AddIssue(context, modelerGeometry, modelerGeometry, DxfLoadIssueKind.StyleDegraded,
+                    "The SAT/SAB modeler payload was displayed from proxy geometry; exact ACIS surfaces and material mapping were not evaluated.");
+            else if (data.Faces.Count > 0)
+                AddIssue(context, modelerGeometry, modelerGeometry, DxfLoadIssueKind.StyleDegraded,
+                    "The modeler entity was displayed from proxy faces; no ACIS surface evaluation was performed.");
+            else if (data.Wires.Count > 0 && data.Faces.Count == 0)
+                AddIssue(context, modelerGeometry, modelerGeometry, DxfLoadIssueKind.StyleDegraded,
+                    "Only wireframe proxy geometry is available; shaded surfaces and hidden-face occlusion are unavailable.");
+
+            return loaded;
+        }
+
+        private static List<(int Start, int End)> CollectFaceBoundaryEdges(IEnumerable<int[]> faces)
+        {
+            var edges = new List<(int Start, int End)>();
+            foreach (var face in faces)
+            {
+                for (var index = 0; index < face.Length; index++)
+                    edges.Add((face[index], face[(index + 1) % face.Length]));
+            }
+            return edges;
+        }
+
+        private static bool AddIndexedSurfaceMesh(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<GpuVector3> vertices,
+            IReadOnlyList<int[]> faces,
+            IReadOnlyList<(int Start, int End)> edgeTopology,
+            Entity entity,
+            LoadContext context,
+            IReadOnlyList<OpenTK.Mathematics.Vector2>? sourceTextureCoordinates = null)
+        {
+            if (vertices.Count < 3 || vertices.Count > ushort.MaxValue + 1)
+            {
+                if (vertices.Count > ushort.MaxValue + 1)
+                    throw new InvalidDataException("Mesh exceeds the viewer's 16-bit index limit.");
+                return false;
+            }
+
+            var triangles = new List<ushort>();
+            var normalSums = new GpuVector3[vertices.Count];
+            foreach (var face in faces)
+            {
+                if (face.Length < 3)
+                    continue;
+                if (face.Any(index => index < 0 || index >= vertices.Count))
+                    throw new InvalidDataException("Mesh contains a face index outside its vertex list.");
+
+                for (var index = 1; index + 1 < face.Length; index++)
+                {
+                    var first = face[0];
+                    var second = face[index];
+                    var third = face[index + 1];
+                    var normal = GpuVector3.Cross(vertices[second] - vertices[first], vertices[third] - vertices[first]);
+                    if (normal.LengthSquared <= 1e-12f)
+                        continue;
+                    normalSums[first] += normal;
+                    normalSums[second] += normal;
+                    normalSums[third] += normal;
+                    triangles.Add((ushort)first);
+                    triangles.Add((ushort)second);
+                    triangles.Add((ushort)third);
+                }
+            }
+
+            if (triangles.Count == 0)
+                return false;
+
+            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Triangles);
+            mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
+            mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
+            ApplyMaterial(scene, mesh, entity, context);
+            mesh.HasExplicitEdgeTopology = true;
+            mesh.ExplicitEdgeIndices = [];
+            foreach (var (start, end) in edgeTopology)
+            {
+                if (start < 0 || end < 0 || start >= vertices.Count || end >= vertices.Count)
+                    throw new InvalidDataException("Mesh edge contains a vertex index outside its vertex list.");
+                if (start == end)
+                    continue;
+                mesh.ExplicitEdgeIndices.Add((ushort)start);
+                mesh.ExplicitEdgeIndices.Add((ushort)end);
+            }
+
+            var useSourceTextureCoordinates = mesh.RenderState.MaterialTextureIndex >= 0 &&
+                                              sourceTextureCoordinates?.Count == vertices.Count;
+            var planarBounds = mesh.RenderState.MaterialTextureIndex >= 0 ? BoundsOf(vertices) : default;
+            foreach (var (position, index) in vertices.Select((position, index) => (position, index)))
+            {
+                var normal = normalSums[index];
+                if (normal.LengthSquared <= 1e-12f)
+                    normal = GpuVector3.UnitZ;
+                else
+                    normal.Normalize();
+                var uv = useSourceTextureCoordinates
+                    ? sourceTextureCoordinates![index]
+                    : mesh.RenderState.MaterialTextureIndex >= 0 ? ProjectUv(position, planarBounds) : default;
+                scene.Vertices.Add(new ViewerVertex(position, normal, uv));
+            }
+            mesh.vertexCount = (uint)vertices.Count;
+            mesh.firstIndex = (uint)scene.Indices.Count;
+            scene.Indices.AddRange(triangles);
+            mesh.indexCount = (uint)triangles.Count;
+            return true;
         }
 
 

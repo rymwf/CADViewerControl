@@ -18,7 +18,9 @@ namespace CadViewer3D.Scene
                     !IsTriangleMesh(geometry.primitiveType))
                     continue;
 
-                var edges = CollectEdges(scene, geometry);
+                var edges = geometry.HasExplicitEdgeTopology
+                    ? CollectExplicitEdges(geometry.ExplicitEdgeIndices ?? [])
+                    : CollectEdges(scene, geometry);
                 if (edges.Count == 0)
                     continue;
 
@@ -30,6 +32,24 @@ namespace CadViewer3D.Scene
                 }
                 geometry.edgeIndexCount = (uint)(edges.Count * 2);
             }
+        }
+
+        private static List<(ushort A, ushort B)> CollectExplicitEdges(IReadOnlyList<ushort> indices)
+        {
+            var unique = new HashSet<ulong>();
+            var result = new List<(ushort, ushort)>();
+            for (var index = 0; index + 1 < indices.Count; index += 2)
+            {
+                var first = indices[index];
+                var second = indices[index + 1];
+                if (first == second)
+                    continue;
+                var low = first < second ? first : second;
+                var high = first < second ? second : first;
+                if (unique.Add(((ulong)low << 16) | high))
+                    result.Add((low, high));
+            }
+            return result;
         }
 
         private static bool IsTriangleMesh(PrimitiveType type) =>

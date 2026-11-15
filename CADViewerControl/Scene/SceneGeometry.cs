@@ -59,6 +59,8 @@ namespace CadViewer3D.Scene
         AnnotationFill = 1,
         Face3DFill = 2,
         Wipeout = 3,
+        SurfaceMeshFill = 4,
+        SurfaceMeshEdge = 5,
     }
 
     internal enum PointMarkerStyle : byte
@@ -77,12 +79,21 @@ namespace CadViewer3D.Scene
         LineType LineType,
         int TextureIndex,
         GeometryRenderRole Role,
-        PointMarkerStyle PointMarkerStyle);
+        PointMarkerStyle PointMarkerStyle,
+        int MaterialTextureIndex = -1,
+        uint MaterialColor = 0,
+        bool HasMaterial = false);
 
     internal sealed class GeometryRenderState
     {
         internal LineType AssignedLineType { get; set; } = LineType.ByLayer;
         internal int TextureIndex { get; set; } = -1;
+        internal int MaterialTextureIndex { get; set; } = -1;
+        internal uint MaterialColor { get; set; }
+        internal bool HasMaterial { get; set; }
+        internal bool MaterialIsByBlock { get; set; }
+        internal bool MaterialFollowsLayer { get; set; }
+        internal bool MaterialHasTransparency { get; set; }
         internal GeometryRenderRole Role { get; set; }
         internal PointMarkerStyle PointMarkerStyle { get; set; }
         internal GeometryEdgePolicy EdgePolicy { get; set; } = GeometryEdgePolicy.Generate;
@@ -98,12 +109,21 @@ namespace CadViewer3D.Scene
             ResolveLineType(layer),
             TextureIndex,
             Role,
-            PointMarkerStyle);
+            PointMarkerStyle,
+            MaterialTextureIndex,
+            MaterialColor,
+            HasMaterial);
 
         internal GeometryRenderState Clone() => new()
         {
             AssignedLineType = AssignedLineType,
             TextureIndex = TextureIndex,
+            MaterialTextureIndex = MaterialTextureIndex,
+            MaterialColor = MaterialColor,
+            HasMaterial = HasMaterial,
+            MaterialIsByBlock = MaterialIsByBlock,
+            MaterialFollowsLayer = MaterialFollowsLayer,
+            MaterialHasTransparency = MaterialHasTransparency,
             Role = Role,
             PointMarkerStyle = PointMarkerStyle,
             EdgePolicy = EdgePolicy
@@ -165,6 +185,10 @@ namespace CadViewer3D.Scene
 
         /// <summary>Number of indices for mesh edges (2 per line segment).</summary>
         public UInt32 edgeIndexCount = 0;
+
+        /// <summary>Source-topology edge pairs, indexed relative to this geometry's vertices.</summary>
+        internal List<ushort>? ExplicitEdgeIndices { get; set; }
+        internal bool HasExplicitEdgeTopology { get; set; }
 
         public UInt32 firstInstance = 0;
         public UInt32 instanceCount = 1;
