@@ -86,10 +86,26 @@ namespace CadViewer3D.Load
 
         private static bool AddPolylineGeometry(SceneGraph scene, IPolyline polyline, Entity styleSource)
         {
-            var vertices = polyline.GetPoints<XY>(Precision);
+            var vertices = GetPolylinePoints(polyline);
             var points = vertices.Select(vertex => Map(vertex, polyline.Normal, polyline.Elevation)).ToList();
             var layer = GetLayer(scene, styleSource.Layer?.Name);
             return AddLineStrip(scene, layer, points, styleSource, polyline.IsClosed);
+        }
+
+        private static IEnumerable<XY> GetPolylinePoints(IPolyline polyline)
+        {
+            if (polyline is Polyline2D splineFitPolyline &&
+                splineFitPolyline.Flags.HasFlag(PolylineFlags.SplineFit))
+            {
+                var splineFitPoints = splineFitPolyline.Vertices
+                    .Where(vertex => vertex.Flags.HasFlag(VertexFlags.SplineVertexFromSplineFitting))
+                    .Select(vertex => new XY(vertex.Location.X, vertex.Location.Y))
+                    .ToArray();
+                if (splineFitPoints.Length > 0)
+                    return splineFitPoints;
+            }
+
+            return polyline.GetPoints<XY>(Precision);
         }
 
         private static bool AddEntity(SceneGraph scene, Polyline2D polyline)
@@ -309,7 +325,17 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Polyline3D polyline)
         {
-            var points = polyline.Vertices.Select(vertex => Map(vertex.Location)).ToList();
+            IEnumerable<Vertex3D> vertices = polyline.Vertices;
+            if (polyline.Flags.HasFlag(PolylineFlags.SplineFit))
+            {
+                var splineFitVertices = polyline.Vertices
+                    .Where(vertex => vertex.Flags.HasFlag(VertexFlags.SplineVertexFromSplineFitting))
+                    .ToArray();
+                if (splineFitVertices.Length > 0)
+                    vertices = splineFitVertices;
+            }
+
+            var points = vertices.Select(vertex => Map(vertex.Location)).ToList();
             var layer = GetLayer(scene, polyline.Layer?.Name);
             return AddLineStrip(scene, layer, points, polyline, polyline.IsClosed);
         }

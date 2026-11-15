@@ -203,11 +203,27 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, PolygonMesh polygonMesh, LoadContext context)
         {
-            var vertices = polygonMesh.Vertices.Select(vertex => Map(vertex.Location)).ToArray();
+            var sourceVertices = polygonMesh.Vertices.ToArray();
             var columns = polygonMesh.MVertexCount;
             var rows = polygonMesh.NVertexCount;
-            if (columns < 2 || rows < 2 || vertices.Length < columns * rows)
+            var meshVertices = sourceVertices;
+            if (polygonMesh.Flags.HasFlag(PolylineFlags.SplineFit))
+            {
+                var splineFitVertices = sourceVertices
+                    .Where(vertex => vertex.Flags.HasFlag(VertexFlags.SplineVertexFromSplineFitting))
+                    .ToArray();
+                if (splineFitVertices.Length > 0)
+                {
+                    columns = polygonMesh.MSmoothSurfaceDensity;
+                    rows = polygonMesh.NSmoothSurfaceDensity;
+                    meshVertices = splineFitVertices;
+                }
+            }
+
+            if (columns < 2 || rows < 2 || meshVertices.Length < columns * rows)
                 return false;
+
+            var vertices = meshVertices.Select(vertex => Map(vertex.Location)).ToArray();
 
             var closeColumns = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolylineOrClosedPolygonMeshInM);
             var closeRows = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolygonMeshInN);

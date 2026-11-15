@@ -3187,6 +3187,54 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void SplineFitPolygonMeshUsesFitVerticesAndSurfaceDensities()
+    {
+        var mesh = new ACadSharp.Entities.PolygonMesh
+        {
+            MVertexCount = 2,
+            NVertexCount = 2,
+            MSmoothSurfaceDensity = 3,
+            NSmoothSurfaceDensity = 2,
+            Flags = PolylineFlags.SplineFit,
+            SmoothSurface = SmoothSurfaceType.Cubic
+        };
+        mesh.Vertices.AddRange(
+        [
+            new PolygonMeshVertex(new XYZ(0, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(5, 0, 2)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(10, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(0, 10, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(5, 10, -2)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(10, 10, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(-10, -10, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
+            new PolygonMeshVertex(new XYZ(-10, 20, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
+            new PolygonMeshVertex(new XYZ(20, -10, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
+            new PolygonMeshVertex(new XYZ(20, 20, 0)) { Flags = VertexFlags.SplineFrameControlPoint }
+        ]);
+        var path = Save(document => document.Entities.Add(mesh));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+            var points = MeshPoints(scene, geometry);
+
+            Assert.Equal(6, points.Length);
+            Assert.Equal(12u, geometry.indexCount);
+            Assert.Equal(14u, geometry.edgeIndexCount);
+            Assert.DoesNotContain(points, point => Nearly(point, -10, -10, 0));
+            Assert.DoesNotContain(points, point => Nearly(point, 20, 20, 0));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void SplineKeepsItsThreeDimensionalControlGeometry()
     {
         var spline = new Spline(new[]
@@ -4432,6 +4480,46 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void SplineFitPolyline3DUsesFittedVerticesWithoutConnectingControlPoints()
+    {
+        var path = Save(document =>
+        {
+            var polyline = new Polyline3D(
+            [
+                new Vertex3D(new XYZ(-1, 0, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
+                new Vertex3D(new XYZ(0, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+                new Vertex3D(new XYZ(5, 10, 5)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+                new Vertex3D(new XYZ(10, 0, 10)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+                new Vertex3D(new XYZ(11, 0, 10)) { Flags = VertexFlags.SplineFrameControlPoint }
+            ])
+            {
+                Flags = PolylineFlags.SplineFit
+            };
+            document.Entities.Add(polyline);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+            var points = MeshPoints(scene, mesh);
+
+            Assert.Equal(3, points.Length);
+            Assert.Contains(points, point => Nearly(point, 0, 0, 0));
+            Assert.Contains(points, point => Nearly(point, 5, 10, 5));
+            Assert.Contains(points, point => Nearly(point, 10, 0, 10));
+            Assert.DoesNotContain(points, point => Nearly(point, -1, 0, 0));
+            Assert.DoesNotContain(points, point => Nearly(point, 11, 0, 10));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void SampleDrawingLoadsExtendedEntitiesAndRasterTexture()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
@@ -4450,6 +4538,21 @@ public sealed class DxfLoaderTests
         Assert.Single(outcome.Scene!.ImageTextures);
         Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.TextureIndex == 0 && mesh.vertexCount > 0);
         Assert.True(outcome.Scene.AABB.IsValid);
+
+        var splineFitPoints = EntityPoints(outcome.Scene, "1B9A");
+        Assert.Contains(splineFitPoints, point => Nearly(point, 500, -450));
+        Assert.Contains(splineFitPoints, point => Nearly(point, 650, -350));
+        Assert.DoesNotContain(splineFitPoints, point => Nearly(point, 550, -350));
+        Assert.DoesNotContain(splineFitPoints, point => Nearly(point, 600, -450));
+
+        var fittedSurface = Assert.Single(
+            outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+            mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "1A66") &&
+                    mesh.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+        Assert.Equal(200u, fittedSurface.vertexCount);
+        Assert.Equal(1026u, fittedSurface.indexCount);
+        Assert.Equal(740u, fittedSurface.edgeIndexCount);
+        Assert.DoesNotContain(EntityPoints(outcome.Scene, "1A66"), point => Nearly(point, 300, -420, 20));
 
         outcome.Scene.Dispose();
     }
@@ -4807,6 +4910,11 @@ public sealed class DxfLoaderTests
     private static bool Nearly(GpuVector3 point, float x, float y)
     {
         return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z) < 0.01f;
+    }
+
+    private static bool Nearly(GpuVector3 point, float x, float y, float z)
+    {
+        return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z - z) < 0.01f;
     }
 
     private static void SetRawEntityGroups(
