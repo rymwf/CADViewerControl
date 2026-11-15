@@ -184,18 +184,116 @@ namespace CadViewer3D.Load
             if (styleElements.Length == 0 || mline.Vertices.Count < 2)
                 return false;
 
+            var segmentCount = mline.Flags.HasFlag(MLineFlags.Closed)
+                ? mline.Vertices.Count
+                : mline.Vertices.Count - 1;
             var loaded = false;
             for (var elementIndex = 0; elementIndex < styleElements.Length; elementIndex++)
             {
-                var points = new List<GpuVector3>(mline.Vertices.Count);
-                foreach (var vertex in mline.Vertices)
+                var linePath = new List<GpuVector3>();
+
+                void FlushLinePath()
                 {
-                    var offset = vertex.Segments.Count > elementIndex && vertex.Segments[elementIndex].Parameters.Count > 0
-                        ? vertex.Segments[elementIndex].Parameters[0]
-                        : styleElements[elementIndex].Offset * mline.ScaleFactor;
-                    points.Add(Map(vertex.Position + vertex.Miter * offset));
+                    if (linePath.Count >= 2)
+                        loaded |= AddLineStrip(scene, layer, linePath, sourceEntity);
+                    linePath.Clear();
                 }
-                loaded |= AddLineStrip(scene, layer, points, sourceEntity);
+
+                void AppendLine(GpuVector3 start, GpuVector3 end)
+                {
+                    if (NearlySame(start, end))
+                        return;
+
+                    if (linePath.Count > 0 && NearlySame(linePath[^1], start))
+                    {
+                        if (!NearlySame(linePath[^1], end))
+                            linePath.Add(end);
+                        return;
+                    }
+
+                    FlushLinePath();
+                    linePath.Add(start);
+                    linePath.Add(end);
+                }
+
+                MLine.Vertex.Segment? SegmentAt(MLine.Vertex vertex) =>
+                    vertex.Segments.Count > elementIndex ? vertex.Segments[elementIndex] : null;
+
+                for (var segmentIndex = 0; segmentIndex < segmentCount; segmentIndex++)
+                {
+                    var vertex = mline.Vertices[segmentIndex];
+                    var nextVertex = mline.Vertices[(segmentIndex + 1) % mline.Vertices.Count];
+                    var vertexSegment = SegmentAt(vertex);
+                    var nextVertexSegment = SegmentAt(nextVertex);
+                    IReadOnlyList<double> parameters = vertexSegment == null
+                        ? Array.Empty<double>()
+                        : vertexSegment.Parameters;
+                    IReadOnlyList<double> nextParameters = nextVertexSegment == null
+                        ? Array.Empty<double>()
+                        : nextVertexSegment.Parameters;
+                    var defaultOffset = styleElements[elementIndex].Offset * mline.ScaleFactor;
+                    var offset = parameters.Count > 0 ? parameters[0] : defaultOffset;
+                    var nextOffset = nextParameters.Count > 0 ? nextParameters[0] : defaultOffset;
+                    var lineStart = Map(vertex.Position + vertex.Miter * offset);
+                    var lineEnd = Map(nextVertex.Position + nextVertex.Miter * nextOffset);
+
+                    var direction = Map(vertex.Direction);
+                    if (direction.LengthSquared <= 1e-12f)
+                    {
+                        direction = lineEnd - lineStart;
+                        if (direction.LengthSquared <= 1e-12f)
+                            continue;
+                    }
+                    direction.Normalize();
+
+                    var lineStartOffset = parameters.Count > 1 && double.IsFinite(parameters[1])
+                        ? parameters[1]
+                        : 0;
+                    lineStart += direction * (float)lineStartOffset;
+                    var lineLength = OpenTK.Mathematics.Vector3.Dot(lineEnd - lineStart, direction);
+                    if (!float.IsFinite(lineLength) || lineLength <= Epsilon)
+                    {
+                        FlushLinePath();
+                        continue;
+                    }
+
+                    if (parameters.Count <= 2)
+                    {
+                        AppendLine(lineStart, lineEnd);
+                        continue;
+                    }
+
+                    var distance = 0.0;
+                    var isVisible = true;
+                    for (var parameterIndex = 2; parameterIndex < parameters.Count; parameterIndex++)
+                    {
+                        var parameter = parameters[parameterIndex];
+                        if (!double.IsFinite(parameter))
+                            continue;
+
+                        var boundary = Math.Clamp(parameter, distance, lineLength);
+                        if (isVisible && boundary - distance > Epsilon)
+                        {
+                            var dashStart = lineStart + direction * (float)distance;
+                            var dashEnd = boundary >= lineLength - Epsilon
+                                ? lineEnd
+                                : lineStart + direction * (float)boundary;
+                            AppendLine(dashStart, dashEnd);
+                        }
+
+                        if (isVisible)
+                            FlushLinePath();
+                        distance = boundary;
+                        isVisible = !isVisible;
+                    }
+
+                    if (isVisible && lineLength - distance > Epsilon)
+                        AppendLine(lineStart + direction * (float)distance, lineEnd);
+                    else
+                        FlushLinePath();
+                }
+
+                FlushLinePath();
             }
 
             return loaded;

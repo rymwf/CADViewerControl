@@ -4554,6 +4554,18 @@ public sealed class DxfLoaderTests
         Assert.Equal(740u, fittedSurface.edgeIndexCount);
         Assert.DoesNotContain(EntityPoints(outcome.Scene, "1A66"), point => Nearly(point, 300, -420, 20));
 
+        var lineTypes = new[] { OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, OpenTK.Graphics.OpenGL.PrimitiveType.Lines };
+        var verticalMlinePoints = EntityPoints(outcome.Scene, "3A8", lineTypes);
+        var horizontalMlinePoints = EntityPoints(outcome.Scene, "3A9", lineTypes);
+        Assert.Equal(6, verticalMlinePoints.Length);
+        Assert.Equal(4, horizontalMlinePoints.Length);
+        Assert.Contains(verticalMlinePoints, point => Nearly(point, 130, -57.5f, 0));
+        Assert.Contains(verticalMlinePoints, point => Nearly(point, 130, -42.5f, 0));
+        Assert.Contains(horizontalMlinePoints, point => Nearly(point, 130, -42.5f, 0));
+        Assert.Contains(horizontalMlinePoints, point => Nearly(point, 130, -57.5f, 0));
+        Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -42.5f, 0));
+        Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -57.5f, 0));
+
         outcome.Scene.Dispose();
     }
 
