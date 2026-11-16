@@ -1695,7 +1695,8 @@ namespace CadViewer3D.Load
             bool vertical = false,
             double obliqueAngle = 0,
             Entity? styleEntity = null,
-            XYZ? normal = null)
+            XYZ? normal = null,
+            bool forceContinuousLineType = false)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1762,7 +1763,8 @@ namespace CadViewer3D.Load
                     layer,
                     TransformVertices(geometry.ShapeLineSegments),
                     color,
-                    styleEntity);
+                    styleEntity,
+                    forceContinuousLineType);
             }
 
             return loaded;
@@ -1773,12 +1775,15 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             IReadOnlyList<GpuVector3> points,
             uint color,
-            Entity? styleEntity)
+            Entity? styleEntity,
+            bool forceContinuousLineType)
         {
             if (points.Count < 2)
                 return false;
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color);
+            if (forceContinuousLineType)
+                mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
 
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
