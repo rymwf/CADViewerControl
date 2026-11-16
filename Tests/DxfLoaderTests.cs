@@ -3187,6 +3187,21 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void EmbeddedLinetypeShxRendersBatShape134()
+    {
+        var shapeFile = ShxShapeFile.GetEmbeddedLineTypeFont();
+
+        Assert.True(shapeFile.TryRender(134, out var strokes));
+        var stroke = Assert.Single(strokes);
+        Assert.True(stroke.Points.Count >= 20);
+        Assert.Equal(new OpenTK.Mathematics.Vector2(0, 0), stroke.Points[0]);
+        Assert.InRange(stroke.Points.Min(point => point.X), -1.01f, -0.99f);
+        Assert.InRange(stroke.Points.Max(point => point.X), 2.99f, 3.01f);
+        Assert.InRange(stroke.Points.Max(point => point.Y), 3.99f, 4.01f);
+        Assert.Equal(new OpenTK.Mathematics.Vector2(2, 0), stroke.Points[^1]);
+    }
+
+    [Fact]
     public void SplineFitPolygonMeshUsesFitVerticesAndSurfaceDensities()
     {
         var mesh = new ACadSharp.Entities.PolygonMesh
@@ -4565,6 +4580,15 @@ public sealed class DxfLoaderTests
         Assert.Contains(horizontalMlinePoints, point => Nearly(point, 130, -57.5f, 0));
         Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -42.5f, 0));
         Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -57.5f, 0));
+
+        var battingPoints = EntityPoints(outcome.Scene, "2AB", OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+        Assert.True(battingPoints.Length > 200);
+        var battingStart = new GpuVector3(100, -300, 0);
+        var battingDirection = new GpuVector3(MathF.Sqrt(0.5f), MathF.Sqrt(0.5f), 0);
+        var expectedBattingJoin = battingStart + battingDirection * 5.08254f;
+        Assert.Equal(2, battingPoints.Count(point => OpenTK.Mathematics.Vector3.Distance(point, expectedBattingJoin) < 1e-3f));
+        Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityHandle == "2AB" &&
+            issue.Message.Contains("shape symbols were omitted", StringComparison.OrdinalIgnoreCase));
 
         outcome.Scene.Dispose();
     }

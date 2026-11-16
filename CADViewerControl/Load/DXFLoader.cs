@@ -973,9 +973,21 @@ namespace CadViewer3D.Load
             if (context.Issues.Count != issueCount)
                 return;
             var lineType = ResolveLinetype(entity);
-            if (lineType?.HasShapes == true)
+            var hasShapeOrTextSegments = lineType?.Segments.Any(segment => segment.IsShape || segment.IsText) == true;
+            if (hasShapeOrTextSegments)
+            {
+                var shapeSegments = lineType!.Segments.Where(segment => segment.IsShape).ToArray();
+                var shapesRendered = entity is Line line && shapeSegments.Length > 0 &&
+                                     shapeSegments.All(segment => TryGetShapeStrokes(segment, context, lineType.Name, out _));
+                if (shapesRendered && !lineType.Segments.Any(segment => segment.IsText))
+                    return;
+
+                var message = shapesRendered
+                    ? $"Complex linetype '{lineType.Name}' contains text segments; those segments were omitted."
+                    : $"Complex linetype '{lineType.Name}' contains text or SHX shape segments that could not be rendered; those segments were omitted.";
                 AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
-                    $"Complex linetype '{lineType.Name}' contains text or shape segments; those segments were omitted.");
+                    message);
+            }
             else if (lineType?.Segments.Any() == true && lineType.Segments.All(segment => Math.Abs(segment.Length) <= Epsilon))
                 AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
                     $"Linetype '{lineType.Name}' has no non-zero segment lengths; it was rendered continuously.");
@@ -1011,7 +1023,7 @@ namespace CadViewer3D.Load
                 Insert insert => AddEntity(scene, insert, sourceEntity, context),
                 Leader leader => AddEntity(scene, leader, context),
                 MultiLeader multiLeader => AddEntity(scene, multiLeader, context),
-                Line line => AddEntity(scene, line),
+                Line line => AddEntity(scene, line, context),
                 Mesh mesh => AddEntity(scene, mesh, context),
                 MLine mline => AddEntity(scene, mline, sourceEntity, context),
                 MText mtext => AddEntity(scene, mtext, context),

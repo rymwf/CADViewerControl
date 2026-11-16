@@ -47,6 +47,158 @@ namespace CadViewer3D.Load
             return AddLineStrip(scene, layer, [Map(line.StartPoint), Map(line.EndPoint)], line);
         }
 
+        private static bool AddEntity(SceneGraph scene, Line line, LoadContext context)
+        {
+            var layer = GetLayer(scene, line.Layer?.Name);
+            var style = ResolveLinetype(line);
+            var shapeSegments = style?.Segments.Where(segment => segment.IsShape).ToArray() ?? [];
+            if (shapeSegments.Length == 0)
+                return AddLineStrip(scene, layer, [Map(line.StartPoint), Map(line.EndPoint)], line);
+
+            if (TryAddLineTypeShapeGeometry(scene, layer, line, style!, shapeSegments, context))
+                return true;
+
+            var missingShapeStyle = shapeSegments
+                .Select(segment => segment.Style?.Filename)
+                .FirstOrDefault(filename => !string.IsNullOrWhiteSpace(filename)) ?? "<unspecified>";
+            AddIssue(context, line, line, DxfLoadIssueKind.MissingExternalResource,
+                $"SHX shape file '{missingShapeStyle}' for linetype '{style!.Name}' is unavailable or does not contain its referenced shape; shape symbols were omitted.");
+            return AddLineStrip(scene, layer, [Map(line.StartPoint), Map(line.EndPoint)], line);
+        }
+
+        private static bool TryAddLineTypeShapeGeometry(
+            SceneGraph scene,
+            ViewerLayer layer,
+            Line line,
+            ACadSharp.Tables.LineType lineType,
+            IReadOnlyList<ACadSharp.Tables.LineType.Segment> shapeSegments,
+            LoadContext context)
+        {
+            var segmentStrokes = new Dictionary<ACadSharp.Tables.LineType.Segment, IReadOnlyList<ShxShapeFile.Stroke>>();
+            foreach (var segment in shapeSegments)
+            {
+                if (!TryGetShapeStrokes(segment, context, lineType.Name, out var strokes))
+                    return false;
+                segmentStrokes[segment] = strokes;
+            }
+
+            var start = Map(line.StartPoint);
+            var end = Map(line.EndPoint);
+            var lineVector = end - start;
+            var lineLength = lineVector.Length;
+            if (lineLength <= Epsilon)
+                return false;
+
+            var direction = lineVector / lineLength;
+            var normal = Map(line.Normal);
+            if (normal.LengthSquared <= 1e-12f)
+                normal = GpuVector3.UnitZ;
+            else
+                normal.Normalize();
+            var side = GpuVector3.Cross(normal, direction);
+            if (side.LengthSquared <= 1e-12f)
+                side = GpuVector3.Cross(Math.Abs(direction.Z) < 0.9f ? GpuVector3.UnitZ : GpuVector3.UnitY, direction);
+            if (side.LengthSquared <= 1e-12f)
+                return false;
+            side.Normalize();
+
+            var linetypeScale = Math.Max(Math.Abs(line.LineTypeScale), 1e-6);
+            var patternLength = lineType.PatternLength * linetypeScale;
+            if (!double.IsFinite(patternLength) || patternLength <= Epsilon)
+                return false;
+
+            var points = new List<GpuVector3>();
+            var cycleStart = 0.0;
+            var cycles = 0;
+            while (cycleStart < lineLength - Epsilon && cycles++ < 10000)
+            {
+                var distance = cycleStart;
+                foreach (var segment in lineType.Segments)
+                {
+                    var elementLength = Math.Abs(segment.Length) * linetypeScale;
+                    if (segment.IsShape && segmentStrokes.TryGetValue(segment, out var strokes))
+                    {
+                        var offsetX = segment.Offset.X * linetypeScale;
+                        var offsetY = segment.Offset.Y * linetypeScale;
+                        var anchor = start + direction * (float)(distance + elementLength + offsetX) + side * (float)offsetY;
+                        var shapeScale = (float)(Math.Abs(segment.Scale) * linetypeScale);
+                        var cosine = (float)Math.Cos(segment.Rotation);
+                        var sine = (float)Math.Sin(segment.Rotation);
+                        foreach (var stroke in strokes)
+                        {
+                            for (var pointIndex = 1; pointIndex < stroke.Points.Count; pointIndex++)
+                            {
+                                var first = TransformShapePoint(stroke.Points[pointIndex - 1]);
+                                var second = TransformShapePoint(stroke.Points[pointIndex]);
+                                points.Add(anchor + direction * first.X + side * first.Y);
+                                points.Add(anchor + direction * second.X + side * second.Y);
+                            }
+                        }
+
+                        Vector2 TransformShapePoint(Vector2 point)
+                        {
+                            var x = point.X * shapeScale;
+                            var y = point.Y * shapeScale;
+                            return new Vector2(x * cosine - y * sine, x * sine + y * cosine);
+                        }
+                    }
+                    else if (!segment.IsShape && !segment.IsText && segment.Length > Epsilon && elementLength > Epsilon)
+                    {
+                        var segmentEnd = Math.Min(distance + elementLength, lineLength);
+                        if (segmentEnd - distance > Epsilon)
+                        {
+                            points.Add(start + direction * (float)distance);
+                            points.Add(start + direction * (float)segmentEnd);
+                        }
+                    }
+
+                    distance += elementLength;
+                }
+
+                cycleStart += patternLength;
+            }
+
+            if (cycles >= 10000 || points.Count < 2)
+                return false;
+
+            var mesh = BeginMesh(scene, layer, line, PrimitiveType.Lines);
+            foreach (var point in points)
+                scene.Vertices.Add(new ViewerVertex(point));
+            mesh.vertexCount = (uint)points.Count;
+            mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+            return true;
+        }
+
+        private static bool TryGetShapeStrokes(
+            ACadSharp.Tables.LineType.Segment segment,
+            LoadContext context,
+            string lineTypeName,
+            out IReadOnlyList<ShxShapeFile.Stroke> strokes)
+        {
+            var styleFilename = segment.Style?.Filename;
+            if (!string.IsNullOrWhiteSpace(styleFilename))
+            {
+                var resolvedPath = ResolvePath(context.BaseDirectory, styleFilename);
+                if (File.Exists(resolvedPath) && ShxShapeFile.TryLoad(resolvedPath, out var externalShapeFile) &&
+                    externalShapeFile!.TryRender(segment.ShapeNumber, out strokes))
+                    return true;
+
+                if (Path.GetFileName(styleFilename).Equals("ltypeshp.shx", StringComparison.OrdinalIgnoreCase) &&
+                    ShxShapeFile.GetEmbeddedLineTypeFont().TryRender(segment.ShapeNumber, out strokes))
+                    return true;
+            }
+
+            if ((string.IsNullOrWhiteSpace(styleFilename) ||
+                 lineTypeName.Equals("BATTING", StringComparison.OrdinalIgnoreCase) ||
+                 lineTypeName.Equals("BATTMAN", StringComparison.OrdinalIgnoreCase) ||
+                 lineTypeName.Equals("BATTING_LINE", StringComparison.OrdinalIgnoreCase)) &&
+                ShxShapeFile.GetEmbeddedLineTypeFont().TryRender(segment.ShapeNumber, out strokes))
+                return true;
+
+            strokes = [];
+            return false;
+        }
+
         private static bool AddEntity(SceneGraph scene, Arc arc)
         {
             return AddLineStrip(
