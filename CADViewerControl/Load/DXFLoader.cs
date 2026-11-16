@@ -976,6 +976,9 @@ namespace CadViewer3D.Load
             var hasShapeOrTextSegments = lineType?.Segments.Any(segment => segment.IsShape || segment.IsText) == true;
             if (hasShapeOrTextSegments)
             {
+                if (entity is Line && lineType!.Segments.Any(segment => segment.IsText))
+                    return;
+
                 var shapeSegments = lineType!.Segments.Where(segment => segment.IsShape).ToArray();
                 var shapesRendered = entity is Line line && shapeSegments.Length > 0 &&
                                      shapeSegments.All(segment => TryGetShapeStrokes(segment, context, lineType.Name, out _));

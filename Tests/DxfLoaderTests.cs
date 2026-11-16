@@ -4184,6 +4184,93 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 60.0)]
+    [InlineData(true, 15.0)]
+    public void ComplexLinetypeTextSegmentCreatesTextGeometry(bool rotationIsAbsolute, double expectedRotation)
+    {
+        var style = new TextStyle("TEST_GAS_TEXT")
+        {
+            Filename = "simplex.shx"
+        };
+        var lineType = new DxfLineType("TEST_GAS_TEXT_LINE", Array.Empty<DxfTestLineTypeSegment>());
+        lineType.AddSegment(new LineType.Segment
+        {
+            Flags = rotationIsAbsolute
+                ? LineTypeShapeFlags.Text | LineTypeShapeFlags.RotationIsAbsolute
+                : LineTypeShapeFlags.Text,
+            Length = 4,
+            Offset = new XY(1, 2),
+            Rotation = 15 * Math.PI / 180.0,
+            Scale = 2,
+            Style = style,
+            Text = "GAS"
+        });
+        lineType.AddSegment(new LineType.Segment { Length = -10 });
+        const double lineLength = 12;
+        var diagonal = lineLength / Math.Sqrt(2);
+        var line = new Line(new XYZ(0, 0, 0), new XYZ(diagonal, diagonal, 0))
+        {
+            LineType = lineType,
+            LineTypeScale = 1.5
+        };
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.LineTypes.Add(lineType);
+            document.Entities.Add(line);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .ToArray();
+
+            Assert.NotEmpty(textMeshes);
+            Assert.All(textMeshes, mesh => Assert.Equal(
+                CadViewer3D.Mathematics.LineType.Continuous,
+                mesh.RenderState.AssignedLineType));
+            var textVertices = textMeshes.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+            var geometry = FontLoader.GetFontGeometry("GAS", EmbeddedShxFont.FontName, "FangSong", 3);
+            var direction = Math.Sqrt(0.5);
+            var anchorX = direction * 7.5 - direction * 3;
+            var anchorY = direction * 7.5 + direction * 3;
+            var radians = expectedRotation * Math.PI / 180.0;
+            var cosine = Math.Cos(radians);
+            var sine = Math.Sin(radians);
+            var expectedVertices = new GpuVector3[geometry.ShapeLineSegments.Length / 2];
+            for (var index = 0; index < expectedVertices.Length; index++)
+            {
+                var x = geometry.ShapeLineSegments[index * 2];
+                var y = geometry.ShapeLineSegments[index * 2 + 1];
+                expectedVertices[index] = new GpuVector3(
+                    (float)(anchorX + x * cosine - y * sine),
+                    (float)(anchorY + x * sine + y * cosine),
+                    0);
+            }
+
+            Assert.Equal(expectedVertices.Length, textVertices.Length);
+            for (var index = 0; index < expectedVertices.Length; index++)
+            {
+                Assert.True(Math.Abs(expectedVertices[index].X - textVertices[index].X) < 1e-4f,
+                    $"index {index}: expected {expectedVertices[index]}, got {textVertices[index]}");
+                Assert.InRange(Math.Abs(expectedVertices[index].Y - textVertices[index].Y), 0, 1e-4f);
+                Assert.Equal(expectedVertices[index].Z, textVertices[index].Z);
+            }
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("text segments", StringComparison.OrdinalIgnoreCase));
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void EntityTransparencyIsPreservedInPackedVertexStyle()
     {
@@ -4631,6 +4718,13 @@ public sealed class DxfLoaderTests
         Assert.Equal(2, battingPoints.Count(point => OpenTK.Mathematics.Vector3.Distance(point, expectedBattingJoin) < 1e-3f));
         Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityHandle == "2AB" &&
             issue.Message.Contains("shape symbols were omitted", StringComparison.OrdinalIgnoreCase));
+
+        var gasPoints = EntityPoints(outcome.Scene, "2B1", OpenTK.Graphics.OpenGL.PrimitiveType.Lines,
+            OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+        Assert.NotEmpty(gasPoints);
+        Assert.Contains(gasPoints, point => Math.Abs(point.X - point.Y - 500) > 1);
+        Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityHandle == "2B1" &&
+            issue.Message.Contains("text segments", StringComparison.OrdinalIgnoreCase));
 
         outcome.Scene.Dispose();
     }

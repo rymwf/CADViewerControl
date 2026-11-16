@@ -51,29 +51,41 @@ namespace CadViewer3D.Load
         {
             var layer = GetLayer(scene, line.Layer?.Name);
             var style = ResolveLinetype(line);
-            var shapeSegments = style?.Segments.Where(segment => segment.IsShape).ToArray() ?? [];
-            if (shapeSegments.Length == 0)
+            var complexSegments = style?.Segments.Where(segment => segment.IsShape || segment.IsText).ToArray() ?? [];
+            if (complexSegments.Length == 0)
                 return AddLineStrip(scene, layer, [Map(line.StartPoint), Map(line.EndPoint)], line);
 
-            if (TryAddLineTypeShapeGeometry(scene, layer, line, style!, shapeSegments, context))
+            if (TryAddLineTypeComplexGeometry(scene, layer, line, style!, complexSegments, context))
                 return true;
 
+            var shapeSegments = complexSegments.Where(segment => segment.IsShape).ToArray();
             var missingShapeStyle = shapeSegments
                 .Select(segment => segment.Style?.Filename)
                 .FirstOrDefault(filename => !string.IsNullOrWhiteSpace(filename)) ?? "<unspecified>";
-            AddIssue(context, line, line, DxfLoadIssueKind.MissingExternalResource,
-                $"SHX shape file '{missingShapeStyle}' for linetype '{style!.Name}' is unavailable or does not contain its referenced shape; shape symbols were omitted.");
+            var shapesAvailable = shapeSegments.Length > 0 &&
+                                  shapeSegments.All(segment => TryGetShapeStrokes(segment, context, style!.Name, out _));
+            if (shapeSegments.Length > 0 && !shapesAvailable)
+            {
+                AddIssue(context, line, line, DxfLoadIssueKind.MissingExternalResource,
+                    $"SHX shape file '{missingShapeStyle}' for linetype '{style!.Name}' is unavailable or does not contain its referenced shape; shape symbols were omitted.");
+            }
+            else
+            {
+                AddIssue(context, line, line, DxfLoadIssueKind.StyleDegraded,
+                    $"Complex linetype '{style!.Name}' contains text segments that could not be rendered; those segments were omitted.");
+            }
             return AddLineStrip(scene, layer, [Map(line.StartPoint), Map(line.EndPoint)], line);
         }
 
-        private static bool TryAddLineTypeShapeGeometry(
+        private static bool TryAddLineTypeComplexGeometry(
             SceneGraph scene,
             ViewerLayer layer,
             Line line,
             ACadSharp.Tables.LineType lineType,
-            IReadOnlyList<ACadSharp.Tables.LineType.Segment> shapeSegments,
+            IReadOnlyList<ACadSharp.Tables.LineType.Segment> complexSegments,
             LoadContext context)
         {
+            var shapeSegments = complexSegments.Where(segment => segment.IsShape).ToArray();
             var segmentStrokes = new Dictionary<ACadSharp.Tables.LineType.Segment, IReadOnlyList<ShxShapeFile.Stroke>>();
             foreach (var segment in shapeSegments)
             {
@@ -108,6 +120,18 @@ namespace CadViewer3D.Load
                 return false;
 
             var points = new List<GpuVector3>();
+            var initialVertexCount = scene.Vertices.Count;
+            var initialIndexCount = scene.Indices.Count;
+            var initialInstanceCount = scene.InstanceAttributes.Count;
+            var initialDrawableCount = layer.Drawables.Count;
+            var textLoaded = true;
+            var lineNormal = line.Normal;
+            if (Math.Abs(lineNormal.X) <= Epsilon && Math.Abs(lineNormal.Y) <= Epsilon && Math.Abs(lineNormal.Z) <= Epsilon)
+                lineNormal = XYZ.AxisZ;
+            var objectDirection = DxfGeometryTransform.WorldToOcs(
+                new XYZ(line.EndPoint.X - line.StartPoint.X, line.EndPoint.Y - line.StartPoint.Y, line.EndPoint.Z - line.StartPoint.Z),
+                lineNormal);
+            var lineRotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI;
             var cycleStart = 0.0;
             var cycles = 0;
             while (cycleStart < lineLength - Epsilon && cycles++ < 10000)
@@ -142,6 +166,30 @@ namespace CadViewer3D.Load
                             return new Vector2(x * cosine - y * sine, x * sine + y * cosine);
                         }
                     }
+                    else if (segment.IsText)
+                    {
+                        var offsetX = segment.Offset.X * linetypeScale;
+                        var offsetY = segment.Offset.Y * linetypeScale;
+                        var anchor = start + direction * (float)(distance + elementLength + offsetX) + side * (float)offsetY;
+                        var textHeight = Math.Abs(segment.Scale) * linetypeScale;
+                        var textRotation = segment.Flags.HasFlag(ACadSharp.Tables.LineTypeShapeFlags.RotationIsAbsolute)
+                            ? Common.Rad2Deg(segment.Rotation)
+                            : lineRotation + Common.Rad2Deg(segment.Rotation);
+                        var textPosition = new XYZ(anchor.X, anchor.Y, anchor.Z);
+                        textLoaded &= AddTextPath(
+                            scene,
+                            layer,
+                            segment.Text,
+                            textPosition,
+                            textHeight,
+                            textRotation,
+                            segment.Style?.Width ?? 1.0,
+                            GetEntityColor(line),
+                            segment.Style,
+                            styleEntity: line,
+                            normal: lineNormal,
+                            forceContinuousLineType: true);
+                    }
                     else if (!segment.IsShape && !segment.IsText && segment.Length > Epsilon && elementLength > Epsilon)
                     {
                         var segmentEnd = Math.Min(distance + elementLength, lineLength);
@@ -158,15 +206,25 @@ namespace CadViewer3D.Load
                 cycleStart += patternLength;
             }
 
-            if (cycles >= 10000 || points.Count < 2)
+            if (cycles >= 10000 || !textLoaded)
+            {
+                scene.Vertices.RemoveRange(initialVertexCount, scene.Vertices.Count - initialVertexCount);
+                scene.Indices.RemoveRange(initialIndexCount, scene.Indices.Count - initialIndexCount);
+                scene.InstanceAttributes.RemoveRange(initialInstanceCount, scene.InstanceAttributes.Count - initialInstanceCount);
+                layer.Drawables.RemoveRange(initialDrawableCount, layer.Drawables.Count - initialDrawableCount);
                 return false;
+            }
 
-            var mesh = BeginMesh(scene, layer, line, PrimitiveType.Lines);
-            foreach (var point in points)
-                scene.Vertices.Add(new ViewerVertex(point));
-            mesh.vertexCount = (uint)points.Count;
-            mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
-            return true;
+            if (points.Count >= 2)
+            {
+                var mesh = BeginMesh(scene, layer, line, PrimitiveType.Lines);
+                foreach (var point in points)
+                    scene.Vertices.Add(new ViewerVertex(point));
+                mesh.vertexCount = (uint)points.Count;
+                mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+            }
+
+            return points.Count >= 2 || complexSegments.Any(segment => segment.IsText && !string.IsNullOrWhiteSpace(segment.Text));
         }
 
         private static bool TryGetShapeStrokes(
