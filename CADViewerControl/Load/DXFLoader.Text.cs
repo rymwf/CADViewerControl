@@ -239,11 +239,14 @@ namespace CadViewer3D.Load
             // Horizontal alignment uses the text span; font cell metrics keep glyph shape from shifting the vertical baseline anchor.
             var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height);
             var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height);
+            var middleGlyphBounds = alignment == TextAlignment.Middle
+                ? FontLoader.MeasureBounds(value, fontName, cjkFontName, height)
+                : default;
             var verticalOffset = alignment switch
             {
                 TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -baselineAscent,
                 TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => -baselineAscent / 2.0,
-                TextAlignment.Middle => -(baselineAscent - baselineDescent) / 2.0,
+                TextAlignment.Middle => -(middleGlyphBounds.Top + middleGlyphBounds.Bottom) / 2.0,
                 TextAlignment.BottomLeft or TextAlignment.BottomCenter or TextAlignment.BottomRight => baselineDescent,
                 _ => 0.0
             };
@@ -408,7 +411,7 @@ namespace CadViewer3D.Load
                 {
                     var shapeSpace = FontLoader.UsesShapeFont(fontName) &&
                                      characters[index].Length == 1 &&
-                                     SimplexShxFont.HasGlyph(characters[index][0]);
+                                     EmbeddedShxFont.HasGlyph(characters[index][0]);
                     glyphs[index] = shapeSpace
                         ? FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height)
                         : new FontLoader.VerticalGlyphMetrics(-height, 0, 0, -height, 0);
@@ -1785,16 +1788,10 @@ namespace CadViewer3D.Load
 
         private static string GetFontName(TextStyle? style)
         {
-            var font = style?.Filename;
+            const string defaultFontFileName = "simplex.shx";
+            var font = string.IsNullOrWhiteSpace(style?.Filename) ? defaultFontFileName : style.Filename;
             if (string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-            {
-                var fontName = Path.GetFileNameWithoutExtension(font);
-                if (string.Equals(fontName, "simplex", StringComparison.OrdinalIgnoreCase))
-                    return SimplexShxFont.FontName;
-            }
-
-            if (string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-                return "Arial";
+                return EmbeddedShxFont.FontName;
 
             var fontFamily = Path.GetFileNameWithoutExtension(font);
             return string.IsNullOrWhiteSpace(fontFamily) ? "Arial" : fontFamily;

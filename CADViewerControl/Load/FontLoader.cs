@@ -112,7 +112,7 @@ namespace CadViewer3D.Load
 
             // Round caps and TrueType outlines are cubics. PathPoints holds the control
             // polygon, so tessellating it directly pulls a cap toward a distant endpoint
-            // (the Simplex "p" bowl then meets the stem ends). Flatten samples the curve.
+            // (the SHX "p" bowl then meets the stem ends). Flatten samples the curve.
             path.Flatten(null, 0.05f);
             List<List<PointF>> subPaths = [];
             List<PointF> temp = [];
@@ -199,9 +199,9 @@ namespace CadViewer3D.Load
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return 0;
 
-            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            var useEmbeddedShx = EmbeddedShxFont.CanRender(latinFontName);
             using var fonts = new InstalledFontCollection();
-            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            using var latinFont = CreateFont(fonts, useEmbeddedShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
             using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
@@ -216,7 +216,7 @@ namespace CadViewer3D.Load
             {
                 var isCjk = IsCjkRune(rune);
                 var font = isCjk ? cjkFont : latinFont;
-                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                var usesShx = !isCjk && useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value);
                 if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
                     FlushRun();
                 runFont ??= font;
@@ -225,7 +225,7 @@ namespace CadViewer3D.Load
             }
             FlushRun();
 
-            if (!TryMeasureLastVisibleGlyph(text.AsSpan(), latinFont, cjkFont, useSimplexShx, size, graphics, format,
+            if (!TryMeasureLastVisibleGlyph(text.AsSpan(), latinFont, cjkFont, useEmbeddedShx, size, graphics, format,
                     out var lastGlyphAdvance, out var lastGlyphInkRight))
                 return advanceWidth;
 
@@ -240,7 +240,7 @@ namespace CadViewer3D.Load
                 var value = run.ToString();
                 if (runUsesShx)
                 {
-                    using var shxPath = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    using var shxPath = EmbeddedShxFont.CreatePath(value, size, out var shxAdvance);
                     advanceWidth += shxAdvance;
                 }
                 else
@@ -262,15 +262,15 @@ namespace CadViewer3D.Load
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return 0;
 
-            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
-            if (useSimplexShx && UsesShapeGlyph(latinFontName, text))
+            var useEmbeddedShx = EmbeddedShxFont.CanRender(latinFontName);
+            if (useEmbeddedShx && UsesShapeGlyph(latinFontName, text))
             {
-                using var shxPath = SimplexShxFont.CreatePath(text, size, out var shxAdvance);
+                using var shxPath = EmbeddedShxFont.CreatePath(text, size, out var shxAdvance);
                 return shxAdvance;
             }
 
             using var fonts = new InstalledFontCollection();
-            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            using var latinFont = CreateFont(fonts, useEmbeddedShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
             using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
@@ -285,7 +285,7 @@ namespace CadViewer3D.Load
             {
                 var isCjk = IsCjkRune(rune);
                 var font = isCjk ? cjkFont : latinFont;
-                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                var usesShx = !isCjk && useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value);
                 if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
                     FlushRun();
                 runFont ??= font;
@@ -303,7 +303,7 @@ namespace CadViewer3D.Load
                 var value = run.ToString();
                 if (runUsesShx)
                 {
-                    using var shxPath = SimplexShxFont.CreatePath(value, size, out var shxAdvance);
+                    using var shxPath = EmbeddedShxFont.CreatePath(value, size, out var shxAdvance);
                     advanceWidth += shxAdvance;
                 }
                 else
@@ -321,7 +321,7 @@ namespace CadViewer3D.Load
             ReadOnlySpan<char> remainingText,
             Font latinFont,
             Font cjkFont,
-            bool useSimplexShx,
+            bool useEmbeddedShx,
             float size,
             Graphics graphics,
             StringFormat format,
@@ -339,10 +339,10 @@ namespace CadViewer3D.Load
                     continue;
 
                 var isCjk = IsCjkRune(rune);
-                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                var usesShx = !isCjk && useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value);
                 if (usesShx)
                 {
-                    using var path = SimplexShxFont.CreatePath(rune.ToString(), size, out glyphAdvance);
+                    using var path = EmbeddedShxFont.CreatePath(rune.ToString(), size, out glyphAdvance);
                     if (path.PointCount == 0)
                         continue;
 
@@ -382,22 +382,22 @@ namespace CadViewer3D.Load
                 return 0;
 
             // Font cell metrics define line height; glyph bounds vary with the actual letters on a line.
-            var usesSimplexGlyphs = false;
+            var usesEmbeddedShxGlyphs = false;
             var usesLatinFont = false;
             var usesCjkFont = false;
-            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
+            var useEmbeddedShx = EmbeddedShxFont.CanRender(latinFontName);
             foreach (var rune in text.EnumerateRunes())
             {
                 if (IsCjkRune(rune))
                     usesCjkFont = true;
-                else if (useSimplexShx && SimplexShxFont.HasGlyph(rune.Value))
-                    usesSimplexGlyphs = true;
+                else if (useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value))
+                    usesEmbeddedShxGlyphs = true;
                 else
                     usesLatinFont = true;
             }
 
-            var ascent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineAscent(size) : 0;
-            var descent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineDescent(size) : 0;
+            var ascent = usesEmbeddedShxGlyphs ? EmbeddedShxFont.GetBaselineAscent(size) : 0;
+            var descent = usesEmbeddedShxGlyphs ? EmbeddedShxFont.GetBaselineDescent(size) : 0;
             if (usesLatinFont)
             {
                 ascent = Math.Max(ascent, size);
@@ -449,21 +449,21 @@ namespace CadViewer3D.Load
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return 0;
 
-            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
-            var usesSimplexGlyphs = false;
+            var useEmbeddedShx = EmbeddedShxFont.CanRender(latinFontName);
+            var usesEmbeddedShxGlyphs = false;
             var usesLatinFont = false;
             var usesCjkFont = false;
             foreach (var rune in text.EnumerateRunes())
             {
                 if (IsCjkRune(rune))
                     usesCjkFont = true;
-                else if (useSimplexShx && SimplexShxFont.HasGlyph(rune.Value))
-                    usesSimplexGlyphs = true;
+                else if (useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value))
+                    usesEmbeddedShxGlyphs = true;
                 else
                     usesLatinFont = true;
             }
 
-            var ascent = usesSimplexGlyphs ? SimplexShxFont.GetBaselineAscent(size) : 0;
+            var ascent = usesEmbeddedShxGlyphs ? EmbeddedShxFont.GetBaselineAscent(size) : 0;
             if (!usesLatinFont && !usesCjkFont)
                 return ascent;
 
@@ -486,7 +486,7 @@ namespace CadViewer3D.Load
         public readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
 
         // True when this font is drawn by an SHX shape engine. Outline fonts stay on their own metrics.
-        public static bool UsesShapeFont(string fontName) => SimplexShxFont.CanRender(fontName);
+        public static bool UsesShapeFont(string fontName) => EmbeddedShxFont.CanRender(fontName);
 
         // Distance from the baseline down to the font's descender line.
         // Shape fonts use the SHX header below. Outline fonts use the cell descent at the
@@ -497,7 +497,7 @@ namespace CadViewer3D.Load
                 return 0;
 
             if (UsesShapeFont(latinFontName))
-                return SimplexShxFont.GetBaselineDescent(size);
+                return EmbeddedShxFont.GetBaselineDescent(size);
 
             var cjkOnly = !string.IsNullOrEmpty(text);
             if (cjkOnly)
@@ -526,7 +526,7 @@ namespace CadViewer3D.Load
             if (size <= 0)
                 return 0;
 
-            return UsesShapeFont(fontName) ? SimplexShxFont.GetLineSpacing(size) : size;
+            return UsesShapeFont(fontName) ? EmbeddedShxFont.GetLineSpacing(size) : size;
         }
 
         // Origin is the point the glyph is drawn from. Shape glyphs put the top center there
@@ -536,7 +536,7 @@ namespace CadViewer3D.Load
         {
             if (UsesShapeGlyph(latinFontName, text))
             {
-                var shape = SimplexShxFont.MeasureVerticalGlyph(text, size);
+                var shape = EmbeddedShxFont.MeasureVerticalGlyph(text, size);
                 return new VerticalGlyphMetrics(shape.AdvanceY, shape.MinX, shape.MaxX, shape.MinY, shape.MaxY);
             }
 
@@ -555,7 +555,7 @@ namespace CadViewer3D.Load
 
             foreach (var rune in text.EnumerateRunes())
             {
-                if (IsCjkRune(rune) || !SimplexShxFont.HasGlyph(rune.Value))
+                if (IsCjkRune(rune) || !EmbeddedShxFont.HasGlyph(rune.Value))
                     return false;
             }
 
@@ -593,8 +593,8 @@ namespace CadViewer3D.Load
                 return path;
 
             using var fonts = new InstalledFontCollection();
-            var useSimplexShx = string.Equals(latinFontName, SimplexShxFont.FontName, StringComparison.OrdinalIgnoreCase);
-            using var latinFont = CreateFont(fonts, useSimplexShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
+            var useEmbeddedShx = EmbeddedShxFont.CanRender(latinFontName);
+            using var latinFont = CreateFont(fonts, useEmbeddedShx ? "Arial" : latinFontName, size, "Arial", scaleToCapHeight: true);
             using var cjkFont = CreateFont(fonts, cjkFontName, size, "FangSong", scaleToCapHeight: false);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
@@ -609,7 +609,7 @@ namespace CadViewer3D.Load
             {
                 var isCjk = IsCjkRune(rune);
                 var font = isCjk ? cjkFont : latinFont;
-                var usesShx = !isCjk && useSimplexShx && SimplexShxFont.HasGlyph(rune.Value);
+                var usesShx = !isCjk && useEmbeddedShx && EmbeddedShxFont.HasGlyph(rune.Value);
                 if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font)))
                     FlushRun();
                 runFont ??= font;
@@ -628,7 +628,7 @@ namespace CadViewer3D.Load
                 var value = run.ToString();
                 if (runUsesShx)
                 {
-                    using var shxSegment = SimplexShxFont.CreatePath(value, size, out var shxAdvance, vertical);
+                    using var shxSegment = EmbeddedShxFont.CreatePath(value, size, out var shxAdvance, vertical);
                     if (shxSegment.PointCount > 0)
                     {
                         using var transform = new Matrix();

@@ -189,6 +189,85 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
+    public void TextDxfRendersPlanarShxTextWithoutWipeouts()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var outcome = DXFLoader.Load(fixture);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+
+        try
+        {
+            Assert.False(scene.HasWipeouts);
+            Assert.True(scene.TryGetSceneEntityId("39E", out var textEntityId));
+            Assert.True(scene.TryGetSceneEntity(textEntityId, out var textEntity));
+
+            var textRanges = scene.Layers.SelectMany(layer => layer.Drawables)
+                .SelectMany(mesh => mesh.EntityRanges
+                    .Where(range => range.Entity.Id == textEntityId)
+                    .Select(range => (Mesh: mesh, Range: range)))
+                .ToArray();
+            Assert.NotEmpty(textRanges);
+            Assert.All(textRanges, item => Assert.True(item.Range.IsPlanar2D));
+
+            var segment = textRanges
+                .Where(item => item.Mesh.primitiveType == PrimitiveType.Lines)
+                .SelectMany(item => Enumerable.Range(0, checked((int)item.Range.VertexCount) / 2)
+                    .Select(index =>
+                    {
+                        var first = scene.Vertices[item.Mesh.vertexOffset + (int)item.Range.FirstVertex + index * 2].Position;
+                        var second = scene.Vertices[item.Mesh.vertexOffset + (int)item.Range.FirstVertex + index * 2 + 1].Position;
+                        return (Start: first, End: second);
+                    }))
+                .Where(candidate => Vector3.DistanceSquared(candidate.Start, candidate.End) > 1e-6f)
+                .MaxBy(candidate => Vector3.DistanceSquared(candidate.Start, candidate.End));
+            Assert.NotEqual(default, segment);
+
+            foreach (var entity in scene.Entities)
+                scene.SetEntityVisibility(entity.Id, entity.Id == textEntityId);
+
+            using var renderer = new RendererContext();
+            using var renderScene = renderer.UploadScene(scene);
+            var camera = new Camera
+            {
+                Width = 64,
+                Height = 64,
+                IsOrtho = true,
+                OrthoScale = MathF.Sqrt(Vector3.DistanceSquared(segment.Start, segment.End)) / 24f,
+            };
+            var midpoint = (segment.Start + segment.End) * 0.5f;
+            camera.LocalTransform.Translation = new Vector3(midpoint.X, midpoint.Y, midpoint.Z + 10f);
+
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Viewport(0, 0, 64, 64);
+            GL.Disable(EnableCap.Blend);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            GL.DepthFunc(DepthFunction.Lequal);
+
+            try
+            {
+                var background = System.Windows.Media.Color.FromRgb(33, 40, 48);
+                FrameRenderer.Render(renderer, camera, renderScene, OpaqueStyle, showGrid: false, background);
+                var pixel = ReadPixel(32, 32);
+                Assert.False(
+                    pixel[0] == background.R && pixel[1] == background.G && pixel[2] == background.B,
+                    $"Planar SHX text should be drawn without a WIPEOUT; center pixel stayed at background ({pixel[0]}, {pixel[1]}, {pixel[2]}).");
+            }
+            finally
+            {
+                camera.GPUBuffer?.Dispose();
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            }
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
+    [Fact]
     public void RealisticUsesMaterialTextureWhileShadedUsesEntityColor()
     {
         using var context = new WglOffscreenContext();

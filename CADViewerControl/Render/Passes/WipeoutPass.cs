@@ -15,7 +15,15 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor descriptor,
             uint maskColor)
         {
-            if (!scene.Data.Layers.SelectMany(layer => layer.Drawables).Any(mesh => mesh.RenderState.IsWipeout))
+            var hasOrderedEntities = scene.Data.Layers
+                .SelectMany(layer => layer.Drawables)
+                .Any(mesh => mesh.EntityRanges.Any(range =>
+                    range.IsVisible && range.IsPlanar2D && range.DrawOrderKey != null));
+            if (!scene.Data.HasWipeouts && !hasOrderedEntities)
+                return;
+
+            var orderedBatches = scene.CollectVisibleOrderedBatches(frustum);
+            if (orderedBatches.Count == 0)
                 return;
 
             var depthWasEnabled = GL.IsEnabled(EnableCap.DepthTest);
@@ -36,7 +44,6 @@ namespace CadViewer3D.Render.Passes
                     scene.WipeoutMaskColor = maskColor;
                 }
 
-                var orderedBatches = scene.CollectVisibleOrderedBatches(frustum);
                 GL.Enable(EnableCap.DepthTest);
                 // Keep 3D depth as the occlusion test, while preventing one ordered
                 // planar entity from changing the depth seen by the next entity.

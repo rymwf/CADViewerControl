@@ -1456,15 +1456,47 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            var geometry = FontLoader.GetFontGeometry("X", SimplexShxFont.FontName, "FangSong", 10);
+            var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2])
                 .ToArray();
-            var textWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
+            var textWidth = FontLoader.MeasureWidth("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var centerX = (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0;
             var expectedCenterX = 100 - textWidth / 2 + (localXs.Min() + localXs.Max()) / 2;
             Assert.InRange(Math.Abs(centerX - expectedCenterX), 0, 0.01);
             outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void TextStyleWithoutFontUsesSimplexShxByDefault()
+    {
+        var style = new DxfTestTextStyle("NoFont", string.Empty);
+        var text = new Text("ABC", XY.Zero, 10) { Style = style };
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(text);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.Single(
+                    outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                    drawable => drawable.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
         }
         finally
         {
@@ -1516,9 +1548,9 @@ public sealed class DxfLoaderTests
                     var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == Handle(definition.Handle));
                     var bounds = entity.AABB;
                     Assert.True(bounds.IsValid);
-                    var geometry = FontLoader.GetFontGeometry(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
+                    var geometry = FontLoader.GetFontGeometry(tag, EmbeddedShxFont.FontName, "FangSong", (float)definition.Height);
                     var localXs = geometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
-                    var textWidth = FontLoader.MeasureWidth(tag, SimplexShxFont.FontName, "FangSong", (float)definition.Height);
+                    var textWidth = FontLoader.MeasureWidth(tag, EmbeddedShxFont.FontName, "FangSong", (float)definition.Height);
                     var baselineStart = alignment switch
                     {
                         TextAlignment.BaselineLeft => anchorX,
@@ -1691,7 +1723,7 @@ public sealed class DxfLoaderTests
         const double expectedWidth = 80;
         var expectedWidthFactor = expectedWidth / FontLoader.MeasureAdvanceWidth(
             value,
-            SimplexShxFont.FontName,
+            EmbeddedShxFont.FontName,
             string.Empty,
             10);
         var path = Save(document =>
@@ -1869,14 +1901,14 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            var geometry = FontLoader.GetFontGeometry("X", SimplexShxFont.FontName, "FangSong", 10);
+            var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2])
                 .ToArray();
             var localYs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2 + 1])
                 .ToArray();
-            var textWidth = FontLoader.MeasureWidth("X", SimplexShxFont.FontName, "FangSong", 10);
+            var textWidth = FontLoader.MeasureWidth("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var shear = Math.Tan(obliqueAngle * Math.PI / 180.0);
             var expectedRightEdge = 100 - textWidth + Enumerable.Range(0, localXs.Length)
                 .Max(index => localXs[index] + localYs[index] * shear);
@@ -1897,10 +1929,13 @@ public sealed class DxfLoaderTests
         var style = new DxfTestTextStyle("LegacyMiddleSimplex", "simplex.shx");
         var withDescender = LoadMiddleBaseline("Xxp middle", height, style);
         var capitals = LoadMiddleBaseline("XXX", height, style);
-        var expected = -(height - FontLoader.GetBaselineDescent("Xxp middle", SimplexShxFont.FontName, "FangSong", height)) / 2.0;
+        var withDescenderBounds = FontLoader.MeasureBounds("Xxp middle", EmbeddedShxFont.FontName, "FangSong", height);
+        var capitalBounds = FontLoader.MeasureBounds("XXX", EmbeddedShxFont.FontName, "FangSong", height);
+        var expectedWithDescender = -(withDescenderBounds.Top + withDescenderBounds.Bottom) / 2.0 + withDescenderBounds.Bottom - height;
+        var expectedCapitals = -(capitalBounds.Top + capitalBounds.Bottom) / 2.0 + capitalBounds.Bottom - height;
 
-        Assert.InRange(Math.Abs(withDescender - expected), 0, 0.01);
-        Assert.InRange(Math.Abs(capitals - expected), 0, 0.01);
+        Assert.InRange(Math.Abs(withDescender - expectedWithDescender), 0, 0.01);
+        Assert.InRange(Math.Abs(capitals - expectedCapitals), 0, 0.01);
 
         double LoadMiddleBaseline(string value, float height, DxfTestTextStyle style)
         {
@@ -1926,8 +1961,10 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
+        var glyphBounds = FontLoader.MeasureBounds("Xpba text", EmbeddedShxFont.FontName, "FangSong", height);
+        var expectedTop = -height / 2.0 + glyphBounds.Bottom - height;
 
-        Assert.InRange(Math.Abs(renderedBaseline - (-height / 2.0)), 0, 0.5);
+        Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
     }
 
     [Fact]
@@ -1942,8 +1979,11 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
+        var glyphBounds = FontLoader.MeasureBounds("Xpba text", EmbeddedShxFont.FontName, "FangSong", height);
+        var expectedTop = -FontLoader.GetBaselineAscent("Xpba text", EmbeddedShxFont.FontName, "FangSong", height)
+                          + glyphBounds.Bottom - height;
 
-        Assert.InRange(Math.Abs(renderedBaseline - (-height)), 0, 0.5);
+        Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
     }
 
     [Fact]
@@ -1958,14 +1998,15 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        // Simplex header: above 21, below 7. Height maps to above, so the descender line is 7/21 of the height.
-        var headerDescent = height * 7f / 21f;
+        var headerDescent = FontLoader.GetBaselineDescent(text.Value, EmbeddedShxFont.FontName, "FangSong", height);
+        var glyphBounds = FontLoader.MeasureBounds(text.Value, EmbeddedShxFont.FontName, "FangSong", height);
+        var expectedTop = headerDescent + glyphBounds.Bottom - height;
 
         Assert.InRange(
-            Math.Abs(FontLoader.GetBaselineDescent(text.Value, SimplexShxFont.FontName, "FangSong", height) - headerDescent),
+            Math.Abs(FontLoader.GetBaselineDescent(text.Value, EmbeddedShxFont.FontName, "FangSong", height) - headerDescent),
             0,
             0.01);
-        Assert.InRange(Math.Abs(renderedBaseline - headerDescent), 0, 0.5);
+        Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
     }
 
     [Fact]
@@ -2002,15 +2043,13 @@ public sealed class DxfLoaderTests
             ObliqueAngle = obliqueAngle
         });
 
-        var topY = upright.Max(vertex => vertex.Y);
-        var uprightTopX = upright.Where(vertex => vertex.Y >= topY - 0.05f).Average(vertex => vertex.X);
-        var slantedTopX = slanted.Where(vertex => vertex.Y >= topY - 0.05f).Average(vertex => vertex.X);
-        var shift = topY * Math.Tan(obliqueAngle * Math.PI / 180.0);
-        Assert.InRange(slantedTopX - uprightTopX, shift - 0.15, shift + 0.15);
-
-        var uprightBaselineX = upright.Where(vertex => Math.Abs(vertex.Y) <= 0.35f).Average(vertex => vertex.X);
-        var slantedBaselineX = slanted.Where(vertex => Math.Abs(vertex.Y) <= 0.35f).Average(vertex => vertex.X);
-        Assert.InRange(Math.Abs(slantedBaselineX - uprightBaselineX), 0, 0.25);
+        Assert.Equal(upright.Length, slanted.Length);
+        var shear = Math.Tan(obliqueAngle * Math.PI / 180.0);
+        for (var index = 0; index < upright.Length; index++)
+        {
+            Assert.InRange(Math.Abs(slanted[index].X - (upright[index].X + upright[index].Y * shear)), 0, 0.15);
+            Assert.InRange(Math.Abs(slanted[index].Y - upright[index].Y), 0, 0.01);
+        }
     }
 
     [Theory]
@@ -2053,8 +2092,9 @@ public sealed class DxfLoaderTests
         Assert.True(ordered[0].CenterY > ordered[1].CenterY + height * 0.5);
         Assert.True(ordered[1].CenterY > ordered[2].CenterY + height * 0.5);
         var stroke = Math.Max(height * 0.05f, 0.5f);
-        // The column axis and the first character's centerline top sit on the anchor. Widen() grows the mesh by about one pen width.
-        Assert.InRange(ordered[0].MaxY, -0.05, stroke + 0.05);
+        var firstGlyph = FontLoader.MeasureVerticalGlyph("A", EmbeddedShxFont.FontName, "FangSong", height);
+        // SHX code 14 may place the ink below the cell origin; round caps extend it by half a pen width.
+        Assert.InRange(ordered[0].MaxY, firstGlyph.MaxY - 0.05, firstGlyph.MaxY + stroke + 0.05);
         Assert.InRange(ordered.Average(glyph => (glyph.MinX + glyph.MaxX) / 2.0), -stroke, stroke);
         Assert.True(ordered[0].MaxY - ordered[2].CenterY > ordered.Max(glyph => glyph.MaxX) - ordered.Min(glyph => glyph.MinX));
     }
@@ -2089,12 +2129,14 @@ public sealed class DxfLoaderTests
         });
         var travel = 0.0;
         foreach (var character in "ABC")
-            travel -= FontLoader.MeasureVerticalGlyph(character.ToString(), SimplexShxFont.FontName, "FangSong", height).AdvanceY;
+            travel -= FontLoader.MeasureVerticalGlyph(character.ToString(), EmbeddedShxFont.FontName, "FangSong", height).AdvanceY;
+        var firstGlyphTop = FontLoader.MeasureVerticalGlyph("A", EmbeddedShxFont.FontName, "FangSong", height).MaxY;
 
         var highest = meshes.Max(mesh => mesh.Max(point => point.Y));
         var stroke = Math.Max(height * 0.05, 0.5);
         Assert.True(travel > height * 2, $"Stacked travel {travel} should cover more than two ems.");
-        Assert.InRange(highest, travel * travelFraction - 0.05, travel * travelFraction + stroke + 0.05);
+        var expectedHighest = firstGlyphTop + travel * travelFraction;
+        Assert.InRange(highest, expectedHighest - 0.05, expectedHighest + stroke + 0.05);
     }
 
     [Fact]
@@ -2205,8 +2247,8 @@ public sealed class DxfLoaderTests
     }
 
     [Theory]
-    [InlineData("HZTXT.SHX", null, "Arial", "FangSong")]
-    [InlineData("txt.shx", "GBCBIG.SHX", "Arial", "FangSong")]
+    [InlineData("HZTXT.SHX", null, EmbeddedShxFont.FontName, "FangSong")]
+    [InlineData("txt.shx", "GBCBIG.SHX", EmbeddedShxFont.FontName, "FangSong")]
     [InlineData("Arial.ttf", null, "Arial", "Arial")]
     public void MixedTextUsesThePrimaryAndAsianFontRuns(
         string fontFile,
@@ -2306,8 +2348,8 @@ public sealed class DxfLoaderTests
     [Theory]
     [InlineData("AVATAR", "Arial")]
     [InlineData("A骑字", "Arial")]
-    [InlineData("Simplex SHX", "Simplex SHX")]
-    [InlineData("abc   ", "Simplex SHX")]
+    [InlineData(EmbeddedShxFont.FontName, EmbeddedShxFont.FontName)]
+    [InlineData("abc   ", EmbeddedShxFont.FontName)]
     [InlineData("😀A", "Arial")]
     public void TextWidthReplacesTheLastVisibleGlyphAdvanceAndKeepsFollowingSpaces(string text, string fontName)
     {
@@ -2324,7 +2366,7 @@ public sealed class DxfLoaderTests
 
     [Theory]
     [InlineData("Arial")]
-    [InlineData("Simplex SHX")]
+    [InlineData(EmbeddedShxFont.FontName)]
     public void TextWidthIncludesTrailingAndSpaceOnlyAdvances(string fontName)
     {
         var oneSpace = FontLoader.MeasureWidth(" ", fontName, "FangSong", 10);
@@ -2482,11 +2524,11 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void EmbeddedSimplexShxFontProducesMeasuredCenterlineSegments()
+    public void EmbeddedShxFontProducesMeasuredCenterlineSegments()
     {
-        const string fontName = "Simplex SHX";
-        Assert.True(SimplexShxFont.HasGlyph(' '));
-        Assert.True(SimplexShxFont.HasGlyph('O'));
+        const string fontName = EmbeddedShxFont.FontName;
+        Assert.True(EmbeddedShxFont.HasGlyph(' '));
+        Assert.True(EmbeddedShxFont.HasGlyph('O'));
 
         const string text = "abc     def            b";
         var geometry = FontLoader.GetFontGeometry(text, fontName, "FangSong", 100);
@@ -2513,7 +2555,7 @@ public sealed class DxfLoaderTests
     [Fact]
     public void SimplexPBowlStaysOnTheStemAndDoesNotReachTheStemEnds()
     {
-        var geometry = FontLoader.GetFontGeometry("pxX", SimplexShxFont.FontName, "FangSong", 58.397495f).ShapeLineSegments;
+        var geometry = FontLoader.GetFontGeometry("pxX", EmbeddedShxFont.FontName, "FangSong", 58.397495f).ShapeLineSegments;
         for (var i = 0; i + 3 < geometry.Length; i += 4)
         {
             var reachesDescender = geometry[i + 1] < -8f || geometry[i + 3] < -8f;

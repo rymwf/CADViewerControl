@@ -22,7 +22,6 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\Fonts\simplex.shx" LogicalName="CadViewer3D.Load.simplex.shx" />
     <EmbeddedResource Include="Resources\Fonts\ltypeshp.shx" LogicalName="CadViewer3D.Load.ltypeshp.shx" />
-    <None Update="Resources\Fonts\THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

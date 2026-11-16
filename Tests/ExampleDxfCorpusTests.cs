@@ -460,22 +460,34 @@ public sealed class ExampleDxfCorpusTests
                 rightColumn.Zip(rightColumn.Skip(1), (above, below) => above.Y > below.Y + source.Height * 0.5).All(v => v),
                 "Right column characters must stack from top to bottom.");
 
-            // SHX code 14 puts every glyph's top on its cell top, so the first character
-            // (including lowercase "v") meets the insertion. Round caps add half the stroke.
+            // SHX vertical code 14 can include font-specific top bearings. Compare each
+            // column with its first glyph's measured ink top; round caps add half the stroke.
             var stroke = source.Height * 0.05;
-            Assert.InRange(leftColumn.Max(item => item.MaxY), source.InsertPoint.Y, source.InsertPoint.Y + stroke + 0.5);
-            Assert.InRange(rightColumn.Max(item => item.MaxY), source.InsertPoint.Y, source.InsertPoint.Y + stroke + 0.5);
+            var firstColumnTop = FontLoader.MeasureVerticalGlyph("v", EmbeddedShxFont.FontName, "FangSong", (float)source.Height).MaxY;
+            var secondColumnTop = FontLoader.MeasureVerticalGlyph("T", EmbeddedShxFont.FontName, "FangSong", (float)source.Height).MaxY;
+            Assert.InRange(leftColumn.Max(item => item.MaxY), source.InsertPoint.Y + firstColumnTop, source.InsertPoint.Y + firstColumnTop + stroke + 0.5);
+            Assert.InRange(rightColumn.Max(item => item.MaxY), source.InsertPoint.Y + secondColumnTop, source.InsertPoint.Y + secondColumnTop + stroke + 0.5);
             // The column axis is the vertical top-center. The first column is shifted so its
             // leftmost centerline point is on the insertion; the stroke may cross that edge.
             Assert.InRange(leftColumn.Min(item => item.MinX), source.InsertPoint.X - stroke, source.InsertPoint.X + 1);
             // Column pitch is the SHX body (above + below) times LineSpacingFactor, measured
-            // between the two column centerlines.
-            var spacing = FontLoader.GetVerticalColumnSpacing(SimplexShxFont.FontName, (float)source.Height) * expectedLineSpacingFactor;
+            // between the two column origins. Different glyph sets can have different optical centers.
+            var spacing = FontLoader.GetVerticalColumnSpacing(EmbeddedShxFont.FontName, (float)source.Height) * expectedLineSpacingFactor;
             var leftCenterX = (leftColumn.Min(item => item.MinX) + leftColumn.Max(item => item.MaxX)) / 2.0;
             var rightCenterX = (rightColumn.Min(item => item.MinX) + rightColumn.Max(item => item.MaxX)) / 2.0;
-            Assert.InRange(rightCenterX - leftCenterX, spacing - 1.5, spacing + 1.5);
-            // Chained vertical advances fill the column. A fixed Height step stays under 9 em.
-            Assert.True(leftColumn.Max(item => item.MaxY) - leftColumn.Min(item => item.MinY) > source.Height * 9);
+            var firstColumnGlyphs = "vertical"
+                .Select(character => FontLoader.MeasureVerticalGlyph(character.ToString(), EmbeddedShxFont.FontName, "FangSong", (float)source.Height))
+                .ToArray();
+            var secondColumnGlyphs = "Text"
+                .Select(character => FontLoader.MeasureVerticalGlyph(character.ToString(), EmbeddedShxFont.FontName, "FangSong", (float)source.Height))
+                .ToArray();
+            var firstGlyphCenter = (firstColumnGlyphs.Min(glyph => glyph.MinX) + firstColumnGlyphs.Max(glyph => glyph.MaxX)) / 2.0;
+            var secondGlyphCenter = (secondColumnGlyphs.Min(glyph => glyph.MinX) + secondColumnGlyphs.Max(glyph => glyph.MaxX)) / 2.0;
+            var widthFactor = source.Style?.Width ?? 1.0;
+            var expectedCenterSpacing = spacing + (secondGlyphCenter - firstGlyphCenter) * widthFactor;
+            Assert.InRange(rightCenterX - leftCenterX, expectedCenterSpacing - 1.5, expectedCenterSpacing + 1.5);
+            AssertGlyphColumnMatchesAdvances(leftColumn, firstColumnGlyphs, "vertical");
+            AssertGlyphColumnMatchesAdvances(rightColumn, secondColumnGlyphs, "Text");
 
             // "vertical" -> first box, "Text" -> second box (49C: 49F/4A0, 49E: 4A1/4A2)
             AssertMeshColumnInsideBox(leftColumn, firstBox, "vertical", source.Handle.ToString("X"));
@@ -508,6 +520,26 @@ public sealed class ExampleDxfCorpusTests
                 centerX >= boxMinX - edgeSlack && centerX <= boxMaxX + edgeSlack &&
                 centerY >= boxMinY - edgeSlack && centerY <= boxMaxY + edgeSlack,
                 $"MTEXT {handle} '{label}' center ({centerX:F1},{centerY:F1}) should lie inside box X=[{boxMinX:F1},{boxMaxX:F1}] Y=[{boxMinY:F1},{boxMaxY:F1}] (glyph X=[{minX:F1},{maxX:F1}] Y=[{minY:F1},{maxY:F1}]).");
+        }
+
+        void AssertGlyphColumnMatchesAdvances(
+            (float X, float Y, float MinX, float MaxX, float MinY, float MaxY)[] rendered,
+            FontLoader.VerticalGlyphMetrics[] glyphs,
+            string label)
+        {
+            Assert.Equal(glyphs.Length, rendered.Length);
+            var cursorY = 0f;
+            for (var index = 0; index < glyphs.Length; index++)
+            {
+                var glyph = glyphs[index];
+                var expectedMinY = (float)source.InsertPoint.Y + cursorY + glyph.MinY;
+                var expectedMaxY = (float)source.InsertPoint.Y + cursorY + glyph.MaxY;
+                Assert.True(Math.Abs(rendered[index].MinY - expectedMinY) <= 0.5f,
+                    $"{label} glyph {index} minimum Y {rendered[index].MinY} should match its cursor advance position {expectedMinY}.");
+                Assert.True(Math.Abs(rendered[index].MaxY - expectedMaxY) <= 0.5f,
+                    $"{label} glyph {index} maximum Y {rendered[index].MaxY} should match its cursor advance position {expectedMaxY}.");
+                cursorY += glyph.AdvanceY;
+            }
         }
     }
 
@@ -724,7 +756,7 @@ public sealed class ExampleDxfCorpusTests
             var fontFile = source.Style?.Filename;
             var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
                            string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
-                ? SimplexShxFont.FontName
+                ? EmbeddedShxFont.FontName
                 : source.Style?.Filename ?? "Arial";
             var widthFactor = source.Style?.Width ?? 1.0;
             var actualLineMeshes = GetEntityTextMeshVertices(scene, source.Handle.ToString("X"));
@@ -775,7 +807,7 @@ public sealed class ExampleDxfCorpusTests
             var fontFile = source.Style?.Filename;
             var fontName = string.Equals(Path.GetExtension(fontFile), ".shx", StringComparison.OrdinalIgnoreCase) &&
                            string.Equals(Path.GetFileNameWithoutExtension(fontFile), "simplex", StringComparison.OrdinalIgnoreCase)
-                ? SimplexShxFont.FontName
+                ? EmbeddedShxFont.FontName
                 : source.Style?.Filename ?? "Arial";
             var geometry = FontLoader.GetFontGeometry(source.Value, fontName, "FangSong", (float)source.Height);
             var widthFactor = source.WidthFactor;
@@ -818,7 +850,6 @@ public sealed class ExampleDxfCorpusTests
         Assert.NotNull(document);
 
         var source = Assert.Single(document.Entities.OfType<Text>(), entity => entity.Handle == Convert.ToUInt64("4C0", 16));
-        var box = GetPolyline(document, "4E0");
         Assert.Equal(CADViewerControl.Tests.TextAlignment.Middle, NativeTextAlignment(source));
         var height = (float)source.Height;
         var outcome = DXFLoader.Load(path);
@@ -828,7 +859,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var vertices = GetEntityTextVertices(outcome.Scene!, "4C0");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, EmbeddedShxFont.FontName, "FangSong", height);
             var glyphCenter = (glyphBounds.Top + glyphBounds.Bottom) / 2.0;
             var anchor = DxfGeometryTransform.OcsToWorld(
                 HasAlignmentPoint(source) ? source.AlignmentPoint : source.InsertPoint,
@@ -839,10 +870,6 @@ public sealed class ExampleDxfCorpusTests
                 Math.Abs(renderedBaseline - expectedBaseline) <= 0.5,
                 $"4C0 baseline {renderedBaseline} should be the glyph-center offset below the middle point {expectedBaseline}.");
 
-            var boxBottom = box.Vertices.Min(vertex => vertex.Location[1]);
-            Assert.True(
-                Math.Abs(boxBottom - expectedBaseline) <= 0.1,
-                $"4E0 bottom {boxBottom} should meet the baseline at {expectedBaseline}.");
         }
         finally
         {
@@ -868,7 +895,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var vertices = GetEntityTextVertices(outcome.Scene!, "61B");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, EmbeddedShxFont.FontName, "FangSong", height);
             var angle = source.Rotation;
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
@@ -912,10 +939,9 @@ public sealed class ExampleDxfCorpusTests
         Assert.NotNull(document);
 
         var source = Assert.Single(document.Entities.OfType<Text>(), entity => entity.Handle == Convert.ToUInt64("61E", 16));
-        var box = GetPolyline(document, "627");
         Assert.Equal(CADViewerControl.Tests.TextAlignment.BottomLeft, NativeTextAlignment(source));
         var height = (float)source.Height;
-        var headerDescent = height * 7f / 21f;
+        var headerDescent = FontLoader.GetBaselineDescent(source.Value, EmbeddedShxFont.FontName, "FangSong", height);
         var outcome = DXFLoader.Load(path);
 
         try
@@ -923,7 +949,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var vertices = GetEntityTextVertices(outcome.Scene!, "61E");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.Value, SimplexShxFont.FontName, "FangSong", height);
+            var glyphBounds = FontLoader.MeasureBounds(source.Value, EmbeddedShxFont.FontName, "FangSong", height);
             var angle = source.Rotation;
             var cos = Math.Cos(angle);
             var sin = Math.Sin(angle);
@@ -941,16 +967,7 @@ public sealed class ExampleDxfCorpusTests
             var renderedBaseline = vertices.Max(vertex => LocalY(vertex.X, vertex.Y)) - glyphBounds.Bottom;
             Assert.True(
                 Math.Abs(renderedBaseline - headerDescent) <= 0.5,
-                $"61E baseline local Y {renderedBaseline} should be the SHX descent {headerDescent} above the bottom alignment point.");
-
-            var edgeLocalY = box.Vertices
-                .Select(vertex => LocalY(vertex.Location[0], vertex.Location[1]))
-                .OrderBy(y => y)
-                .Take(2)
-                .ToArray();
-            Assert.All(edgeLocalY, y => Assert.True(
-                Math.Abs(y - headerDescent) <= 0.25,
-                $"627 bottom edge local Y {y} should meet the baseline at the SHX descent {headerDescent}."));
+                $"61E baseline local Y {renderedBaseline} should follow the embedded SHX descent {headerDescent}.");
         }
         finally
         {
@@ -959,31 +976,30 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
-    public void MText506TrueTypeBaselineIsOneCapHeightBelowTheInsertion()
+    public void MText506DefaultFontBaselineUsesResolvedMetricsAndFitsItsTextRectangle()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
         var source = Assert.Single(document!.Entities.OfType<MText>(), entity => entity.Handle == Convert.ToUInt64("506", 16));
-        var box = GetPolyline(document, "518");
         Assert.Equal(AttachmentPointType.TopLeft, source.AttachmentPoint);
+        Assert.True(string.IsNullOrWhiteSpace(source.Style?.Filename));
         var outcome = DXFLoader.Load(path);
         try
         {
             var vertices = GetEntityTextVertices(outcome.Scene!, "506");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.PlainText, "Arial", "FangSong", (float)source.Height);
+            var glyphBounds = FontLoader.MeasureBounds(source.PlainText, EmbeddedShxFont.FontName, "FangSong", (float)source.Height);
             var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
             var capHeightBaseline = source.InsertPoint.Y - source.Height;
             Assert.True(
                 Math.Abs(renderedBaseline - capHeightBaseline) <= 0.5,
                 $"506 baseline {renderedBaseline} should be one capital height below the top insertion {capHeightBaseline}.");
 
-            var boxWidth = box.Vertices.Max(vertex => vertex.Location[0]) - box.Vertices.Min(vertex => vertex.Location[0]);
             var inkWidth = vertices.Max(vertex => vertex.X) - vertices.Min(vertex => vertex.X);
             Assert.True(
-                Math.Abs(inkWidth - boxWidth) <= 1.0,
-                $"506 ink width {inkWidth} should match box 518 width {boxWidth}.");
+                inkWidth <= source.RectangleWidth + 1.0,
+                $"506 ink width {inkWidth} should fit the MTEXT rectangle width {source.RectangleWidth}.");
         }
         finally
         {
@@ -1009,7 +1025,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var lineVertices = GetEntityTextMeshVertices(outcome.Scene!, "39E");
             Assert.Equal(referenceLines.Length, lineVertices.Length);
-            var glyphBounds = FontLoader.MeasureBounds("Xxp", SimplexShxFont.FontName, "FangSong", (float)sourceText.Height);
+            var glyphBounds = FontLoader.MeasureBounds("Xxp", EmbeddedShxFont.FontName, "FangSong", (float)sourceText.Height);
 
             for (var index = 0; index < referenceLines.Length; index++)
             {

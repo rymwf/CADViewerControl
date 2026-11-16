@@ -6,11 +6,11 @@ using System.Text;
 
 namespace CadViewer3D.Load;
 
-internal static class SimplexShxFont
+internal static class EmbeddedShxFont
 {
-    internal const string FontName = "Simplex SHX";
+    internal const string FontName = "Embedded SHX";
 
-    // This engine currently ships one shape file. Layout asks CanRender instead of naming the family.
+    // The bundled SHX resource is a generic fallback for drawing styles whose fonts are unavailable.
     internal static bool CanRender(string? fontName) =>
         !string.IsNullOrEmpty(fontName) &&
         string.Equals(fontName, FontName, StringComparison.OrdinalIgnoreCase);
@@ -106,18 +106,18 @@ internal static class SimplexShxFont
 
     private static FontData Load()
     {
-        using var stream = typeof(SimplexShxFont).Assembly.GetManifestResourceStream(ResourceName)
+        using var stream = typeof(EmbeddedShxFont).Assembly.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidDataException($"Embedded SHX font resource '{ResourceName}' was not found.");
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         var data = buffer.ToArray();
         var signature = Encoding.ASCII.GetBytes("AutoCAD-86 unifont 1.0");
         if (data.Length < 0x18 || !data.AsSpan(0, signature.Length).SequenceEqual(signature))
-            throw new InvalidDataException("The embedded Simplex font is not a supported SHX unifont file.");
+            throw new InvalidDataException("The embedded SHX font is not a supported unifont file.");
 
         var reader = new ByteReader(data, 0x18);
         if (reader.ReadByte() != 0x1A)
-            throw new InvalidDataException("The embedded Simplex font has an invalid SHX signature byte.");
+            throw new InvalidDataException("The embedded SHX font has an invalid signature byte.");
 
         reader.Skip(6);
         _ = reader.ReadNullTerminatedBytes();
@@ -128,7 +128,7 @@ internal static class SimplexShxFont
         _ = reader.ReadByte(); // Embedding flag.
         reader.Skip(1);
         if (above == 0)
-            throw new InvalidDataException("The embedded Simplex font has an invalid cap height.");
+            throw new InvalidDataException("The embedded SHX font has an invalid cap height.");
 
         var shapes = new Dictionary<int, int[]>();
         while (reader.HasData)
@@ -143,7 +143,7 @@ internal static class SimplexShxFont
         }
 
         if (shapes.Count == 0)
-            throw new InvalidDataException("The embedded Simplex font contains no glyphs.");
+            throw new InvalidDataException("The embedded SHX font contains no glyphs.");
         return new FontData(above, below, shapes);
     }
 
@@ -274,7 +274,7 @@ internal static class SimplexShxFont
         private void EnsureAvailable(int count)
         {
             if (count < 0 || position > data.Length - count)
-                throw new InvalidDataException("The embedded Simplex SHX file is truncated.");
+                throw new InvalidDataException("The embedded SHX file is truncated.");
         }
     }
 
