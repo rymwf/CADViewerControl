@@ -204,7 +204,7 @@ namespace CadViewer3D.Load
 
         private static BlockTemplate BuildBlockTemplate(BlockRecord block, LoadContext context)
         {
-            var bakeScene = new SceneGraph();
+            var bakeScene = new SceneGraph { FillMode = context.FillMode };
             var bakeIssues = new List<DxfLoadIssue>();
             // Nested inserts reuse the parent cache so each block definition is baked once.
             var bakeContext = new LoadContext(
@@ -214,6 +214,7 @@ namespace CadViewer3D.Load
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
                 context.XClipFilters);
+            bakeContext.FillMode = context.FillMode;
             bakeContext.ApplySortEntitiesTable = context.ApplySortEntitiesTable;
             bakeContext.CaptureBlockStyleInheritance = true;
 

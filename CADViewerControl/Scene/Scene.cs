@@ -21,6 +21,9 @@ namespace CadViewer3D.Scene
         /// <summary>DXF $PDSIZE value used by point entities in this scene.</summary>
         internal float PointDisplaySize { get; set; }
 
+        /// <summary>DXF $FILLMODE value controlling filled 2D entities while loading.</summary>
+        internal bool FillMode { get; set; } = true;
+
         public AABB AABB = new AABB();
 
         private Dictionary<string, Layer>? layerIndex;

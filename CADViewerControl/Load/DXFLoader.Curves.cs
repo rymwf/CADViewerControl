@@ -361,7 +361,8 @@ namespace CadViewer3D.Load
             var segmentCount = polyline.IsClosed ? vertices.Length : vertices.Length - 1;
             var layer = GetLayer(scene, styleSource.Layer?.Name);
             var centerline = new List<GpuVector3>();
-            var fill = new List<GpuVector3>();
+            var fill = scene.FillMode ? new List<GpuVector3>() : null;
+            var outline = scene.FillMode ? null : new List<GpuVector3>();
             var loaded = false;
 
             void FlushCenterline()
@@ -398,12 +399,22 @@ namespace CadViewer3D.Load
                 {
                     var previous = samples[sampleIndex - 1];
                     var current = samples[sampleIndex];
-                    AppendWideQuad(fill, polyline.Normal, polyline.Elevation, previous, current, start.StartWidth, start.EndWidth);
+                    AppendWideQuad(
+                        fill,
+                        outline,
+                        polyline.Normal,
+                        polyline.Elevation,
+                        previous,
+                        current,
+                        start.StartWidth,
+                        start.EndWidth,
+                        isSegmentStart: sampleIndex == 1,
+                        isSegmentEnd: sampleIndex == samples.Count - 1);
                 }
             }
 
             FlushCenterline();
-            if (fill.Count >= 3)
+            if (fill is { Count: >= 3 })
             {
                 loaded |= AddTriangles(
                     scene,
@@ -413,6 +424,8 @@ namespace CadViewer3D.Load
                     keepFilledInWireframe: true,
                     generateMeshEdges: false);
             }
+            if (outline is { Count: >= 2 })
+                loaded |= AddLineSegments(scene, layer, outline, styleSource);
 
             return loaded;
         }
@@ -492,13 +505,16 @@ namespace CadViewer3D.Load
         }
 
         private static void AppendWideQuad(
-            List<GpuVector3> fill,
+            List<GpuVector3>? fill,
+            List<GpuVector3>? outline,
             XYZ normal,
             double elevation,
             RibbonSample previous,
             RibbonSample current,
             double startWidth,
-            double endWidth)
+            double endWidth,
+            bool isSegmentStart,
+            bool isSegmentEnd)
         {
             var previousHalf = (startWidth + (endWidth - startWidth) * previous.Parameter) * 0.5;
             var currentHalf = (startWidth + (endWidth - startWidth) * current.Parameter) * 0.5;
@@ -513,12 +529,38 @@ namespace CadViewer3D.Load
                 (bLeft, bRight) = (bRight, bLeft);
             }
 
-            fill.Add(Map(aRight, normal, elevation));
-            fill.Add(Map(bRight, normal, elevation));
-            fill.Add(Map(bLeft, normal, elevation));
-            fill.Add(Map(aRight, normal, elevation));
-            fill.Add(Map(bLeft, normal, elevation));
-            fill.Add(Map(aLeft, normal, elevation));
+            var mappedARight = Map(aRight, normal, elevation);
+            var mappedBRight = Map(bRight, normal, elevation);
+            var mappedBLeft = Map(bLeft, normal, elevation);
+            var mappedALeft = Map(aLeft, normal, elevation);
+
+            if (fill != null)
+            {
+                fill.Add(mappedARight);
+                fill.Add(mappedBRight);
+                fill.Add(mappedBLeft);
+                fill.Add(mappedARight);
+                fill.Add(mappedBLeft);
+                fill.Add(mappedALeft);
+            }
+
+            if (outline != null)
+            {
+                if (isSegmentStart)
+                    AddOutlineSegment(mappedARight, mappedALeft);
+                AddOutlineSegment(mappedARight, mappedBRight);
+                AddOutlineSegment(mappedBLeft, mappedALeft);
+                if (isSegmentEnd)
+                    AddOutlineSegment(mappedBRight, mappedBLeft);
+            }
+
+            void AddOutlineSegment(GpuVector3 start, GpuVector3 end)
+            {
+                if ((end - start).LengthSquared <= 1e-12f)
+                    return;
+                outline!.Add(start);
+                outline.Add(end);
+            }
         }
 
         private static XY Offset(RibbonSample sample, double signedHalfWidth)

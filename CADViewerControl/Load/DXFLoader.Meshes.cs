@@ -90,10 +90,55 @@ namespace CadViewer3D.Load
             var second = Map(new XY(solid.SecondCorner.X, solid.SecondCorner.Y), solid.Normal, solid.SecondCorner.Z);
             var third = Map(new XY(solid.ThirdCorner.X, solid.ThirdCorner.Y), solid.Normal, solid.ThirdCorner.Z);
             var fourth = Map(new XY(solid.FourthCorner.X, solid.FourthCorner.Y), solid.Normal, solid.FourthCorner.Z);
-            var points = new List<GpuVector3> { first, second, third };
-            if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
-                points.AddRange([second, third, fourth]);
-            return AddTriangles(scene, GetLayer(scene, solid.Layer?.Name), points, solid, context: context);
+            var layer = GetLayer(scene, solid.Layer?.Name);
+            var loaded = false;
+
+            if (scene.FillMode)
+            {
+                var triangles = new List<GpuVector3> { first, second, third };
+                if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
+                    triangles.AddRange([second, third, fourth]);
+                loaded |= AddTriangles(
+                    scene,
+                    layer,
+                    triangles,
+                    solid,
+                    generateMeshEdges: false,
+                    context: context);
+            }
+
+            // DXF SOLID/TRACE corner codes are ordered 10, 11, 12, 13, but the
+            // perimeter walks 10 -> 11 -> 13 -> 12. The 11 -> 12 shared fill
+            // diagonal is not an entity edge. Three-corner SOLIDs repeat corner 12
+            // as corner 13, so the degenerate fourth edge is omitted.
+            var perimeter = new List<GpuVector3>(8);
+            AddBoundaryEdge(first, second);
+            AddBoundaryEdge(second, fourth);
+            AddBoundaryEdge(fourth, third);
+            AddBoundaryEdge(third, first);
+            loaded |= AddLineSegments(scene, layer, perimeter, solid);
+            return loaded;
+
+            void AddBoundaryEdge(GpuVector3 start, GpuVector3 end)
+            {
+                if ((end - start).LengthSquared <= 1e-12f)
+                    return;
+
+                for (var index = 0; index < perimeter.Count; index += 2)
+                {
+                    var existingStart = perimeter[index];
+                    var existingEnd = perimeter[index + 1];
+                    if ((SameMappedPoint(start, existingStart) && SameMappedPoint(end, existingEnd)) ||
+                        (SameMappedPoint(start, existingEnd) && SameMappedPoint(end, existingStart)))
+                        return;
+                }
+
+                perimeter.Add(start);
+                perimeter.Add(end);
+            }
+
+            static bool SameMappedPoint(GpuVector3 left, GpuVector3 right) =>
+                (left - right).LengthSquared <= 1e-12f;
         }
 
         private static bool AddEntity(SceneGraph scene, Mesh dxfMesh, LoadContext context)

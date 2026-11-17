@@ -57,6 +57,7 @@ namespace CadViewer3D.Load
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal bool ApplySortEntitiesTable { get; set; }
+            internal bool FillMode { get; set; } = true;
             internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
             internal Entity? CurrentSourceEntity { get; set; }
             internal bool CaptureBlockStyleInheritance { get; set; }
@@ -429,6 +430,7 @@ namespace CadViewer3D.Load
                 scene.PointDisplayMode = document.Header.PointDisplayMode;
                 var pointDisplaySize = document.Header.PointDisplaySize;
                 scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
+                scene.FillMode = document.Header.FillMode;
 
                 var xclipFilters = ReadXClipFilters(file, cancellationToken);
                 // ACadSharp stores ATTRIB and SEQEND as owned entities in the model-space collection;
@@ -488,6 +490,7 @@ namespace CadViewer3D.Load
                     issues,
                     cancellationToken,
                     xclipFilters: xclipFilters);
+                context.FillMode = scene.FillMode;
                 context.ApplySortEntitiesTable = applySortEntitiesTable;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 

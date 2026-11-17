@@ -4931,6 +4931,321 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FillModeControlsSolidFillAndKeepsOnlyTheFourSourceBoundaryEdges(bool fillMode)
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = fillMode;
+            document.Entities.Add(new Solid(
+                new XYZ(0, 0, 0),
+                new XYZ(10, 0, 0),
+                new XYZ(0, 10, 0),
+                new XYZ(10, 10, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var fills = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
+            var lines = Assert.Single(geometries, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+
+            Assert.Equal(fillMode ? 1 : 0, fills.Length);
+            Assert.Equal(8u, lines.vertexCount);
+            if (fillMode)
+            {
+                Assert.Equal(6u, fills[0].vertexCount);
+                Assert.Equal(GeometryEdgePolicy.Suppress, fills[0].RenderState.EdgePolicy);
+            }
+
+            var points = MeshPoints(scene, lines);
+            Assert.True(ContainsSegment(points, 0, 0, 10, 0));
+            Assert.True(ContainsSegment(points, 10, 0, 10, 10));
+            Assert.True(ContainsSegment(points, 10, 10, 0, 10));
+            Assert.True(ContainsSegment(points, 0, 10, 0, 0));
+            Assert.False(ContainsSegment(points, 10, 0, 0, 10));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        static bool ContainsSegment(IReadOnlyList<GpuVector3> points, float x1, float y1, float x2, float y2)
+        {
+            for (var index = 0; index + 1 < points.Count; index += 2)
+            {
+                if (Nearly(points[index], x1, y1) && Nearly(points[index + 1], x2, y2) ||
+                    Nearly(points[index], x2, y2) && Nearly(points[index + 1], x1, y1))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+
+    [Fact]
+    public void MissingFillModeHeaderKeepsTheEnabledDefault()
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            document.Entities.Add(new Solid(
+                new XYZ(0, 0, 0),
+                new XYZ(10, 0, 0),
+                new XYZ(0, 10, 0),
+                new XYZ(10, 10, 0)));
+        });
+
+        try
+        {
+            var lines = File.ReadAllLines(path).ToList();
+            var fillModeIndex = Enumerable.Range(0, Math.Max(0, lines.Count - 3))
+                .Where(index => lines[index].Trim() == "9" && lines[index + 1].Trim() == "$FILLMODE")
+                .Select(index => index)
+                .FirstOrDefault(-1);
+            Assert.True(fillModeIndex >= 0, "The test DXF did not serialize its $FILLMODE header variable.");
+            lines.RemoveRange(fillModeIndex, 4);
+            File.WriteAllLines(path, lines, Encoding.ASCII);
+
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Assert.True(scene.FillMode);
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ThreeCornerSolidHasThreeNondegenerateBoundaryEdges()
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            document.Entities.Add(new Solid(
+                new XYZ(0, 0, 0),
+                new XYZ(10, 0, 0),
+                new XYZ(0, 10, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+
+            Assert.Equal(6u, line.vertexCount);
+            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FillModeControlsSolidAndPatternHatchGeometry(bool fillMode)
+    {
+        var solidBoundary = new DxfTestPolyline2D(
+            new[] { new XY(0, 0), new XY(10, 0), new XY(10, 10), new XY(0, 10) },
+            true);
+        var patternBoundary = new DxfTestPolyline2D(
+            new[] { new XY(20, 0), new XY(30, 0), new XY(30, 10), new XY(20, 10) },
+            true);
+        var independentBoundary = new DxfTestPolyline2D(
+            new[] { new XY(40, 0), new XY(50, 0), new XY(50, 10), new XY(40, 10) },
+            true);
+        var pattern = new HatchPattern("FILLMODE_TEST", [new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new XY(20, 0),
+            Delta = new XY(0, 5)
+        }]);
+        var path = Save(document =>
+        {
+            document.Header.FillMode = fillMode;
+            document.Entities.Add(new Hatch(
+                HatchPattern.Solid,
+                [new HatchBoundaryPath(new EntityObject[] { solidBoundary })],
+                false));
+            document.Entities.Add(new Hatch(
+                pattern,
+                [new HatchBoundaryPath(new EntityObject[] { patternBoundary })],
+                false));
+            document.Entities.Add(independentBoundary);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+
+            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles));
+            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines));
+            Assert.Contains(geometries, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FillModeControlsWidePolylineFillAndPreservesItsWidthBounds(bool fillMode)
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = fillMode;
+            document.Entities.Add(new DxfTestPolyline2D(
+            [
+                new DxfTestPolyline2DVertex(0, 0) { StartWidth = 6, EndWidth = 2 },
+                new DxfTestPolyline2DVertex(10, 0)
+            ]));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var triangles = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
+            var lines = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines).ToArray();
+
+            Assert.Equal(fillMode, triangles.Length > 0);
+            Assert.Equal(fillMode, lines.Length == 0);
+            var points = fillMode
+                ? triangles.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray()
+                : lines.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+            Assert.Contains(points, point => Nearly(point, 0, 3));
+            Assert.Contains(points, point => Nearly(point, 0, -3));
+            Assert.Contains(points, point => Nearly(point, 10, 1));
+            Assert.Contains(points, point => Nearly(point, 10, -1));
+            if (!fillMode)
+                Assert.Equal(8, points.Length);
+            else
+                Assert.Equal(40, TriangleArea(points), 3);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void FillModeDisabledWidePolylineOutlineUsesExistingBulgeOffsets()
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            document.Entities.Add(new DxfTestPolyline2D(
+            [
+                new DxfTestPolyline2DVertex(0, -10, 1) { StartWidth = 4, EndWidth = 4 },
+                new DxfTestPolyline2DVertex(0, 10)
+            ]));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var points = MeshPoints(scene, line);
+
+            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.InRange(points.Min(point => point.X), -0.05, 0.05);
+            Assert.InRange(points.Max(point => point.X), 11.65, 12.05);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void FillModePropagatesIntoBlockTemplates()
+    {
+        var block = new DxfTestBlock("FillModeSolidBlock");
+        block.Entities.Add(new Solid(
+            new XYZ(0, 0, 0),
+            new XYZ(10, 0, 0),
+            new XYZ(0, 10, 0),
+            new XYZ(10, 10, 0)));
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            Assert.Equal(8u, line.vertexCount);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FillModeDoesNotGateFace3DFill(bool fillMode)
+    {
+        var path = Save(document =>
+        {
+            document.Header.FillMode = fillMode;
+            document.Entities.Add(new DxfTestFace3D(
+                new XYZ(0, 0, 0),
+                new XYZ(10, 0, 0),
+                new XYZ(0, 10, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.IsFace3DFill);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void WidePolylineTaperIsAFilledTrapezoid()
     {
@@ -5263,7 +5578,9 @@ public sealed class DxfLoaderTests
             }
         }
         var path = Path.Combine(Path.GetTempPath(), $"cadviewer-{Guid.NewGuid():N}.dxf");
-        DxfWriter.Write(path, document);
+        var writerConfiguration = new DxfWriterConfiguration();
+        writerConfiguration.AddHeaderVariable("$FILLMODE");
+        DxfWriter.Write(path, document, configuration: writerConfiguration);
         return path;
     }
 

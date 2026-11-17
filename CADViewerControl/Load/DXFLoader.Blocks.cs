@@ -30,6 +30,11 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Hatch hatch, LoadContext context)
         {
+            // FILLMODE controls all HATCH fill geometry, including solid fills and pattern strokes.
+            // Boundary paths clip the HATCH; they are not independent visible edges.
+            if (!scene.FillMode)
+                return true;
+
             var contours = new List<List<PointF>>();
             var hasOutermostLoops = hatch.Paths.Any(path => path.Flags.HasFlag(BoundaryPathFlags.Outermost));
             foreach (var boundary in hatch.Paths)
