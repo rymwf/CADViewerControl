@@ -267,6 +267,157 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, 0f, 0.125f, 40)]
+    [InlineData(VisualStyle.Wireframe, 0f, 0.125f, 40)]
+    [InlineData(VisualStyle.TwoDWireframe, 0f, 0.25f, 40)]
+    [InlineData(VisualStyle.TwoDWireframe, -5f, 0.25f, 40)]
+    [InlineData(VisualStyle.TwoDWireframe, 5f, 0.125f, 40)]
+    [InlineData(VisualStyle.TwoDWireframe, 5f, 0.25f, 20)]
+    public void SamplePointMarkersKeepCadFrameProportionsAndSize(
+        VisualStyle style, float size, float scale, int expectedHeight)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(400, 800);
+        var outcome = DXFLoader.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf"));
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Equal(66, scene.PointDisplayMode);
+        Assert.Equal(0f, scene.PointDisplaySize);
+        foreach (var layer in scene.Layers)
+            layer.Drawables.RemoveAll(geometry => geometry.RenderState.PointMarkerStyle != PointMarkerStyle.AutoCad);
+        var point = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+        var location = scene.Vertices[point.vertexOffset].Position;
+        Assert.Equal(new Vector3(350f, -50f, 0f), location);
+        scene.PointDisplaySize = size;
+        scene.UpdateAABB();
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 400, Height = 800, IsOrtho = true, OrthoScale = scale };
+        camera.LocalTransform.Translation = location + new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            foreach (var mode in Enum.GetValues<PointShape>().Select(value => (int)value))
+            {
+                scene.PointDisplayMode = mode;
+                FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+                    showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+
+                var baseMode = mode & 31;
+                var hasFrame = (mode & 96) != 0;
+                var expectedCenter = baseMode != 1;
+                AssertMarkerAt(0, 0, expectedCenter, $"Unexpected center marker for PDMODE {mode}.");
+
+                if (baseMode == 2)
+                    AssertMarkerAt(expectedHeight * 3 / 8, 0, true, $"PDMODE {mode} must draw a horizontal cross arm.");
+                else if (baseMode == 3)
+                {
+                    var diagonalOffset = (int)Math.Round(expectedHeight / (2 * Math.Sqrt(2)));
+                    AssertMarkerAt(diagonalOffset, diagonalOffset, true, $"PDMODE {mode} must draw a diagonal cross arm.");
+                    AssertMarkerAt(expectedHeight / 2 - 1, expectedHeight / 2 - 1, false, $"PDMODE {mode} diagonal length must be 2r.");
+                }
+                else if (baseMode == 4)
+                    AssertMarkerAt(0, expectedHeight * 3 / 8, true, $"PDMODE {mode} must draw a tick arm.");
+
+                if (hasFrame)
+                {
+                    AssertMarkerAt(expectedHeight / 4, 0, true, $"PDMODE {mode} must draw its frame.");
+                    if (baseMode == 0)
+                        AssertMarkerAt(expectedHeight * 3 / 8, 0, false, $"PDMODE {mode} frame must not use the base-marker span.");
+                }
+            }
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+
+        static void AssertMarkerAt(int offsetX, int offsetY, bool expected, string message)
+        {
+            // A one-pixel stroke may fall on either side of an integer screen coordinate.
+            var painted = false;
+            for (var y = 399 + offsetY; y <= 400 + offsetY; y++)
+                for (var x = 199 + offsetX; x <= 200 + offsetX; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    painted |= pixel[0] > 10 || pixel[1] > 10 || pixel[2] > 10;
+                }
+            Assert.True(painted == expected, $"{message} Offset ({offsetX}, {offsetY}), expected painted={expected}, got {painted}.");
+        }
+    }
+
+    [Fact]
+    public void UncommonPoint4AARendersCircleAndDiagonalCross()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(400, 800);
+        var outcome = DXFLoader.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf"));
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+
+        try
+        {
+            Assert.Equal(35, scene.PointDisplayMode);
+            Assert.Equal(0.8f, scene.PointDisplaySize);
+            var pointGeometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), geometry =>
+                geometry.primitiveType == PrimitiveType.Points &&
+                geometry.RenderState.PointMarkerStyle == PointMarkerStyle.AutoCad &&
+                geometry.EntityRanges.Any(range => range.Entity.Handle == "4AA"));
+            foreach (var layer in scene.Layers)
+                layer.Drawables.RemoveAll(geometry => !ReferenceEquals(geometry, pointGeometry));
+            scene.PointDisplaySize = 0.8f;
+            var location = scene.Vertices[pointGeometry.vertexOffset].Position;
+            scene.UpdateAABB();
+
+            using var renderer = new RendererContext();
+            using var renderScene = renderer.UploadScene(scene);
+            var camera = new Camera { Width = 400, Height = 800, IsOrtho = true, OrthoScale = 0.02f };
+            camera.LocalTransform.Translation = location + new Vector3(0f, 0f, 10f);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Disable(EnableCap.Blend);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            GL.DepthFunc(DepthFunction.Lequal);
+
+            try
+            {
+                FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                    showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+
+                AssertPixelNear(10, 0, true, "PDMODE 35 must render the circle frame.");
+                AssertPixelNear(14, 14, true, "PDMODE 35 must render the diagonal cross.");
+                AssertPixelNear(15, 0, false, "PDMODE 35 must not turn the circle frame into a square.");
+            }
+            finally
+            {
+                camera.GPUBuffer?.Dispose();
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            }
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+
+        static void AssertPixelNear(int offsetX, int offsetY, bool expected, string message)
+        {
+            var painted = false;
+            for (var y = 399 + offsetY - 1; y <= 400 + offsetY + 1; y++)
+                for (var x = 199 + offsetX - 1; x <= 200 + offsetX + 1; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    painted |= pixel[0] > 10 || pixel[1] > 10 || pixel[2] > 10;
+                }
+            Assert.True(painted == expected, $"{message} Offset ({offsetX}, {offsetY}), expected painted={expected}, got {painted}.");
+        }
+    }
+
     [Fact]
     public void RealisticUsesMaterialTextureWhileShadedUsesEntityColor()
     {

@@ -7,9 +7,27 @@ namespace CADViewerControl.Tests;
 
 public enum PointShape : short
 {
-    CircleCross = 35,
+    Dot = 0,
+    None = 1,
+    Cross = 2,
+    X = 3,
+    Tick = 4,
+    CircleDot = 32,
+    CircleNone = 33,
+    CircleCross = 34,
+    CircleX = 35,
+    CircleTick = 36,
+    SquareDot = 64,
+    SquareNone = 65,
     SquarePlus = 66,
-    CircleSquareEmpty = 97
+    SquareX = 67,
+    SquareTick = 68,
+    CircleSquareDot = 96,
+    CircleSquareNone = 97,
+    CircleSquareEmpty = CircleSquareNone,
+    CircleSquareCross = 98,
+    CircleSquareX = 99,
+    CircleSquareTick = 100
 }
 
 public enum TextAlignment

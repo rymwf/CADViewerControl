@@ -611,10 +611,13 @@ void main()
 
     float radius = FigureRadiusPixels(centerClip);
     float stroke = max(1.0, min(2.0, radius * 0.08));
+    // Preserve the project's selected proportional frame size: the circle
+    // diameter and square side are half the full base-marker span.
+    float frameRadius = radius * 0.5;
     if ((uPointMode & 32) != 0)
-        EmitCircle(centerClip, radius, stroke);
+        EmitCircle(centerClip, frameRadius, stroke);
     if ((uPointMode & 64) != 0)
-        EmitSquare(centerClip, radius, stroke);
+        EmitSquare(centerClip, frameRadius, stroke);
 
     if (baseMode == 0)
         EmitQuad(centerClip, vec2(0.0), 1.0);
@@ -625,8 +628,11 @@ void main()
     }
     else if (baseMode == 3)
     {
-        EmitSegment(centerClip, vec2(-radius, -radius), vec2(radius, radius), stroke);
-        EmitSegment(centerClip, vec2(-radius, radius), vec2(radius, -radius), stroke);
+        // Choose each axis projection as r / sqrt(2), so each diagonal's
+        // Euclidean length is sqrt((2d)^2 + (2d)^2) = 2r.
+        float diagonalRadius = radius * 0.70710678118;
+        EmitSegment(centerClip, vec2(-diagonalRadius, -diagonalRadius), vec2(diagonalRadius, diagonalRadius), stroke);
+        EmitSegment(centerClip, vec2(-diagonalRadius, diagonalRadius), vec2(diagonalRadius, -diagonalRadius), stroke);
     }
     else if (baseMode == 4)
         EmitSegment(centerClip, vec2(0.0), vec2(0.0, radius), stroke);

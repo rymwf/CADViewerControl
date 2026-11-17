@@ -34,10 +34,17 @@ namespace CADViewerControl.Tests;
 
 public sealed class DxfLoaderTests
 {
+    public static IEnumerable<object[]> AllPointStyleCases =>
+        Enum.GetValues<PointShape>()
+            .Distinct()
+            .Select(mode => new object[]
+            {
+                mode,
+                mode == PointShape.None ? -2.0 : mode == PointShape.Cross ? 4.5 : 0.0
+            });
+
     [Theory]
-    [InlineData(PointShape.CircleCross, 0.0)]
-    [InlineData(PointShape.SquarePlus, 4.5)]
-    [InlineData(PointShape.CircleSquareEmpty, -2.0)]
+    [MemberData(nameof(AllPointStyleCases))]
     public void PointEntitiesCarryAutoCadDisplayVariablesToScene(PointShape mode, double size)
     {
         var path = Save(document =>
@@ -1501,6 +1508,34 @@ public sealed class DxfLoaderTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void UncommonPoint4AAUsesTheDrawingPointStyle()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+        try
+        {
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(35, scene.PointDisplayMode);
+            Assert.Equal(0.8f, scene.PointDisplaySize);
+            Assert.True(scene.TryGetSceneEntityId("4AA", out var entityId));
+            Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
+            Assert.Equal("Point", entity!.EntityType);
+            var pointGeometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), geometry =>
+                geometry.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                geometry.RenderState.PointMarkerStyle == PointMarkerStyle.AutoCad &&
+                geometry.EntityRanges.Any(range => range.Entity.Id == entityId));
+            var point = scene.Vertices[pointGeometry.vertexOffset].Position;
+            Assert.Equal(new GpuVector3(34.343067f, 46.398247f, 0f), point);
+        }
+        finally
+        {
+            scene.Dispose();
         }
     }
 
