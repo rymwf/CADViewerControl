@@ -14,6 +14,7 @@ using ACadSharp.XData;
 using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
+using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
@@ -799,6 +800,7 @@ namespace CadViewer3D.Load
                     ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(image.Layer, image.Transparency))
                     : Common.PackUnorm4x8(180, 180, 180, GetAlpha(image.Layer, image.Transparency)));
             mesh.RenderState.TextureIndex = textureIndex;
+            mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
             foreach (var (position, uv) in uvTriangles)
                 scene.Vertices.Add(new ViewerVertex(position, OpenTK.Mathematics.Vector3.UnitZ, uv));
             mesh.vertexCount = (uint)uvTriangles.Count;

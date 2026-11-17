@@ -4716,6 +4716,11 @@ public sealed class DxfLoaderTests
         Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource);
         Assert.Single(outcome.Scene!.ImageTextures);
         Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.TextureIndex == 0 && mesh.vertexCount > 0);
+        var rasterImage = Assert.Single(
+            outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+            mesh => mesh.RenderState.TextureIndex == 0 &&
+                    mesh.EntityRanges.Any(range => range.Entity.Handle == "249"));
+        Assert.Equal(0u, rasterImage.edgeIndexCount);
         Assert.True(outcome.Scene.AABB.IsValid);
 
         var splineFitPoints = EntityPoints(outcome.Scene, "1B9A");
