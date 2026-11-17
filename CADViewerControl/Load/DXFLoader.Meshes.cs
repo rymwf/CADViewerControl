@@ -347,8 +347,9 @@ namespace CadViewer3D.Load
         private static bool AddEntity(SceneGraph scene, PolygonMesh polygonMesh, LoadContext context)
         {
             var sourceVertices = polygonMesh.Vertices.ToArray();
-            var columns = polygonMesh.MVertexCount;
-            var rows = polygonMesh.NVertexCount;
+            // DXF POLYLINE mesh vertices are stored as M rows with N varying inside each row.
+            var columns = polygonMesh.NVertexCount;
+            var rows = polygonMesh.MVertexCount;
             var meshVertices = sourceVertices;
             if (polygonMesh.Flags.HasFlag(PolylineFlags.SplineFit))
             {
@@ -357,8 +358,8 @@ namespace CadViewer3D.Load
                     .ToArray();
                 if (splineFitVertices.Length > 0)
                 {
-                    columns = polygonMesh.MSmoothSurfaceDensity;
-                    rows = polygonMesh.NSmoothSurfaceDensity;
+                    columns = polygonMesh.NSmoothSurfaceDensity;
+                    rows = polygonMesh.MSmoothSurfaceDensity;
                     meshVertices = splineFitVertices;
                 }
             }
@@ -368,8 +369,8 @@ namespace CadViewer3D.Load
 
             var vertices = meshVertices.Select(vertex => Map(vertex.Location)).ToArray();
 
-            var closeColumns = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolylineOrClosedPolygonMeshInM);
-            var closeRows = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolygonMeshInN);
+            var closeColumns = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolygonMeshInN);
+            var closeRows = polygonMesh.Flags.HasFlag(PolylineFlags.ClosedPolylineOrClosedPolygonMeshInM);
             var columnCells = closeColumns ? columns : columns - 1;
             var rowCells = closeRows ? rows : rows - 1;
             var faces = new List<int[]>(rowCells * columnCells);

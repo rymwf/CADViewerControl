@@ -3234,28 +3234,102 @@ public sealed class DxfLoaderTests
     public void PolygonMeshConvertsToTriangleGeometry()
     {
         var mesh = new PolygonMesh(
-            2,
+            3,
             2,
             new[]
             {
-                new XYZ(0, 0, 0),
-                new XYZ(10, 0, 0),
-                new XYZ(0, 10, 0),
-                new XYZ(10, 10, 0)
+                new XYZ(0, 0, 0), new XYZ(0, 10, 0),
+                new XYZ(5, 0, 0), new XYZ(5, 10, 0),
+                new XYZ(10, 0, 0), new XYZ(10, 10, 0)
             });
         var path = Save(document => document.Entities.Add(mesh));
 
         try
         {
+            // ACadSharp currently writes the M vertex count to DXF group 72 as well;
+            // set N explicitly so this asymmetric reader fixture contains valid dimensions.
+            SetRawEntityGroups(path, "POLYLINE", 71, "3", (72, 2));
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var scene = outcome.Scene!;
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+            Assert.Equal(6u, geometry.vertexCount);
+            Assert.Equal(12u, geometry.indexCount);
+            Assert.Equal(14u, geometry.edgeIndexCount);
+            Assert.True(scene.Indices.Skip((int)geometry.firstIndex).Take(6)
+                .SequenceEqual(new ushort[] { 0, 1, 3, 0, 3, 2 }));
             Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene.AABB.Min);
             Assert.Equal(new OpenTK.Mathematics.Vector3(10, 10, 0), outcome.Scene.AABB.Max);
-            outcome.Scene.Dispose();
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public void PolygonMeshClosureFollowsItsMAndNDirections(bool splineFit, bool closeM, bool closeN)
+    {
+        const short mCount = 3;
+        const short nCount = 4;
+        var mesh = new ACadSharp.Entities.PolygonMesh
+        {
+            MVertexCount = mCount,
+            NVertexCount = nCount,
+            MSmoothSurfaceDensity = mCount,
+            NSmoothSurfaceDensity = nCount,
+            Flags = (splineFit ? PolylineFlags.SplineFit : PolylineFlags.Default) |
+                    (closeM ? PolylineFlags.ClosedPolylineOrClosedPolygonMeshInM : PolylineFlags.Default) |
+                    (closeN ? PolylineFlags.ClosedPolygonMeshInN : PolylineFlags.Default)
+        };
+        // DXF vertex index is m * N + n: consecutive vertices change N first.
+        for (var m = 0; m < mCount; m++)
+        for (var n = 0; n < nCount; n++)
+            mesh.Vertices.Add(new PolygonMeshVertex(new XYZ(m * 10, n * 10, 0))
+            {
+                Flags = VertexFlags.PolygonMesh3D |
+                        (splineFit ? VertexFlags.SplineVertexFromSplineFitting : VertexFlags.Default)
+            });
+        var path = Save(document => document.Entities.Add(mesh));
+
+        try
+        {
+            // Set the N count omitted by the writer's incorrect group-72 mapping.
+            SetRawEntityGroups(path, "POLYLINE", 71, "3", (72, nCount));
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            // An open 3-by-4 grid has 8 M edges and 9 N edges. Closing M adds
+            // four seam edges; closing N adds three. Each cell has two triangles.
+            Assert.Equal((uint)(2 * (17 + (closeM ? 4 : 0) + (closeN ? 3 : 0))), geometry.edgeIndexCount);
+            Assert.Equal((uint)(6 * (closeM ? 3 : 2) * (closeN ? 4 : 3)), geometry.indexCount);
+            var edges = new HashSet<(ushort, ushort)>();
+            for (var index = 0; index < geometry.edgeIndexCount; index += 2)
+            {
+                var first = scene.Indices[(int)geometry.edgeFirstIndex + index];
+                var second = scene.Indices[(int)geometry.edgeFirstIndex + index + 1];
+                edges.Add(first < second ? (first, second) : (second, first));
+            }
+            for (var n = 0; n < nCount; n++)
+                Assert.Equal(closeM, edges.Contains(((ushort)n, (ushort)(8 + n))));
+            for (var m = 0; m < mCount; m++)
+                Assert.Equal(closeN, edges.Contains(((ushort)(m * 4), (ushort)(m * 4 + 3))));
         }
         finally
         {
@@ -3293,10 +3367,10 @@ public sealed class DxfLoaderTests
         mesh.Vertices.AddRange(
         [
             new PolygonMeshVertex(new XYZ(0, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
-            new PolygonMeshVertex(new XYZ(5, 0, 2)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
-            new PolygonMeshVertex(new XYZ(10, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
             new PolygonMeshVertex(new XYZ(0, 10, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(5, 0, 2)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
             new PolygonMeshVertex(new XYZ(5, 10, -2)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
+            new PolygonMeshVertex(new XYZ(10, 0, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
             new PolygonMeshVertex(new XYZ(10, 10, 0)) { Flags = VertexFlags.SplineVertexFromSplineFitting },
             new PolygonMeshVertex(new XYZ(-10, -10, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
             new PolygonMeshVertex(new XYZ(-10, 20, 0)) { Flags = VertexFlags.SplineFrameControlPoint },
@@ -3316,6 +3390,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(6, points.Length);
             Assert.Equal(12u, geometry.indexCount);
             Assert.Equal(14u, geometry.edgeIndexCount);
+            Assert.True(scene.Indices.Skip((int)geometry.firstIndex).Take(6)
+                .SequenceEqual(new ushort[] { 0, 1, 3, 0, 3, 2 }));
             Assert.DoesNotContain(points, point => Nearly(point, -10, -10, 0));
             Assert.DoesNotContain(points, point => Nearly(point, 20, 20, 0));
             scene.Dispose();
@@ -4736,6 +4812,8 @@ public sealed class DxfLoaderTests
         Assert.Equal(200u, fittedSurface.vertexCount);
         Assert.Equal(1026u, fittedSurface.indexCount);
         Assert.Equal(740u, fittedSurface.edgeIndexCount);
+        Assert.True(outcome.Scene.Indices.Skip((int)fittedSurface.firstIndex).Take(6)
+            .SequenceEqual(new ushort[] { 0, 1, 11, 0, 11, 10 }));
         Assert.DoesNotContain(EntityPoints(outcome.Scene, "1A66"), point => Nearly(point, 300, -420, 20));
 
         var lineTypes = new[] { OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, OpenTK.Graphics.OpenGL.PrimitiveType.Lines };
