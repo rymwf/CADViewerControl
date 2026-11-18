@@ -215,11 +215,10 @@ namespace CadViewer3D.Load
                 context.BlockTemplatesInProgress,
                 context.XClipFilters);
             bakeContext.FillMode = context.FillMode;
-            bakeContext.ApplySortEntitiesTable = context.ApplySortEntitiesTable;
             bakeContext.CaptureBlockStyleInheritance = true;
 
             // Preserve the block record's DXF redraw order while baking its child geometry.
-            var orderedEntities = GetBlockEntitiesInDrawOrder(block, bakeContext.ApplySortEntitiesTable);
+            var orderedEntities = GetBlockEntitiesInDrawOrder(block);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             for (var entityIndex = 0; entityIndex < orderedEntities.Length; entityIndex++)
@@ -307,17 +306,24 @@ namespace CadViewer3D.Load
 
         private static Entity[] GetBlockEntitiesInDrawOrder(
             BlockRecord block,
-            bool applySortEntitiesTable,
             bool excludeAttributeDefinitions = true)
         {
-            var sortEntitiesTable = applySortEntitiesTable ? block.SortEntitiesTable : null;
-            return block.Entities
+            var entities = block.Entities
                 .Where(entity => (entity is not AttributeDefinition || !excludeAttributeDefinitions) &&
                                  entity is not AttributeEntity and not Seqend)
-                .Select((entity, index) =>
+                .Select((entity, index) => (entity, index));
+
+            // SORTENTS flags no longer control display order. A readable SORTENTSTABLE
+            // is the explicit draw-order source; without one, retain record order.
+            var sortEntitiesTable = block.SortEntitiesTable;
+            if (sortEntitiesTable == null)
+                return entities.Select(item => item.entity).ToArray();
+
+            return entities
+                .Select(item =>
                 {
-                    var sortHandle = sortEntitiesTable?.GetSorterHandle(entity) ?? entity.Handle;
-                    return (entity, index, sortHandle: sortHandle == 0 ? ulong.MaxValue : sortHandle);
+                    var sortHandle = sortEntitiesTable.GetSorterHandle(item.entity);
+                    return (item.entity, item.index, sortHandle: sortHandle == 0 ? ulong.MaxValue : sortHandle);
                 })
                 .OrderBy(item => item.sortHandle)
                 .ThenBy(item => item.index)

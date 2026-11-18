@@ -56,7 +56,6 @@ namespace CadViewer3D.Load
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
-            internal bool ApplySortEntitiesTable { get; set; }
             internal bool FillMode { get; set; } = true;
             internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
             internal Entity? CurrentSourceEntity { get; set; }
@@ -458,13 +457,8 @@ namespace CadViewer3D.Load
                     }
                 }
 
-                var applySortEntitiesTable = SortEntitiesTableAppliesToRegen(
-                    file,
-                    document.Header.EntitySortingFlags,
-                    cancellationToken);
                 var modelSpaceEntities = GetBlockEntitiesInDrawOrder(
                         document.ModelSpace,
-                        applySortEntitiesTable,
                         excludeAttributeDefinitions: false)
                     .Where(entity => entity is not AttributeEntity and not Seqend)
                     .ToArray();
@@ -491,7 +485,6 @@ namespace CadViewer3D.Load
                     cancellationToken,
                     xclipFilters: xclipFilters);
                 context.FillMode = scene.FillMode;
-                context.ApplySortEntitiesTable = applySortEntitiesTable;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();

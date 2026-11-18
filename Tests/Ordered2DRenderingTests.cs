@@ -79,7 +79,7 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
-    public void RegenSortentsControlsModelAndNestedBlockRangeOrder()
+    public void SortentsTableControlsModelAndNestedBlockRangeOrder()
     {
         var nestedBlock = new BlockRecord("NestedOrder");
         var lowerLine = new Line(new XYZ(0, 0, 0), new XYZ(2, 0, 0));
@@ -96,7 +96,8 @@ public sealed class Ordered2DRenderingTests
         var modelLine = new Line(new XYZ(0, 3, 0), new XYZ(2, 3, 0));
 
         var document = new CadDocument();
-        document.Header.EntitySortingFlags = ObjectSortingFlags.Regen;
+        // SORTENTS bit 16 is obsolete; the explicit SORTENTSTABLE still controls order.
+        document.Header.EntitySortingFlags = ObjectSortingFlags.Disabled;
         document.BlockRecords.Add(nestedBlock);
         document.BlockRecords.Add(outerBlock);
         document.Entities.Add(modelLine);
@@ -131,6 +132,197 @@ public sealed class Ordered2DRenderingTests
             scene.Dispose();
             File.Delete(path);
         }
+    }
+
+    [Theory]
+    [InlineData((byte)ObjectSortingFlags.Disabled)]
+    [InlineData((byte)ObjectSortingFlags.Redraw)]
+    [InlineData((byte)ObjectSortingFlags.Regen)]
+    public void SortentsTableIgnoresObsoleteSortentsFlags(byte rawFlags)
+    {
+        var block = new BlockRecord("RecordOrder");
+        block.Entities.Add(new Line(new XYZ(0, 2, 0), new XYZ(2, 2, 0)));
+        block.Entities.Add(new Line(new XYZ(0, 3, 0), new XYZ(2, 3, 0)));
+        var blockSort = block.CreateSortEntitiesTable();
+        blockSort.Add(block.Entities[0], 20);
+        blockSort.Add(block.Entities[1], 10);
+
+        var document = new CadDocument();
+        document.Header.EntitySortingFlags = (ObjectSortingFlags)rawFlags;
+        document.BlockRecords.Add(block);
+        var firstModelLine = new Line(new XYZ(0, 0, 0), new XYZ(2, 0, 0));
+        var secondModelLine = new Line(new XYZ(0, 1, 0), new XYZ(2, 1, 0));
+        document.Entities.Add(firstModelLine);
+        document.Entities.Add(secondModelLine);
+        document.Entities.Add(new Insert(block));
+        var modelSort = document.ModelSpace.CreateSortEntitiesTable();
+        modelSort.Add(firstModelLine, 20);
+        modelSort.Add(secondModelLine, 10);
+
+        var path = Path.Combine(Path.GetTempPath(), $"ordered-record-sortents-{Guid.NewGuid():N}.dxf");
+        DxfWriter.Write(path, document);
+        SetHeaderVariable(path, "$SORTENTS", "280", rawFlags.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        try
+        {
+            var modelLineYs = scene.Entities
+                .Where(entity => entity.EntityType == "Line")
+                .OrderBy(entity => entity.GeometryRanges.Min(range => range.DrawOrderKey))
+                .Select(entity => Assert.Single(entity.GeometryRanges).Bounds.Min.Y)
+                .ToArray();
+            Assert.Equal(new[] { 1f, 0f }, modelLineYs);
+
+            var insert = Assert.Single(scene.Entities, entity => entity.EntityType == "Insert");
+            var blockLineYs = insert.GeometryRanges
+                .Where(range => range.IsPlanar2D)
+                .OrderBy(range => range.DrawOrderKey)
+                .Select(range => range.Bounds.Min.Y)
+                .ToArray();
+            Assert.Equal(new[] { 3f, 2f }, blockLineYs);
+        }
+        finally
+        {
+            scene.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MissingSortentsHeaderLeavesRecordOrderWithoutSortentsTable()
+    {
+        var document = new CadDocument();
+        document.Header.EntitySortingFlags = ObjectSortingFlags.Disabled;
+        var firstLine = new Line(new XYZ(0, 0, 0), new XYZ(2, 0, 0));
+        var secondLine = new Line(new XYZ(0, 1, 0), new XYZ(2, 1, 0));
+        document.Entities.Add(firstLine);
+        document.Entities.Add(secondLine);
+
+        var path = Path.Combine(Path.GetTempPath(), $"ordered-default-sortents-{Guid.NewGuid():N}.dxf");
+        DxfWriter.Write(path, document);
+        ReverseLineHandlesInRecordOrder(path, expectedLineCount: 2);
+        RemoveHeaderVariableIfPresent(path, "$SORTENTS");
+
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        try
+        {
+            var modelLineYs = scene.Entities
+                .Where(entity => entity.EntityType == "Line")
+                .OrderBy(entity => entity.GeometryRanges.Min(range => range.DrawOrderKey))
+                .Select(entity => Assert.Single(entity.GeometryRanges).Bounds.Min.Y)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 1f }, modelLineYs);
+        }
+        finally
+        {
+            scene.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    private static void ReverseLineHandlesInRecordOrder(string path, int expectedLineCount)
+    {
+        var lines = File.ReadAllLines(path);
+        string? section = null;
+        var lineCount = 0;
+        for (var i = 0; i + 1 < lines.Length; i += 2)
+        {
+            var groupCode = lines[i].Trim();
+            var value = lines[i + 1].Trim();
+            if (groupCode == "0" && value == "SECTION" && i + 3 < lines.Length && lines[i + 2].Trim() == "2")
+            {
+                section = lines[i + 3].Trim();
+                continue;
+            }
+            if (groupCode == "0" && value == "ENDSEC")
+            {
+                section = null;
+                continue;
+            }
+            if (section is not ("BLOCKS" or "ENTITIES") || groupCode != "0" || value != "LINE")
+                continue;
+
+            for (var groupIndex = i + 2; groupIndex + 1 < lines.Length && lines[groupIndex].Trim() != "0"; groupIndex += 2)
+            {
+                if (lines[groupIndex].Trim() != "5")
+                    continue;
+
+                lines[groupIndex + 1] = (0xF0000000UL - (ulong)lineCount).ToString("X", System.Globalization.CultureInfo.InvariantCulture);
+                lineCount++;
+                break;
+            }
+        }
+
+        Assert.Equal(expectedLineCount, lineCount);
+        File.WriteAllLines(path, lines);
+    }
+
+    private static void SetHeaderVariable(string path, string variableName, string groupCode, string value)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        RemoveHeaderVariableIfPresent(lines, variableName);
+        var headerEnd = FindHeaderEnd(lines);
+        lines.InsertRange(headerEnd, new[] { "9", variableName, groupCode, value });
+        File.WriteAllLines(path, lines);
+    }
+
+    private static void RemoveHeaderVariableIfPresent(string path, string variableName)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        if (!RemoveHeaderVariableIfPresent(lines, variableName))
+            return;
+
+        File.WriteAllLines(path, lines);
+    }
+
+    private static bool RemoveHeaderVariableIfPresent(List<string> lines, string variableName)
+    {
+        var inHeader = false;
+        for (var i = 0; i + 1 < lines.Count; i += 2)
+        {
+            var groupCode = lines[i].Trim();
+            var value = lines[i + 1].Trim();
+            if (groupCode == "0" && value == "SECTION" && i + 3 < lines.Count && lines[i + 2].Trim() == "2")
+            {
+                inHeader = lines[i + 3].Trim() == "HEADER";
+                continue;
+            }
+            if (groupCode == "0" && value == "ENDSEC")
+            {
+                if (inHeader)
+                    return false;
+                inHeader = false;
+                continue;
+            }
+            if (!inHeader || groupCode != "9" || !value.Equals(variableName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            Assert.True(i + 3 < lines.Count, $"Header variable '{variableName}' has no value.");
+            lines.RemoveRange(i, 4);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static int FindHeaderEnd(IReadOnlyList<string> lines)
+    {
+        for (var i = 0; i + 3 < lines.Count; i += 2)
+        {
+            if (lines[i].Trim() == "0" && lines[i + 1].Trim() == "SECTION" &&
+                lines[i + 2].Trim() == "2" && lines[i + 3].Trim() == "HEADER")
+            {
+                for (var headerIndex = i + 4; headerIndex + 1 < lines.Count; headerIndex += 2)
+                {
+                    if (lines[headerIndex].Trim() == "0" && lines[headerIndex + 1].Trim() == "ENDSEC")
+                        return headerIndex;
+                }
+            }
+        }
+
+        throw new Xunit.Sdk.XunitException("DXF HEADER section was not present.");
     }
 
     [Fact]

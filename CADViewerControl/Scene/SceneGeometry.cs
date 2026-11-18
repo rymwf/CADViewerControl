@@ -6,8 +6,8 @@ namespace CadViewer3D.Scene
 {
     /// <summary>
     /// A lexicographic path through model-space and nested block draw order. Components
-    /// are assigned from each owning block's effective SORTENTS order, after stable ties
-    /// have been resolved by the source entity order.
+    /// are assigned from each owning block's SORTENTSTABLE order, or from source entity
+    /// order when no sorting table exists; stable ties use the source entity order.
     /// </summary>
     internal sealed class EntityDrawOrderKey : IComparable<EntityDrawOrderKey>
     {
