@@ -4785,11 +4785,13 @@ public sealed class DxfLoaderTests
         Assert.NotNull(outcome.Scene);
         Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
         Assert.True(outcome.Result.LoadedEntityCount > 20);
-        Assert.True(
-            outcome.Result.SkippedEntityCount == 0,
-            string.Join(Environment.NewLine, outcome.Result.Issues.Select(issue => $"{issue.EntityType}: {issue.Kind}: {issue.Message}")));
+        Assert.Equal(1, outcome.Result.SkippedEntityCount);
         Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
         Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource);
+        Assert.Contains(outcome.Result.Issues, issue =>
+            issue.EntityHandle == "18CB" &&
+            issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+            issue.Message.Contains("SHAPE geometry was omitted", StringComparison.Ordinal));
         Assert.Single(outcome.Scene!.ImageTextures);
         Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.TextureIndex == 0 && mesh.vertexCount > 0);
         var rasterImage = Assert.Single(
@@ -4798,6 +4800,7 @@ public sealed class DxfLoaderTests
                     mesh.EntityRanges.Any(range => range.Entity.Handle == "249"));
         Assert.Equal(0u, rasterImage.edgeIndexCount);
         Assert.True(outcome.Scene.AABB.IsValid);
+        Assert.Empty(EntityPoints(outcome.Scene, "18CB"));
 
         var splineFitPoints = EntityPoints(outcome.Scene, "1B9A");
         Assert.Contains(splineFitPoints, point => Nearly(point, 500, -450));

@@ -2178,20 +2178,12 @@ namespace CadViewer3D.Load
 
         private static bool AddEntity(SceneGraph scene, Shape shape, LoadContext context)
         {
-            var layer = GetLayer(scene, shape.Layer?.Name);
-            var size = (float)Math.Max(shape.Size, 1.0);
-            var center = Map(shape.InsertionPoint);
-            var rotation = Common.Rad2Deg(shape.Rotation);
-            var right = Map(TransformPlanarOffsetToWorld(size, 0, rotation, shape.Normal));
-            var up = Map(TransformPlanarOffsetToWorld(0, size, rotation, shape.Normal));
-            var points = new[] { center - right - up, center + right - up, center + right + up, center - right + up };
-            var loaded = AddLineStrip(scene, layer, points, shape, true);
             var shapeFile = shape.ShapeStyle?.Filename;
             if (string.IsNullOrWhiteSpace(shapeFile) || !File.Exists(ResolvePath(context.BaseDirectory, shapeFile)))
-                AddIssue(context, shape, shape, DxfLoadIssueKind.MissingExternalResource, $"SHX shape file '{shapeFile}' is unavailable; a placeholder outline was used.");
+                AddIssue(context, shape, shape, DxfLoadIssueKind.MissingExternalResource, $"SHX shape file '{shapeFile}' is unavailable; SHAPE geometry was omitted.");
             else
-                AddIssue(context, shape, shape, DxfLoadIssueKind.StyleDegraded, "SHX shape geometry is represented by a placeholder outline.");
-            return loaded;
+                AddIssue(context, shape, shape, DxfLoadIssueKind.StyleDegraded, "SHX shape geometry is not supported; SHAPE geometry was omitted.");
+            return false;
         }
 
 
