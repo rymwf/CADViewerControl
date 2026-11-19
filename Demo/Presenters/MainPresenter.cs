@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Threading;
 using CadViewer3D;
 using Microsoft.Win32;
 
@@ -383,6 +384,46 @@ namespace Demo.Presenters
             _viewer.Focus();
         }
 
+        private static void ShowMissingExternalResourceWarning(DxfLoadResult result)
+        {
+            var issues = result.Issues
+                .Where(issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource)
+                .ToArray();
+            if (issues.Length == 0)
+                return;
+
+            var resourceGroups = issues
+                .GroupBy(issue => issue.Message, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            var lines = resourceGroups
+                .Take(8)
+                .Select(group => group.Count() > 1
+                    ? $"• {group.Key}（涉及 {group.Count()} 个实体）"
+                    : $"• {group.Key}")
+                .ToList();
+            if (resourceGroups.Length > lines.Count)
+                lines.Add($"• 另有 {resourceGroups.Length - lines.Count} 项未列出");
+
+            var message =
+                "图纸已加载，但部分外部资源未找到，相关内容无法显示：\n\n" +
+                string.Join(Environment.NewLine, lines) +
+                "\n\n点击状态栏的加载状态可查看涉及的实体和完整问题列表。";
+            Action showWarning = () =>
+            {
+                var owner = Application.Current?.MainWindow;
+                if (owner == null)
+                    MessageBox.Show(message, "缺少外部资源", MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(owner, message, "缺少外部资源", MessageBoxButton.OK, MessageBoxImage.Warning);
+            };
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher == null)
+                showWarning();
+            else
+                dispatcher.BeginInvoke(DispatcherPriority.Background, showWarning);
+        }
+
         private void ApplyLoadResult(DxfLoadResult result)
         {
             int layerCount = _viewer.GetLayerCount();
@@ -392,7 +433,7 @@ namespace Demo.Presenters
             LoadStatusText = result.Status switch
             {
                 DxfLoadStatus.Success => "加载成功",
-                DxfLoadStatus.PartialSuccess => $"部分成功（问题 {result.Issues.Count}）",
+                DxfLoadStatus.PartialSuccess => GetPartialSuccessStatus(result),
                 DxfLoadStatus.Failed => string.IsNullOrWhiteSpace(result.ErrorMessage)
                     ? "加载失败"
                     : $"加载失败：{result.ErrorMessage}",
@@ -409,6 +450,15 @@ namespace Demo.Presenters
                 ClearEntityTree();
             }
             SyncTreeSelection(_viewer.SelectedEntity?.Id);
+            ShowMissingExternalResourceWarning(result);
+        }
+
+        private static string GetPartialSuccessStatus(DxfLoadResult result)
+        {
+            int missingResourceCount = result.Issues.Count(issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource);
+            return missingResourceCount > 0
+                ? $"部分成功（缺少外部资源 {missingResourceCount} 项）"
+                : $"部分成功（问题 {result.Issues.Count}）";
         }
 
         private void ClearEntityTree() => EntityTree.Clear();

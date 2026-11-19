@@ -871,11 +871,30 @@ namespace CadViewer3D.Load
             var resourcePath = underlay.Definition == null ? null : ResolvePath(context.BaseDirectory, underlay.Definition.File);
             if (string.IsNullOrWhiteSpace(resourcePath) || !File.Exists(resourcePath))
                 AddIssue(context, underlay, underlay, DxfLoadIssueKind.MissingExternalResource, $"Underlay resource '{underlay.Definition?.File}' was not found.");
-            AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded, "PDF underlay is shown as a placement placeholder.");
 
             var local = underlay.ClipBoundaryVertices;
-            if (local == null || local.Count < 3)
-                local = [new XY(0, 0), new XY(1, 0), new XY(1, 1), new XY(0, 1)];
+            if (local == null || local.Count < 2)
+            {
+                AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
+                    "PDF underlay has no explicit clip boundary; placeholder geometry was omitted.");
+                return false;
+            }
+
+            AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
+                "PDF underlay content is not rendered; its explicit clip boundary is shown.");
+            if (local.Count == 2)
+            {
+                var lowerLeft = local[0];
+                var upperRight = local[1];
+                local =
+                [
+                    lowerLeft,
+                    new XY(upperRight.X, lowerLeft.Y),
+                    upperRight,
+                    new XY(lowerLeft.X, upperRight.Y)
+                ];
+            }
+
             var points = local.Select(point => Map(AddPlanarOffsetToWorld(
                 underlay.InsertPoint,
                 point.X * underlay.XScale,
