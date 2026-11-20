@@ -130,10 +130,25 @@ namespace CadViewer3D.Scene
         };
     }
 
+    /// <summary>
+    /// Viewport-clipped infinite DXF RAY/XLINE geometry.
+    /// When <see cref="Pattern"/> is null the mesh keeps two endpoints; otherwise the mesh owns a
+    /// capacity-backed vertex region that is refilled from the pattern on view changes, with phase
+    /// measured from <see cref="Origin"/> along <see cref="Direction"/>. Active draw count is
+    /// <see cref="SceneGeometry.vertexCount"/>; <see cref="ReservedVertexCount"/> is capacity only.
+    /// </summary>
     internal readonly record struct InfiniteLineDefinition(
         Vector3 Origin,
         Vector3 Direction,
-        bool BothDirections);
+        bool BothDirections,
+        double[]? Pattern = null,
+        int ReservedVertexCount = 2)
+    {
+        internal bool HasPattern => Pattern is { Length: > 0 };
+    }
+
+    /// <summary>Result flags from regenerating infinite-line geometry for a view.</summary>
+    internal readonly record struct InfiniteLineUpdateResult(bool CapacityGrew, bool DrawCommandsChanged);
 
     /// <summary>A logical entity's vertex/index span inside one scene geometry.</summary>
     internal sealed class EntityGeometryRange
@@ -160,7 +175,7 @@ namespace CadViewer3D.Scene
 
         internal SceneEntity Entity { get; }
         internal uint FirstVertex { get; }
-        internal uint VertexCount { get; }
+        internal uint VertexCount { get; set; }
         internal uint FirstIndex { get; }
         internal uint IndexCount { get; }
         internal int GeometryId { get; set; } = -1;
@@ -196,6 +211,11 @@ namespace CadViewer3D.Scene
 
         internal GeometryRenderState RenderState { get; set; } = new();
         internal InfiniteLineDefinition? InfiniteLine { get; set; }
+        /// <summary>Cached clipped parameter interval for patterned infinite lines; skips unchanged views.</summary>
+        internal double? InfiniteClipStartParameter { get; set; }
+        internal double? InfiniteClipEndParameter { get; set; }
+        /// <summary>One-time Trace when capacity growth fails for this patterned infinite line.</summary>
+        internal bool InfiniteCapacityGrowthFailed { get; set; }
         internal EntityDrawOrderKey? DrawOrderKey { get; set; }
         internal bool IsPlanar2D { get; set; }
         internal List<EntityGeometryRange> EntityRanges { get; } = [];

@@ -5,11 +5,13 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
 using CSMath;
+using CSMath.Extensions;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using GpuVector2 = OpenTK.Mathematics.Vector2;
 using SceneGraph = CadViewer3D.Scene.Scene;
+using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
@@ -204,7 +206,11 @@ namespace CadViewer3D.Load
 
         private static BlockTemplate BuildBlockTemplate(BlockRecord block, LoadContext context)
         {
-            var bakeScene = new SceneGraph { FillMode = context.FillMode };
+            var bakeScene = new SceneGraph
+            {
+                FillMode = context.FillMode,
+                GlobalLineTypeScale = context.GlobalLineTypeScale
+            };
             var bakeIssues = new List<DxfLoadIssue>();
             // Nested inserts reuse the parent cache so each block definition is baked once.
             var bakeContext = new LoadContext(
@@ -215,6 +221,7 @@ namespace CadViewer3D.Load
                 context.BlockTemplatesInProgress,
                 context.XClipFilters);
             bakeContext.FillMode = context.FillMode;
+            bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.CaptureBlockStyleInheritance = true;
 
             // Preserve the block record's DXF redraw order while baking its child geometry.
@@ -264,6 +271,9 @@ namespace CadViewer3D.Load
                     for (var i = 0; i < mesh.indexCount; i++)
                         indices.Add(bakeScene.Indices[(int)mesh.firstIndex + i]);
 
+                    var deferred = bakeContext.DeferredBlockLinetypeByGeometry.TryGetValue(mesh, out var deferredPath)
+                        ? deferredPath
+                        : (DeferredBlockLinetypePath?)null;
                     template.GeometryPieces.Add(new BlockGeometryPiece
                     {
                         LayerName = layer.Name,
@@ -278,6 +288,10 @@ namespace CadViewer3D.Load
                         IsPlanar2D = mesh.IsPlanar2D,
                         ExplicitEdgeIndices = mesh.ExplicitEdgeIndices is null ? null : new List<ushort>(mesh.ExplicitEdgeIndices),
                         HasExplicitEdgeTopology = mesh.HasExplicitEdgeTopology,
+                        IsDeferredLinetypePath = deferred.HasValue,
+                        LineTypeScale = deferred?.LineTypeScale ?? 1.0,
+                        EntityNormal = deferred?.EntityNormal ?? XYZ.AxisZ,
+                        WidePolyline = deferred?.WidePolyline,
                     });
                 }
             }
@@ -296,7 +310,10 @@ namespace CadViewer3D.Load
                         hasLineWidthOverride: pending.LineWidthOverride.HasValue),
                     ResolvedColor = pending.ColorOverride,
                     ResolvedLineWidth = pending.LineWidthOverride,
-                    StyleSource = pending.Source
+                    ResolvedLineType = pending.LineTypeOverride,
+                    StyleSource = pending.Source,
+                    LineTypeScale = pending.LineTypeScale,
+                    PatternScale = pending.PatternScale
                 });
             }
 
@@ -366,22 +383,68 @@ namespace CadViewer3D.Load
             var cellOrder = rowIndex * insert.ColumnCount + columnIndex;
             foreach (var piece in template.GeometryPieces)
             {
+                var resolveByBlockAtThisInsert = piece.StyleInheritance.LineTypeIsByBlock &&
+                                                !IsByBlockLineType(insert.LineType);
+                var shouldRetessellate = (!context.CaptureBlockStyleInheritance || resolveByBlockAtThisInsert) &&
+                                          NeedsInheritedBlockLinetypeRetessellation(piece);
                 var primitiveType = piece.PrimitiveType;
                 var vertices = piece.Vertices;
                 var indices = piece.Indices;
-                if (clipBoundary is not null)
+                if (clipBoundary is not null && !(shouldRetessellate && piece.WidePolyline is not null))
                 {
                     var clipped = ClipBlockMesh(piece, clipBoundary, excludedBoundary);
                     primitiveType = clipped.PrimitiveType;
                     vertices = clipped.Vertices;
                     indices = clipped.Indices;
-                    if (vertices.Count == 0)
+                    if (vertices.Count == 0 && !(shouldRetessellate && piece.WidePolyline is not null))
                         continue;
                 }
 
                 var layerName = EffectiveBlockLayerName(piece.LayerName, insert);
                 var adoptsLayer = AdoptsInsertLayer(piece.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
+                var color = piece.StyleInheritance.ColorIsByBlock
+                    ? GetColor(insert.Color, insert.Layer, insert.Transparency)
+                    : adoptsLayer && piece.StyleInheritance.ColorIsByLayer
+                        ? InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
+                        : piece.Color;
+                var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
+                    ? GetLineWidth(insert.LineWeight, insert.Layer)
+                    : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
+                        ? GetLineWidth(LineWeightType.ByLayer, insert.Layer)
+                        : piece.LineWidth;
+                var styleInheritance = piece.StyleInheritance.ResolveLayerAdoption(adoptsLayer);
+                EntityDrawOrderKey? drawOrderKey = context.CurrentDrawOrderPath is { } parentOrder && piece.DrawOrderKey is { } pieceOrder
+                    ? parentOrder.Append(cellOrder).Append(pieceOrder)
+                    : null;
+
+                // ByBlock / layer-0 ByLayer keep a continuous bake path; retessellate with the
+                // inherited custom LTYPE in block space, then apply the INSERT transform (so scale
+                // matches explicit block-local patterning).
+                // Nested bake: keep deferring while the INSERT itself is ByBlock (walk outward).
+                // A concrete or ByLayer INSERT is the nearest style stop and retessellates here so
+                // an outer INSERT cannot override it (AutoCAD ByBlock → immediate block reference).
+                if (shouldRetessellate &&
+                    TryAddInheritedBlockLinetypeGeometry(
+                        scene,
+                        layer,
+                        piece,
+                        vertices,
+                        insert,
+                        transform,
+                        arrayOffset,
+                        color,
+                        lineWidth,
+                        styleInheritance,
+                        drawOrderKey,
+                        context,
+                        clipBoundary,
+                        excludedBoundary))
+                {
+                    loaded = true;
+                    continue;
+                }
+
                 var renderState = piece.RenderState.Clone();
                 renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
                     ? MapLineType(insert.LineType)
@@ -395,14 +458,22 @@ namespace CadViewer3D.Load
                     RenderState = renderState,
                     ExplicitEdgeIndices = piece.ExplicitEdgeIndices is null ? null : new List<ushort>(piece.ExplicitEdgeIndices),
                     HasExplicitEdgeTopology = piece.HasExplicitEdgeTopology,
-                    DrawOrderKey = context.CurrentDrawOrderPath is { } parentOrder && piece.DrawOrderKey is { } pieceOrder
-                        ? parentOrder.Append(cellOrder).Append(pieceOrder)
-                        : null,
+                    DrawOrderKey = drawOrderKey,
                     IsPlanar2D = piece.IsPlanar2D,
                 };
                 layer.Drawables.Add(geometry);
                 if (context.CaptureBlockStyleInheritance)
-                    context.BlockStyleByGeometry[geometry] = piece.StyleInheritance.ResolveLayerAdoption(adoptsLayer);
+                {
+                    context.BlockStyleByGeometry[geometry] = styleInheritance;
+                    // Nested bake must keep deferred stroke markers until the outer INSERT resolves LTYPE.
+                    if (piece.IsDeferredLinetypePath)
+                    {
+                        context.DeferredBlockLinetypeByGeometry[geometry] = new DeferredBlockLinetypePath(
+                            piece.LineTypeScale,
+                            piece.EntityNormal,
+                            piece.WidePolyline);
+                    }
+                }
 
                 foreach (var vertex in vertices)
                 {
@@ -419,16 +490,6 @@ namespace CadViewer3D.Load
                     geometry.indexCount = (uint)indices.Count;
                 }
 
-                var color = piece.StyleInheritance.ColorIsByBlock
-                    ? GetColor(insert.Color, insert.Layer, insert.Transparency)
-                    : adoptsLayer && piece.StyleInheritance.ColorIsByLayer
-                        ? InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
-                        : piece.Color;
-                var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
-                    ? GetLineWidth(insert.LineWeight, insert.Layer)
-                    : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
-                        ? GetLineWidth(LineWeightType.ByLayer, insert.Layer)
-                        : piece.LineWidth;
                 scene.InstanceAttributes.Add(new ViewerInstanceAttribute
                 {
                     Color = color,
@@ -443,7 +504,12 @@ namespace CadViewer3D.Load
                 var layerName = EffectiveBlockLayerName(infinite.LayerName, insert);
                 var adoptsLayer = AdoptsInsertLayer(infinite.LayerName, layerName);
                 var layer = GetLayer(scene, layerName);
-                var styleSource = infinite.StyleInheritance.ColorIsByBlock || infinite.StyleInheritance.LineWidthIsByBlock
+                // ByBlock color/weight still retarget StyleSource onto the INSERT for unresolved
+                // inheritance. LTYPE resolution uses LineTypeOverride + captured group 48 so a
+                // nested concrete INSERT (or named-layer adopt) is not overridden by an outer one.
+                var styleSource = infinite.StyleInheritance.ColorIsByBlock ||
+                                  infinite.StyleInheritance.LineWidthIsByBlock ||
+                                  infinite.StyleInheritance.LineTypeIsByBlock
                     ? (Entity)insert
                     : infinite.StyleSource;
                 var colorOverride = infinite.ResolvedColor;
@@ -459,6 +525,41 @@ namespace CadViewer3D.Load
                 if (adoptsLayer && infinite.StyleInheritance.LineWidthIsByLayer && !infinite.StyleInheritance.LineWidthIsByBlock)
                     lineWidthOverride = GetLineWidth(LineWeightType.ByLayer, insert.Layer);
 
+                var originalDirection = infinite.Direction;
+                var transformedDirection = TransformDirection(transform, infinite.Direction);
+                var originalLength = originalDirection.GetLength();
+                var transformedLength = transformedDirection.GetLength();
+                // Directional scale carries INSERT (and nested) scale into LTYPE group-49 distances
+                // after the unit direction used for phase is normalized.
+                var directionalScale = originalLength > Epsilon ? transformedLength / originalLength : 1.0;
+                var patternScale = directionalScale * (double.IsFinite(infinite.PatternScale) && infinite.PatternScale > Epsilon
+                    ? infinite.PatternScale
+                    : 1.0);
+
+                // Preserve a LineType already resolved at an inner nesting level.
+                var lineTypeOverride = infinite.ResolvedLineType;
+                var styleInheritance = infinite.StyleInheritance.ResolveLayerAdoption(adoptsLayer);
+                if (infinite.StyleInheritance.LineTypeIsByBlock)
+                {
+                    // Nested bake: keep deferring while this INSERT is ByBlock (walk outward).
+                    // A concrete or ByLayer INSERT is the nearest style stop — capture its LTYPE
+                    // and clear inheritance so an outer INSERT cannot override it.
+                    if (!IsByBlockLineType(insert.LineType))
+                    {
+                        lineTypeOverride = ResolveLinetype(insert);
+                        styleInheritance = styleInheritance.WithResolvedLineType();
+                    }
+                }
+                else if (adoptsLayer &&
+                         infinite.StyleInheritance.LineTypeIsByLayer &&
+                         !infinite.StyleInheritance.LineTypeIsByBlock)
+                {
+                    // Layer-0 ByLayer adopts this INSERT's named layer LTYPE and stops here.
+                    // When the INSERT remains on layer 0, adoptsLayer is false and we keep deferring.
+                    lineTypeOverride = insert.Layer?.LineType;
+                    styleInheritance = styleInheritance.WithResolvedLineType();
+                }
+
                 context.PendingInfiniteLines.Add(new PendingInfiniteLine(
                     styleSource,
                     sourceEntity,
@@ -466,17 +567,276 @@ namespace CadViewer3D.Load
                     context.CurrentEntityHandle,
                     layer,
                     TransformPoint(transform, arrayOffset, infinite.Origin),
-                    TransformDirection(transform, infinite.Direction),
+                    transformedDirection,
                     infinite.BothDirections,
                     colorOverride,
                     lineWidthOverride,
-                    infinite.StyleInheritance.ResolveLayerAdoption(adoptsLayer)));
+                    styleInheritance,
+                    patternScale,
+                    lineTypeOverride,
+                    infinite.LineTypeScale));
                 loaded = true;
             }
 
             // A valid filter may remove every drawable child; the INSERT was still
             // handled successfully and should not be reported as an unsupported entity.
             return loaded || clipBoundary is not null;
+        }
+
+        /// <summary>
+        /// Retessellates a continuous block-baked path with the INSERT-inherited custom LTYPE.
+        /// Pattern is applied in block space, then vertices are transformed so INSERT scale matches
+        /// explicit block-local dash patterning.
+        /// </summary>
+        private static bool TryAddInheritedBlockLinetypeGeometry(
+            SceneGraph scene,
+            ViewerLayer layer,
+            BlockGeometryPiece piece,
+            IReadOnlyList<ViewerVertex> blockVertices,
+            Insert insert,
+            CSMath.Transform transform,
+            XYZ arrayOffset,
+            uint color,
+            float lineWidth,
+            BlockStyleInheritance styleInheritance,
+            EntityDrawOrderKey? drawOrderKey,
+            LoadContext context,
+            IReadOnlyList<GpuVector2>? clipBoundary = null,
+            IReadOnlyList<GpuVector2>? excludedBoundary = null)
+        {
+            ACadSharp.Tables.LineType? lineType;
+            if (piece.StyleInheritance.LineTypeIsByBlock)
+                lineType = ResolveLinetype(insert);
+            else if (piece.StyleInheritance.LineTypeIsByLayer && IsLayerZero(piece.LayerName))
+                lineType = insert.Layer?.LineType;
+            else
+                return false;
+
+            if (piece.WidePolyline is null && blockVertices.Count < 2)
+                return false;
+
+            // Pattern in block space with $LTSCALE * child group 48 (not INSERT group 48), then
+            // transform — same scale composition as explicit block-local patterning.
+            var scale = EffectiveLineTypeScale(scene, piece.LineTypeScale);
+            var path = new List<GpuVector3>(blockVertices.Count);
+            foreach (var vertex in blockVertices)
+                path.Add(vertex.Position);
+
+            GpuVector3 TransformInherited(GpuVector3 point) =>
+                TransformPoint(transform, arrayOffset, point);
+
+            // Nested bake may resolve ByBlock at this INSERT; clear LTYPE inheritance so an outer
+            // INSERT cannot retessellate with a different style. Color/weight ByBlock still propagate.
+            var bakedStyle = styleInheritance.WithResolvedLineType();
+            void RegisterInheritedMesh(ViewerMesh mesh)
+            {
+                if (context.CaptureBlockStyleInheritance)
+                    context.BlockStyleByGeometry[mesh] = bakedStyle;
+            }
+
+            var drawableStart = layer.Drawables.Count;
+            if (piece.WidePolyline is { } wideSpec)
+            {
+                var generatedScene = new SceneGraph
+                {
+                    FillMode = scene.FillMode,
+                    GlobalLineTypeScale = scene.GlobalLineTypeScale
+                };
+                var generatedLayer = new ViewerLayer(layer.Name);
+                generatedScene.Layers.Add(generatedLayer);
+                var wideLoaded = AddPatternedWidePolyline(
+                    generatedScene,
+                    generatedLayer,
+                    wideSpec.Vertices,
+                    wideSpec.IsClosed,
+                    piece.EntityNormal,
+                    wideSpec.Elevation,
+                    insert,
+                    context,
+                    lineType,
+                    scale,
+                    colorOverride: color,
+                    lineWidthOverride: lineWidth,
+                    drawOrderKey: drawOrderKey,
+                    renderStateTemplate: piece.RenderState);
+
+                foreach (var generated in generatedLayer.Drawables)
+                {
+                    var generatedVertices = generatedScene.Vertices
+                        .Skip(generated.vertexOffset)
+                        .Take((int)generated.vertexCount)
+                        .ToArray();
+                    var clipped = clipBoundary is null
+                        ? new ClippedBlockMesh
+                        {
+                            PrimitiveType = generated.primitiveType,
+                            Vertices = generatedVertices.ToList(),
+                            Indices = []
+                        }
+                        : ClipBlockMesh(
+                            generated.primitiveType,
+                            generatedVertices,
+                            clipBoundary,
+                            excludedBoundary);
+                    if (clipped.Vertices.Count == 0)
+                        continue;
+
+                    var mesh = new ViewerMesh
+                    {
+                        vertexOffset = scene.Vertices.Count,
+                        primitiveType = clipped.PrimitiveType,
+                        firstInstance = (uint)scene.InstanceAttributes.Count,
+                        RenderState = generated.RenderState.Clone(),
+                        DrawOrderKey = drawOrderKey,
+                        IsPlanar2D = generated.IsPlanar2D,
+                    };
+                    layer.Drawables.Add(mesh);
+                    if (context.CaptureBlockStyleInheritance)
+                        context.BlockStyleByGeometry[mesh] = bakedStyle;
+
+                    var sourceInstanceIndex = (int)generated.firstInstance;
+                    if (sourceInstanceIndex >= 0 && sourceInstanceIndex < generatedScene.InstanceAttributes.Count)
+                        scene.InstanceAttributes.Add(generatedScene.InstanceAttributes[sourceInstanceIndex]);
+                    else
+                        scene.InstanceAttributes.Add(new ViewerInstanceAttribute
+                        {
+                            Color = color,
+                            LineWidth = lineWidth,
+                            primitiveType = (int)clipped.PrimitiveType
+                        });
+
+                    foreach (var vertex in clipped.Vertices)
+                    {
+                        scene.Vertices.Add(new ViewerVertex(
+                            TransformInherited(vertex.Position),
+                            TransformDirection(transform, vertex.Normal),
+                            vertex.TexCoord));
+                    }
+
+                    mesh.vertexCount = (uint)clipped.Vertices.Count;
+                    wideLoaded = true;
+                }
+
+                generatedScene.Dispose();
+                if (wideLoaded && context.CaptureBlockStyleInheritance)
+                {
+                    for (var i = drawableStart; i < layer.Drawables.Count; i++)
+                        context.BlockStyleByGeometry[layer.Drawables[i]] = bakedStyle;
+                }
+
+                return wideLoaded;
+            }
+
+            var complexSegments = lineType?.Segments
+                .Where(segment => segment.IsShape || segment.IsText)
+                .ToArray() ?? [];
+            if (complexSegments.Length > 0 &&
+                TryAddLineTypeComplexGeometry(
+                    scene,
+                    layer,
+                    insert,
+                    path,
+                    piece.EntityNormal,
+                    lineType!,
+                    complexSegments,
+                    context,
+                    lineTypeScaleOverride: scale,
+                    colorOverride: color,
+                    lineWidthOverride: lineWidth,
+                    transformPoint: TransformInherited,
+                    drawOrderKey: drawOrderKey,
+                    isPlanar2D: piece.IsPlanar2D,
+                    renderStateTemplate: piece.RenderState))
+            {
+                if (context.CaptureBlockStyleInheritance)
+                {
+                    for (var i = drawableStart; i < layer.Drawables.Count; i++)
+                        context.BlockStyleByGeometry[layer.Drawables[i]] = bakedStyle;
+                }
+
+                return true;
+            }
+
+            var pattern = BuildSimpleLinetypePattern(lineType, scale);
+            if (pattern == null)
+                return false;
+
+            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
+            var dots = new List<GpuVector3>();
+            if (!ApplyLinetypePatternToPath(path, pattern, dashes, dots))
+            {
+                System.Diagnostics.Trace.WriteLine(
+                    "Inherited linetype pattern exceeds supported buffer capacity; omitting the affected block path.");
+                return true;
+            }
+            if (dashes.Count == 0 && dots.Count == 0)
+            {
+                // Gap-only inherited pattern: keep the insert loaded without a continuous stroke.
+                return pattern.All(length => length < -Epsilon);
+            }
+
+            var loaded = false;
+            if (dashes.Count > 0)
+            {
+                var mesh = new ViewerMesh()
+                {
+                    vertexOffset = scene.Vertices.Count,
+                    primitiveType = PrimitiveType.Lines,
+                    firstInstance = (uint)scene.InstanceAttributes.Count,
+                    RenderState = piece.RenderState.Clone(),
+                    DrawOrderKey = drawOrderKey,
+                    IsPlanar2D = piece.IsPlanar2D,
+                };
+                mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+                layer.Drawables.Add(mesh);
+                RegisterInheritedMesh(mesh);
+
+                foreach (var (start, end) in dashes)
+                {
+                    scene.Vertices.Add(new ViewerVertex(TransformInherited(start)));
+                    scene.Vertices.Add(new ViewerVertex(TransformInherited(end)));
+                }
+
+                mesh.vertexCount = (uint)(dashes.Count * 2);
+                scene.InstanceAttributes.Add(new ViewerInstanceAttribute
+                {
+                    Color = color,
+                    LineWidth = lineWidth,
+                    primitiveType = (int)PrimitiveType.Lines
+                });
+                loaded = true;
+            }
+
+            if (dots.Count > 0)
+            {
+                var mesh = new ViewerMesh()
+                {
+                    vertexOffset = scene.Vertices.Count,
+                    primitiveType = PrimitiveType.Points,
+                    firstInstance = (uint)scene.InstanceAttributes.Count,
+                    RenderState = piece.RenderState.Clone(),
+                    DrawOrderKey = drawOrderKey,
+                    IsPlanar2D = piece.IsPlanar2D,
+                };
+                mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+                mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.Native;
+                layer.Drawables.Add(mesh);
+                RegisterInheritedMesh(mesh);
+
+                foreach (var point in dots)
+                    scene.Vertices.Add(new ViewerVertex(TransformInherited(point)));
+
+                mesh.vertexCount = (uint)dots.Count;
+                scene.InstanceAttributes.Add(new ViewerInstanceAttribute
+                {
+                    Color = color,
+                    LineWidth = lineWidth,
+                    primitiveType = (int)PrimitiveType.Points
+                });
+                loaded = true;
+            }
+
+            return loaded;
         }
 
         private sealed class ClippedBlockMesh
@@ -491,11 +851,34 @@ namespace CadViewer3D.Load
             IReadOnlyList<GpuVector2> boundary,
             IReadOnlyList<GpuVector2>? excludedBoundary)
         {
+            if (piece.Indices.Count > 0 &&
+                piece.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan)
+            {
+                var indexedVertices = new List<ViewerVertex>();
+                foreach (var (first, second, third) in EnumerateTriangles(piece))
+                    AppendClippedTriangle(indexedVertices, first, second, third, boundary, excludedBoundary);
+                return new ClippedBlockMesh
+                {
+                    PrimitiveType = PrimitiveType.Triangles,
+                    Vertices = indexedVertices,
+                    Indices = []
+                };
+            }
+
+            return ClipBlockMesh(piece.PrimitiveType, piece.Vertices, boundary, excludedBoundary);
+        }
+
+        private static ClippedBlockMesh ClipBlockMesh(
+            PrimitiveType primitiveType,
+            IReadOnlyList<ViewerVertex> sourceVertices,
+            IReadOnlyList<GpuVector2> boundary,
+            IReadOnlyList<GpuVector2>? excludedBoundary)
+        {
             var vertices = new List<ViewerVertex>();
-            switch (piece.PrimitiveType)
+            switch (primitiveType)
             {
                 case PrimitiveType.Points:
-                    foreach (var vertex in piece.Vertices)
+                    foreach (var vertex in sourceVertices)
                     {
                         if (IsInsideXClip(vertex.Position, boundary, excludedBoundary))
                             vertices.Add(vertex);
@@ -508,8 +891,8 @@ namespace CadViewer3D.Load
                     };
 
                 case PrimitiveType.Lines:
-                    for (var i = 0; i + 1 < piece.Vertices.Count; i += 2)
-                        AppendClippedSegment(vertices, piece.Vertices[i], piece.Vertices[i + 1], boundary, excludedBoundary);
+                    for (var i = 0; i + 1 < sourceVertices.Count; i += 2)
+                        AppendClippedSegment(vertices, sourceVertices[i], sourceVertices[i + 1], boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
                         PrimitiveType = PrimitiveType.Lines,
@@ -519,12 +902,12 @@ namespace CadViewer3D.Load
 
                 case PrimitiveType.LineStrip:
                 case PrimitiveType.LineLoop:
-                    if (piece.Vertices.Count >= 2)
+                    if (sourceVertices.Count >= 2)
                     {
-                        for (var i = 1; i < piece.Vertices.Count; i++)
-                            AppendClippedSegment(vertices, piece.Vertices[i - 1], piece.Vertices[i], boundary, excludedBoundary);
-                        if (piece.PrimitiveType == PrimitiveType.LineLoop)
-                            AppendClippedSegment(vertices, piece.Vertices[^1], piece.Vertices[0], boundary, excludedBoundary);
+                        for (var i = 1; i < sourceVertices.Count; i++)
+                            AppendClippedSegment(vertices, sourceVertices[i - 1], sourceVertices[i], boundary, excludedBoundary);
+                        if (primitiveType == PrimitiveType.LineLoop)
+                            AppendClippedSegment(vertices, sourceVertices[^1], sourceVertices[0], boundary, excludedBoundary);
                     }
                     return new ClippedBlockMesh
                     {
@@ -536,7 +919,7 @@ namespace CadViewer3D.Load
                 case PrimitiveType.Triangles:
                 case PrimitiveType.TriangleStrip:
                 case PrimitiveType.TriangleFan:
-                    foreach (var (first, second, third) in EnumerateTriangles(piece))
+                    foreach (var (first, second, third) in EnumerateTriangles(primitiveType, sourceVertices))
                         AppendClippedTriangle(vertices, first, second, third, boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
@@ -546,17 +929,40 @@ namespace CadViewer3D.Load
                     };
 
                 default:
-                    foreach (var vertex in piece.Vertices)
+                    foreach (var vertex in sourceVertices)
                     {
                         if (IsInsideXClip(vertex.Position, boundary, excludedBoundary))
                             vertices.Add(vertex);
                     }
                     return new ClippedBlockMesh
                     {
-                        PrimitiveType = piece.PrimitiveType,
+                        PrimitiveType = primitiveType,
                         Vertices = vertices,
                         Indices = []
                     };
+            }
+        }
+
+        private static IEnumerable<(ViewerVertex First, ViewerVertex Second, ViewerVertex Third)> EnumerateTriangles(
+            PrimitiveType primitiveType,
+            IReadOnlyList<ViewerVertex> vertices)
+        {
+            switch (primitiveType)
+            {
+                case PrimitiveType.Triangles:
+                    for (var i = 0; i + 2 < vertices.Count; i += 3)
+                        yield return (vertices[i], vertices[i + 1], vertices[i + 2]);
+                    break;
+                case PrimitiveType.TriangleStrip:
+                    for (var i = 2; i < vertices.Count; i++)
+                        yield return (i % 2 == 0
+                            ? (vertices[i - 2], vertices[i - 1], vertices[i])
+                            : (vertices[i - 1], vertices[i - 2], vertices[i]));
+                    break;
+                case PrimitiveType.TriangleFan:
+                    for (var i = 2; i < vertices.Count; i++)
+                        yield return (vertices[0], vertices[i - 1], vertices[i]);
+                    break;
             }
         }
 

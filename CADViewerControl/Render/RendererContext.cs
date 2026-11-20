@@ -106,8 +106,17 @@ namespace CadViewer3D.Render
             if (!Data.HasInfiniteLines)
                 return;
 
-            Data.UpdateInfiniteLineGeometry(frustum, changedInfiniteLines);
-            Resources.UpdateVertices(Data, changedInfiniteLines);
+            var update = Data.UpdateInfiniteLineGeometry(frustum, changedInfiniteLines);
+            if (update.CapacityGrew)
+                Resources.ReuploadVertices(Data);
+            else if (changedInfiniteLines.Count > 0)
+                Resources.UpdateVertices(Data, changedInfiniteLines);
+
+            if (update.DrawCommandsChanged)
+            {
+                Data.RebuildDrawBatches();
+                Resources.UploadDrawCommands(Data);
+            }
         }
 
         internal void RecordSubmittedBatchCount(int count) => Data.RecordSubmittedBatchCount(count);

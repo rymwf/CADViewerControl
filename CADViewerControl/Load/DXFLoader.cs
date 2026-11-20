@@ -57,11 +57,18 @@ namespace CadViewer3D.Load
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
             internal bool FillMode { get; set; } = true;
+            /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
+            internal double GlobalLineTypeScale { get; set; } = 1.0;
             internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
             internal Entity? CurrentSourceEntity { get; set; }
             internal bool CaptureBlockStyleInheritance { get; set; }
             internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
             internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
+            /// <summary>
+            /// Continuous stroke paths deferred by <see cref="AddLineStrip"/> during block bake so
+            /// INSERT-time inheritance can retessellate only those paths (not fills/topology edges).
+            /// </summary>
+            internal Dictionary<ViewerMesh, DeferredBlockLinetypePath> DeferredBlockLinetypeByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
             internal int CurrentSceneEntityId { get; set; } = -1;
             internal string? CurrentEntityHandle { get; set; }
             internal int InsertTemplateInstantiations { get; set; }
@@ -91,7 +98,38 @@ namespace CadViewer3D.Load
             internal bool IsPlanar2D { get; init; }
             internal List<ushort>? ExplicitEdgeIndices { get; init; }
             internal bool HasExplicitEdgeTopology { get; init; }
+            /// <summary>
+            /// True only for continuous stroke paths deferred by <see cref="AddLineStrip"/> for
+            /// ByBlock / layer-0 ByLayer inheritance — never fills or topology edges.
+            /// </summary>
+            internal bool IsDeferredLinetypePath { get; init; }
+            /// <summary>Child entity DXF group 48 captured at bake; combined with $LTSCALE at INSERT.</summary>
+            internal double LineTypeScale { get; init; } = 1.0;
+            /// <summary>Entity extrusion normal used for complex LTYPE text/SHX path frames.</summary>
+            internal XYZ EntityNormal { get; init; } = XYZ.AxisZ;
+            /// <summary>
+            /// Width-bearing polyline ribbon data deferred with the center path. Outline/fill geometry
+            /// must never be stored here — INSERT retessellates dash ribbons from this spec.
+            /// </summary>
+            internal DeferredWidePolylineSpec? WidePolyline { get; init; }
         }
+
+        /// <summary>
+        /// Source ribbon vertices for a deferred width-bearing Polyline2D/LwPolyline.
+        /// Kept separate from baked outline/fill so ByBlock retessellation uses the center path.
+        /// </summary>
+        private sealed class DeferredWidePolylineSpec
+        {
+            internal required RibbonVertex[] Vertices { get; init; }
+            internal bool IsClosed { get; init; }
+            internal double Elevation { get; init; }
+        }
+
+        /// <summary>Bake-time metadata for a deferred ByBlock/layer-0 ByLayer stroke or wide path.</summary>
+        private readonly record struct DeferredBlockLinetypePath(
+            double LineTypeScale,
+            XYZ EntityNormal,
+            DeferredWidePolylineSpec? WidePolyline = null);
 
         private readonly record struct BlockStyleInheritance(
             bool ColorIsByBlock,
@@ -99,6 +137,7 @@ namespace CadViewer3D.Load
             bool LineWidthIsByBlock,
             bool LineWidthIsByLayer,
             bool LineTypeIsByBlock,
+            bool LineTypeIsByLayer,
             bool TransparencyFollowsLayer)
         {
             internal static BlockStyleInheritance FromEntity(
@@ -110,6 +149,8 @@ namespace CadViewer3D.Load
                     !hasLineWidthOverride && entity.LineWeight == LineWeightType.ByBlock,
                     !hasLineWidthOverride && entity.LineWeight == LineWeightType.ByLayer,
                     entity.LineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true,
+                    entity.LineType == null ||
+                    entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase),
                     FollowsLayerTransparency(entity.Transparency));
 
             internal BlockStyleInheritance ResolveLayerAdoption(bool adoptsLayer) => adoptsLayer
@@ -120,6 +161,16 @@ namespace CadViewer3D.Load
                     TransparencyFollowsLayer = false
                 }
                 : this;
+
+            /// <summary>
+            /// Clears LTYPE inheritance flags after a concrete INSERT (or ByLayer→layer) resolves a
+            /// ByBlock child so an outer INSERT cannot override the nearest style.
+            /// </summary>
+            internal BlockStyleInheritance WithResolvedLineType() => this with
+            {
+                LineTypeIsByBlock = false,
+                LineTypeIsByLayer = false
+            };
         }
 
         private sealed class BlockInfiniteLine
@@ -131,7 +182,22 @@ namespace CadViewer3D.Load
             internal required BlockStyleInheritance StyleInheritance { get; init; }
             internal uint? ResolvedColor { get; init; }
             internal float? ResolvedLineWidth { get; init; }
+            /// <summary>
+            /// Nested bake may resolve ByBlock / layer-0 ByLayer onto a concrete LTYPE here so an
+            /// outer INSERT cannot override the nearest style stop.
+            /// </summary>
+            internal ACadSharp.Tables.LineType? ResolvedLineType { get; init; }
             internal required Entity StyleSource { get; init; }
+            /// <summary>
+            /// Source RAY/XLINE DXF group 48 captured at first bake; combined with $LTSCALE when
+            /// patterning (not the INSERT group 48).
+            /// </summary>
+            internal double LineTypeScale { get; init; } = 1.0;
+            /// <summary>
+            /// Cumulative INSERT directional scale already applied to <see cref="Direction"/>'s
+            /// source pattern distances (nested inserts multiply). 1 = definition units.
+            /// </summary>
+            internal double PatternScale { get; init; } = 1.0;
         }
 
         private sealed class XClipFilter
@@ -154,7 +220,10 @@ namespace CadViewer3D.Load
                 bool bothDirections,
                 uint? colorOverride = null,
                 float? lineWidthOverride = null,
-                BlockStyleInheritance? styleInheritance = null)
+                BlockStyleInheritance? styleInheritance = null,
+                double patternScale = 1.0,
+                ACadSharp.Tables.LineType? lineTypeOverride = null,
+                double? lineTypeScale = null)
             {
                 Source = source;
                 RootEntity = rootEntity;
@@ -167,6 +236,12 @@ namespace CadViewer3D.Load
                 ColorOverride = colorOverride;
                 LineWidthOverride = lineWidthOverride;
                 StyleInheritance = styleInheritance;
+                PatternScale = double.IsFinite(patternScale) && patternScale > Epsilon ? patternScale : 1.0;
+                LineTypeOverride = lineTypeOverride;
+                var capturedScale = lineTypeScale ?? source.LineTypeScale;
+                LineTypeScale = double.IsFinite(capturedScale) && Math.Abs(capturedScale) > Epsilon
+                    ? Math.Abs(capturedScale)
+                    : 1.0;
             }
 
             internal Entity Source { get; }
@@ -181,6 +256,20 @@ namespace CadViewer3D.Load
             internal XYZ Origin { get; }
             internal XYZ Direction { get; }
             internal bool BothDirections { get; }
+            /// <summary>
+            /// Multiplier for LTYPE group-49 distances so INSERT scale matches finite block-space
+            /// patterning (direction is normalized before stations are generated).
+            /// </summary>
+            internal double PatternScale { get; }
+            /// <summary>
+            /// Source RAY/XLINE DXF group 48; combined with $LTSCALE when patterning.
+            /// </summary>
+            internal double LineTypeScale { get; }
+            /// <summary>
+            /// When set (ByBlock concrete INSERT or layer-0 ByLayer adoption), pattern comes from
+            /// this LTYPE instead of <see cref="ResolveLinetype"/> on <see cref="Source"/>.
+            /// </summary>
+            internal ACadSharp.Tables.LineType? LineTypeOverride { get; }
         }
 
         private static GpuVector3 Map(XYZ value)
@@ -430,6 +519,11 @@ namespace CadViewer3D.Load
                 var pointDisplaySize = document.Header.PointDisplaySize;
                 scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
                 scene.FillMode = document.Header.FillMode;
+                // ACadSharp maps DXF $LTSCALE onto CadHeader.LineTypeScale.
+                var globalLineTypeScale = document.Header.LineTypeScale;
+                scene.GlobalLineTypeScale = double.IsFinite(globalLineTypeScale) && globalLineTypeScale > 0
+                    ? globalLineTypeScale
+                    : 1.0;
 
                 var xclipFilters = ReadXClipFilters(file, cancellationToken);
                 // ACadSharp stores ATTRIB and SEQEND as owned entities in the model-space collection;
@@ -485,6 +579,7 @@ namespace CadViewer3D.Load
                     cancellationToken,
                     xclipFilters: xclipFilters);
                 context.FillMode = scene.FillMode;
+                context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -836,6 +931,7 @@ namespace CadViewer3D.Load
             normal = entity switch
             {
                 Line value => value.Normal,
+                Arc value => value.Normal,
                 Circle value => value.Normal,
                 Ellipse value => value.Normal,
                 LwPolyline value => value.Normal,
@@ -939,7 +1035,10 @@ namespace CadViewer3D.Load
             for (var i = scene.Layers.Count - 1; i >= layers.Length; i--)
             {
                 foreach (var geometry in scene.Layers[i].Drawables)
+                {
                     context.BlockStyleByGeometry.Remove(geometry);
+                    context.DeferredBlockLinetypeByGeometry.Remove(geometry);
+                }
                 scene.Layers.RemoveAt(i);
             }
 
@@ -947,7 +1046,10 @@ namespace CadViewer3D.Load
             {
                 var meshes = layers[i].Drawables;
                 for (var geometryIndex = meshCounts[i]; geometryIndex < meshes.Count; geometryIndex++)
+                {
                     context.BlockStyleByGeometry.Remove(meshes[geometryIndex]);
+                    context.DeferredBlockLinetypeByGeometry.Remove(meshes[geometryIndex]);
+                }
                 if (meshes.Count > meshCounts[i])
                     meshes.RemoveRange(meshCounts[i], meshes.Count - meshCounts[i]);
             }
@@ -1001,6 +1103,14 @@ namespace CadViewer3D.Load
             return entity.LineType;
         }
 
+        /// <summary>
+        /// True when an INSERT (or entity) still defers LTYPE to an outer block reference.
+        /// Nested ByBlock children keep walking outward while this is true; a concrete or ByLayer
+        /// INSERT stops the walk (ByLayer then resolves to that INSERT's layer LTYPE).
+        /// </summary>
+        private static bool IsByBlockLineType(ACadSharp.Tables.LineType? lineType) =>
+            lineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true;
+
         private static bool AddEntityCore(
             SceneGraph scene,
             Entity entity,
@@ -1009,10 +1119,10 @@ namespace CadViewer3D.Load
         {
             return entity switch
             {
-                Arc arc => AddEntity(scene, arc),
+                Arc arc => AddEntity(scene, arc, context),
                 Circle circle => AddEntity(scene, circle, context),
                 Dimension dimension => AddEntity(scene, dimension, context),
-                Ellipse ellipse => AddEntity(scene, ellipse),
+                Ellipse ellipse => AddEntity(scene, ellipse, context),
                 Face3D face => AddEntity(scene, face, context),
                 Solid3D solid3D => AddEntity(scene, solid3D, context),
                 ACadSharp.Entities.Region region => AddEntity(scene, region, context),
@@ -1029,13 +1139,13 @@ namespace CadViewer3D.Load
                 ACadSharp.Entities.Point point => AddEntity(scene, point),
                 PolyfaceMesh polyface => AddEntity(scene, polyface, context),
                 PolygonMesh polygonMesh => AddEntity(scene, polygonMesh, context),
-                Polyline2D polyline2D => AddEntity(scene, polyline2D),
-                Polyline3D polyline3D => AddEntity(scene, polyline3D),
-                LwPolyline lwPolyline => AddEntity(scene, lwPolyline),
+                Polyline2D polyline2D => AddEntity(scene, polyline2D, context),
+                Polyline3D polyline3D => AddEntity(scene, polyline3D, context),
+                LwPolyline lwPolyline => AddEntity(scene, lwPolyline, context),
                 Ray ray => AddEntity(scene, ray, sourceEntity, context),
                 Shape shape => AddEntity(scene, shape, context),
                 Solid solid => AddEntity(scene, solid, context),
-                Spline spline => AddEntity(scene, spline),
+                Spline spline => AddEntity(scene, spline, context),
                 TextEntity text => AddEntity(scene, text, context),
                 Tolerance tolerance => AddEntity(scene, tolerance),
                 PdfUnderlay underlay => AddEntity(scene, underlay, context),
@@ -1101,6 +1211,71 @@ namespace CadViewer3D.Load
             return mesh;
         }
 
+        private static double EffectiveLineTypeScale(SceneGraph scene, Entity entity) =>
+            EffectiveLineTypeScale(scene, entity.LineTypeScale);
+
+        /// <summary>
+        /// True when block-baked linework must defer CPU dash tessellation until INSERT time:
+        /// ByBlock inherits the insert's LTYPE; layer-0 ByLayer adopts the insert layer's LTYPE.
+        /// </summary>
+        private static bool ShouldDeferBlockLinetypePattern(Entity entity)
+        {
+            if (entity.LineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true)
+                return true;
+
+            var isByLayer = entity.LineType == null ||
+                            entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase);
+            return isByLayer && IsLayerZero(entity.Layer?.Name);
+        }
+
+        private static bool NeedsInheritedBlockLinetypeRetessellation(BlockGeometryPiece piece) =>
+            piece.IsDeferredLinetypePath &&
+            (piece.StyleInheritance.LineTypeIsByBlock ||
+             (piece.StyleInheritance.LineTypeIsByLayer && IsLayerZero(piece.LayerName)));
+
+        /// <summary>Effective LTYPE scale from $LTSCALE and a captured child entity group 48.</summary>
+        private static double EffectiveLineTypeScale(SceneGraph scene, double entityLineTypeScale)
+        {
+            var entityScale = Math.Max(Math.Abs(entityLineTypeScale), 1e-6);
+            var globalScale = Math.Max(Math.Abs(scene.GlobalLineTypeScale), 1e-6);
+            return entityScale * globalScale;
+        }
+
+        private static double[]? BuildSimpleLinetypePattern(SceneGraph scene, Entity entity) =>
+            BuildSimpleLinetypePattern(ResolveLinetype(entity), EffectiveLineTypeScale(scene, entity));
+
+        /// <summary>
+        /// Builds a dash/gap/dot pattern from LTYPE group-49 lengths.
+        /// Unavailable text/SHX complex segments keep their absolute length as a blank (gap) slot so
+        /// the period and later dash stations stay aligned with the DXF definition.
+        /// </summary>
+        private static double[]? BuildSimpleLinetypePattern(ACadSharp.Tables.LineType? lineType, double scale)
+        {
+            var segments = lineType?.Segments.ToArray();
+            if (segments is not { Length: > 0 } || !segments.Any(segment => Math.Abs(segment.Length) > Epsilon))
+                return null;
+
+            var safeScale = Math.Max(Math.Abs(scale), 1e-6);
+            var pattern = new double[segments.Length];
+            for (var i = 0; i < segments.Length; i++)
+            {
+                var length = segments[i].Length * safeScale;
+                // Complex text/SHX elements occupy their group-49 length even when the glyph is omitted.
+                pattern[i] = segments[i].IsShape || segments[i].IsText ? -Math.Abs(length) : length;
+            }
+
+            var period = 0.0;
+            foreach (var length in pattern)
+                period += Math.Abs(length);
+            if (period <= Epsilon)
+                return null;
+
+            // Continuous-only definitions (all positive dashes) are not tessellated here.
+            if (!pattern.Any(length => length <= Epsilon))
+                return null;
+            return pattern;
+        }
+
         private static bool AddLineStrip(
             SceneGraph scene,
             ViewerLayer layer,
@@ -1108,20 +1283,40 @@ namespace CadViewer3D.Load
             Entity entity,
             bool close = false,
             uint? color = null,
-            float? lineWidth = null)
+            float? lineWidth = null,
+            LoadContext? context = null,
+            XYZ? deferredEntityNormal = null)
         {
             if (points.Count < 2)
                 return false;
 
-            var segments = ResolveLinetype(entity)?.Segments.ToArray();
-            if (segments is { Length: > 0 } && segments.Any(segment => Math.Abs(segment.Length) > Epsilon))
+            // Block bake: keep a continuous path so INSERT can retessellate with inherited LTYPE data.
+            if (context?.CaptureBlockStyleInheritance == true && ShouldDeferBlockLinetypePattern(entity))
             {
-                var pattern = segments
-                    .Where(segment => !segment.IsShape && !segment.IsText)
-                    .Select(segment => segment.Length * Math.Max(Math.Abs(entity.LineTypeScale), 1e-6))
-                    .ToArray();
-                if (pattern.Length > 0 && pattern.Any(length => length < 0))
-                    return AddDashedLineStrip(scene, layer, points, entity, pattern, close, color, lineWidth);
+                var deferred = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color, lineWidth);
+                foreach (var point in points)
+                    scene.Vertices.Add(new ViewerVertex(point));
+                if (close)
+                    scene.Vertices.Add(new ViewerVertex(points[0]));
+                deferred.vertexCount = (uint)(points.Count + (close ? 1 : 0));
+                var normal = deferredEntityNormal ??
+                             (TryGetEntityPlaneNormal(entity, out var entityNormal) ? entityNormal : XYZ.AxisZ);
+                context.DeferredBlockLinetypeByGeometry[deferred] = new DeferredBlockLinetypePath(
+                    entity.LineTypeScale,
+                    normal);
+                return true;
+            }
+
+            var pattern = BuildSimpleLinetypePattern(scene, entity);
+            if (pattern != null)
+            {
+                if (AddDashedLineStrip(scene, layer, points, entity, pattern, close, color, lineWidth))
+                    return true;
+
+                // Gap-only / omitted-symbol patterns must not collapse to a continuous stroke.
+                // Keep the entity loaded without inventing solid geometry for blank slots.
+                if (pattern.All(length => length < -Epsilon))
+                    return true;
             }
 
             var mesh = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color, lineWidth);
@@ -1150,6 +1345,313 @@ namespace CadViewer3D.Load
             return true;
         }
 
+        /// <summary>
+        /// DXF LTYPE lengths: positive = dash, negative = gap, zero = point at the current pattern station.
+        /// Zero-length elements do not invent a short dash from path length (Autodesk LTYPE group 49).
+        /// </summary>
+        private static bool ApplyLinetypePatternToPath(
+            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<double> pattern,
+            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            List<GpuVector3> dots,
+            int maxPrimitives = int.MaxValue)
+        {
+            if (path.Count < 2 || pattern.Count == 0 || maxPrimitives <= 0)
+                return true;
+
+            var cumulative = new double[path.Count];
+            for (var i = 1; i < path.Count; i++)
+                cumulative[i] = cumulative[i - 1] + (path[i] - path[i - 1]).Length;
+            var totalLength = cumulative[^1];
+            if (!double.IsFinite(totalLength))
+                return false;
+            if (totalLength <= Epsilon)
+                return true;
+
+            var period = 0.0;
+            foreach (var length in pattern)
+                period += Math.Abs(length);
+            if (!double.IsFinite(period))
+                return false;
+            if (period <= Epsilon)
+                return true;
+
+            var positiveCount = pattern.Count(length => length > Epsilon);
+            var dotCount = pattern.Count(length => Math.Abs(length) <= Epsilon);
+            if (positiveCount == 0 && dotCount == 0)
+                return true;
+
+            if (!TryEstimateLinetypeCycles(0, totalLength, period, pattern.Count, out var maximumCycles))
+                return false;
+
+            if (!TryMultiplyLinetypeCount(maximumCycles, positiveCount, out var dashElementsPerCycle) ||
+                !TryMultiplyLinetypeCount(dashElementsPerCycle, path.Count - 1L, out var maximumDashes) ||
+                !TryMultiplyLinetypeCount(maximumCycles, dotCount, out var maximumDots) ||
+                maximumDashes > long.MaxValue - maximumDots ||
+                maximumDashes + maximumDots > maxPrimitives ||
+                maximumDashes > Array.MaxLength / 2L ||
+                maximumDots > Array.MaxLength - (long)dots.Count ||
+                maximumDashes > Array.MaxLength - (long)dashes.Count)
+                return false;
+
+            try
+            {
+                dashes.EnsureCapacity(dashes.Count + (int)maximumDashes);
+                dots.EnsureCapacity(dots.Count + (int)maximumDots);
+                var cycleStart = 0.0;
+                var cycles = 0;
+                while (cycleStart < totalLength + Epsilon)
+                {
+                    if (cycles++ >= maximumCycles)
+                        return FailLinetypePatternCollection(dashes, dots);
+
+                    var cursor = cycleStart;
+                    foreach (var dash in pattern)
+                    {
+                        var length = Math.Abs(dash);
+                        if (length <= Epsilon)
+                        {
+                            if (cursor >= -Epsilon && cursor <= totalLength + Epsilon &&
+                                TrySamplePath(path, cumulative, cursor, out var point))
+                                dots.Add(point);
+                            continue;
+                        }
+
+                        var next = cursor + length;
+                        if (dash > Epsilon)
+                            AppendPathInterval(path, cumulative, Math.Max(cursor, 0), Math.Min(next, totalLength), dashes,
+                                maxPrimitives - dots.Count);
+                        cursor = next;
+                    }
+
+                    var nextCycle = cycleStart + period;
+                    if (!double.IsFinite(nextCycle) || nextCycle <= cycleStart)
+                        return FailLinetypePatternCollection(dashes, dots);
+                    cycleStart = nextCycle;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                return FailLinetypePatternCollection(dashes, dots);
+            }
+        }
+
+        private static bool TryEstimateLinetypeCycles(
+            double firstCycle,
+            double endParameter,
+            double period,
+            int patternElementCount,
+            out int maximumCycles)
+        {
+            maximumCycles = 0;
+            var remaining = endParameter + Epsilon - firstCycle;
+            if (!double.IsFinite(remaining) || remaining < 0)
+                return false;
+
+            var cycleCount = Math.Ceiling(remaining / period) + 1;
+            if (!double.IsFinite(cycleCount) || cycleCount > Array.MaxLength ||
+                cycleCount * patternElementCount > Array.MaxLength)
+                return false;
+
+            maximumCycles = (int)cycleCount;
+            return true;
+        }
+
+        private static bool TryMultiplyLinetypeCount(long left, long right, out long product)
+        {
+            product = 0;
+            if (left < 0 || right < 0 || left > 0 && right > long.MaxValue / left)
+                return false;
+
+            product = left * right;
+            return true;
+        }
+
+        private static bool FailLinetypePatternCollection<T>(
+            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            List<T> dots)
+        {
+            dashes.Clear();
+            dots.Clear();
+            return false;
+        }
+
+        private static bool ApplyLinetypePatternToRay(
+            GpuVector3 origin,
+            GpuVector3 direction,
+            double startParameter,
+            double endParameter,
+            IReadOnlyList<double> pattern,
+            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            List<GpuVector3> dots,
+            int maxPrimitives)
+        {
+            if (pattern.Count == 0)
+                return true;
+            if (!double.IsFinite(startParameter) || !double.IsFinite(endParameter) ||
+                endParameter < startParameter - Epsilon || maxPrimitives <= 0)
+                return false;
+
+            var period = 0.0;
+            foreach (var length in pattern)
+                period += Math.Abs(length);
+            if (!double.IsFinite(period))
+                return false;
+            if (period <= Epsilon)
+                return true;
+
+            var positiveCount = pattern.Count(length => length > Epsilon);
+            var dotCount = pattern.Count(length => Math.Abs(length) <= Epsilon);
+            if (positiveCount == 0 && dotCount == 0)
+                return true;
+
+            var cycleStart = Math.Floor(startParameter / period) * period;
+            if (!double.IsFinite(cycleStart))
+                return false;
+
+            if (!TryEstimateLinetypeCycles(cycleStart, endParameter, period, pattern.Count, out var maximumCycles))
+                return false;
+
+            if (!TryMultiplyLinetypeCount(maximumCycles, positiveCount, out var maximumDashes) ||
+                !TryMultiplyLinetypeCount(maximumCycles, dotCount, out var maximumDots) ||
+                maximumDashes > long.MaxValue - maximumDots ||
+                maximumDashes + maximumDots > maxPrimitives ||
+                maximumDashes > Array.MaxLength / 2L - dashes.Count ||
+                maximumDots > Array.MaxLength - (long)dots.Count)
+                return false;
+
+            try
+            {
+                dashes.EnsureCapacity(dashes.Count + (int)maximumDashes);
+                dots.EnsureCapacity(dots.Count + (int)maximumDots);
+                var cycles = 0;
+                while (cycleStart <= endParameter + Epsilon)
+                {
+                    if (cycles++ >= maximumCycles)
+                        return FailLinetypePatternCollection(dashes, dots);
+
+                    var cursor = cycleStart;
+                    foreach (var dash in pattern)
+                    {
+                        var length = Math.Abs(dash);
+                        if (length <= Epsilon)
+                        {
+                            if (cursor >= startParameter - Epsilon && cursor <= endParameter + Epsilon)
+                                dots.Add(origin + direction * (float)cursor);
+                            continue;
+                        }
+
+                        var next = cursor + length;
+                        if (dash > Epsilon)
+                        {
+                            var clippedStart = Math.Max(cursor, startParameter);
+                            var clippedEnd = Math.Min(next, endParameter);
+                            if (clippedEnd - clippedStart > Epsilon)
+                            {
+                                dashes.Add((
+                                    origin + direction * (float)clippedStart,
+                                    origin + direction * (float)clippedEnd));
+                            }
+                        }
+
+                        cursor = next;
+                    }
+
+                    var nextCycle = cycleStart + period;
+                    if (!double.IsFinite(nextCycle) || nextCycle <= cycleStart)
+                        return FailLinetypePatternCollection(dashes, dots);
+                    cycleStart = nextCycle;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                return FailLinetypePatternCollection(dashes, dots);
+            }
+        }
+
+        private static bool TrySamplePath(
+            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<double> cumulative,
+            double distance,
+            out GpuVector3 point)
+        {
+            if (distance <= Epsilon)
+            {
+                point = path[0];
+                return true;
+            }
+
+            var total = cumulative[^1];
+            if (distance >= total - Epsilon)
+            {
+                point = path[^1];
+                return true;
+            }
+
+            for (var i = 1; i < path.Count; i++)
+            {
+                if (cumulative[i] + Epsilon < distance)
+                    continue;
+                var segmentStart = cumulative[i - 1];
+                var segmentLength = cumulative[i] - segmentStart;
+                if (segmentLength <= Epsilon)
+                {
+                    point = path[i];
+                    return true;
+                }
+
+                var t = (distance - segmentStart) / segmentLength;
+                point = path[i - 1] + (path[i] - path[i - 1]) * (float)t;
+                return true;
+            }
+
+            point = default;
+            return false;
+        }
+
+        private static void AppendPathInterval(
+            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<double> cumulative,
+            double startDistance,
+            double endDistance,
+            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            int maxDashes)
+        {
+            if (endDistance - startDistance <= Epsilon || maxDashes <= 0)
+                return;
+
+            for (var i = 1; i < path.Count; i++)
+            {
+                var segmentStart = cumulative[i - 1];
+                var segmentEnd = cumulative[i];
+                if (segmentEnd < startDistance - Epsilon || segmentStart > endDistance + Epsilon)
+                    continue;
+
+                var clippedStart = Math.Max(startDistance, segmentStart);
+                var clippedEnd = Math.Min(endDistance, segmentEnd);
+                if (clippedEnd - clippedStart <= Epsilon)
+                    continue;
+
+                var length = segmentEnd - segmentStart;
+                if (length <= Epsilon)
+                    continue;
+
+                var startT = (clippedStart - segmentStart) / length;
+                var endT = (clippedEnd - segmentStart) / length;
+                dashes.Add((
+                    path[i - 1] + (path[i] - path[i - 1]) * (float)startT,
+                    path[i - 1] + (path[i] - path[i - 1]) * (float)endT));
+                if (dashes.Count >= maxDashes)
+                    return;
+            }
+        }
+
         private static bool AddDashedLineStrip(
             SceneGraph scene,
             ViewerLayer layer,
@@ -1163,58 +1665,43 @@ namespace CadViewer3D.Load
             var path = points.ToList();
             if (close && path.Count > 2)
                 path.Add(path[0]);
-            var totalLength = 0.0;
-            for (var i = 1; i < path.Count; i++)
-                totalLength += (path[i] - path[i - 1]).Length;
-            if (totalLength <= Epsilon)
-                return false;
 
-            var positiveUnits = pattern.Where(length => length > Epsilon).ToArray();
-            var dotLength = positiveUnits.Length == 0 ? totalLength / 256.0 : positiveUnits.Average() * 0.05;
-            var patternIndex = 0;
-            var remaining = Math.Max(Math.Abs(pattern[patternIndex]), Epsilon);
-            var drawnSegments = new List<(GpuVector3 Start, GpuVector3 End)>();
-            for (var i = 1; i < path.Count; i++)
+            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
+            var dots = new List<GpuVector3>();
+            if (!ApplyLinetypePatternToPath(path, pattern, dashes, dots))
             {
-                var start = path[i - 1];
-                var end = path[i];
-                var segmentLength = (end - start).Length;
-                if (segmentLength <= Epsilon)
-                    continue;
-                var direction = (end - start) / segmentLength;
-                var distance = 0.0;
-                while (distance < segmentLength - Epsilon)
-                {
-                    var isDash = pattern[patternIndex] >= 0;
-                    var step = pattern[patternIndex] == 0 ? Math.Min(dotLength, segmentLength - distance) : Math.Min(remaining, segmentLength - distance);
-                    if (isDash)
-                    {
-                        var dashEnd = Math.Min(distance + Math.Max(step, dotLength), segmentLength);
-                        drawnSegments.Add((start + direction * (float)distance, start + direction * (float)dashEnd));
-                    }
-                    distance += Math.Max(step, dotLength);
-                    remaining -= Math.Max(step, dotLength);
-                    if (remaining <= Epsilon)
-                    {
-                        patternIndex = (patternIndex + 1) % pattern.Length;
-                        remaining = Math.Abs(pattern[patternIndex]);
-                        if (remaining <= Epsilon)
-                            remaining = dotLength;
-                    }
-                }
-            }
-
-            if (drawnSegments.Count == 0)
+                System.Diagnostics.Trace.WriteLine(
+                    "Linetype pattern exceeds supported buffer capacity; omitting the affected line strip.");
                 return true;
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color, lineWidth);
-            foreach (var (start, end) in drawnSegments)
-            {
-                scene.Vertices.Add(new ViewerVertex(start));
-                scene.Vertices.Add(new ViewerVertex(end));
             }
-            mesh.vertexCount = (uint)(drawnSegments.Count * 2);
-            mesh.RenderState.AssignedLineType = LineType.Continuous;
-            return true;
+
+            var loaded = false;
+            if (dashes.Count > 0)
+            {
+                var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color, lineWidth);
+                foreach (var (start, end) in dashes)
+                {
+                    scene.Vertices.Add(new ViewerVertex(start));
+                    scene.Vertices.Add(new ViewerVertex(end));
+                }
+                mesh.vertexCount = (uint)(dashes.Count * 2);
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
+                loaded = true;
+            }
+
+            if (dots.Count > 0)
+            {
+                var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Points, color, lineWidth);
+                // Match hatch zero-length dashes: native GL points, not AutoCAD PDMODE markers.
+                mesh.RenderState.PointMarkerStyle = PointMarkerStyle.Native;
+                foreach (var point in dots)
+                    scene.Vertices.Add(new ViewerVertex(point));
+                mesh.vertexCount = (uint)dots.Count;
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
+                loaded = true;
+            }
+
+            return loaded;
         }
 
         private static bool AddTriangles(
@@ -1368,12 +1855,11 @@ namespace CadViewer3D.Load
                 }
 
                 var firstMesh = pending.Layer.Drawables.Count;
-                if (AddInfiniteLine(scene, pending.Layer, start, end, pending))
+                if (AddInfiniteLine(scene, pending.Layer, start, end, origin, direction, pending))
                 {
                     for (var meshIndex = firstMesh; meshIndex < pending.Layer.Drawables.Count; meshIndex++)
                     {
                         var geometry = pending.Layer.Drawables[meshIndex];
-                        geometry.InfiniteLine = new InfiniteLineDefinition(origin, direction, pending.BothDirections);
                         if (pending.SceneEntityId >= 0 &&
                             scene.TryGetSceneEntity(pending.SceneEntityId, out var entity) && entity != null)
                             geometry.EntityRanges.Add(new EntityGeometryRange(entity, 0, geometry.vertexCount, 0, 0));
@@ -1397,19 +1883,162 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             GpuVector3 start,
             GpuVector3 end,
+            GpuVector3 origin,
+            GpuVector3 direction,
             PendingInfiniteLine pending)
         {
-            var mesh = BeginMesh(
-                scene,
-                layer,
-                pending.Source,
-                PrimitiveType.Lines,
-                pending.ColorOverride,
-                pending.LineWidthOverride);
-            scene.Vertices.Add(new ViewerVertex(start));
-            scene.Vertices.Add(new ViewerVertex(end));
-            mesh.vertexCount = 2;
-            return true;
+            // Pattern scale uses the captured source-entity group 48, not INSERT group 48, even
+            // when ByBlock color/weight temporarily retarget StyleSource onto the INSERT.
+            var patternScaleFactor = EffectiveLineTypeScale(scene, pending.LineTypeScale);
+            var pattern = pending.LineTypeOverride != null
+                ? BuildSimpleLinetypePattern(pending.LineTypeOverride, patternScaleFactor)
+                : BuildSimpleLinetypePattern(ResolveLinetype(pending.Source), patternScaleFactor);
+            if (pattern != null && Math.Abs(pending.PatternScale - 1.0) > Epsilon)
+            {
+                var scaled = new double[pattern.Length];
+                for (var i = 0; i < pattern.Length; i++)
+                    scaled[i] = pattern[i] * pending.PatternScale;
+                pattern = scaled;
+            }
+
+            if (pattern == null)
+            {
+                var mesh = BeginMesh(
+                    scene,
+                    layer,
+                    pending.Source,
+                    PrimitiveType.Lines,
+                    pending.ColorOverride,
+                    pending.LineWidthOverride);
+                scene.Vertices.Add(new ViewerVertex(start));
+                scene.Vertices.Add(new ViewerVertex(end));
+                mesh.vertexCount = 2;
+                mesh.InfiniteLine = new InfiniteLineDefinition(origin, direction, pending.BothDirections);
+                return true;
+            }
+
+            var startParameter = GpuVector3.Dot(start - origin, direction);
+            var endParameter = GpuVector3.Dot(end - origin, direction);
+            if (endParameter < startParameter)
+                (startParameter, endParameter) = (endParameter, startParameter);
+
+            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
+            var dots = new List<GpuVector3>();
+            if (!ApplyLinetypePatternToRay(
+                origin,
+                direction,
+                startParameter,
+                endParameter,
+                pattern,
+                dashes,
+                dots,
+                int.MaxValue))
+            {
+                System.Diagnostics.Trace.WriteLine(
+                    "Infinite linetype pattern exceeds supported buffer capacity; omitting the affected RAY/XLINE.");
+                return false;
+            }
+
+            var needsDashes = pattern.Any(length => length > Epsilon);
+            var needsDots = pattern.Any(length => Math.Abs(length) <= Epsilon);
+            if (!needsDashes && !needsDots)
+                return true;
+
+            var meshCount = (needsDashes ? 1 : 0) + (needsDots ? 1 : 0);
+            var initialDashCapacity = needsDashes ? Math.Max(2L, (long)dashes.Count * 2) : 0;
+            var initialDotCapacity = needsDots ? Math.Max(1, dots.Count) : 0;
+            var requestedVertexCount = (long)scene.Vertices.Count + initialDashCapacity + initialDotCapacity;
+            var requestedInstanceCount = (long)scene.InstanceAttributes.Count + meshCount;
+            var requestedDrawableCount = (long)layer.Drawables.Count + meshCount;
+            if (requestedVertexCount > Array.MaxLength ||
+                requestedInstanceCount > Array.MaxLength ||
+                requestedDrawableCount > Array.MaxLength)
+                return false;
+
+            try
+            {
+                scene.Vertices.EnsureCapacity((int)requestedVertexCount);
+                scene.InstanceAttributes.EnsureCapacity((int)requestedInstanceCount);
+                layer.Drawables.EnsureCapacity((int)requestedDrawableCount);
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                System.Diagnostics.Trace.WriteLine(
+                    "Infinite linetype output could not reserve the required buffers; omitting the affected RAY/XLINE.");
+                return false;
+            }
+
+            var loaded = false;
+
+            if (needsDashes)
+            {
+                // Capacity starts at the active dash vertex count (minimum 2) and grows on demand.
+                // vertexCount is the active draw count — unused capacity slots are never drawn.
+                var active = Math.Max(2, dashes.Count * 2);
+                var mesh = BeginMesh(
+                    scene,
+                    layer,
+                    pending.Source,
+                    PrimitiveType.Lines,
+                    pending.ColorOverride,
+                    pending.LineWidthOverride);
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
+                foreach (var (dashStart, dashEnd) in dashes)
+                {
+                    scene.Vertices.Add(new ViewerVertex(dashStart));
+                    scene.Vertices.Add(new ViewerVertex(dashEnd));
+                }
+
+                while (scene.Vertices.Count - mesh.vertexOffset < active)
+                {
+                    scene.Vertices.Add(new ViewerVertex(start));
+                    scene.Vertices.Add(new ViewerVertex(start));
+                }
+
+                mesh.vertexCount = (uint)(dashes.Count * 2);
+                mesh.InfiniteLine = new InfiniteLineDefinition(
+                    origin,
+                    direction,
+                    pending.BothDirections,
+                    pattern,
+                    active);
+                mesh.InfiniteClipStartParameter = startParameter;
+                mesh.InfiniteClipEndParameter = endParameter;
+                loaded = true;
+            }
+
+            if (needsDots)
+            {
+                var activeCapacity = Math.Max(1, dots.Count);
+                var mesh = BeginMesh(
+                    scene,
+                    layer,
+                    pending.Source,
+                    PrimitiveType.Points,
+                    pending.ColorOverride,
+                    pending.LineWidthOverride);
+                mesh.RenderState.AssignedLineType = LineType.Continuous;
+                mesh.RenderState.PointMarkerStyle = PointMarkerStyle.Native;
+                foreach (var point in dots)
+                    scene.Vertices.Add(new ViewerVertex(point));
+
+                while (scene.Vertices.Count - mesh.vertexOffset < activeCapacity)
+                    scene.Vertices.Add(new ViewerVertex(start));
+
+                mesh.vertexCount = (uint)dots.Count;
+                mesh.InfiniteLine = new InfiniteLineDefinition(
+                    origin,
+                    direction,
+                    pending.BothDirections,
+                    pattern,
+                    activeCapacity);
+                mesh.InfiniteClipStartParameter = startParameter;
+                mesh.InfiniteClipEndParameter = endParameter;
+                loaded = true;
+            }
+
+            return loaded;
         }
 
         private static bool ClipInfiniteLine(

@@ -12,6 +12,7 @@ namespace CadViewer3D.Render
         private int vertexBuffer;
         private int instanceBuffer;
         private int indexBuffer;
+        private Vertex[] vertexUploadScratch = [];
         private readonly GpuBuffer orderedDrawCommandBuffer = new();
         private readonly int[] textureHandles;
         private readonly Dictionary<int, GpuBuffer> indirectCommandBuffers = [];
@@ -112,22 +113,61 @@ namespace CadViewer3D.Render
                 var vertexSize = Unsafe.SizeOf<Vertex>();
                 foreach (var geometry in geometryRanges)
                 {
-                    if (geometry.vertexCount < 2 || geometry.vertexOffset < 0 ||
-                        geometry.vertexOffset + 1 >= scene.Vertices.Count)
+                    var count = (int)geometry.vertexCount;
+                    if (count <= 0 || geometry.vertexOffset < 0 ||
+                        geometry.vertexOffset + count > scene.Vertices.Count)
                         continue;
 
-                    var vertices = new[] { scene.Vertices[geometry.vertexOffset], scene.Vertices[geometry.vertexOffset + 1] };
+                    EnsureVertexUploadScratch(count);
+                    scene.Vertices.CopyTo(geometry.vertexOffset, vertexUploadScratch, 0, count);
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
                         geometry.vertexOffset * vertexSize,
-                        vertices.Length * vertexSize,
-                        vertices);
+                        count * vertexSize,
+                        vertexUploadScratch);
                 }
             }
             finally
             {
                 GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
             }
+        }
+
+        /// <summary>
+        /// Reuploads the full vertex VBO after capacity growth. Called only when the CPU vertex
+        /// buffer outgrew the previously uploaded GPU allocation.
+        /// </summary>
+        internal void ReuploadVertices(SceneData scene)
+        {
+            if (disposed || scene.Vertices.Count == 0)
+                return;
+
+            if (vertexBuffer == 0)
+                vertexBuffer = GL.GenBuffer();
+
+            UploadArrayBuffer(vertexBuffer, scene.Vertices);
+        }
+
+        private void EnsureVertexUploadScratch(int count)
+        {
+            if (vertexUploadScratch.Length >= count)
+                return;
+
+            if (count <= 0 || count > Array.MaxLength)
+                throw new ArgumentOutOfRangeException(nameof(count));
+
+            var size = vertexUploadScratch.Length == 0 ? 64 : vertexUploadScratch.Length;
+            while (size < count)
+            {
+                if (size > Array.MaxLength / 2)
+                {
+                    size = count;
+                    break;
+                }
+
+                size *= 2;
+            }
+            vertexUploadScratch = new Vertex[size];
         }
 
         private void UploadBuffers(SceneData scene)

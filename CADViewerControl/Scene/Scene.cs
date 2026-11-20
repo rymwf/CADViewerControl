@@ -24,6 +24,9 @@ namespace CadViewer3D.Scene
         /// <summary>DXF $FILLMODE value controlling filled 2D entities while loading.</summary>
         internal bool FillMode { get; set; } = true;
 
+        /// <summary>DXF $LTSCALE global linetype scale applied with each entity's LineTypeScale.</summary>
+        internal double GlobalLineTypeScale { get; set; } = 1.0;
+
         public AABB AABB = new AABB();
 
         private Dictionary<string, Layer>? layerIndex;
@@ -31,6 +34,10 @@ namespace CadViewer3D.Scene
         private readonly Dictionary<int, SceneEntity> entitiesById = [];
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<SceneGeometry> pickCandidates = [];
+        private readonly List<SceneGeometry> infiniteLineGeometries = [];
+        private Layer[]? indexedInfiniteLineLayers;
+        private int[]? indexedInfiniteLineDrawableCounts;
+        private ViewFrustum? lastInfiniteLineFrustum;
         private int nextGeometryId;
         private bool hasTransparentMaterials;
         private bool hasWipeouts;
@@ -38,7 +45,14 @@ namespace CadViewer3D.Scene
         internal IReadOnlyDictionary<int, SceneEntity> EntityMappings => entitiesById;
         internal IEnumerable<SceneEntity> Entities => entitiesById.Values;
         internal SceneSpatialIndex? SpatialIndex => spatialIndex;
-        internal bool HasInfiniteLines => Layers.Any(layer => layer.Drawables.Any(geometry => geometry.InfiniteLine.HasValue));
+        internal bool HasInfiniteLines
+        {
+            get
+            {
+                EnsureInfiniteLineGeometryIndex();
+                return infiniteLineGeometries.Count > 0;
+            }
+        }
         internal bool HasTransparentMaterials => hasTransparentMaterials;
         internal bool HasWipeouts => hasWipeouts;
         internal int LastVisibleChunkCount { get; private set; }
@@ -354,19 +368,47 @@ namespace CadViewer3D.Scene
 
         internal void RecordSubmittedBatchCount(int count) => LastSubmittedBatchCount = count;
 
-        /// <summary>Updates the two vertices used to represent each infinite DXF line in the current view.</summary>
-        internal void UpdateInfiniteLineGeometry(ViewFrustum frustum, List<SceneGeometry> changedGeometry)
+        // Reused across patterned infinite-line updates to avoid per-frame list allocations.
+        private readonly List<Vector3> infiniteDotScratch = [];
+        private readonly List<(Vector3 Start, Vector3 End)> infiniteDashScratch = [];
+
+        /// <summary>
+        /// Updates infinite DXF RAY/XLINE geometry for the current view.
+        /// Continuous lines keep two endpoints; patterned lines refill capacity-backed buffers
+        /// with dash/dot stations whose phase is anchored at the entity origin. Unchanged clip
+        /// intervals skip regeneration. Capacity grows on demand; failures keep prior geometry.
+        /// </summary>
+        internal InfiniteLineUpdateResult UpdateInfiniteLineGeometry(
+            ViewFrustum frustum,
+            List<SceneGeometry> changedGeometry)
         {
             changedGeometry.Clear();
-            if (!frustum.IsValid)
-                return;
+            var capacityGrew = false;
+            var drawCommandsChanged = false;
+            EnsureInfiniteLineGeometryIndex();
+            if (!frustum.IsValid || infiniteLineGeometries.Count == 0)
+                return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
 
-            foreach (var layer in Layers)
-            foreach (var geometry in layer.Drawables)
+            if (lastInfiniteLineFrustum is { } previousFrustum && previousFrustum.Equals(frustum))
+                return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
+
+            var allGeometryUpdated = true;
+            foreach (var geometry in infiniteLineGeometries)
             {
-                if (geometry.InfiniteLine is not { } infiniteLine || geometry.vertexCount < 2 || geometry.vertexOffset < 0 ||
-                    geometry.vertexOffset + 1 >= Vertices.Count)
+                if (geometry.InfiniteLine is not { } infiniteLine || geometry.vertexOffset < 0)
+                {
+                    allGeometryUpdated = false;
                     continue;
+                }
+
+                var capacity = Math.Max(2, infiniteLine.ReservedVertexCount);
+                if (geometry.vertexOffset > Vertices.Count ||
+                    capacity > Vertices.Count - geometry.vertexOffset &&
+                    (int)geometry.vertexCount > Vertices.Count - geometry.vertexOffset)
+                {
+                    allGeometryUpdated = false;
+                    continue;
+                }
 
                 var visible = frustum.ClipLine(
                         infiniteLine.Origin,
@@ -377,18 +419,447 @@ namespace CadViewer3D.Scene
                 if (!visible)
                     start = end = infiniteLine.Origin;
 
-                var first = Vertices[geometry.vertexOffset];
-                var second = Vertices[geometry.vertexOffset + 1];
-                if (first.Position == start && second.Position == end)
+                if (!infiniteLine.HasPattern)
+                {
+                    if (geometry.vertexCount < 2)
+                    {
+                        allGeometryUpdated = false;
+                        continue;
+                    }
+
+                    var first = Vertices[geometry.vertexOffset];
+                    var second = Vertices[geometry.vertexOffset + 1];
+                    if (first.Position == start && second.Position == end)
+                        continue;
+
+                    // Keep the fixed draw command but collapse an off-screen line to a point.
+                    first.Position = start;
+                    second.Position = end;
+                    Vertices[geometry.vertexOffset] = first;
+                    Vertices[geometry.vertexOffset + 1] = second;
+                    changedGeometry.Add(geometry);
+                    continue;
+                }
+
+                var pattern = infiniteLine.Pattern!;
+                var direction = infiniteLine.Direction;
+                var origin = infiniteLine.Origin;
+                var startParameter = Vector3.Dot(start - origin, direction);
+                var endParameter = Vector3.Dot(end - origin, direction);
+                if (endParameter < startParameter)
+                    (startParameter, endParameter) = (endParameter, startParameter);
+
+                if (geometry.InfiniteClipStartParameter is { } cachedStart &&
+                    geometry.InfiniteClipEndParameter is { } cachedEnd &&
+                    NearlyEqualParameter(cachedStart, startParameter) &&
+                    NearlyEqualParameter(cachedEnd, endParameter))
                     continue;
 
-                // Keep the fixed draw command but collapse an off-screen line to a point.
-                first.Position = start;
-                second.Position = end;
-                Vertices[geometry.vertexOffset] = first;
-                Vertices[geometry.vertexOffset + 1] = second;
+                if (geometry.primitiveType == PrimitiveType.Points)
+                {
+                    infiniteDotScratch.Clear();
+                    if (!TryCollectInfinitePatternDots(
+                            origin, direction, startParameter, endParameter, pattern, infiniteDotScratch))
+                    {
+                        ReportInfiniteCapacityFailure(geometry);
+                        allGeometryUpdated = false;
+                        continue;
+                    }
+
+                    var required = Math.Max(1, infiniteDotScratch.Count);
+                    var previousCount = geometry.vertexCount;
+                    var previousOffset = geometry.vertexOffset;
+                    if (!TryEnsureInfiniteCapacity(geometry, ref infiniteLine, required, out var grew))
+                    {
+                        ReportInfiniteCapacityFailure(geometry);
+                        allGeometryUpdated = false;
+                        continue;
+                    }
+
+                    capacityGrew |= grew;
+                    WriteInfiniteDots(geometry, infiniteDotScratch);
+                    geometry.InfiniteClipStartParameter = startParameter;
+                    geometry.InfiniteClipEndParameter = endParameter;
+                    if (grew || geometry.vertexCount != previousCount || geometry.vertexOffset != previousOffset)
+                    {
+                        UpdateInfiniteEntityRanges(geometry);
+                        drawCommandsChanged = true;
+                    }
+
+                    changedGeometry.Add(geometry);
+                    continue;
+                }
+
+                if (geometry.primitiveType != PrimitiveType.Lines)
+                {
+                    allGeometryUpdated = false;
+                    continue;
+                }
+
+                infiniteDashScratch.Clear();
+                if (!TryCollectInfinitePatternDashes(
+                        origin, direction, startParameter, endParameter, pattern, infiniteDashScratch))
+                {
+                    ReportInfiniteCapacityFailure(geometry);
+                    allGeometryUpdated = false;
+                    continue;
+                }
+
+                var requiredVertices = Math.Max(2, infiniteDashScratch.Count * 2);
+                var previousDashCount = geometry.vertexCount;
+                var previousDashOffset = geometry.vertexOffset;
+                if (!TryEnsureInfiniteCapacity(geometry, ref infiniteLine, requiredVertices, out var dashGrew))
+                {
+                    ReportInfiniteCapacityFailure(geometry);
+                    allGeometryUpdated = false;
+                    continue;
+                }
+
+                capacityGrew |= dashGrew;
+                WriteInfiniteDashes(geometry, infiniteDashScratch);
+                geometry.InfiniteClipStartParameter = startParameter;
+                geometry.InfiniteClipEndParameter = endParameter;
+                if (dashGrew || geometry.vertexCount != previousDashCount || geometry.vertexOffset != previousDashOffset)
+                {
+                    UpdateInfiniteEntityRanges(geometry);
+                    drawCommandsChanged = true;
+                }
+
                 changedGeometry.Add(geometry);
             }
+
+            lastInfiniteLineFrustum = allGeometryUpdated ? frustum : null;
+
+            return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
+        }
+
+        private void EnsureInfiniteLineGeometryIndex()
+        {
+            if (indexedInfiniteLineLayers is { } indexedLayers &&
+                indexedInfiniteLineDrawableCounts is { } indexedCounts &&
+                indexedLayers.Length == Layers.Count)
+            {
+                var unchanged = true;
+                for (var i = 0; i < indexedLayers.Length; i++)
+                {
+                    if (!ReferenceEquals(indexedLayers[i], Layers[i]) ||
+                        indexedCounts[i] != Layers[i].Drawables.Count)
+                    {
+                        unchanged = false;
+                        break;
+                    }
+                }
+
+                if (unchanged)
+                    return;
+            }
+
+            infiniteLineGeometries.Clear();
+            indexedInfiniteLineLayers = Layers.ToArray();
+            indexedInfiniteLineDrawableCounts = new int[indexedInfiniteLineLayers.Length];
+            for (var i = 0; i < indexedInfiniteLineLayers.Length; i++)
+            {
+                var layer = indexedInfiniteLineLayers[i];
+                indexedInfiniteLineDrawableCounts[i] = layer.Drawables.Count;
+                foreach (var geometry in layer.Drawables)
+                {
+                    if (geometry.InfiniteLine.HasValue)
+                        infiniteLineGeometries.Add(geometry);
+                }
+            }
+
+            lastInfiniteLineFrustum = null;
+        }
+
+        private static bool NearlyEqualParameter(double a, double b) =>
+            Math.Abs(a - b) <= 1e-8;
+
+        private static void ReportInfiniteCapacityFailure(SceneGeometry geometry)
+        {
+            if (geometry.InfiniteCapacityGrowthFailed)
+                return;
+            geometry.InfiniteCapacityGrowthFailed = true;
+            System.Diagnostics.Trace.WriteLine(
+                "Patterned infinite line capacity growth failed; keeping the previous valid geometry.");
+        }
+
+        private bool TryEnsureInfiniteCapacity(
+            SceneGeometry geometry,
+            ref InfiniteLineDefinition infiniteLine,
+            int requiredCapacity,
+            out bool grew)
+        {
+            grew = false;
+            if (requiredCapacity <= 0 || requiredCapacity > Array.MaxLength)
+                return false;
+
+            var currentCapacity = Math.Max(2, infiniteLine.ReservedVertexCount);
+            if (requiredCapacity <= currentCapacity &&
+                geometry.vertexOffset >= 0 &&
+                currentCapacity <= Vertices.Count - geometry.vertexOffset)
+                return true;
+
+            var newCapacity = currentCapacity;
+            while (newCapacity < requiredCapacity)
+            {
+                if (newCapacity > Array.MaxLength / 2)
+                {
+                    newCapacity = Array.MaxLength;
+                    break;
+                }
+
+                newCapacity *= 2;
+            }
+
+            if (newCapacity < requiredCapacity)
+                return false;
+
+            var newOffset = -1;
+            try
+            {
+                newOffset = Vertices.Count;
+                var newCount = (long)newOffset + newCapacity;
+                if (newCount > Array.MaxLength)
+                    return false;
+
+                Vertices.EnsureCapacity((int)newCount);
+
+                var color = Vertices.Count > 0 && geometry.vertexOffset >= 0 && geometry.vertexOffset < Vertices.Count
+                    ? Vertices[geometry.vertexOffset]
+                    : default;
+                for (var i = 0; i < newCapacity; i++)
+                    Vertices.Add(color);
+
+                geometry.vertexOffset = newOffset;
+                infiniteLine = infiniteLine with { ReservedVertexCount = newCapacity };
+                geometry.InfiniteLine = infiniteLine;
+                grew = true;
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                if (newOffset >= 0 && Vertices.Count > newOffset)
+                    Vertices.RemoveRange(newOffset, Vertices.Count - newOffset);
+                return false;
+            }
+        }
+
+        private void WriteInfiniteDots(SceneGeometry geometry, List<Vector3> dots)
+        {
+            for (var i = 0; i < dots.Count; i++)
+            {
+                var vertex = Vertices[geometry.vertexOffset + i];
+                vertex.Position = dots[i];
+                Vertices[geometry.vertexOffset + i] = vertex;
+            }
+
+            geometry.vertexCount = (uint)dots.Count;
+        }
+
+        private void WriteInfiniteDashes(SceneGeometry geometry, List<(Vector3 Start, Vector3 End)> dashes)
+        {
+            for (var i = 0; i < dashes.Count; i++)
+            {
+                var first = Vertices[geometry.vertexOffset + i * 2];
+                var second = Vertices[geometry.vertexOffset + i * 2 + 1];
+                first.Position = dashes[i].Start;
+                second.Position = dashes[i].End;
+                Vertices[geometry.vertexOffset + i * 2] = first;
+                Vertices[geometry.vertexOffset + i * 2 + 1] = second;
+            }
+
+            geometry.vertexCount = (uint)(dashes.Count * 2);
+        }
+
+        private static void UpdateInfiniteEntityRanges(SceneGeometry geometry)
+        {
+            foreach (var range in geometry.EntityRanges)
+                range.VertexCount = geometry.vertexCount;
+        }
+
+        private static bool TryCollectInfinitePatternDots(
+            Vector3 origin,
+            Vector3 direction,
+            double startParameter,
+            double endParameter,
+            IReadOnlyList<double> pattern,
+            List<Vector3> dots)
+        {
+            var period = 0.0;
+            foreach (var length in pattern)
+                period += Math.Abs(length);
+            if (!double.IsFinite(period))
+                return false;
+            if (period <= 1e-8)
+                return true;
+
+            var dotsPerCycle = pattern.Count(length => Math.Abs(length) <= 1e-8);
+            if (dotsPerCycle == 0)
+                return true;
+
+            var cycleStart = Math.Floor(startParameter / period) * period;
+            if (!double.IsFinite(cycleStart))
+                return false;
+
+            if (!TryPrepareInfinitePatternOutput(
+                    dots, cycleStart, endParameter, period, pattern.Count, dotsPerCycle, Array.MaxLength, out var maximumCycles))
+                return false;
+
+            try
+            {
+                var cycles = 0;
+                while (cycleStart <= endParameter + 1e-8)
+                {
+                    if (cycles++ >= maximumCycles)
+                        return FailInfinitePatternCollection(dots);
+
+                    var cursor = cycleStart;
+                    foreach (var dash in pattern)
+                    {
+                        var length = Math.Abs(dash);
+                        if (length <= 1e-8)
+                        {
+                            if (cursor >= startParameter - 1e-8 && cursor <= endParameter + 1e-8)
+                                dots.Add(origin + direction * (float)cursor);
+
+                            continue;
+                        }
+
+                        cursor += length;
+                    }
+
+                    var nextCycle = cycleStart + period;
+                    if (!double.IsFinite(nextCycle) || nextCycle <= cycleStart)
+                        return FailInfinitePatternCollection(dots);
+                    cycleStart = nextCycle;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                return FailInfinitePatternCollection(dots);
+            }
+        }
+
+        private static bool TryCollectInfinitePatternDashes(
+            Vector3 origin,
+            Vector3 direction,
+            double startParameter,
+            double endParameter,
+            IReadOnlyList<double> pattern,
+            List<(Vector3 Start, Vector3 End)> dashes)
+        {
+            var period = 0.0;
+            foreach (var length in pattern)
+                period += Math.Abs(length);
+            if (!double.IsFinite(period))
+                return false;
+            if (period <= 1e-8)
+                return true;
+
+            var dashesPerCycle = pattern.Count(length => length > 1e-8);
+            if (dashesPerCycle == 0)
+                return true;
+
+            var cycleStart = Math.Floor(startParameter / period) * period;
+            if (!double.IsFinite(cycleStart))
+                return false;
+
+            if (!TryPrepareInfinitePatternOutput(
+                    dashes, cycleStart, endParameter, period, pattern.Count, dashesPerCycle,
+                    Array.MaxLength / 2, out var maximumCycles))
+                return false;
+
+            try
+            {
+                var cycles = 0;
+                while (cycleStart <= endParameter + 1e-8)
+                {
+                    if (cycles++ >= maximumCycles)
+                        return FailInfinitePatternCollection(dashes);
+
+                    var cursor = cycleStart;
+                    foreach (var dash in pattern)
+                    {
+                        var length = Math.Abs(dash);
+                        if (length <= 1e-8)
+                            continue;
+
+                        var next = cursor + length;
+                        if (dash > 1e-8)
+                        {
+                            var clippedStart = Math.Max(cursor, startParameter);
+                            var clippedEnd = Math.Min(next, endParameter);
+                            if (clippedEnd - clippedStart > 1e-8)
+                                dashes.Add((
+                                    origin + direction * (float)clippedStart,
+                                    origin + direction * (float)clippedEnd));
+                        }
+
+                        cursor = next;
+                    }
+
+                    var nextCycle = cycleStart + period;
+                    if (!double.IsFinite(nextCycle) || nextCycle <= cycleStart)
+                        return FailInfinitePatternCollection(dashes);
+                    cycleStart = nextCycle;
+                }
+
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                return FailInfinitePatternCollection(dashes);
+            }
+        }
+
+        private static bool TryPrepareInfinitePatternOutput<T>(
+            List<T> output,
+            double cycleStart,
+            double endParameter,
+            double period,
+            int patternElementCount,
+            int outputElementsPerCycle,
+            int maximumOutputCount,
+            out int maximumCycles)
+        {
+            maximumCycles = 0;
+            var remaining = endParameter + 1e-8 - cycleStart;
+            if (!double.IsFinite(remaining) || remaining < 0)
+                return false;
+
+            var cycleCount = Math.Ceiling(remaining / period) + 1;
+            if (!double.IsFinite(cycleCount) || cycleCount > Array.MaxLength)
+                return false;
+
+            var requiredOutputCount = (long)cycleCount * outputElementsPerCycle;
+            var iterationCount = (long)cycleCount * patternElementCount;
+            if (requiredOutputCount > maximumOutputCount - (long)output.Count ||
+                iterationCount > Array.MaxLength)
+                return false;
+
+            maximumCycles = (int)cycleCount;
+            try
+            {
+                output.EnsureCapacity(output.Count + (int)requiredOutputCount);
+                return true;
+            }
+            catch (Exception exception) when (
+                exception is OutOfMemoryException or OverflowException or ArgumentOutOfRangeException)
+            {
+                output.Clear();
+                return false;
+            }
+        }
+
+        private static bool FailInfinitePatternCollection<T>(List<T> output)
+        {
+            output.Clear();
+            return false;
         }
 
         /// <summary>Selects which spatial batches participate in a render pass.</summary>

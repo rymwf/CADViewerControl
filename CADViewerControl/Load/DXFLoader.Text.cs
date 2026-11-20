@@ -1696,7 +1696,11 @@ namespace CadViewer3D.Load
             double obliqueAngle = 0,
             Entity? styleEntity = null,
             XYZ? normal = null,
-            bool forceContinuousLineType = false)
+            bool forceContinuousLineType = false,
+            Func<GpuVector3, GpuVector3>? transformPoint = null,
+            CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
+            bool isPlanar2D = false,
+            float? lineWidthOverride = null)
         {
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
@@ -1733,10 +1737,11 @@ namespace CadViewer3D.Load
                     var rotatedX = x * cos - y * sin;
                     var rotatedY = x * sin + y * cos;
                     var offset = TransformOcsOffsetToWorld(rotatedX, rotatedY, textNormal);
-                    points.Add(Map(new XYZ(
+                    var mapped = Map(new XYZ(
                         position.X + offset.X,
                         position.Y + offset.Y,
-                        position.Z + offset.Z)));
+                        position.Z + offset.Z));
+                    points.Add(transformPoint?.Invoke(mapped) ?? mapped);
                 }
 
                 return points;
@@ -1764,7 +1769,10 @@ namespace CadViewer3D.Load
                     TransformVertices(geometry.ShapeLineSegments),
                     color,
                     styleEntity,
-                    forceContinuousLineType);
+                    forceContinuousLineType,
+                    drawOrderKey,
+                    isPlanar2D,
+                    lineWidthOverride);
             }
 
             return loaded;
@@ -1776,14 +1784,19 @@ namespace CadViewer3D.Load
             IReadOnlyList<GpuVector3> points,
             uint color,
             Entity? styleEntity,
-            bool forceContinuousLineType)
+            bool forceContinuousLineType,
+            CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
+            bool isPlanar2D = false,
+            float? lineWidthOverride = null)
         {
             if (points.Count < 2)
                 return false;
 
-            var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color);
+            var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color, lineWidthOverride);
             if (forceContinuousLineType)
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+            mesh.DrawOrderKey = drawOrderKey;
+            mesh.IsPlanar2D = isPlanar2D;
 
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));

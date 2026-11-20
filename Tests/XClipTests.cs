@@ -51,6 +51,34 @@ public sealed class XClipTests
     }
 
     [Fact]
+    public void SpatialFilterClipsInheritedWideLinetypeAfterPatterningTheWholePath()
+    {
+        var path = CreateFixtureWithWideInheritedLinetypeUnderXClip();
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            var points = EntityPoints(scene, "B9");
+            Assert.NotEmpty(points);
+
+            // B9's clip begins at world X=7.0755. The block-local centerline is X=0.5
+            // (world X=5.5), outside the clip, while its width-4 ribbon reaches X=7.5.
+            Assert.Contains(points, point => point.X > 7.1f && point.X < 7.5f);
+            Assert.All(points, point =>
+            {
+                Assert.InRange(point.X, 7.0755005f - 1e-4f, 10.129191f + 1e-4f);
+                Assert.InRange(point.Y, 2.9227509f - 1e-4f, 13.412526f + 1e-4f);
+            });
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ConcaveSpatialFilterDoesNotEmitPointsOutsideItsBoundary()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
@@ -343,6 +371,98 @@ public sealed class XClipTests
         ]);
 
         var path = Path.Combine(Path.GetTempPath(), $"xclip-triangle-{Guid.NewGuid():N}.dxf");
+        File.WriteAllText(path, string.Join("\r\n", lines), new UTF8Encoding(false));
+        return path;
+    }
+
+    private static string CreateFixtureWithWideInheritedLinetypeUnderXClip()
+    {
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var lines = File.ReadAllLines(fixture).ToList();
+
+        var lineTypeTable = -1;
+        for (var i = 0; i + 3 < lines.Count; i++)
+        {
+            if (lines[i].Trim() == "0" && lines[i + 1].Trim() == "TABLE" &&
+                lines[i + 2].Trim() == "2" && lines[i + 3].Trim() == "LTYPE")
+            {
+                lineTypeTable = i;
+                break;
+            }
+        }
+        Assert.True(lineTypeTable >= 0);
+        var lineTypeTableEnd = -1;
+        for (var i = lineTypeTable + 4; i + 1 < lines.Count; i++)
+        {
+            if (lines[i].Trim() == "0" && lines[i + 1].Trim() == "ENDTAB")
+            {
+                lineTypeTableEnd = i;
+                break;
+            }
+        }
+        Assert.True(lineTypeTableEnd >= 0);
+        lines.InsertRange(lineTypeTableEnd,
+        [
+            "  0", "LTYPE", "  5", "100", "330", "5", "100", "AcDbSymbolTableRecord",
+            "100", "AcDbLinetypeTableRecord", "  2", "XCLIP_DASH", " 70", "0", "  3", "Dash crossing clip",
+            " 72", "65", " 73", "2", " 40", "20", " 49", "15", " 74", "0", " 49", "-5", " 74", "0"
+        ]);
+
+        var insertStart = -1;
+        for (var i = 0; i + 3 < lines.Count; i++)
+        {
+            if (lines[i].Trim() == "0" && lines[i + 1].Trim() == "INSERT" &&
+                lines[i + 2].Trim() == "5" && lines[i + 3].Trim() == "B9")
+            {
+                insertStart = i;
+                break;
+            }
+        }
+        Assert.True(insertStart >= 0);
+        var insertLayer = -1;
+        for (var i = insertStart; i + 1 < lines.Count; i++)
+        {
+            if (i > insertStart && lines[i].Trim() == "0")
+                break;
+            if (lines[i].Trim() == "8")
+            {
+                insertLayer = i;
+                break;
+            }
+        }
+        Assert.True(insertLayer >= 0);
+        lines.InsertRange(insertLayer + 2, ["  6", "XCLIP_DASH"]);
+
+        var blockPolyline = -1;
+        for (var i = 0; i + 3 < lines.Count; i++)
+        {
+            if (lines[i].Trim() == "0" && lines[i + 1].Trim() == "LWPOLYLINE" &&
+                lines[i + 2].Trim() == "5" && lines[i + 3].Trim() == "A1")
+            {
+                blockPolyline = i;
+                break;
+            }
+        }
+        Assert.True(blockPolyline >= 0);
+        var nextBlockEntity = -1;
+        for (var i = blockPolyline + 4; i + 1 < lines.Count; i += 2)
+        {
+            if (lines[i].Trim() == "0")
+            {
+                nextBlockEntity = i;
+                break;
+            }
+        }
+        Assert.True(nextBlockEntity >= 0);
+        lines.InsertRange(nextBlockEntity,
+        [
+            "  0", "LWPOLYLINE", "  5", "101", "330", "A0", "100", "AcDbEntity", "  8", "0",
+            "  6", "ByBlock", "100", "AcDbPolyline", " 90", "2", " 70", "0", " 43", "0.0",
+            " 10", "0.5", " 20", "0.0", " 40", "4.0", " 41", "4.0",
+            " 10", "0.5", " 20", "7.0", " 40", "4.0", " 41", "4.0"
+        ]);
+
+        var path = Path.Combine(Path.GetTempPath(), $"xclip-wide-linetype-{Guid.NewGuid():N}.dxf");
         File.WriteAllText(path, string.Join("\r\n", lines), new UTF8Encoding(false));
         return path;
     }

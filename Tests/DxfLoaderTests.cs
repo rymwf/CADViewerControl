@@ -4295,6 +4295,1519 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void ZeroLengthLinetypeSegmentsCreateDotsAtPatternStations()
+    {
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "TEST_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(12, 0, 0)) { LineType = dot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            Assert.Equal(3u, mesh.vertexCount);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, dots);
+            Assert.Equal(PointMarkerStyle.Native, mesh.RenderState.PointMarkerStyle);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MixedZeroPositiveNegativeLinetypeSegmentsProduceDashesAndDots()
+    {
+        // Pattern [5, 0, -5] over length 20:
+        // dash [0,5], point at 5, gap to 10, dash [10,15], point at 15, gap to 20.
+        var path = Save(document =>
+        {
+            var mixed = new DxfLineType(
+                "TEST_MIXED",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(mixed);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(20, 0, 0)) { LineType = mixed });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+
+            var dashMesh = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var dashXs = scene.Vertices.Skip(dashMesh.vertexOffset).Take((int)dashMesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f, 15f }, dashXs);
+
+            var dotMesh = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var dots = scene.Vertices.Skip(dotMesh.vertexOffset).Take((int)dotMesh.vertexCount)
+                .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
+            Assert.Equal(new[] { 5f, 15f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void GlobalLtScaleMultipliesEntityLinetypePatternLengths()
+    {
+        // $LTSCALE=2 and entity scale 1 with [5,-5] over length 40 → effective [10,-10].
+        // Expected dashes: [0,10] and [20,30].
+        var path = Save(document =>
+        {
+            document.Header.LineTypeScale = 2.0;
+            var dash = new DxfLineType(
+                "TEST_LTSCALE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(40, 0, 0)) { LineType = dash });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(2.0, scene.GlobalLineTypeScale);
+
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Lines, mesh.primitiveType);
+            var xs = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 10f, 20f, 30f }, xs);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PolylineLinetypePatternAccumulatesAcrossSegments()
+    {
+        // Path (0,0)-(10,0)-(10,10) length 20 with [5,-5]:
+        // dash along first edge [0,5], gap to 10 (corner), dash along second edge from (10,0) to (10,5).
+        var path = Save(document =>
+        {
+            var dash = new DxfLineType(
+                "TEST_PLINE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dash);
+            var polyline = new DxfTestPolyline2D(
+                [
+                    new DxfTestPolyline2DVertex(0, 0),
+                    new DxfTestPolyline2DVertex(10, 0),
+                    new DxfTestPolyline2DVertex(10, 10)
+                ],
+                isClosed: false)
+            {
+                LineType = dash
+            };
+            document.Entities.Add(polyline);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+            var points = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(4, points.Length);
+            Assert.Equal(new GpuVector3(0, 0, 0), points[0]);
+            Assert.Equal(new GpuVector3(5, 0, 0), points[1]);
+            Assert.Equal(new GpuVector3(10, 0, 0), points[2]);
+            Assert.Equal(new GpuVector3(10, 5, 0), points[3]);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternedRayAndXLineExceedFormer2048CapWithExactActiveCounts()
+    {
+        // DOT [0,-0.1] → period 0.1. A 0..250 view needs 2501 dots; DASH [0.05,-0.05] needs
+        // 2500 visible dash segments (5000 vertices). Capacity must grow past the old 2048 cap
+        // without padding duplicate draw vertices.
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "CAP_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-0.1)
+                });
+            var dash = new DxfLineType(
+                "CAP_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0.05),
+                    new DxfTestLineTypeSegment(-0.05)
+                });
+            document.LineTypes.Add(dot);
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(1, 0, 0)));
+            document.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+            document.Entities.Add(new XLine(new XYZ(0, 10, 0), new XYZ(1, 0, 0)) { LineType = dash });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var xlineMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: true } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+
+            var changed = new List<GpuMesh>();
+            var wideView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 250, -20, 20, -20, 20));
+            scene.UpdateInfiniteLineGeometry(wideView, changed);
+
+            // Frustum clip may exclude an endpoint by a ULP; require >2048 and exact active==distinct.
+            Assert.True(rayMesh.vertexCount > 2048);
+            Assert.True(rayMesh.InfiniteLine!.Value.ReservedVertexCount >= (int)rayMesh.vertexCount);
+            var rayXs = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal((int)rayMesh.vertexCount, rayXs.Distinct().Count());
+            Assert.InRange(rayXs[0], -0.05f, 0.05f);
+            Assert.InRange(rayXs[^1], 249.85f, 250.05f);
+            for (var i = 1; i < rayXs.Length; i++)
+                Assert.InRange(rayXs[i] - rayXs[i - 1], 0.099f, 0.101f);
+
+            Assert.True(xlineMesh.vertexCount > 2048);
+            Assert.True(xlineMesh.vertexCount % 2 == 0);
+            Assert.True(xlineMesh.InfiniteLine!.Value.ReservedVertexCount >= (int)xlineMesh.vertexCount);
+            var dashVertices = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
+                .Select(vertex => vertex.Position).ToArray();
+            Assert.Equal((int)xlineMesh.vertexCount, dashVertices.Length);
+            Assert.DoesNotContain(
+                Enumerable.Range(0, dashVertices.Length / 2),
+                index => dashVertices[index * 2] == dashVertices[index * 2 + 1]);
+            var wideRayCount = rayMesh.vertexCount;
+            var wideXlineCount = xlineMesh.vertexCount;
+
+            var tightView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 1, -20, 20, -20, 20));
+            scene.UpdateInfiniteLineGeometry(tightView, changed);
+            Assert.True(rayMesh.vertexCount < 20);
+            Assert.True(xlineMesh.vertexCount < 40);
+            Assert.Equal(
+                (int)rayMesh.vertexCount,
+                scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                    .Select(vertex => vertex.Position.X).Distinct().Count());
+
+            scene.UpdateInfiniteLineGeometry(wideView, changed);
+            Assert.Equal(wideRayCount, rayMesh.vertexCount);
+            Assert.Equal(wideXlineCount, xlineMesh.vertexCount);
+            Assert.Equal(
+                (int)rayMesh.vertexCount,
+                scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                    .Select(vertex => vertex.Position.X).Distinct().Count());
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void UnchangedFrustumSkipsPatternedInfiniteLineRegeneration()
+    {
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "CACHE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(1, 0, 0)));
+            document.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+
+            var changed = new List<GpuMesh>();
+            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(view, changed);
+            Assert.Contains(changed, mesh => ReferenceEquals(mesh, rayMesh));
+            Assert.Equal(5u, rayMesh.vertexCount);
+            var firstXs = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
+
+            changed.Clear();
+            var second = scene.UpdateInfiniteLineGeometry(view, changed);
+            Assert.Empty(changed);
+            Assert.False(second.CapacityGrew);
+            Assert.False(second.DrawCommandsChanged);
+            Assert.Equal(5u, rayMesh.vertexCount);
+            var secondXs = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
+            Assert.Equal(firstXs, secondXs);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InfiniteLinetypeCollectorsContinuePastOneHundredThousandCycles()
+    {
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "DOT_OVER_100K",
+                [new DxfTestLineTypeSegment(0), new DxfTestLineTypeSegment(-0.001)]);
+            var dash = new DxfLineType(
+                "DASH_OVER_100K",
+                [new DxfTestLineTypeSegment(0.0005), new DxfTestLineTypeSegment(-0.0005)]);
+            var wideDot = new DxfLineType(
+                "WIDE_DOT_OVER_100K",
+                [new DxfTestLineTypeSegment(0), new DxfTestLineTypeSegment(-0.001)]);
+            document.LineTypes.Add(dot);
+            document.LineTypes.Add(dash);
+            document.LineTypes.Add(wideDot);
+            document.Entities.Add(new Line(new XYZ(-1, -1, 0), new XYZ(1, 11, 0)));
+            document.Entities.Add(new XLine(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+            document.Entities.Add(new XLine(new XYZ(0, 10, 0), new XYZ(1, 0, 0)) { LineType = dash });
+            document.Entities.Add(new DxfTestPolyline2D(
+                [
+                    new DxfTestPolyline2DVertex(0, 5) { StartWidth = 2, EndWidth = 2 },
+                    new DxfTestPolyline2DVertex(100.1, 5)
+                ])
+            {
+                LineType = wideDot
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var meshes = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var dotXLine = Assert.Single(meshes, mesh =>
+                mesh.InfiniteLine is { BothDirections: true } &&
+                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                Math.Abs(mesh.InfiniteLine.Value.Origin.Y) < 1e-4f);
+            var dashXLine = Assert.Single(meshes, mesh =>
+                mesh.InfiniteLine is { BothDirections: true } &&
+                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var wideDots = Assert.Single(meshes, mesh =>
+                !mesh.InfiniteLine.HasValue &&
+                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+
+            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 100, -2, 12, -20, 20));
+            scene.UpdateInfiniteLineGeometry(view, []);
+
+            // The clipped interval contains more than 100,000 periods. The endpoint counts follow
+            // [0,-0.001] and [+0.0005,-0.0005], not an arbitrary iteration ceiling.
+            Assert.True(dotXLine.vertexCount > 100_000);
+            Assert.True(dashXLine.vertexCount > 200_000);
+            Assert.True(wideDots.vertexCount > 100_000);
+            var dots = scene.Vertices.Skip(wideDots.vertexOffset).Take((int)wideDots.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .ToArray();
+            Assert.Equal(dots.Length, dots.Distinct().Count());
+            Assert.InRange(dots[^1], 100.09f, 100.11f);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InfiniteLinetypeCapacityGrowsGeometricallyAcrossSmallViewChanges()
+    {
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "GROW_CAPACITY_DOT",
+                [new DxfTestLineTypeSegment(0), new DxfTestLineTypeSegment(-0.1)]);
+            document.LineTypes.Add(dot);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(1, 0, 0)));
+            document.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var ray = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.InfiniteLine is { BothDirections: false } &&
+                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var changed = new List<GpuMesh>();
+
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Graphics.OpenGL.PrimitiveType.Points == ray.primitiveType
+                ? OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(0, 100, -5, 5, -20, 20)
+                : OpenTK.Mathematics.Matrix4.Identity), changed);
+            var firstCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
+
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 100.1f, -5, 5, -20, 20)), changed);
+            var secondCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
+
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 100.2f, -5, 5, -20, 20)), changed);
+            var thirdCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
+
+            Assert.True(secondCapacity >= firstCapacity);
+            Assert.True(secondCapacity > (int)ray.vertexCount);
+            Assert.Equal(secondCapacity, thirdCapacity);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void RayDotLinetypeRegeneratesPhaseAnchoredAtOrigin()
+    {
+        // DOT-like [0,-5] on a +X ray from the origin. Phase is measured from the entity origin,
+        // so a view of [100,120] yields stations 100,105,110,115,120.
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "TEST_RAY_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(1, 0, 0)));
+            document.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
+            // Initial clip follows drawing bounds (seed Line length 1); active count grows with the view.
+
+            var changed = new List<GpuMesh>();
+            var nearView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 12, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(nearView, changed);
+            Assert.Equal(3u, rayMesh.vertexCount);
+            var nearDots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, nearDots);
+
+            var farView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(farView, changed);
+            var farDots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= 99.9f && x <= 120.1f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 100f, 105f, 110f, 115f, 120f }, farDots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SampleRay44FDotStationsFollowSegmentLengthsAndDirection()
+    {
+        // Tests/Fixtures/sample.dxf entity 44F: RAY on ConstructionLines (DOT),
+        // LTYPE segments 0 / -6.35, $LTSCALE=1, direction (√2/2, √2/2, 0), origin (0,100,0).
+        // Each period advances X and Y by 6.35/√2.
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+        if (!File.Exists(fixture))
+            fixture = Path.GetFullPath(Path.Combine("Tests", "Fixtures", "sample.dxf"));
+
+        var outcome = DXFLoader.Load(fixture);
+        var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+        try
+        {
+            Assert.Equal(1.0, scene.GlobalLineTypeScale, 5);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } pattern &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                        Math.Abs(pattern.Origin.Y - 100f) < 1e-3f);
+
+            var period = 6.349999999999997;
+            var step = (float)(period / Math.Sqrt(2.0));
+            var changed = new List<GpuMesh>();
+            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, step * 3 + 1, 99, 100 + step * 3 + 1, -20, 20));
+            scene.UpdateInfiniteLineGeometry(view, changed);
+
+            var stations = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position)
+                .Where(point => point.X >= -0.1f && point.X <= step * 3 + 0.1f)
+                .GroupBy(point => (MathF.Round(point.X, 3), MathF.Round(point.Y, 3)))
+                .Select(group => group.First())
+                .OrderBy(point => point.X)
+                .ToArray();
+
+            Assert.True(stations.Length >= 3);
+            Assert.Equal(0f, stations[0].X, 3);
+            Assert.Equal(100f, stations[0].Y, 3);
+            Assert.Equal(step, stations[1].X, 3);
+            Assert.Equal(100f + step, stations[1].Y, 3);
+            Assert.Equal(step * 2, stations[2].X, 3);
+            Assert.Equal(100f + step * 2, stations[2].Y, 3);
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
+    [Fact]
+    public void InsertScaleScalesBakedLinetypeDashLengthsWithGeometry()
+    {
+        // Block-local line length 20 with [5,-5], INSERT uniform scale 2 → world length 40 and
+        // dash lengths 10 after the insert transform (pattern applied in block space, then scaled).
+        var path = Save(document =>
+        {
+            var dash = new DxfLineType(
+                "TEST_BLOCK_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dash);
+            var block = new DxfTestBlock("DashBlock");
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(20, 0, 0)) { LineType = dash });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { Scale = new XYZ(2, 2, 2) });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines &&
+                             !candidate.InfiniteLine.HasValue);
+            var xs = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 10f, 20f, 30f }, xs);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void EntityGroup48ScaleMultipliesLinetypePatternLengths()
+    {
+        // Entity LineTypeScale (DXF group 48) = 2 with $LTSCALE default 1 and [5,-5] over length 40
+        // → effective [10,-10]. Expected dashes: [0,10] and [20,30].
+        var path = Save(document =>
+        {
+            var dash = new DxfLineType(
+                "TEST_ENTITY_SCALE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(40, 0, 0))
+            {
+                LineType = dash,
+                LineTypeScale = 2.0
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+            var xs = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 10f, 20f, 30f }, xs);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ByLayerLinetypeUsesLayerDotPatternStations()
+    {
+        // Entity LineType ByLayer; layer carries DOT-like [0,-5]. Stations on a 12-unit line: 0,5,10.
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "TEST_LAYER_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            var layer = new DxfLayer("DotLayer") { LineType = dot };
+            document.Layers.Add(layer);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(12, 0, 0))
+            {
+                Layer = layer,
+                LineType = document.LineTypes[LineType.ByLayerName]
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X).ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockByBlockChildInheritsInsertCustomLinetypeStationsIncludingNestedInsert()
+    {
+        // DXF ByBlock: while each nested INSERT is also ByBlock, walk outward to the first concrete
+        // INSERT LTYPE. Child layer Continuous/DASH must not leak into baked dash stations.
+        var path = Save(document =>
+        {
+            var insertDot = new DxfLineType(
+                "INSERT_CUSTOM_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            var layerDash = new DxfLineType(
+                "CHILD_LAYER_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(2),
+                    new DxfTestLineTypeSegment(-2)
+                });
+            document.LineTypes.Add(insertDot);
+            document.LineTypes.Add(layerDash);
+            var childLayer = new DxfLayer("ChildLayer") { LineType = layerDash };
+            document.Layers.Add(childLayer);
+
+            var inner = new DxfTestBlock("InnerByBlock");
+            inner.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(12, 0, 0))
+            {
+                Layer = childLayer,
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(inner);
+
+            var outer = new DxfTestBlock("OuterByBlock");
+            outer.Entities.Add(new DxfTestInsert(inner, XYZ.Zero)
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(outer);
+
+            document.Entities.Add(new DxfTestInsert(outer, XYZ.Zero) { LineType = insertDot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                             !candidate.InfiniteLine.HasValue);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NestedByBlockChildFollowsNearestConcreteInsertLinetypeNotOuter()
+    {
+        // AutoCAD ByBlock resolves against the immediate block reference. When the middle INSERT
+        // has a concrete LTYPE, the outer INSERT must not override it. Middle DOT [0,-3] over
+        // length 12 → stations 0,3,6,9,12 (endpoint included: cursor <= totalLength + Epsilon).
+        // Outer DOT [0,-5] would have been 0,5,10 if incorrectly inherited.
+        var path = Save(document =>
+        {
+            var middleDot = new DxfLineType(
+                "MIDDLE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-3)
+                });
+            var outerDot = new DxfLineType(
+                "OUTER_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(middleDot);
+            document.LineTypes.Add(outerDot);
+
+            var inner = new DxfTestBlock("InnerNearestByBlock");
+            inner.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(12, 0, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(inner);
+
+            var middle = new DxfTestBlock("MiddleConcreteInsert");
+            middle.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { LineType = middleDot });
+            document.BlockRecords.Add(middle);
+
+            document.Entities.Add(new DxfTestInsert(middle, XYZ.Zero) { LineType = outerDot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                             !candidate.InfiniteLine.HasValue);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 3f, 6f, 9f, 12f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NestedByBlockXLineFollowsNearestConcreteInsertLinetypeNotOuter()
+    {
+        // Parallel to NestedByBlockChildFollowsNearestConcreteInsertLinetypeNotOuter for XLINE:
+        // AutoCAD ByBlock resolves against the immediate block reference. Middle DOT [0,-3] wins
+        // over outer DOT [0,-5]. Phase is measured from the transformed origin on both sides.
+        var path = Save(document =>
+        {
+            var middleDot = new DxfLineType(
+                "MIDDLE_XLINE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-3)
+                });
+            var outerDot = new DxfLineType(
+                "OUTER_XLINE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(middleDot);
+            document.LineTypes.Add(outerDot);
+
+            var inner = new DxfTestBlock("InnerNearestByBlockXLine");
+            inner.Entities.Add(new XLine(new XYZ(0, 0, 0), new XYZ(1, 0, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(inner);
+
+            var middle = new DxfTestBlock("MiddleConcreteInsertXLine");
+            middle.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { LineType = middleDot });
+            document.BlockRecords.Add(middle);
+
+            document.Entities.Add(new Line(new XYZ(0, -1, 0), new XYZ(1, -1, 0)));
+            document.Entities.Add(new DxfTestInsert(middle, XYZ.Zero) { LineType = outerDot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var xlineMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: true } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+
+            var changed = new List<GpuMesh>();
+            var negativeView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -21, -4, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(negativeView, changed);
+            var negativeDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= -20.1f && x <= -4.9f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            // Middle period 3 → -18,-15,-12,-9,-6. Outer period 5 would be -20,-15,-10,-5.
+            Assert.Equal(new[] { -18f, -15f, -12f, -9f, -6f }, negativeDots);
+
+            var positiveView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                4, 21, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(positiveView, changed);
+            var positiveDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= 4.9f && x <= 20.1f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            // Middle period 3 → 6,9,12,15,18. Outer period 5 would be 5,10,15,20.
+            Assert.Equal(new[] { 6f, 9f, 12f, 15f, 18f }, positiveDots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockByBlockFillGeometryIsNotRetessellatedAsStrokePath()
+    {
+        // A ByBlock SOLID produces fill triangles plus topology-edge lines; a sibling ByBlock LINE
+        // is the only deferred stroke. INSERT-time inheritance must pattern the line without
+        // replacing the filled triangles with dash geometry.
+        var path = Save(document =>
+        {
+            var insertDot = new DxfLineType(
+                "FILL_SAFE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(insertDot);
+
+            var block = new DxfTestBlock("ByBlockFillAndStroke");
+            block.Entities.Add(new Solid(
+                new XYZ(0, 0, 0),
+                new XYZ(4, 0, 0),
+                new XYZ(0, 4, 0),
+                new XYZ(4, 4, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            block.Entities.Add(new Line(new XYZ(0, -2, 0), new XYZ(12, -2, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { LineType = insertDot });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            var fill = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.True(fill.vertexCount >= 3);
+
+            var dots = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                        !mesh.InfiniteLine.HasValue);
+            var xs = scene.Vertices.Skip(dots.vertexOffset).Take((int)dots.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, xs);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockByBlockDeferredPathUsesChildGroup48NotInsertScale()
+    {
+        // Deferred paths pattern with $LTSCALE * child group 48 in block space, then apply the
+        // INSERT transform. INSERT group 48 must not replace the child scale.
+        // Child LineTypeScale=2, DOT [0,-5], length 25, unit INSERT → period 10 → dots 0,10,20.
+        var path = Save(document =>
+        {
+            var insertDot = new DxfLineType(
+                "CHILD48_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(insertDot);
+
+            var block = new DxfTestBlock("ChildGroup48");
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(25, 0, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName],
+                LineTypeScale = 2.0
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero)
+            {
+                LineType = insertDot,
+                LineTypeScale = 7.0
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                             !candidate.InfiniteLine.HasValue);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 10f, 20f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockByBlockDeferredPathScalesWithInsertGeometryAfterChildGroup48()
+    {
+        // Same child group-48 rule, then INSERT uniform scale 2 multiplies block-space stations:
+        // child scale 1, DOT [0,-5], length 25 → block dots 0,5,10,15,20,25; world 0,10,20,30,40,50.
+        var path = Save(document =>
+        {
+            var insertDot = new DxfLineType(
+                "CHILD48_SCALED_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(insertDot);
+
+            var block = new DxfTestBlock("ChildGroup48Scaled");
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(25, 0, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero)
+            {
+                LineType = insertDot,
+                Scale = new XYZ(2, 2, 2)
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                             !candidate.InfiniteLine.HasValue);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(6, dots.Length);
+            for (var index = 0; index < dots.Length; index++)
+                Assert.InRange(dots[index], index * 10f - 1e-3f, index * 10f + 1e-3f);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockByBlockComplexTextLinetypeUsesPathDistanceTangentAndOffset()
+    {
+        // ByBlock child defers until INSERT resolves a complex text LTYPE. Symbol anchor follows
+        // group-49 cumulative path distance plus DXF offset/rotation — same rules as model-space.
+        // Pattern: text length 4, offset (1,2), relative rotation 0, gap -6. Period 10 on a 10-unit
+        // +X line → one placement at distance 4 → block/world anchor (5,2) with unit INSERT.
+        var style = new TextStyle("BLOCK_GAS_TEXT")
+        {
+            Filename = "simplex.shx"
+        };
+        var lineType = new DxfLineType("BLOCK_GAS_TEXT_LINE", Array.Empty<DxfTestLineTypeSegment>());
+        lineType.AddSegment(new LineType.Segment
+        {
+            Flags = LineTypeShapeFlags.Text,
+            Length = 4,
+            Offset = new XY(1, 2),
+            Rotation = 0,
+            Scale = 1,
+            Style = style,
+            Text = "T"
+        });
+        lineType.AddSegment(new LineType.Segment { Length = -6 });
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.LineTypes.Add(lineType);
+
+            var block = new DxfTestBlock("ByBlockComplexText");
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0))
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { LineType = lineType });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .ToArray();
+            Assert.NotEmpty(textMeshes);
+
+            var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
+            var glyphCount = geometry.ShapeLineSegments.Length / 2;
+            var expectedVertices = new GpuVector3[glyphCount];
+            for (var index = 0; index < glyphCount; index++)
+            {
+                var gx = geometry.ShapeLineSegments[index * 2];
+                var gy = geometry.ShapeLineSegments[index * 2 + 1];
+                expectedVertices[index] = new GpuVector3((float)(5.0 + gx), (float)(2.0 + gy), 0);
+            }
+
+            var textVertices = textMeshes.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+            Assert.Equal(expectedVertices.Length, textVertices.Length);
+            for (var index = 0; index < expectedVertices.Length; index++)
+            {
+                Assert.True(Math.Abs(expectedVertices[index].X - textVertices[index].X) < 1e-4f,
+                    $"index {index}: expected {expectedVertices[index]}, got {textVertices[index]}");
+                Assert.InRange(Math.Abs(expectedVertices[index].Y - textVertices[index].Y), 0, 1e-4f);
+            }
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LayerZeroByLayerBlockChildAdoptsInsertLayerCustomLinetypeStations()
+    {
+        // Layer-0 ByLayer children adopt the INSERT layer (DXF block layer-0 rule). Layer 0's own
+        // pattern must not remain after the INSERT places the block on another layer.
+        var path = Save(document =>
+        {
+            var layer0Dot = new DxfLineType(
+                "LAYER0_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-3)
+                });
+            var insertLayerDot = new DxfLineType(
+                "INSERT_LAYER_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(layer0Dot);
+            document.LineTypes.Add(insertLayerDot);
+            document.Layers["0"].LineType = layer0Dot;
+            var insertLayer = new DxfLayer("InsertDotLayer") { LineType = insertLayerDot };
+            document.Layers.Add(insertLayer);
+
+            var block = new DxfTestBlock("Layer0ByLayer");
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(12, 0, 0))
+            {
+                Layer = document.Layers["0"],
+                LineType = document.LineTypes[LineType.ByLayerName]
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { Layer = insertLayer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                             !candidate.InfiniteLine.HasValue);
+            var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 5f, 10f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NestedLayerZeroByLayerRayFollowsNearestNamedInsertLayerLinetypeNotOuter()
+    {
+        // Layer-0 ByLayer adopts the nearest INSERT that places the piece on a named layer.
+        // Middle InsertDotLayer [0,-3] must win over outer OuterDotLayer [0,-5]; layer 0's own
+        // pattern must not remain either.
+        var path = Save(document =>
+        {
+            var layer0Dot = new DxfLineType(
+                "NESTED_LAYER0_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-7)
+                });
+            var middleLayerDot = new DxfLineType(
+                "MIDDLE_LAYER_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-3)
+                });
+            var outerLayerDot = new DxfLineType(
+                "OUTER_LAYER_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(layer0Dot);
+            document.LineTypes.Add(middleLayerDot);
+            document.LineTypes.Add(outerLayerDot);
+            document.Layers["0"].LineType = layer0Dot;
+            var middleLayer = new DxfLayer("MiddleDotLayer") { LineType = middleLayerDot };
+            var outerLayer = new DxfLayer("OuterDotLayer") { LineType = outerLayerDot };
+            document.Layers.Add(middleLayer);
+            document.Layers.Add(outerLayer);
+
+            var inner = new DxfTestBlock("InnerLayer0ByLayerRay");
+            inner.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0))
+            {
+                Layer = document.Layers["0"],
+                LineType = document.LineTypes[LineType.ByLayerName]
+            });
+            document.BlockRecords.Add(inner);
+
+            var middle = new DxfTestBlock("MiddleNamedLayerInsertRay");
+            middle.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { Layer = middleLayer });
+            document.BlockRecords.Add(middle);
+
+            document.Entities.Add(new Line(new XYZ(0, -1, 0), new XYZ(1, -1, 0)));
+            document.Entities.Add(new DxfTestInsert(middle, XYZ.Zero) { Layer = outerLayer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
+
+            var changed = new List<GpuMesh>();
+            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 21, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(view, changed);
+            var dots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= -0.1f && x <= 20.1f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            // Middle named-layer period 3 → 0,3,6,9,12,15,18. Outer period 5 would be 0,5,10,15,20.
+            Assert.Equal(new[] { 0f, 3f, 6f, 9f, 12f, 15f, 18f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ScaledBlockRayDotLinetypeUsesDirectionalInsertScale()
+    {
+        // Block-local DOT [0,-5] on +X ray; INSERT uniform scale 2 multiplies group-49 distances
+        // (same as finite block-space patterning then transform). View [0,20] → stations 0,10,20.
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "BLOCK_RAY_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            var block = new DxfTestBlock("ScaledRayDot");
+            block.Entities.Add(new Ray(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new Line(new XYZ(0, -1, 0), new XYZ(1, -1, 0)));
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { Scale = new XYZ(2, 2, 2) });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var rayMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: false } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
+
+            var changed = new List<GpuMesh>();
+            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 21, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(view, changed);
+            var dots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= -0.1f && x <= 20.1f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 10f, 20f }, dots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternedBlockXLineRetainsPhaseOnBothSidesOfOriginAcrossViewChanges()
+    {
+        // XLINE DOT [0,-5] through the origin: phase is measured from the transformed origin, so
+        // views on -X and +X both land on the same 5-unit lattice.
+        var path = Save(document =>
+        {
+            var dot = new DxfLineType(
+                "BLOCK_XLINE_DOT",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dot);
+            var block = new DxfTestBlock("PatternedXLine");
+            block.Entities.Add(new XLine(new XYZ(0, 0, 0), new XYZ(1, 0, 0)) { LineType = dot });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new Line(new XYZ(0, -1, 0), new XYZ(1, -1, 0)));
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var xlineMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.InfiniteLine is { BothDirections: true } &&
+                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+
+            var changed = new List<GpuMesh>();
+            var negativeView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -21, -4, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(negativeView, changed);
+            var negativeDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= -20.1f && x <= -4.9f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { -20f, -15f, -10f, -5f }, negativeDots);
+
+            var positiveView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                4, 21, -5, 5, -20, 20));
+            scene.UpdateInfiniteLineGeometry(positiveView, changed);
+            var positiveDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .Where(x => x >= 4.9f && x <= 20.1f)
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+            Assert.Equal(new[] { 5f, 10f, 15f, 20f }, positiveDots);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MissingShxComplexLinetypeKeepsBlankSlotAndDashPhase()
+    {
+        // Pattern [+2, missing SHX length 4, -2]: period stays 8. Unavailable shape leaves a blank
+        // slot; dashes remain [0,2], [8,10] — not rephased as if the shape length were filtered out.
+        var style = new TextStyle("MISSING_SHAPE_STYLE")
+        {
+            Filename = "definitely-missing-linetype-shapes.shx"
+        };
+        var lineType = new DxfLineType("MISSING_SHX_PHASE", Array.Empty<DxfTestLineTypeSegment>());
+        lineType.AddSegment(new LineType.Segment { Length = 2 });
+        lineType.AddSegment(new LineType.Segment
+        {
+            Flags = LineTypeShapeFlags.Shape,
+            Length = 4,
+            ShapeNumber = 1234,
+            Scale = 1,
+            Style = style
+        });
+        lineType.AddSegment(new LineType.Segment { Length = -2 });
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.LineTypes.Add(lineType);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(16, 0, 0)) { LineType = lineType });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                issue.Message.Contains("MISSING_SHX_PHASE", StringComparison.OrdinalIgnoreCase) &&
+                issue.Message.Contains("shape symbols were omitted", StringComparison.OrdinalIgnoreCase));
+
+            var dashMesh = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var xs = scene.Vertices.Skip(dashMesh.vertexOffset).Take((int)dashMesh.vertexCount)
+                .Select(vertex => vertex.Position.X)
+                .ToArray();
+            Assert.Equal(new[] { 0f, 2f, 8f, 10f }, xs);
+            Assert.DoesNotContain(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip &&
+                        mesh.vertexCount >= 2);
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ComplexLinetypeTextOnPolylineUsesPathDistanceTangentAndOffset()
+    {
+        // Two-leg path (0,0)-(10,0)-(10,10). Text segment length 4 with offset (1,2) and relative
+        // rotation 0: anchor is sampled at cumulative distance 4 (end of the text slot) on the first
+        // leg, then offset along local tangent/side — not a screen-space guess.
+        var style = new TextStyle("PLINE_GAS_TEXT")
+        {
+            Filename = "simplex.shx"
+        };
+        var lineType = new DxfLineType("PLINE_GAS_TEXT_LINE", Array.Empty<DxfTestLineTypeSegment>());
+        lineType.AddSegment(new LineType.Segment
+        {
+            Flags = LineTypeShapeFlags.Text,
+            Length = 4,
+            Offset = new XY(1, 2),
+            Rotation = 0,
+            Scale = 1,
+            Style = style,
+            Text = "T"
+        });
+        lineType.AddSegment(new LineType.Segment { Length = -6 });
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.LineTypes.Add(lineType);
+            document.Entities.Add(new DxfTestPolyline2D(
+                [
+                    new DxfTestPolyline2DVertex(0, 0),
+                    new DxfTestPolyline2DVertex(10, 0),
+                    new DxfTestPolyline2DVertex(10, 10)
+                ],
+                isClosed: false)
+            {
+                LineType = lineType
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .ToArray();
+            Assert.NotEmpty(textMeshes);
+
+            // Period = 10 on path length 20 → placements at cumulative distances 4 and 14.
+            // d=4 on leg1: point (4,0), tangent (+X), side = Z×tangent = +Y → anchor (5,2).
+            // d=14 on leg2: point (10,4), tangent (+Y), side = Z×tangent = -X → anchor (8,5).
+            var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
+            var glyphCount = geometry.ShapeLineSegments.Length / 2;
+            var expectedVertices = new GpuVector3[glyphCount * 2];
+            for (var index = 0; index < glyphCount; index++)
+            {
+                var gx = geometry.ShapeLineSegments[index * 2];
+                var gy = geometry.ShapeLineSegments[index * 2 + 1];
+                expectedVertices[index] = new GpuVector3((float)(5.0 + gx), (float)(2.0 + gy), 0);
+                // Second placement: local +X is world +Y, local +Y is world -X.
+                expectedVertices[glyphCount + index] = new GpuVector3(
+                    (float)(8.0 - gy),
+                    (float)(5.0 + gx),
+                    0);
+            }
+
+            var textVertices = textMeshes.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+            Assert.Equal(expectedVertices.Length, textVertices.Length);
+            for (var index = 0; index < expectedVertices.Length; index++)
+            {
+                Assert.True(Math.Abs(expectedVertices[index].X - textVertices[index].X) < 1e-4f,
+                    $"index {index}: expected {expectedVertices[index]}, got {textVertices[index]}");
+                Assert.InRange(Math.Abs(expectedVertices[index].Y - textVertices[index].Y), 0, 1e-4f);
+            }
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData(false, 60.0)]
     [InlineData(true, 15.0)]
@@ -5430,6 +6943,309 @@ public sealed class DxfLoaderTests
             Assert.InRange(points.Min(point => point.Y), -12.05, -11.95);
             Assert.InRange(points.Max(point => point.Y), 11.95, 12.05);
             Assert.InRange(TriangleArea(points), 0.97 * 40 * Math.PI, 1.01 * 40 * Math.PI);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void WidePolylineLinetypeDashGapAndDotFollowCenterPath(bool useLwPolyline, bool fillMode)
+    {
+        // Center-path LTYPE [5,0,-5] over length 20 with constant width 2.
+        // Positive dash → width-preserving ribbon, zero → native point, negative → empty gap.
+        // Not claiming AutoCAD visual equivalence (AutoCAD is not installed in this environment).
+        var path = Save(document =>
+        {
+            document.Header.FillMode = fillMode;
+            var pattern = new DxfLineType(
+                "WIDE_MIXED",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(0),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(pattern);
+            if (useLwPolyline)
+            {
+                var lw = new LwPolyline
+                {
+                    LineType = pattern
+                };
+                lw.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)) { StartWidth = 2, EndWidth = 2 });
+                lw.Vertices.Add(new LwPolyline.Vertex(new XY(20, 0)) { StartWidth = 2, EndWidth = 2 });
+                document.Entities.Add(lw);
+            }
+            else
+            {
+                document.Entities.Add(new DxfTestPolyline2D(
+                [
+                    new DxfTestPolyline2DVertex(0, 0) { StartWidth = 2, EndWidth = 2 },
+                    new DxfTestPolyline2DVertex(20, 0)
+                ])
+                {
+                    LineType = pattern
+                });
+            }
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+
+            var dots = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var dotXs = scene.Vertices.Skip(dots.vertexOffset).Take((int)dots.vertexCount)
+                .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
+            Assert.Equal(new[] { 5f, 15f }, dotXs);
+
+            if (fillMode)
+            {
+                var fill = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                var points = MeshPoints(scene, fill);
+                Assert.Contains(points, point => Nearly(point, 0, 1));
+                Assert.Contains(points, point => Nearly(point, 0, -1));
+                Assert.Contains(points, point => Nearly(point, 5, 1));
+                Assert.Contains(points, point => Nearly(point, 10, 1));
+                Assert.Contains(points, point => Nearly(point, 15, 1));
+                Assert.DoesNotContain(points, point => point.X > 5.1f && point.X < 9.9f);
+                Assert.DoesNotContain(points, point => point.X > 15.1f);
+            }
+            else
+            {
+                var outline = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                var points = MeshPoints(scene, outline);
+                Assert.Contains(points, point => Nearly(point, 0, 1));
+                Assert.Contains(points, point => Nearly(point, 5, 1));
+                Assert.Contains(points, point => Nearly(point, 10, 1));
+                Assert.Contains(points, point => Nearly(point, 15, -1));
+                Assert.DoesNotContain(points, point => point.X > 5.1f && point.X < 9.9f);
+            }
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WidePolylineLinetypeHonorsGroup48AndGlobalScaleWithBulge()
+    {
+        // $LTSCALE=2, entity group 48=2 → effective [20,-20] on a unit-bulge semicircle of chord 20.
+        // Arc length = π*10 ≈ 31.4, so one dash covers the first 20 of path distance.
+        var path = Save(document =>
+        {
+            document.Header.LineTypeScale = 2.0;
+            var dash = new DxfLineType(
+                "WIDE_SCALED_BULGE",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new DxfTestPolyline2D(
+            [
+                new DxfTestPolyline2DVertex(0, -10, 1) { StartWidth = 2, EndWidth = 2 },
+                new DxfTestPolyline2DVertex(0, 10)
+            ])
+            {
+                LineType = dash,
+                LineTypeScale = 2.0
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var fill = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var points = MeshPoints(scene, fill);
+            Assert.True(points.Length >= 6);
+            // Width-2 ribbon at the southern start reaches Y≈-11; effective dash length 20 along the
+            // radius-10 semicircle stops before the northern tip at (0,10).
+            Assert.Contains(points, point => point.Y < -10.5f);
+            Assert.DoesNotContain(points, point => Math.Abs(point.X) < 0.2f && point.Y > 9.5f);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WidePolylineDashCrossingCornerKeepsEachSegmentCrossSection()
+    {
+        // The [15,-5] dash crosses the (10,0) corner. The vertical segment has tangent +Y,
+        // unit left normal -X, and half-width 1, so its section at y=5 is x=9..11.
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            var dash = new DxfLineType(
+                "CORNER_WIDTH_DASH",
+                [new DxfTestLineTypeSegment(15), new DxfTestLineTypeSegment(-5)]);
+            document.LineTypes.Add(dash);
+            document.Entities.Add(new DxfTestPolyline2D(
+                [
+                    new DxfTestPolyline2DVertex(0, 0) { StartWidth = 2, EndWidth = 2 },
+                    new DxfTestPolyline2DVertex(10, 0) { StartWidth = 2, EndWidth = 2 },
+                    new DxfTestPolyline2DVertex(10, 10)
+                ])
+            {
+                LineType = dash
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var outline = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var points = MeshPoints(scene, outline);
+
+            Assert.Contains(points, point => Nearly(point, 9, 5));
+            Assert.Contains(points, point => Nearly(point, 11, 5));
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NestedByBlockWidePolylineFollowsNearestInsertLinetypeAndScale()
+    {
+        // Wide ByBlock child resolves against the nearest concrete INSERT. Middle [5,-5] wins over
+        // outer [2,-2]; INSERT uniform scale 2 multiplies block-space stations after child group 48.
+        var path = Save(document =>
+        {
+            var middle = new DxfLineType(
+                "MIDDLE_WIDE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            var outer = new DxfLineType(
+                "OUTER_WIDE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(2),
+                    new DxfTestLineTypeSegment(-2)
+                });
+            document.LineTypes.Add(middle);
+            document.LineTypes.Add(outer);
+
+            var inner = new DxfTestBlock("InnerWideByBlock");
+            inner.Entities.Add(new DxfTestPolyline2D(
+            [
+                new DxfTestPolyline2DVertex(0, 0) { StartWidth = 2, EndWidth = 2 },
+                new DxfTestPolyline2DVertex(20, 0)
+            ])
+            {
+                LineType = document.LineTypes[LineType.ByBlockName]
+            });
+
+            var middleBlock = new DxfTestBlock("MiddleWideInsert");
+            middleBlock.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { LineType = middle });
+
+            document.BlockRecords.Add(inner);
+            document.BlockRecords.Add(middleBlock);
+            document.Entities.Add(new DxfTestInsert(middleBlock, XYZ.Zero)
+            {
+                LineType = outer,
+                Scale = new XYZ(2, 2, 2)
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var fill = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var points = MeshPoints(scene, fill);
+            // Block-space dash [0,5] then gap; INSERT scale 2 → world dash [0,10], gap to 20, dash [20,30], ...
+            // Path length in world is 40, so visible ribbon Xs cover [0,10] and [20,30].
+            Assert.Contains(points, point => Nearly(point, 0, 2) || Math.Abs(point.X) < 0.2f);
+            Assert.Contains(points, point => point.X > 9.5f && point.X < 10.5f);
+            Assert.Contains(points, point => point.X > 19.5f && point.X < 30.5f);
+            Assert.DoesNotContain(points, point => point.X > 10.5f && point.X < 19.5f);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LayerZeroByLayerWidePolylineAdoptsInsertLayerLinetype()
+    {
+        var path = Save(document =>
+        {
+            var layer0Dash = new DxfLineType(
+                "LAYER0_WIDE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(2),
+                    new DxfTestLineTypeSegment(-2)
+                });
+            var insertDash = new DxfLineType(
+                "INSERT_WIDE_DASH",
+                new DxfTestLineTypeSegment[]
+                {
+                    new DxfTestLineTypeSegment(5),
+                    new DxfTestLineTypeSegment(-5)
+                });
+            document.LineTypes.Add(layer0Dash);
+            document.LineTypes.Add(insertDash);
+            document.Layers["0"].LineType = layer0Dash;
+            var insertLayer = new DxfLayer("WideInsertLayer") { LineType = insertDash };
+            document.Layers.Add(insertLayer);
+
+            var block = new DxfTestBlock("Layer0Wide");
+            block.Entities.Add(new DxfTestPolyline2D(
+            [
+                new DxfTestPolyline2DVertex(0, 0) { StartWidth = 2, EndWidth = 2 },
+                new DxfTestPolyline2DVertex(20, 0)
+            ])
+            {
+                Layer = document.Layers["0"],
+                LineType = document.LineTypes[LineType.ByLayerName]
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { Layer = insertLayer });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var fill = Assert.Single(
+                scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var points = MeshPoints(scene, fill);
+            Assert.Contains(points, point => Nearly(point, 0, 1));
+            Assert.Contains(points, point => Nearly(point, 5, 1));
+            Assert.Contains(points, point => Nearly(point, 10, 1));
+            Assert.DoesNotContain(points, point => point.X > 5.1f && point.X < 9.9f);
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 
