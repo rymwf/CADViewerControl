@@ -105,7 +105,6 @@ namespace CadViewer3D.Render.Passes
                 SketchyEnabled = false,
                 SketchyAmount = 0f,
                 ShowUcsIcon = descriptor.ShowUcsIcon,
-                ShowCompass = descriptor.ShowCompass,
                 ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
             });
 

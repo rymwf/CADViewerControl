@@ -44,7 +44,6 @@ namespace CadViewer3D.Render.VisualStyles
         public float SketchyAmount { get; init; } = 1.5f;
 
         public bool ShowUcsIcon { get; init; }
-        public bool ShowCompass { get; init; }
 
         /// <summary>
         /// When true, line primitives use each entity's DXF lineweight as zoom-invariant

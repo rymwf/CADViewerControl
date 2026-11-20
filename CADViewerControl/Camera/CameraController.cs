@@ -70,8 +70,7 @@ namespace CadViewer3D.Camera
                     if (leftBuffonDown)
                     {
                         //3D
-                        Camera.ParentTransform.Rotation = Quaternion.FromAxisAngle((0f, -1f, 0f), (float)dPos.X * 0.01f) * Camera.ParentTransform.Rotation;
-                        Camera.ParentTransform.Rotation *= Quaternion.FromAxisAngle((-1f, 0f, 0f), (float)dPos.Y * 0.01f);
+                        RotateBy(dPos.X, dPos.Y);
                     }
                     if (rightBuffonDown || middleButtonDown)
                     {
@@ -82,6 +81,20 @@ namespace CadViewer3D.Camera
                 }
             }
         }
+
+        public void RotateFromNavigationCompass(float deltaX, float deltaY)
+        {
+            RotateBy(deltaX, deltaY);
+        }
+
+        private void RotateBy(double deltaX, double deltaY)
+        {
+            Camera.ParentTransform.Rotation =
+                Quaternion.FromAxisAngle((0f, -1f, 0f), (float)deltaX * 0.01f) * Camera.ParentTransform.Rotation;
+            Camera.ParentTransform.Rotation *=
+                Quaternion.FromAxisAngle((-1f, 0f, 0f), (float)deltaY * 0.01f);
+        }
+
         public void OnMouseLeftButtonDown(Point pos)
         {
             leftBuffonDown = true;

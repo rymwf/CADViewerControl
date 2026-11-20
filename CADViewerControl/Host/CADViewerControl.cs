@@ -33,6 +33,7 @@ namespace CadViewer3D
         private RendererContext? rendererContext;
 
         private CameraType mainCamera = new CameraType();
+        private CameraType compassCamera = new CameraType();
         private CameraController mainCameraController = null!;
 
         private DpiScale dpiScale;
@@ -46,6 +47,8 @@ namespace CadViewer3D
         private ViewerEntityDetails? selectedEntity;
         private Point? leftClickStart;
         private bool leftClickMoved;
+        private bool compassDragActive;
+        private Point lastCompassDragPosition;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
@@ -403,6 +406,9 @@ namespace CadViewer3D
 
             glReady = false;
             resourcesReleased = true;
+            compassDragActive = false;
+            if (IsMouseCaptured)
+                ReleaseMouseCapture();
             Render -= Draw;
             loadCoordinator.Dispose();
 
@@ -440,6 +446,7 @@ namespace CadViewer3D
                 if (axisScene != null) Release(axisScene.Dispose, "axis render scene");
                 if (compassScene != null) Release(compassScene.Dispose, "compass render scene");
                 if (mainCamera.GPUBuffer != null) Release(mainCamera.GPUBuffer.Dispose, "camera buffer");
+                if (compassCamera.GPUBuffer != null) Release(compassCamera.GPUBuffer.Dispose, "compass camera buffer");
                 if (rendererContext != null) Release(rendererContext.Dispose, "renderer pipelines");
             }
             else
@@ -459,8 +466,10 @@ namespace CadViewer3D
             compassScene = null;
             testScene = new SceneType();
             mainCamera.GPUBuffer = null;
+            compassCamera.GPUBuffer = null;
             rendererContext = null;
             leftClickStart = null;
+            compassDragActive = false;
             Unloaded -= OnControlUnloaded;
         }
 
@@ -512,14 +521,36 @@ namespace CadViewer3D
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            var pos = Map2Pixel(e.GetPosition(this));
+            if (compassScene != null && TryGetCompassBounds(out var compassBounds) &&
+                compassBounds.Contains((float)pos.X, (float)pos.Y))
+            {
+                compassDragActive = true;
+                lastCompassDragPosition = pos;
+                leftClickStart = null;
+                leftClickMoved = false;
+                CaptureMouse();
+                e.Handled = true;
+                return;
+            }
+
             leftClickStart = e.GetPosition(this);
             leftClickMoved = false;
-            var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonDown(pos);
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+
+            if (compassDragActive)
+            {
+                compassDragActive = false;
+                if (IsMouseCaptured)
+                    ReleaseMouseCapture();
+                e.Handled = true;
+                return;
+            }
+
             var position = e.GetPosition(this);
             var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseLeftButtonUp(pos);
@@ -567,10 +598,25 @@ namespace CadViewer3D
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            var pos = Map2Pixel(e.GetPosition(this));
+            if (compassDragActive)
+            {
+                var delta = pos - lastCompassDragPosition;
+                mainCameraController.RotateFromNavigationCompass((float)delta.X, (float)delta.Y);
+                lastCompassDragPosition = pos;
+                e.Handled = true;
+                return;
+            }
+
             if (leftClickStart is Point start && (e.GetPosition(this) - start).Length > 4.0)
                 leftClickMoved = true;
-            var pos = Map2Pixel(e.GetPosition(this));
             mainCameraController.OnMouseMove(pos);
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            compassDragActive = false;
+            base.OnLostMouseCapture(e);
         }
         protected override void OnRenderSizeChanged(SizeChangedInfo info)
         {
@@ -600,8 +646,19 @@ namespace CadViewer3D
                 ViewportBackgroundColor,
                 ucsScene: axisScene,
                 compassScene: compassScene,
-                selectionScene: selectionRenderScene);
+                selectionScene: selectionRenderScene,
+                compassCamera: compassCamera,
+                dpiScaleX: (float)dpiScale.DpiScaleX,
+                dpiScaleY: (float)dpiScale.DpiScaleY);
         }
+
+        private bool TryGetCompassBounds(out NavigationCompassBounds bounds) =>
+            NavigationCompassLayout.TryCreate(
+                mainCamera.Width,
+                mainCamera.Height,
+                (float)dpiScale.DpiScaleX,
+                (float)dpiScale.DpiScaleY,
+                out bounds);
 
         public void ShowAllLayers()
         {

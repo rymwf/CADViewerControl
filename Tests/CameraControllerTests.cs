@@ -39,4 +39,18 @@ public sealed class CameraControllerTests
 
         Assert.Equal(new Vector3(-10f, 10f, 300f), camera.LocalTransform.Translation);
     }
+
+    [Fact]
+    public void NavigationCompassRotatesOrthographicViewWithoutChangingProjectionOrTarget()
+    {
+        var camera = new Camera { IsOrtho = true };
+        camera.ParentTransform.Translation = new Vector3(12f, -4f, 7f);
+        var controller = new CameraController(camera);
+
+        controller.RotateFromNavigationCompass(10f, 20f);
+
+        Assert.True(camera.IsOrtho);
+        Assert.Equal(new Vector3(12f, -4f, 7f), camera.ParentTransform.Translation);
+        Assert.NotEqual(Quaternion.Identity, camera.ParentTransform.Rotation);
+    }
 }

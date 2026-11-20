@@ -18,7 +18,10 @@ namespace CadViewer3D.Render
             MediaColor backgroundColor,
             RenderScene? ucsScene = null,
             RenderScene? compassScene = null,
-            RenderScene? selectionScene = null)
+            RenderScene? selectionScene = null,
+            CameraType? compassCamera = null,
+            float dpiScaleX = 1f,
+            float dpiScaleY = 1f)
         {
             GL.ClearColor(
                 backgroundColor.R / 255f,
@@ -61,7 +64,17 @@ namespace CadViewer3D.Render
                 descriptor,
                 ViewportBackground.PackColor(backgroundColor));
 
-            OverlayPass.Execute(renderer, descriptor, ucsScene, compassScene, frustum, selectionScene);
+            OverlayPass.Execute(
+                renderer,
+                descriptor,
+                camera,
+                ucsScene,
+                compassScene,
+                compassCamera,
+                frustum,
+                dpiScaleX,
+                dpiScaleY,
+                selectionScene);
         }
     }
 }

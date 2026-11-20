@@ -18,6 +18,7 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using System.IO;
 using Xunit;
+using OpenTkQuaternion = OpenTK.Mathematics.Quaternion;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 
@@ -377,6 +378,124 @@ public sealed class Ordered2DRenderingTests
         {
             camera.GPUBuffer?.Dispose();
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void NavigationCompassStaysInTheViewportCornerAcrossStylesAndZoom()
+    {
+        const int width = 320;
+        const int height = 240;
+        var background = System.Windows.Media.Color.FromRgb(33, 40, 48);
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+
+        using var emptyScene = renderer.UploadScene(new Scene());
+        var compassData = new Scene();
+        Scene.BuildCompass(compassData);
+        using var compassScene = renderer.UploadScene(compassData);
+        Assert.True(NavigationCompassLayout.TryCreate(width, height, 1f, 1f, out var widgetBounds));
+
+        var camera = new Camera
+        {
+            Width = width,
+            Height = height,
+            IsOrtho = true,
+            OrthoScale = 0.5f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 300f);
+        camera.ParentTransform.Translation = new Vector3(250f, -120f, 0f);
+        var compassCamera = new Camera();
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, width, height);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            var rotations = new[]
+            {
+                OpenTkQuaternion.Identity,
+                OpenTkQuaternion.FromAxisAngle(Vector3.UnitY, 0.45f) *
+                OpenTkQuaternion.FromAxisAngle(Vector3.UnitX, 0.3f),
+            };
+            foreach (var style in Enum.GetValues<VisualStyle>())
+            foreach (var rotation in rotations)
+            {
+                camera.ParentTransform.Rotation = rotation;
+                byte[]? referenceWidgetPixels = null;
+                foreach (var zoom in new[] { 0.5f, 4f })
+                {
+                    camera.OrthoScale = zoom;
+                    FrameRenderer.Render(
+                        renderer,
+                        camera,
+                        emptyScene,
+                        VisualStyleCatalog.Get(style),
+                        showGrid: false,
+                        background,
+                        compassScene: compassScene,
+                        compassCamera: compassCamera);
+
+                    AssertPixel(ReadPixel(width / 2, height / 2), background.R, background.G, background.B,
+                        $"The compass must not be drawn at the world origin in {style}.");
+                    Assert.Equal(rotation, compassCamera.ParentTransform.Rotation);
+                    AssertPixelRegionHasPaintedPixels(
+                        xStart: widgetBounds.X + 2,
+                        xEnd: widgetBounds.X + widgetBounds.Width - 3,
+                        yStart: widgetBounds.Bottom(height) + 2,
+                        yEnd: widgetBounds.Bottom(height) + widgetBounds.Height - 3,
+                        background,
+                        $"The compass must stay in the top-right widget region in {style} at zoom {zoom} and rotation {rotation}.");
+
+                    var widgetPixels = new byte[widgetBounds.Width * widgetBounds.Height * 4];
+                    GL.ReadPixels(
+                        widgetBounds.X,
+                        widgetBounds.Bottom(height),
+                        widgetBounds.Width,
+                        widgetBounds.Height,
+                        PixelFormat.Rgba,
+                        PixelType.UnsignedByte,
+                        widgetPixels);
+                    if (referenceWidgetPixels is null)
+                        referenceWidgetPixels = widgetPixels;
+                    else
+                        Assert.Equal(referenceWidgetPixels, widgetPixels);
+                }
+            }
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            compassCamera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+
+        void AssertPixelRegionHasPaintedPixels(
+            int xStart,
+            int xEnd,
+            int yStart,
+            int yEnd,
+            System.Windows.Media.Color expectedBackground,
+            string message)
+        {
+            for (var y = yStart; y <= yEnd; y++)
+            for (var x = xStart; x <= xEnd; x++)
+            {
+                var pixel = ReadPixel(x, y);
+                if (pixel[0] != expectedBackground.R ||
+                    pixel[1] != expectedBackground.G ||
+                    pixel[2] != expectedBackground.B)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail(message);
         }
     }
 

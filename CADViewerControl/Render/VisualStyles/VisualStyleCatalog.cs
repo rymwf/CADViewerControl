@@ -19,7 +19,6 @@ namespace CadViewer3D.Render.VisualStyles
                 ShowFace3DFill = false,
                 ShowSurfaceMeshFill = false,
                 ShowUcsIcon = false,
-                ShowCompass = false,
                 ShowLineweightAndLinetype = true,
             },
             [VisualStyle.Wireframe] = new VisualStyleDescriptor
@@ -28,7 +27,6 @@ namespace CadViewer3D.Render.VisualStyles
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
                 ShowUcsIcon = true,
-                ShowCompass = true,
                 ShowLineweightAndLinetype = true,
             },
             [VisualStyle.Hidden] = new VisualStyleDescriptor
@@ -37,7 +35,6 @@ namespace CadViewer3D.Render.VisualStyles
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.HiddenLines,
                 ShowUcsIcon = true,
-                ShowCompass = true,
             },
             [VisualStyle.Realistic] = new VisualStyleDescriptor
             {

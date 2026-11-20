@@ -61,7 +61,6 @@ namespace CadViewer3D.Render.Passes
                     ColorMode = ColorMode.Object,
                     SketchyEnabled = false,
                     ShowUcsIcon = false,
-                    ShowCompass = false,
                 };
                 var maskDescriptorActive = false;
                 foreach (var batch in orderedBatches)

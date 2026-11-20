@@ -1,6 +1,10 @@
 using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
+using CadViewer3D.Camera;
+using CadViewer3D.Mathematics;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
+using CameraType = CadViewer3D.Camera.Camera;
 using SceneData = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Render.Passes
@@ -10,9 +14,13 @@ namespace CadViewer3D.Render.Passes
         public static void Execute(
             RendererContext renderer,
             VisualStyleDescriptor descriptor,
+            CameraType camera,
             RenderScene? ucsScene,
             RenderScene? compassScene,
+            CameraType? compassCamera,
             ViewFrustum frustum,
+            float dpiScaleX,
+            float dpiScaleY,
             RenderScene? selectionScene = null)
         {
             // Icons and the selection box use GL.LineWidth. Entity lineweights would
@@ -33,7 +41,7 @@ namespace CadViewer3D.Render.Passes
                     GL.DepthMask(true);
                 }
 
-                if (!descriptor.ShowUcsIcon && !descriptor.ShowCompass)
+                if (!descriptor.ShowUcsIcon && ucsScene == null && compassScene == null)
                     return;
 
                 // Overlays ignore the active face opacity / xray state.
@@ -43,18 +51,49 @@ namespace CadViewer3D.Render.Passes
                 if (descriptor.ShowUcsIcon && ucsScene != null)
                     ucsScene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
 
-                // AutoCAD: COMPASS never appears in 2D wireframe (descriptor already forces ShowCompass=false).
-                if (descriptor.ShowCompass && compassScene != null)
-                    compassScene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
-
-                LineRasterState.SetWidth(1f);
-                GL.Enable(EnableCap.DepthTest);
+                if (compassScene != null && compassCamera != null &&
+                    NavigationCompassLayout.TryCreate(camera.Width, camera.Height, dpiScaleX, dpiScaleY, out var bounds))
+                {
+                    DrawNavigationCompass(renderer, camera, compassCamera, compassScene, bounds);
+                }
             }
             finally
             {
+                LineRasterState.SetWidth(1f);
+                GL.DepthMask(true);
+                GL.Enable(EnableCap.DepthTest);
+                GL.Viewport(0, 0, camera.Width, camera.Height);
+                camera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
                 if (showEntityLineweight)
                     renderer.Pipelines.ApplyDescriptor(descriptor);
             }
+        }
+
+        private static void DrawNavigationCompass(
+            RendererContext renderer,
+            CameraType camera,
+            CameraType compassCamera,
+            RenderScene compassScene,
+            NavigationCompassBounds bounds)
+        {
+            compassCamera.Width = bounds.Width;
+            compassCamera.Height = bounds.Height;
+            compassCamera.IsOrtho = true;
+            compassCamera.OrthoScale = 200f / (Math.Min(bounds.Width, bounds.Height) * 0.375f);
+            compassCamera.ParentTransform = new Transform
+            {
+                Rotation = camera.ParentTransform.Rotation,
+            };
+            compassCamera.LocalTransform = new Transform
+            {
+                Rotation = camera.LocalTransform.Rotation,
+                Translation = new Vector3(0f, 0f, 300f),
+            };
+
+            compassCamera.UploadToGPU();
+            compassCamera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
+            GL.Viewport(bounds.X, bounds.Bottom(camera.Height), bounds.Width, bounds.Height);
+            compassScene.Draw(renderer, compassCamera.Frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
         }
 
         private static VisualStyleDescriptor WithoutEntityLineweight(VisualStyleDescriptor descriptor) => new()
@@ -69,7 +108,6 @@ namespace CadViewer3D.Render.Passes
             SketchyEnabled = descriptor.SketchyEnabled,
             SketchyAmount = descriptor.SketchyAmount,
             ShowUcsIcon = descriptor.ShowUcsIcon,
-            ShowCompass = descriptor.ShowCompass,
             ShowLineweightAndLinetype = false,
         };
     }

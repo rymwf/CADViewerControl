@@ -48,7 +48,6 @@ namespace CadViewer3D.Render.Passes
                     SketchyEnabled = true,
                     SketchyAmount = descriptor.SketchyAmount * 2.2f,
                     ShowUcsIcon = descriptor.ShowUcsIcon,
-                    ShowCompass = descriptor.ShowCompass,
                     ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
                 });
             }

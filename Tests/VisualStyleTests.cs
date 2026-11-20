@@ -23,7 +23,6 @@ public sealed class VisualStyleTests
         Assert.Equal(EdgeMode.MeshEdges, descriptor.EdgeMode);
         Assert.False(descriptor.ShowFace3DFill);
         Assert.False(descriptor.ShowUcsIcon);
-        Assert.False(descriptor.ShowCompass);
         Assert.True(descriptor.ShowLineweightAndLinetype);
     }
 
