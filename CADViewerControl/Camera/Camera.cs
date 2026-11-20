@@ -33,6 +33,7 @@ namespace CadViewer3D.Camera
         private UBOCameraData uboCameraData = new UBOCameraData();
 
         internal ViewFrustum Frustum { get; private set; }
+        internal Matrix4 ViewProjection => uboCameraData.viewProj;
 
         public Transform ParentTransform = Transform.Identity;
         public Transform LocalTransform = Transform.Identity;

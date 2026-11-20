@@ -381,11 +381,14 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
-    [Fact]
-    public void NavigationCompassStaysInTheViewportCornerAcrossStylesAndZoom()
+    [Theory]
+    [InlineData(320, 240, 1f)]
+    [InlineData(480, 360, 1.5f)]
+    public void NavigationCompassStaysInTheViewportCornerAcrossStylesAndZoom(
+        int width,
+        int height,
+        float dpiScale)
     {
-        const int width = 320;
-        const int height = 240;
         var background = System.Windows.Media.Color.FromRgb(33, 40, 48);
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(width, height);
@@ -395,7 +398,7 @@ public sealed class Ordered2DRenderingTests
         var compassData = new Scene();
         Scene.BuildCompass(compassData);
         using var compassScene = renderer.UploadScene(compassData);
-        Assert.True(NavigationCompassLayout.TryCreate(width, height, 1f, 1f, out var widgetBounds));
+        Assert.True(NavigationCompassLayout.TryCreate(width, height, dpiScale, dpiScale, out var widgetBounds));
 
         var camera = new Camera
         {
@@ -439,7 +442,9 @@ public sealed class Ordered2DRenderingTests
                         showGrid: false,
                         background,
                         compassScene: compassScene,
-                        compassCamera: compassCamera);
+                        compassCamera: compassCamera,
+                        dpiScaleX: dpiScale,
+                        dpiScaleY: dpiScale);
 
                     AssertPixel(ReadPixel(width / 2, height / 2), background.R, background.G, background.B,
                         $"The compass must not be drawn at the world origin in {style}.");
@@ -461,6 +466,27 @@ public sealed class Ordered2DRenderingTests
                         PixelFormat.Rgba,
                         PixelType.UnsignedByte,
                         widgetPixels);
+                    AssertCompassAxisColorVisible(widgetPixels, 0,
+                        $"The red positive X axis must remain visible in {style} at zoom {zoom} and rotation {rotation}.");
+                    AssertCompassAxisColorVisible(widgetPixels, 1,
+                        $"The green positive Y axis must remain visible in {style} at zoom {zoom} and rotation {rotation}.");
+                    AssertCompassAxisColorVisible(widgetPixels, 2,
+                        $"The blue positive Z axis must remain visible in {style} at zoom {zoom} and rotation {rotation}.");
+                    if (rotation == OpenTkQuaternion.Identity)
+                    {
+                        AssertCompassLabelVisible(widgetPixels, widgetBounds.Width, widgetBounds.Height,
+                            xStart: (int)(82 * dpiScale), xEnd: (int)(94 * dpiScale),
+                            yStart: (int)(42 * dpiScale), yEnd: (int)(54 * dpiScale), 0,
+                            "The X label must be screen-facing beyond the projected X arrow tip.");
+                        AssertCompassLabelVisible(widgetPixels, widgetBounds.Width, widgetBounds.Height,
+                            xStart: (int)(42 * dpiScale), xEnd: (int)(54 * dpiScale),
+                            yStart: (int)(80 * dpiScale), yEnd: (int)(94 * dpiScale), 1,
+                            "The Y label must be screen-facing beyond the projected Y arrow tip.");
+                        AssertCompassLabelVisible(widgetPixels, widgetBounds.Width, widgetBounds.Height,
+                            xStart: (int)(30 * dpiScale), xEnd: (int)(43 * dpiScale),
+                            yStart: (int)(42 * dpiScale), yEnd: (int)(54 * dpiScale), 2,
+                            "The Z label must remain readable when its positive axis points toward the camera.");
+                    }
                     if (referenceWidgetPixels is null)
                         referenceWidgetPixels = widgetPixels;
                     else
@@ -490,6 +516,59 @@ public sealed class Ordered2DRenderingTests
                 if (pixel[0] != expectedBackground.R ||
                     pixel[1] != expectedBackground.G ||
                     pixel[2] != expectedBackground.B)
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail(message);
+        }
+
+        void AssertCompassAxisColorVisible(byte[] pixels, int channel, string message)
+        {
+            for (var index = 0; index < pixels.Length; index += 4)
+            {
+                var red = pixels[index];
+                var green = pixels[index + 1];
+                var blue = pixels[index + 2];
+                if (channel switch
+                    {
+                        0 => red > 160 && green < 80 && blue < 80,
+                        1 => green > 160 && red < 80 && blue < 80,
+                        _ => blue > 160 && red < 80 && green < 80,
+                    })
+                {
+                    return;
+                }
+            }
+
+            Assert.Fail(message);
+        }
+
+        void AssertCompassLabelVisible(
+            byte[] pixels,
+            int viewportWidth,
+            int viewportHeight,
+            int xStart,
+            int xEnd,
+            int yStart,
+            int yEnd,
+            int channel,
+            string message)
+        {
+            for (var y = yStart; y <= yEnd; y++)
+            for (var x = xStart; x <= xEnd; x++)
+            {
+                var index = (y * viewportWidth + x) * 4;
+                var red = pixels[index];
+                var green = pixels[index + 1];
+                var blue = pixels[index + 2];
+                if (channel switch
+                    {
+                        0 => red > 160 && green < 80 && blue < 80,
+                        1 => green > 160 && red < 80 && blue < 80,
+                        _ => blue > 160 && red < 80 && green < 80,
+                    })
                 {
                     return;
                 }

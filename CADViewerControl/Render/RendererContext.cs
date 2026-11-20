@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
 using CadViewer3D.Camera;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render.VisualStyles;
@@ -13,6 +14,7 @@ namespace CadViewer3D.Render
     internal sealed class RendererContext : IDisposable
     {
         private bool disposed;
+        private NavigationCompassLabels? navigationCompassLabels;
 
         internal PipelineManager Pipelines { get; } = new();
 
@@ -30,10 +32,30 @@ namespace CadViewer3D.Render
             SceneRenderer.Draw(this, scene, frustum, filter);
         }
 
+        internal void DrawNavigationCompassLabels(
+            Matrix4 viewProjection,
+            int viewportWidth,
+            int viewportHeight,
+            float dpiScaleX,
+            float dpiScaleY,
+            float axisTipDistance)
+        {
+            ThrowIfDisposed();
+            navigationCompassLabels ??= new NavigationCompassLabels();
+            navigationCompassLabels.Draw(
+                viewProjection,
+                viewportWidth,
+                viewportHeight,
+                dpiScaleX,
+                dpiScaleY,
+                axisTipDistance);
+        }
+
         public void Dispose()
         {
             if (disposed)
                 return;
+            navigationCompassLabels?.Dispose();
             Pipelines.Dispose();
             disposed = true;
         }

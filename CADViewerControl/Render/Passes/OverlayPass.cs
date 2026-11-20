@@ -11,6 +11,19 @@ namespace CadViewer3D.Render.Passes
 {
     internal static class OverlayPass
     {
+        private static readonly VisualStyleDescriptor CompassDescriptor = new()
+        {
+            FaceMode = FaceMode.None,
+            LightingModel = LightingModel.Off,
+            EdgeMode = EdgeMode.Off,
+            FaceOpacity = 1f,
+            ColorMode = ColorMode.Object,
+            SketchyEnabled = false,
+            SketchyAmount = 0f,
+            ShowUcsIcon = false,
+            ShowLineweightAndLinetype = false,
+        };
+
         public static void Execute(
             RendererContext renderer,
             VisualStyleDescriptor descriptor,
@@ -54,7 +67,14 @@ namespace CadViewer3D.Render.Passes
                 if (compassScene != null && compassCamera != null &&
                     NavigationCompassLayout.TryCreate(camera.Width, camera.Height, dpiScaleX, dpiScaleY, out var bounds))
                 {
-                    DrawNavigationCompass(renderer, camera, compassCamera, compassScene, bounds);
+                    DrawNavigationCompass(
+                        renderer,
+                        camera,
+                        compassCamera,
+                        compassScene,
+                        bounds,
+                        dpiScaleX,
+                        dpiScaleY);
                 }
             }
             finally
@@ -64,8 +84,7 @@ namespace CadViewer3D.Render.Passes
                 GL.Enable(EnableCap.DepthTest);
                 GL.Viewport(0, 0, camera.Width, camera.Height);
                 camera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
-                if (showEntityLineweight)
-                    renderer.Pipelines.ApplyDescriptor(descriptor);
+                renderer.Pipelines.ApplyDescriptor(descriptor);
             }
         }
 
@@ -74,7 +93,9 @@ namespace CadViewer3D.Render.Passes
             CameraType camera,
             CameraType compassCamera,
             RenderScene compassScene,
-            NavigationCompassBounds bounds)
+            NavigationCompassBounds bounds,
+            float dpiScaleX,
+            float dpiScaleY)
         {
             compassCamera.Width = bounds.Width;
             compassCamera.Height = bounds.Height;
@@ -93,7 +114,16 @@ namespace CadViewer3D.Render.Passes
             compassCamera.UploadToGPU();
             compassCamera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
             GL.Viewport(bounds.X, bounds.Bottom(camera.Height), bounds.Width, bounds.Height);
+            renderer.Pipelines.ApplyDescriptor(CompassDescriptor);
+            LineRasterState.SetWidth(2f);
             compassScene.Draw(renderer, compassCamera.Frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
+            renderer.DrawNavigationCompassLabels(
+                compassCamera.ViewProjection,
+                bounds.Width,
+                bounds.Height,
+                dpiScaleX,
+                dpiScaleY,
+                compassScene.Data.CompassArrowTipDistance);
         }
 
         private static VisualStyleDescriptor WithoutEntityLineweight(VisualStyleDescriptor descriptor) => new()

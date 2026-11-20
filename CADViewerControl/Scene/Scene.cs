@@ -24,6 +24,8 @@ namespace CadViewer3D.Scene
         /// <summary>DXF $FILLMODE value controlling filled 2D entities while loading.</summary>
         internal bool FillMode { get; set; } = true;
 
+        internal float CompassArrowTipDistance { get; private set; }
+
         /// <summary>DXF $LTSCALE global linetype scale applied with each entity's LineTypeScale.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
 
@@ -1139,9 +1141,11 @@ namespace CadViewer3D.Scene
             BuildLine(scene, (0, 0, 0), (0, 0, 1000), (0, 0, 1));
         }
 
-        /// <summary>Wire-sphere compass glyph around the origin (AutoCAD COMPASS).</summary>
+        /// <summary>Three-plane wire compass with positive, color-coded XYZ axis arrows.</summary>
         public static void BuildCompass(Scene scene, float radius = 200f, int segments = 32)
         {
+            scene.CompassArrowTipDistance = radius * CompassAxisArrowTipFraction;
+
             Layer layer;
             if (scene.Layers.Count > 0)
                 layer = scene.Layers[0];
@@ -1186,7 +1190,44 @@ namespace CadViewer3D.Scene
                 var a = i * (MathF.PI * 2f / segments);
                 return new Vector3(0, MathF.Cos(a) * radius, MathF.Sin(a) * radius);
             });
+
+            AddAxis(Vector3.UnitX, Vector3.UnitY, Common.PackUnorm4x8(255, 0, 0, 255));
+            AddAxis(Vector3.UnitY, Vector3.UnitZ, Common.PackUnorm4x8(0, 255, 0, 255));
+            AddAxis(Vector3.UnitZ, Vector3.UnitX, Common.PackUnorm4x8(0, 0, 255, 255));
+
+            void AddAxis(Vector3 direction, Vector3 wingDirection, uint color)
+            {
+                var axisBase = direction * (radius * CompassAxisShaftFraction);
+                var arrowTip = direction * (radius * CompassAxisArrowTipFraction);
+                var wingOffset = wingDirection * (radius * CompassAxisArrowWingFraction);
+                var leftWing = axisBase - wingOffset;
+                var rightWing = axisBase + wingOffset;
+
+                var mesh = new SceneGeometry
+                {
+                    primitiveType = PrimitiveType.Lines,
+                    vertexOffset = scene.Vertices.Count,
+                    firstInstance = (uint)scene.InstanceAttributes.Count,
+                    vertexCount = 6,
+                };
+                scene.Vertices.Add(new Vertex(Vector3.Zero));
+                scene.Vertices.Add(new Vertex(axisBase));
+                scene.Vertices.Add(new Vertex(leftWing));
+                scene.Vertices.Add(new Vertex(arrowTip));
+                scene.Vertices.Add(new Vertex(arrowTip));
+                scene.Vertices.Add(new Vertex(rightWing));
+                layer.Drawables.Add(mesh);
+                scene.InstanceAttributes.Add(new InstanceAttribute
+                {
+                    Color = color,
+                    primitiveType = (int)PrimitiveType.Lines,
+                });
+            }
         }
+
+        internal const float CompassAxisShaftFraction = 0.70f;
+        internal const float CompassAxisArrowTipFraction = 0.82f;
+        internal const float CompassAxisArrowWingFraction = 0.05f;
         public static void BuildLineStrip(Scene scene, Vector3[] points)
         {
             //
