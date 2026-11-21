@@ -36,6 +36,7 @@ namespace CadViewer3D.Load
             internal LoadContext(
                 string baseDirectory,
                 List<DxfLoadIssue> issues,
+                HatchPatternCatalog hatchPatterns,
                 CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null,
@@ -43,6 +44,7 @@ namespace CadViewer3D.Load
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
+                HatchPatterns = hatchPatterns;
                 Cancellation = cancellationToken;
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -51,6 +53,7 @@ namespace CadViewer3D.Load
 
             internal string BaseDirectory { get; }
             internal List<DxfLoadIssue> Issues { get; }
+            internal HatchPatternCatalog HatchPatterns { get; }
             internal CancellationToken Cancellation { get; }
             internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
@@ -475,7 +478,10 @@ namespace CadViewer3D.Load
         /// Parses and converts a DXF on the calling thread. Cooperative cancellation is checked
         /// between entities and inside block bake/explode loops; the synchronous ACadSharp reader itself is not interruptible.
         /// </summary>
-        internal static DxfLoadOutcome Load(string file, CancellationToken cancellationToken = default)
+        internal static DxfLoadOutcome Load(
+            string file,
+            CancellationToken cancellationToken = default,
+            IReadOnlyList<string>? hatchPatternFiles = null)
         {
             var scene = new SceneGraph();
             var issues = new List<DxfLoadIssue>();
@@ -573,9 +579,11 @@ namespace CadViewer3D.Load
                 }
                 var layerSetupMilliseconds = stageWatch.ElapsedMilliseconds;
 
+                var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
                 var context = new LoadContext(
-                    Path.GetDirectoryName(Path.GetFullPath(file))!,
+                    baseDirectory,
                     issues,
+                    new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken),
                     cancellationToken,
                     xclipFilters: xclipFilters);
                 context.FillMode = scene.FillMode;

@@ -68,6 +68,16 @@ namespace CadViewer3D.Load
             if (contours.Count == 0)
                 return false;
 
+            if (hatch.GradientColor is { Enabled: true } gradient)
+            {
+                var name = string.IsNullOrWhiteSpace(gradient.Name) ? "(unnamed)" : gradient.Name;
+                var display = hatch.IsSolid ? "rendered as a solid fill" : "omitted";
+                AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                    $"HATCH gradient '{name}' was {display} because gradient rendering is not supported.");
+                if (!hatch.IsSolid)
+                    return true;
+            }
+
             var layer = GetLayer(scene, hatch.Layer?.Name);
             if (hatch.IsSolid)
             {
@@ -91,16 +101,15 @@ namespace CadViewer3D.Load
                 AddTriangles(scene, layer, triangles, hatch, context: context);
             }
 
-            var lineCount = 0;
             if (!hatch.IsSolid)
             {
-                var hasDefinitions = hatch.Pattern?.Lines.Count > 0;
+                var definitions = ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
-                lineCount = AddHatchPatternLines(scene, layer, hatch, contours, out var truncated, out var unsupported);
+                var lineCount = AddHatchPatternLines(scene, layer, hatch, contours, definitions, out var truncated, out var unsupported);
 
                 var reasons = new List<string>();
-                if (!hasDefinitions)
-                    reasons.Add("line definitions are unavailable");
+                if (definitionIssue != null)
+                    reasons.Add(definitionIssue);
                 if (unsupported)
                     reasons.Add("some line definitions could not be interpreted");
                 if (truncated)
@@ -122,13 +131,13 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             Hatch hatch,
             List<List<PointF>> contours,
+            IReadOnlyList<HatchPattern.Line> definitions,
             out bool truncated,
             out bool unsupported)
         {
             truncated = false;
             unsupported = false;
-            var pattern = hatch.Pattern;
-            if (pattern == null || pattern.Lines.Count == 0)
+            if (definitions.Count == 0)
                 return 0;
 
             var patternOrigin = GetHatchPatternOrigin(hatch);
@@ -154,7 +163,7 @@ namespace CadViewer3D.Load
             var count = 0;
             var inspectedLines = 0;
 
-            foreach (var definition in pattern.Lines)
+            foreach (var definition in definitions)
             {
                 if (truncated)
                     break;
@@ -167,8 +176,7 @@ namespace CadViewer3D.Load
                     continue;
                 }
 
-                // ACadSharp applies the HATCH pattern angle and scale when those properties
-                // are assigned, so each line already contains its final radians and offsets.
+                // Embedded DXF lines and resolved PAT templates both provide final OCS values.
                 var lineAngle = definition.Angle;
                 if (!double.IsFinite(lineAngle))
                 {

@@ -95,6 +95,17 @@ namespace CadViewer3D.Load
         {
             var loaded = false;
             var parentDrawOrderPath = context.CurrentDrawOrderPath;
+            // Keep the phase and spacing in block coordinates even when siblings require Explode.
+            BlockTemplate? hatchTemplate = null;
+            if (context.FillMode && insert.Block.Entities.Any(entity => entity is Hatch { IsSolid: false }))
+            {
+                // Keep slots for siblings so the template and exploded geometry share draw order.
+                var hatches = insert.Block.Entities
+                    .Select(entity => entity is Hatch { IsSolid: false } ? entity : null)
+                    .ToArray();
+                hatchTemplate = BakeBlockGeometry(hatches, context);
+            }
+
             try
             {
                 for (var row = 0; row < insert.RowCount; row++)
@@ -111,11 +122,17 @@ namespace CadViewer3D.Load
                         var explodedEntities = cellInsert.Explode().ToArray();
 
                         var cellOrder = row * insert.ColumnCount + column;
+                        if (hatchTemplate != null)
+                        {
+                            context.CurrentDrawOrderPath = parentDrawOrderPath;
+                            loaded |= InstantiateBlockTemplate(scene, hatchTemplate, insert, sourceEntity, row, column, context);
+                        }
+
                         for (var explodedIndex = 0; explodedIndex < explodedEntities.Length; explodedIndex++)
                         {
                             var exploded = explodedEntities[explodedIndex];
                             // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
-                            if (exploded is AttributeDefinition)
+                            if (exploded is AttributeDefinition || hatchTemplate != null && exploded is Hatch { IsSolid: false })
                                 continue;
 
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedIndex);
@@ -204,7 +221,10 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static BlockTemplate BuildBlockTemplate(BlockRecord block, LoadContext context)
+        private static BlockTemplate BuildBlockTemplate(BlockRecord block, LoadContext context) =>
+            BakeBlockGeometry(GetBlockEntitiesInDrawOrder(block), context);
+
+        private static BlockTemplate BakeBlockGeometry(Entity?[] orderedEntities, LoadContext context)
         {
             var bakeScene = new SceneGraph
             {
@@ -216,6 +236,7 @@ namespace CadViewer3D.Load
             var bakeContext = new LoadContext(
                 context.BaseDirectory,
                 bakeIssues,
+                context.HatchPatterns,
                 context.Cancellation,
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
@@ -224,14 +245,13 @@ namespace CadViewer3D.Load
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.CaptureBlockStyleInheritance = true;
 
-            // Preserve the block record's DXF redraw order while baking its child geometry.
-            var orderedEntities = GetBlockEntitiesInDrawOrder(block);
-
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             for (var entityIndex = 0; entityIndex < orderedEntities.Length; entityIndex++)
             {
                 context.Cancellation.ThrowIfCancellationRequested();
                 var entity = orderedEntities[entityIndex];
+                if (entity == null)
+                    continue;
                 bakeContext.CurrentSceneEntityId = -1;
                 bakeContext.CurrentEntityHandle = null;
                 bakeContext.CurrentDrawOrderPath = new EntityDrawOrderKey(entityIndex);

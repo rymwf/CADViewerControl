@@ -39,6 +39,7 @@ namespace CadViewer3D
         private DpiScale dpiScale;
         private bool glReady;
         private readonly DxfLoadCoordinator loadCoordinator = new();
+        private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
         private bool initStarted;
         private bool resourcesReleased;
         private bool showGrid = true;
@@ -55,6 +56,21 @@ namespace CadViewer3D
 
         /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
         public string? LastLoadedPath { get; private set; }
+
+        /// <summary>
+        /// Ordered PAT files used when a predefined or custom DXF hatch has no embedded line definitions.
+        /// Relative paths are resolved from the drawing directory. The setting applies to subsequent loads.
+        /// </summary>
+        public IReadOnlyList<string> HatchPatternFiles
+        {
+            get => hatchPatternFiles;
+            set
+            {
+                VerifyDispatcherAccess();
+                ArgumentNullException.ThrowIfNull(value);
+                hatchPatternFiles = Array.AsReadOnly(value.ToArray());
+            }
+        }
 
         /// <summary>Currently selected entity, or null when no entity is selected.</summary>
         public ViewerEntityDetails? SelectedEntity
@@ -242,7 +258,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(path, CancellationToken.None);
+            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -263,11 +279,12 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             var request = loadCoordinator.Begin(cancellationToken);
+            var patternFiles = hatchPatternFiles;
 
             DxfLoadOutcome outcome;
             try
             {
-                outcome = await Task.Run(() => DXFLoader.Load(path, request.Token), request.Token).ConfigureAwait(true);
+                outcome = await Task.Run(() => DXFLoader.Load(path, request.Token, patternFiles), request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {
