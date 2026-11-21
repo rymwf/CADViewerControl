@@ -40,7 +40,8 @@ namespace CadViewer3D.Load
                 CancellationToken cancellationToken = default,
                 Dictionary<string, BlockTemplate>? blockTemplates = null,
                 HashSet<string>? blockTemplatesInProgress = null,
-                Dictionary<string, XClipFilter>? xclipFilters = null)
+                Dictionary<string, XClipFilter>? xclipFilters = null,
+                HatchGradientShiftOptions? gradientShiftOptions = null)
             {
                 BaseDirectory = baseDirectory;
                 Issues = issues;
@@ -49,6 +50,7 @@ namespace CadViewer3D.Load
                 BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
                 BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
+                GradientShiftOptions = gradientShiftOptions ?? HatchGradientShiftOptions.Default;
             }
 
             internal string BaseDirectory { get; }
@@ -59,6 +61,7 @@ namespace CadViewer3D.Load
             internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
             internal HashSet<string> BlockTemplatesInProgress { get; }
             internal Dictionary<string, XClipFilter> XClipFilters { get; }
+            internal HatchGradientShiftOptions GradientShiftOptions { get; }
             internal bool FillMode { get; set; } = true;
             /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
             internal double GlobalLineTypeScale { get; set; } = 1.0;
@@ -67,6 +70,7 @@ namespace CadViewer3D.Load
             internal bool CaptureBlockStyleInheritance { get; set; }
             internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
             internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
+            internal Dictionary<HatchGradientTextureKey, int> HatchGradientTextureIndexes { get; } = [];
             /// <summary>
             /// Continuous stroke paths deferred by <see cref="AddLineStrip"/> during block bake so
             /// INSERT-time inheritance can retessellate only those paths (not fills/topology edges).
@@ -481,7 +485,8 @@ namespace CadViewer3D.Load
         internal static DxfLoadOutcome Load(
             string file,
             CancellationToken cancellationToken = default,
-            IReadOnlyList<string>? hatchPatternFiles = null)
+            IReadOnlyList<string>? hatchPatternFiles = null,
+            HatchGradientShiftOptions? gradientShiftOptions = null)
         {
             var scene = new SceneGraph();
             var issues = new List<DxfLoadIssue>();
@@ -585,7 +590,8 @@ namespace CadViewer3D.Load
                     issues,
                     new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken),
                     cancellationToken,
-                    xclipFilters: xclipFilters);
+                    xclipFilters: xclipFilters,
+                    gradientShiftOptions: gradientShiftOptions);
                 context.FillMode = scene.FillMode;
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1724,7 +1730,10 @@ namespace CadViewer3D.Load
             bool inheritLayerStyle = true,
             bool isFace3DFill = false,
             LoadContext? context = null,
-            bool surfaceMeshFill = false)
+            bool surfaceMeshFill = false,
+            int textureIndex = -1,
+            AABB? textureBounds = null,
+            bool useHatchGradientUv = false)
         {
             if (points.Count < 3)
                 return false;
@@ -1734,6 +1743,7 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? entity, PrimitiveType.Triangles, color);
+            mesh.RenderState.TextureIndex = textureIndex;
             if (!mesh.RenderState.IsWipeout)
             {
                 if (isFace3DFill)
@@ -1748,7 +1758,8 @@ namespace CadViewer3D.Load
                 ApplyMaterial(scene, mesh, styleEntity ?? entity, context);
 
             var hasMaterialTexture = mesh.RenderState.MaterialTextureIndex >= 0;
-            var planarBounds = hasMaterialTexture ? BoundsOf(points) : default;
+            var hasTextureCoordinates = hasMaterialTexture || textureIndex >= 0;
+            var planarBounds = textureBounds ?? (hasMaterialTexture ? BoundsOf(points) : default);
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];
@@ -1758,9 +1769,13 @@ namespace CadViewer3D.Load
                 if (normal.LengthSquared < 1e-12f)
                     continue;
                 normal.Normalize();
-                scene.Vertices.Add(new ViewerVertex(a, normal, hasMaterialTexture ? ProjectUv(a, planarBounds) : default));
-                scene.Vertices.Add(new ViewerVertex(b, normal, hasMaterialTexture ? ProjectUv(b, planarBounds) : default));
-                scene.Vertices.Add(new ViewerVertex(c, normal, hasMaterialTexture ? ProjectUv(c, planarBounds) : default));
+                OpenTK.Mathematics.Vector2 Uv(GpuVector3 point) =>
+                    useHatchGradientUv
+                        ? ProjectHatchGradientUv(point, planarBounds)
+                        : ProjectUv(point, planarBounds);
+                scene.Vertices.Add(new ViewerVertex(a, normal, hasTextureCoordinates ? Uv(a) : default));
+                scene.Vertices.Add(new ViewerVertex(b, normal, hasTextureCoordinates ? Uv(b) : default));
+                scene.Vertices.Add(new ViewerVertex(c, normal, hasTextureCoordinates ? Uv(c) : default));
             }
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
@@ -1808,6 +1823,22 @@ namespace CadViewer3D.Load
             return new OpenTK.Mathematics.Vector2(
                 size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
                 size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
+        }
+
+        private static OpenTK.Mathematics.Vector2 ProjectHatchGradientUv(GpuVector3 point, AABB bounds)
+        {
+            var size = bounds.Size();
+            var diameter = Math.Min(size.X, size.Y);
+            if (!float.IsFinite(diameter) || diameter <= 1e-6f)
+                return OpenTK.Mathematics.Vector2.Zero;
+
+            // Keep spherical profiles circular in drawing units. A non-square boundary
+            // clips the unit disc to its narrower dimension rather than stretching it.
+            var radius = diameter * 0.5f;
+            var center = (bounds.Min + bounds.Max) * 0.5f;
+            return new OpenTK.Mathematics.Vector2(
+                0.5f + (point.X - center.X) / diameter,
+                0.5f + (point.Y - center.Y) / diameter);
         }
 
         private static void ApplyMaterial(SceneGraph scene, ViewerMesh mesh, Entity entity, LoadContext context)

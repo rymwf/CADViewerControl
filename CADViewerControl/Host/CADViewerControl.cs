@@ -40,6 +40,7 @@ namespace CadViewer3D
         private bool glReady;
         private readonly DxfLoadCoordinator loadCoordinator = new();
         private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
+        private HatchGradientShiftOptions gradientShiftOptions = HatchGradientShiftOptions.Default;
         private bool initStarted;
         private bool resourcesReleased;
         private bool showGrid = true;
@@ -69,6 +70,21 @@ namespace CadViewer3D
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
                 hatchPatternFiles = Array.AsReadOnly(value.ToArray());
+            }
+        }
+
+        /// <summary>
+        /// Parameters for the configurable normalized offset used by shifted radial HATCH gradients.
+        /// Changes apply to subsequent DXF loads.
+        /// </summary>
+        public HatchGradientShiftOptions GradientShiftOptions
+        {
+            get => gradientShiftOptions;
+            set
+            {
+                VerifyDispatcherAccess();
+                ArgumentNullException.ThrowIfNull(value);
+                gradientShiftOptions = value;
             }
         }
 
@@ -258,7 +274,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles);
+            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -280,11 +296,14 @@ namespace CadViewer3D
 
             var request = loadCoordinator.Begin(cancellationToken);
             var patternFiles = hatchPatternFiles;
+            var shiftOptions = gradientShiftOptions;
 
             DxfLoadOutcome outcome;
             try
             {
-                outcome = await Task.Run(() => DXFLoader.Load(path, request.Token, patternFiles), request.Token).ConfigureAwait(true);
+                outcome = await Task.Run(
+                    () => DXFLoader.Load(path, request.Token, patternFiles, shiftOptions),
+                    request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {

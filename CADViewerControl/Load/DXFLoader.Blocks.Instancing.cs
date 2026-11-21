@@ -97,11 +97,12 @@ namespace CadViewer3D.Load
             var parentDrawOrderPath = context.CurrentDrawOrderPath;
             // Keep the phase and spacing in block coordinates even when siblings require Explode.
             BlockTemplate? hatchTemplate = null;
-            if (context.FillMode && insert.Block.Entities.Any(entity => entity is Hatch { IsSolid: false }))
+            if (context.FillMode && insert.Block.Entities.Any(entity =>
+                    entity is Hatch { IsSolid: false, GradientColor.Enabled: false }))
             {
                 // Keep slots for siblings so the template and exploded geometry share draw order.
                 var hatches = insert.Block.Entities
-                    .Select(entity => entity is Hatch { IsSolid: false } ? entity : null)
+                    .Select(entity => entity is Hatch { IsSolid: false, GradientColor.Enabled: false } ? entity : null)
                     .ToArray();
                 hatchTemplate = BakeBlockGeometry(hatches, context);
             }
@@ -132,7 +133,8 @@ namespace CadViewer3D.Load
                         {
                             var exploded = explodedEntities[explodedIndex];
                             // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
-                            if (exploded is AttributeDefinition || hatchTemplate != null && exploded is Hatch { IsSolid: false })
+                            if (exploded is AttributeDefinition ||
+                                hatchTemplate != null && exploded is Hatch { IsSolid: false, GradientColor.Enabled: false })
                                 continue;
 
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedIndex);
@@ -240,7 +242,8 @@ namespace CadViewer3D.Load
                 context.Cancellation,
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
-                context.XClipFilters);
+                context.XClipFilters,
+                context.GradientShiftOptions);
             bakeContext.FillMode = context.FillMode;
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.CaptureBlockStyleInheritance = true;

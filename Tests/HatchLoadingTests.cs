@@ -235,13 +235,82 @@ public sealed class HatchLoadingTests : IDisposable
 
         var result = DXFLoader.Load(drawing);
         using var scene = Assert.IsType<Scene>(result.Scene);
-        var issue = Assert.Single(result.Result.Issues);
-        Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
-        Assert.Equal(clone.Handle.ToString("X"), issue.EntityHandle);
-        Assert.Contains(name, issue.Message);
-        Assert.Contains("solid fill", issue.Message);
-        Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables),
-            mesh => mesh.primitiveType == PrimitiveType.Triangles && mesh.vertexCount > 0);
+        if (shift > 0)
+        {
+            var issue = Assert.Single(result.Result.Issues);
+            Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+            Assert.Equal(clone.Handle.ToString("X"), issue.EntityHandle);
+            Assert.Contains(name, issue.Message);
+            Assert.Contains("configured shift formula", issue.Message);
+        }
+        else
+        {
+            Assert.Empty(result.Result.Issues);
+        }
+
+        var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            mesh => mesh.primitiveType == PrimitiveType.Triangles &&
+                    mesh.EntityRanges.Any(range => range.Entity.Handle == clone.Handle.ToString("X")));
+        Assert.InRange(gradientMesh.RenderState.TextureIndex, 0, scene.ImageTextures.Count - 1);
+        var texture = scene.ImageTextures[gradientMesh.RenderState.TextureIndex];
+        Assert.Equal(256, texture.Width);
+        Assert.Equal(256, texture.Height);
+        var center = Pixel(texture.Pixels, texture.Width, 128, 128);
+        var outer = Pixel(texture.Pixels, texture.Width, 255, 128);
+        if (name == "INVSPHERICAL")
+        {
+            var shiftedCenter = Pixel(texture.Pixels, texture.Width, 13, 243);
+            AssertColorNear(shiftedCenter, 0x4C5F99, 3);
+            AssertColorNear(center, secondColor, 3);
+            AssertColorNear(outer, secondColor, 20);
+        }
+        else
+        {
+            AssertColorNear(center, secondColor, 2);
+            AssertColorNear(outer, 0x4C5F99, 20);
+        }
+    }
+
+    [Fact]
+    public void HatchGradientShiftOptionsConfigureTheOffsetAndSeparateTextureCacheEntries()
+    {
+        var shifted = GradientHatch("INVSPHERICAL", centered: false);
+        var centered = GradientHatch("INVSPHERICAL", centered: true);
+        var drawing = Save(shifted, centered);
+        var options = new HatchGradientShiftOptions(centeredPosition: 0.5, maximumOffsetFraction: 0.25);
+
+        var outcome = DXFLoader.Load(drawing, gradientShiftOptions: options);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Single(outcome.Result.Issues);
+        Assert.Equal(2, scene.ImageTextures.Count);
+        var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+            .Where(mesh => mesh.RenderState.TextureIndex >= 0 && mesh.primitiveType == PrimitiveType.Triangles)
+            .ToArray();
+        Assert.Equal(2, meshes.Length);
+        var shiftedMesh = Assert.Single(meshes,
+            mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == shifted.Handle.ToString("X")));
+        var centeredMesh = Assert.Single(meshes,
+            mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == centered.Handle.ToString("X")));
+        Assert.NotEqual(shiftedMesh.RenderState.TextureIndex, centeredMesh.RenderState.TextureIndex);
+
+        var shiftedTexture = scene.ImageTextures[shiftedMesh.RenderState.TextureIndex];
+        var centeredTexture = scene.ImageTextures[centeredMesh.RenderState.TextureIndex];
+        AssertColorNear(Pixel(shiftedTexture.Pixels, shiftedTexture.Width, 64, 192), 0x4C5F99, 3);
+        AssertColorNear(Pixel(shiftedTexture.Pixels, shiftedTexture.Width, 192, 64), 0xB0BAD8, 20);
+        AssertColorNear(Pixel(centeredTexture.Pixels, centeredTexture.Width, 128, 128), 0x4C5F99, 3);
+    }
+
+    private static uint Pixel(byte[] rgba, int width, int x, int y)
+    {
+        var index = (y * width + x) * 4;
+        return (uint)(rgba[index] << 16 | rgba[index + 1] << 8 | rgba[index + 2]);
+    }
+
+    private static void AssertColorNear(uint actual, int expected, int tolerance)
+    {
+        Assert.InRange(Math.Abs((int)(actual >> 16 & 255) - (expected >> 16 & 255)), 0, tolerance);
+        Assert.InRange(Math.Abs((int)(actual >> 8 & 255) - (expected >> 8 & 255)), 0, tolerance);
+        Assert.InRange(Math.Abs((int)(actual & 255) - (expected & 255)), 0, tolerance);
     }
 
     [Fact]
@@ -268,6 +337,91 @@ public sealed class HatchLoadingTests : IDisposable
             stop => AssertGradientStop(stop, 1, 0x112233));
     }
 
+    [Fact]
+    public void GradientInAnExplodedAttributedBlockKeepsItsTextureInTheDrawingScene()
+    {
+        var blockGradient = GradientHatch("HEMISPHERICAL", centered: false);
+        blockGradient.IsSolid = false;
+        var nestedBlock = new BlockRecord("GradientNestedBlock");
+        nestedBlock.Entities.Add(blockGradient);
+        var block = new BlockRecord("GradientAttributeBlock");
+        block.Entities.Add(new Insert(nestedBlock) { InsertPoint = new XYZ(5, 0, 0) });
+        block.Entities.Add(new DxfTestAttributeDefinition("LABEL"));
+        var insert = new Insert(block) { InsertPoint = new XYZ(25, 10, 0) };
+        var modelSpaceGradient = GradientHatch("HEMISPHERICAL", centered: false);
+        var drawing = Save(document =>
+        {
+            document.BlockRecords.Add(nestedBlock);
+            document.BlockRecords.Add(block);
+            document.Entities.Add(insert);
+            document.Entities.Add(modelSpaceGradient);
+        });
+        var readDocument = DxfReader.Read(drawing);
+        var readBlock = Assert.Single(readDocument.BlockRecords, item => item.Name == "GradientAttributeBlock");
+        var readNestedBlock = Assert.Single(readDocument.BlockRecords, item => item.Name == "GradientNestedBlock");
+        Assert.Single(readNestedBlock.Entities.OfType<DxfHatch>());
+        Assert.Single(readBlock.Entities.OfType<Insert>());
+        Assert.Single(readBlock.AttributeDefinitions);
+
+        var outcome = DXFLoader.Load(
+            drawing,
+            gradientShiftOptions: new HatchGradientShiftOptions(centeredPosition: 0.5, maximumOffsetFraction: 0.25));
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Single(scene.ImageTextures);
+        var texture = scene.ImageTextures[0];
+        AssertColorNear(Pixel(texture.Pixels, texture.Width, 64, 192), 0xB0BAD8, 3);
+        var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+            .Where(mesh => mesh.primitiveType == PrimitiveType.Triangles &&
+                           mesh.RenderState.TextureIndex >= 0 &&
+                           mesh.EntityRanges.Count > 0)
+            .ToArray();
+        Assert.Equal(2, meshes.Length);
+        Assert.All(meshes, mesh => Assert.Equal(0, mesh.RenderState.TextureIndex));
+    }
+
+    [Fact]
+    public void UnsupportedGradientFamilyUsesItsFirstColorAndReportsDegradation()
+    {
+        var hatch = GradientHatch("LINEAR", centered: true);
+        var drawing = Save(hatch);
+        var result = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(result.Scene);
+
+        var issue = Assert.Single(result.Result.Issues);
+        Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+        Assert.Equal(hatch.Handle.ToString("X"), issue.EntityHandle);
+        Assert.Contains("LINEAR", issue.Message);
+        Assert.Contains("solid color", issue.Message);
+        var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            candidate => candidate.primitiveType == PrimitiveType.Triangles &&
+                         candidate.EntityRanges.Any(range => range.Entity.Handle == hatch.Handle.ToString("X")));
+        Assert.Equal(-1, mesh.RenderState.TextureIndex);
+        Assert.Equal(Common.PackUnorm4x8(76, 95, 153, 255),
+            scene.InstanceAttributes[(int)mesh.firstInstance].Color);
+    }
+
+    private static ACadSharp.Entities.Hatch GradientHatch(string name, bool centered)
+    {
+        var hatch = new ACadSharp.Entities.Hatch
+        {
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            IsSolid = true,
+            Paths = [Rectangle(0, 0, 20, 20)],
+            GradientColor = new HatchGradientPattern(name)
+            {
+                Enabled = true,
+                Shift = centered ? 0 : 1,
+                Colors =
+                [
+                    new GradientColor { Value = 0, Color = new ACadSharp.Color(76, 95, 153) },
+                    new GradientColor { Value = 1, Color = new ACadSharp.Color(176, 186, 216) }
+                ]
+            }
+        };
+        return hatch;
+    }
+
     private static void AssertGradientStop(GradientColor stop, double position, int rgb)
     {
         Assert.Equal(position, stop.Value);
@@ -278,10 +432,16 @@ public sealed class HatchLoadingTests : IDisposable
     private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
 
     private string Save(params Entity[] entities)
+        => Save(document =>
+        {
+            foreach (var entity in entities)
+                document.Entities.Add(entity);
+        });
+
+    private string Save(Action<CadDocument> configure)
     {
         var doc = new CadDocument(ACadVersion.AC1032);
-        foreach (var entity in entities)
-            doc.Entities.Add(entity);
+        configure(doc);
         var path = Path.Combine(directory, $"{Guid.NewGuid():N}.dxf");
         DxfWriter.Write(path, doc);
         return path;

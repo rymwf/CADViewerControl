@@ -21,6 +21,7 @@ using Xunit;
 using OpenTkQuaternion = OpenTK.Mathematics.Quaternion;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
+using DxfHatch = ACadSharp.Entities.Hatch;
 
 namespace CADViewerControl.Tests;
 
@@ -378,6 +379,94 @@ public sealed class Ordered2DRenderingTests
         {
             camera.GPUBuffer?.Dispose();
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Theory]
+    [InlineData("BDA", 176, 186, 216, 32, 32, 55, 32, false)]
+    [InlineData("BD9", 76, 95, 153, 10, 54, 55, 10, true)]
+    public void AutoCadHatchGradientTextureChangesTheRenderedPixelAcrossItsRadius(
+        string handle,
+        byte centerR,
+        byte centerG,
+        byte centerB,
+        int centerX,
+        int centerY,
+        int offCenterX,
+        int offCenterY,
+        bool inverted)
+    {
+        const int size = 64;
+        const byte backgroundR = 33;
+        const byte backgroundG = 40;
+        const byte backgroundB = 48;
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+        var hatch = Assert.Single(DxfReader.Read(fixture).Entities.OfType<DxfHatch>(),
+            item => item.Handle.ToString("X") == handle);
+        var drawing = Path.Combine(Path.GetTempPath(), $"hatch-gradient-{Guid.NewGuid():N}.dxf");
+        var document = new CadDocument(ACadVersion.AC1032);
+        document.Entities.Add((DxfHatch)hatch.Clone());
+        DxfWriter.Write(drawing, document);
+        var outcome = DXFLoader.Load(drawing);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        if (handle == "BD9")
+        {
+            var issue = Assert.Single(outcome.Result.Issues);
+            Assert.Contains("configured shift formula", issue.Message);
+        }
+        else
+        {
+            Assert.Empty(outcome.Result.Issues);
+        }
+        using var gl = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(size, size);
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = size,
+            Height = size,
+            IsOrtho = true,
+            OrthoScale = 2,
+        };
+        camera.LocalTransform.Translation = new Vector3(handle == "BDA" ? 200 : 50, -400, 10);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, size, size);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.RenderState.TextureIndex >= 0 &&
+                        mesh.primitiveType == PrimitiveType.Triangles);
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                OpaqueStyle,
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(backgroundR, backgroundG, backgroundB));
+
+            var center = ReadPixel(centerX, centerY);
+            var offCenter = ReadPixel(offCenterX, offCenterY);
+            AssertColorNear(center, centerR, centerG, centerB, 3);
+            var fadesTowardStop = inverted
+                ? offCenter[0] > center[0] + 30 && offCenter[1] > center[1] + 30 && center[2] > offCenter[2] + 20
+                : center[0] > offCenter[0] + 30 && center[1] > offCenter[1] + 30 && center[2] > offCenter[2] + 20;
+            Assert.True(
+                fadesTowardStop,
+                $"The center and boundary must trend toward opposite HATCH color stops; center=({center[0]}, {center[1]}, {center[2]}), off-center=({offCenter[0]}, {offCenter[1]}, {offCenter[2]}).");
+            Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)gradientMesh.firstInstance].Color);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            File.Delete(drawing);
         }
     }
 
@@ -971,6 +1060,13 @@ public sealed class Ordered2DRenderingTests
     {
         Assert.True(Math.Abs(actual[0] - red) <= 2 && Math.Abs(actual[1] - green) <= 2 && Math.Abs(actual[2] - blue) <= 2,
             $"{message} Expected RGB ({red}, {green}, {blue}), got ({actual[0]}, {actual[1]}, {actual[2]}).");
+    }
+
+    private static void AssertColorNear(byte[] actual, byte red, byte green, byte blue, int tolerance)
+    {
+        Assert.InRange(Math.Abs(actual[0] - red), 0, tolerance);
+        Assert.InRange(Math.Abs(actual[1] - green), 0, tolerance);
+        Assert.InRange(Math.Abs(actual[2] - blue), 0, tolerance);
     }
 
     private sealed class OffscreenFramebuffer : IDisposable

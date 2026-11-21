@@ -6309,7 +6309,7 @@ public sealed class DxfLoaderTests
             issue.EntityHandle == "622" &&
             issue.Kind == DxfLoadIssueKind.StyleDegraded &&
             issue.Message.Contains("placeholder geometry was omitted", StringComparison.Ordinal));
-        Assert.Single(outcome.Scene!.ImageTextures);
+        Assert.Equal(3, outcome.Scene!.ImageTextures.Count); // one raster image and two HATCH gradient fills
         Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.TextureIndex == 0 && mesh.vertexCount > 0);
         var rasterImage = Assert.Single(
             outcome.Scene.Layers.SelectMany(layer => layer.Drawables),

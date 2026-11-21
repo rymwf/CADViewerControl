@@ -68,18 +68,38 @@ namespace CadViewer3D.Load
             if (contours.Count == 0)
                 return false;
 
-            if (hatch.GradientColor is { Enabled: true } gradient)
+            var gradient = hatch.GradientColor;
+            var isGradient = gradient is { Enabled: true };
+            var gradientTextureIndex = -1;
+            uint? gradientFallbackColor = null;
+            if (isGradient)
             {
                 var name = string.IsNullOrWhiteSpace(gradient.Name) ? "(unnamed)" : gradient.Name;
-                var display = hatch.IsSolid ? "rendered as a solid fill" : "omitted";
-                AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
-                    $"HATCH gradient '{name}' was {display} because gradient rendering is not supported.");
-                if (!hatch.IsSolid)
-                    return true;
+                if (TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
+                {
+                    if (Math.Abs(gradient.Shift) > Epsilon)
+                    {
+                        AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                            $"HATCH gradient '{name}' used the configured shift formula; its placement has not been verified against AutoCAD.");
+                    }
+                }
+                else
+                {
+                    var alpha = GetAlpha(hatch.Layer, hatch.Transparency);
+                    gradientFallbackColor = gradient.Colors.Count > 0
+                        ? Common.PackUnorm4x8(
+                            gradient.Colors[0].Color.R,
+                            gradient.Colors[0].Color.G,
+                            gradient.Colors[0].Color.B,
+                            alpha)
+                        : null;
+                    AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                        $"HATCH gradient '{name}' was rendered with a solid color because {unsupported}.");
+                }
             }
 
             var layer = GetLayer(scene, hatch.Layer?.Name);
-            if (hatch.IsSolid)
+            if (hatch.IsSolid || isGradient)
             {
                 var solidContours = contours;
                 LibTessDotNet.WindingRule windingRule;
@@ -98,10 +118,21 @@ namespace CadViewer3D.Load
                 var triangles = tessellated.Chunk(2)
                     .Select(pair => Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
                     .ToList();
-                AddTriangles(scene, layer, triangles, hatch, context: context);
+                AddTriangles(
+                    scene,
+                    layer,
+                    triangles,
+                    hatch,
+                    color: gradientTextureIndex >= 0
+                        ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(hatch.Layer, hatch.Transparency))
+                        : gradientFallbackColor,
+                    context: context,
+                    textureIndex: gradientTextureIndex,
+                    textureBounds: gradientTextureIndex >= 0 ? BoundsOf(triangles) : null,
+                    useHatchGradientUv: gradientTextureIndex >= 0);
             }
 
-            if (!hatch.IsSolid)
+            if (!hatch.IsSolid && !isGradient)
             {
                 var definitions = ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
