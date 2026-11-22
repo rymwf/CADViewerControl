@@ -22,28 +22,28 @@
 
 设 HATCH 三角化几何的包围盒为：
 
-\[
+$$
 B_{min}=(x_{min},y_{min}),\quad B_{max}=(x_{max},y_{max})
-\]
+$$
 
 代码使用较短边作为渐变直径，保证圆形渐变不会因矩形边界被拉伸：
 
-\[
+$$
 D=\min(x_{max}-x_{min},y_{max}-y_{min})
-\]
+$$
 
 包围盒中心为：
 
-\[
+$$
 C=\frac{B_{min}+B_{max}}{2}
-\]
+$$
 
 模型点 \(P=(x,y)\) 映射到纹理坐标：
 
-\[
+$$
 u=0.5+\frac{x-C_x}{D},\qquad
 v=0.5+\frac{y-C_y}{D}
-\]
+$$
 
 因此正方形区域通常覆盖 \([0,1]^2\)，矩形区域会在较长方向被裁剪或超出纹理边界。
 
@@ -58,14 +58,14 @@ v=0.5+\frac{y-C_y}{D}
 
 当前公式为：
 
-\[
+$$
 d=MaximumOffsetFraction\times s
-\]
+$$
 
-\[
+$$
 c_x=CenteredPosition-d,\qquad
 c_y=CenteredPosition+d
-\]
+$$
 
 在模型坐标的 Y 轴向上时，这表示中心向左上方移动。默认参数下：
 
@@ -84,36 +84,36 @@ c_y=CenteredPosition+d
 
 将纹理坐标转换为以渐变中心为原点的坐标：
 
-\[
+$$
 q_x=2u-1-(2c_x-1),\qquad
 q_y=2v-1-(2c_y-1)
-\]
+$$
 
 归一化半径为：
 
-\[
+$$
 r^2=\operatorname{clamp}(q_x^2+q_y^2,0,1)
-\]
+$$
 
 单位半球面的高度为：
 
-\[
+$$
 z=\sqrt{1-r^2}
-\]
+$$
 
 因此中心 \(r=0\) 时 \(z=1\)，边缘 \(r=1\) 时 \(z=0\)。
 
 颜色使用两个停靠点 \(C_0\)、\(C_1\) 插值：
 
-\[
+$$
 C(t)=(1-t)C_0+tC_1
-\]
+$$
 
 当前实现按 RGB 字节通道分别计算并四舍五入：
 
-\[
+$$
 channel=round(channel_0+(channel_1-channel_0)\times t)
-\]
+$$
 
 两种已实现的径向类型对应关系如下：
 
@@ -124,9 +124,9 @@ channel=round(channel_0+(channel_1-channel_0)\times t)
 
 对 `#BD9`（`INVSPHERICAL`，`C0=#4C5F99`，`C1=#F4D143`）：
 
-\[
+$$
 t(r)=1-\sqrt{1-r^2}
-\]
+$$
 
 所以中心为深蓝色，边缘逐渐变为黄色。该曲线在中心处斜率为 0，接近边缘时斜率增大，因此视觉上会出现“中心过渡慢、边缘过渡快”的效果。这是半球面公式的直接结果。
 
