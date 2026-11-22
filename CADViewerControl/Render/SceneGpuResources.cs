@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
+using OpenTK.Mathematics;
 using CadViewer3D.Scene;
 using GpuBuffer = CadViewer3D.Render.Buffer;
 using SceneData = CadViewer3D.Scene.Scene;
@@ -12,6 +13,11 @@ namespace CadViewer3D.Render
         private int vertexBuffer;
         private int instanceBuffer;
         private int indexBuffer;
+        private int lightingBuffer;
+        private int lightingBufferSize;
+        private Matrix4 lastLightingCameraWorld;
+        private int lastLightingRevision = -1;
+        private bool hasLightingCamera;
         private Vertex[] vertexUploadScratch = [];
         private readonly GpuBuffer orderedDrawCommandBuffer = new();
         private readonly int[] textureHandles;
@@ -43,6 +49,8 @@ namespace CadViewer3D.Render
         internal int VertexBuffer => vertexBuffer;
         internal int InstanceBuffer => instanceBuffer;
         internal int IndexBuffer => indexBuffer;
+        internal int LightingBuffer => lightingBuffer;
+        internal int LightingBufferUpdateCount { get; private set; }
         internal int OrderedDrawCommandBuffer => orderedDrawCommandBuffer.Handle;
 
         internal int GetTextureHandle(int textureIndex) =>
@@ -50,6 +58,43 @@ namespace CadViewer3D.Render
 
         internal int GetIndirectCommandHandle(int chunkId) =>
             indirectCommandBuffers.TryGetValue(chunkId, out var buffer) ? buffer.Handle : 0;
+
+        internal void UpdateLighting(SceneData scene, Matrix4 cameraWorld)
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(SceneGpuResources));
+            var lightingCameraWorld = scene.Lighting.DefaultLightingEnabled ? cameraWorld : Matrix4.Identity;
+            if (hasLightingCamera && lastLightingRevision == scene.Lighting.Revision && lastLightingCameraWorld == lightingCameraWorld)
+                return;
+
+            var data = scene.Lighting.GetGpuData(lightingCameraWorld).ToArray();
+            if (lightingBuffer == 0)
+                lightingBuffer = GL.GenBuffer();
+
+            var size = data.Length * Unsafe.SizeOf<Vector4>();
+            GL.BindBuffer(BufferTarget.ShaderStorageBuffer, lightingBuffer);
+            if (size != lightingBufferSize)
+            {
+                GL.BufferData(BufferTarget.ShaderStorageBuffer, size, data, BufferUsageHint.DynamicDraw);
+                lightingBufferSize = size;
+            }
+            else
+            {
+                GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, size, data);
+            }
+            GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
+
+            lastLightingCameraWorld = lightingCameraWorld;
+            lastLightingRevision = scene.Lighting.Revision;
+            hasLightingCamera = true;
+            LightingBufferUpdateCount++;
+        }
+
+        internal void BindLightingBuffer()
+        {
+            if (lightingBuffer > 0)
+                GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer, 1, lightingBuffer);
+        }
 
         internal void UploadDrawCommands(SceneData scene)
         {
@@ -245,9 +290,12 @@ namespace CadViewer3D.Render
             if (vertexBuffer > 0) GL.DeleteBuffer(vertexBuffer);
             if (instanceBuffer > 0) GL.DeleteBuffer(instanceBuffer);
             if (indexBuffer > 0) GL.DeleteBuffer(indexBuffer);
+            if (lightingBuffer > 0) GL.DeleteBuffer(lightingBuffer);
             vertexBuffer = 0;
             instanceBuffer = 0;
             indexBuffer = 0;
+            lightingBuffer = 0;
+            lightingBufferSize = 0;
         }
     }
 }

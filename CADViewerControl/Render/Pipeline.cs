@@ -203,6 +203,8 @@ namespace CadViewer3D.Render
         private int _sketchyAmountLocation = int.MinValue;
         private int _materialColorLocation = int.MinValue;
         private int _hasMaterialLocation = int.MinValue;
+        private int _materialSpecularColorLocation = int.MinValue;
+        private int _materialGlossLocation = int.MinValue;
         private int _pointModeLocation = int.MinValue;
         private int _pointSizeLocation = int.MinValue;
 
@@ -253,18 +255,24 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_sketchyAmountLocation, sketchy);
         }
 
-        public void ApplyMaterial(bool hasMaterial, uint materialColor)
+        public void ApplyMaterial(bool hasMaterial, uint materialColor, uint materialSpecularColor = 0, float materialGloss = 0.5f)
         {
             if (_materialColorLocation == int.MinValue)
             {
                 _materialColorLocation = GL.GetUniformLocation(Program, "uMaterialColor");
                 _hasMaterialLocation = GL.GetUniformLocation(Program, "uHasMaterial");
+                _materialSpecularColorLocation = GL.GetUniformLocation(Program, "uMaterialSpecularColor");
+                _materialGlossLocation = GL.GetUniformLocation(Program, "uMaterialGloss");
             }
 
             if (_materialColorLocation >= 0)
                 GL.Uniform1(_materialColorLocation, materialColor);
             if (_hasMaterialLocation >= 0)
                 GL.Uniform1(_hasMaterialLocation, hasMaterial ? 1 : 0);
+            if (_materialSpecularColorLocation >= 0)
+                GL.Uniform1(_materialSpecularColorLocation, materialSpecularColor);
+            if (_materialGlossLocation >= 0)
+                GL.Uniform1(_materialGlossLocation, materialGloss);
         }
 
         /// <summary>Updates the AutoCAD point marker settings for the currently bound program.</summary>
@@ -322,10 +330,19 @@ layout(location=3) in uvec4 vInstanceAttribute;
 
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
+layout(location=2) out vec3 vsPosition;
 
 layout(binding=0) uniform UBOCamera
 {
     mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
 };
 
 uniform float uSketchyAmount;
@@ -350,6 +367,7 @@ void main()
     gl_Position = viewProj*vec4(pos, 1);
     vsColor= unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
+    vsPosition = vPosition;
 }
 ";
 
@@ -360,12 +378,130 @@ layout(location=0) out vec4 oColor;
 
 layout(location=0) in vec4 vsColor;
 layout(location=1) in vec3 vsNormal;
+layout(location=2) in vec3 vsPosition;
+
+struct GpuLight
+{
+    vec4 positionType;
+    vec4 directionIntensity;
+    vec4 colorAttenuation;
+    vec4 parameters;
+};
+
+layout(std430, binding=1) readonly buffer UBOLighting
+{
+    vec4 ambientColorIntensity;
+    vec4 lightingMetadata;
+    GpuLight lights[];
+} lighting;
+
+layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
+};
 
 uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
 uniform int uHasMaterial;
+uniform uint uMaterialSpecularColor;
+uniform float uMaterialGloss;
+
+vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+
+    vec3 N = normal / nLen;
+    vec3 V = normalize(eyePos - position);
+    vec3 specularColor = uHasMaterial != 0
+        ? unpackUnorm4x8(uMaterialSpecularColor).rgb
+        : vec3(0.0);
+    float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
+    vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
+    int lightCount = int(lighting.lightingMetadata.x);
+    float unitScale = lighting.lightingMetadata.z == 1.0 ? 10.7639104 : 1.0;
+
+    for (int index = 0; index < lightCount; ++index)
+    {
+        GpuLight light = lighting.lights[index];
+        int type = int(light.positionType.w);
+        vec3 L;
+        float attenuation = 1.0;
+        float intensity = light.directionIntensity.w;
+
+        if (type == 0)
+        {
+            L = normalize(light.positionType.xyz);
+        }
+        else if (type == 1)
+        {
+            L = normalize(-light.directionIntensity.xyz);
+            intensity *= unitScale;
+        }
+        else
+        {
+            vec3 delta = light.positionType.xyz - position;
+            float distanceToLight = length(delta);
+            if (distanceToLight <= 1e-5)
+                continue;
+            L = delta / distanceToLight;
+            intensity *= unitScale;
+
+            int attenuationType = int(mod(light.colorAttenuation.w, 4.0));
+            bool useLimits = light.colorAttenuation.w >= 4.0;
+            float attenuationDistance = distanceToLight;
+            if (useLimits)
+            {
+                float startLimit = max(0.0, light.parameters.z);
+                float endLimit = max(startLimit, light.parameters.w);
+                if (distanceToLight > endLimit)
+                    continue;
+                attenuationDistance = max(distanceToLight, startLimit);
+            }
+            if (attenuationType == 1)
+                attenuation = 1.0 / max(attenuationDistance, 1.0);
+            else if (attenuationType == 2)
+                attenuation = 1.0 / max(attenuationDistance * attenuationDistance, 1.0);
+
+            if (type == 3)
+            {
+                vec3 fromLight = normalize(position - light.positionType.xyz);
+                float coneCosine = dot(fromLight, normalize(light.directionIntensity.xyz));
+                float outerCosine = min(light.parameters.y, light.parameters.x);
+                float innerCosine = max(light.parameters.y, light.parameters.x);
+                if (coneCosine <= outerCosine)
+                    continue;
+                attenuation *= innerCosine > outerCosine
+                    ? smoothstep(outerCosine, innerCosine, coneCosine)
+                    : 1.0;
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        vec3 lightColor = light.colorAttenuation.rgb;
+        float contribution = attenuation * max(intensity, 0.0);
+        result += color * lightColor * contribution * ndotl;
+        if (ndotl > 0.0 && dot(specularColor, specularColor) > 1e-6)
+        {
+            vec3 H = normalize(L + V);
+            float specular = pow(max(dot(N, H), 0.0), specularExponent);
+            result += specularColor * lightColor * contribution * specular;
+        }
+    }
+
+    return result;
+}
 
 vec3 applyLighting(vec3 color, vec3 normal)
 {
@@ -375,7 +511,9 @@ vec3 applyLighting(vec3 color, vec3 normal)
     vec3 N = normal / nLen;
     vec3 L = normalize(vec3(0.35, 0.55, 0.75));
     float ndotl = max(dot(N, L), 0.0);
-    if (uLightingModel == 2 || uLightingModel == 4) // Lambert / Material
+    if (uLightingModel == 4) // Material
+        return applyMaterialLighting(color, normal, vsPosition);
+    if (uLightingModel == 2) // Lambert
         return color * (0.35 + 0.65 * ndotl);
     if (uLightingModel == 3) // Conceptual (Gooch)
     {
@@ -736,10 +874,19 @@ layout(location=3) in uvec4 vInstanceAttribute;
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec2 vsTexCoord;
 layout(location=2) out vec3 vsNormal;
+layout(location=3) out vec3 vsPosition;
 
 layout(binding=0) uniform UBOCamera
 {
     mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
 };
 
 uniform float uSketchyAmount;
@@ -765,6 +912,7 @@ void main()
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsTexCoord = vTexCoord;
     vsNormal = vNormal;
+    vsPosition = vPosition;
 }
 ";
 
@@ -775,13 +923,131 @@ layout(location=0) out vec4 oColor;
 layout(location=0) in vec4 vsColor;
 layout(location=1) in vec2 vsTexCoord;
 layout(location=2) in vec3 vsNormal;
+layout(location=3) in vec3 vsPosition;
 layout(binding=0) uniform sampler2D imageTexture;
+
+struct GpuLight
+{
+    vec4 positionType;
+    vec4 directionIntensity;
+    vec4 colorAttenuation;
+    vec4 parameters;
+};
+
+layout(std430, binding=1) readonly buffer UBOLighting
+{
+    vec4 ambientColorIntensity;
+    vec4 lightingMetadata;
+    GpuLight lights[];
+} lighting;
+
+layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
+};
 
 uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
 uniform int uHasMaterial;
+uniform uint uMaterialSpecularColor;
+uniform float uMaterialGloss;
+
+vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+
+    vec3 N = normal / nLen;
+    vec3 V = normalize(eyePos - position);
+    vec3 specularColor = uHasMaterial != 0
+        ? unpackUnorm4x8(uMaterialSpecularColor).rgb
+        : vec3(0.0);
+    float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
+    vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
+    int lightCount = int(lighting.lightingMetadata.x);
+    float unitScale = lighting.lightingMetadata.z == 1.0 ? 10.7639104 : 1.0;
+
+    for (int index = 0; index < lightCount; ++index)
+    {
+        GpuLight light = lighting.lights[index];
+        int type = int(light.positionType.w);
+        vec3 L;
+        float attenuation = 1.0;
+        float intensity = light.directionIntensity.w;
+
+        if (type == 0)
+        {
+            L = normalize(light.positionType.xyz);
+        }
+        else if (type == 1)
+        {
+            L = normalize(-light.directionIntensity.xyz);
+            intensity *= unitScale;
+        }
+        else
+        {
+            vec3 delta = light.positionType.xyz - position;
+            float distanceToLight = length(delta);
+            if (distanceToLight <= 1e-5)
+                continue;
+            L = delta / distanceToLight;
+            intensity *= unitScale;
+
+            int attenuationType = int(mod(light.colorAttenuation.w, 4.0));
+            bool useLimits = light.colorAttenuation.w >= 4.0;
+            float attenuationDistance = distanceToLight;
+            if (useLimits)
+            {
+                float startLimit = max(0.0, light.parameters.z);
+                float endLimit = max(startLimit, light.parameters.w);
+                if (distanceToLight > endLimit)
+                    continue;
+                attenuationDistance = max(distanceToLight, startLimit);
+            }
+            if (attenuationType == 1)
+                attenuation = 1.0 / max(attenuationDistance, 1.0);
+            else if (attenuationType == 2)
+                attenuation = 1.0 / max(attenuationDistance * attenuationDistance, 1.0);
+
+            if (type == 3)
+            {
+                vec3 fromLight = normalize(position - light.positionType.xyz);
+                float coneCosine = dot(fromLight, normalize(light.directionIntensity.xyz));
+                float outerCosine = min(light.parameters.y, light.parameters.x);
+                float innerCosine = max(light.parameters.y, light.parameters.x);
+                if (coneCosine <= outerCosine)
+                    continue;
+                attenuation *= innerCosine > outerCosine
+                    ? smoothstep(outerCosine, innerCosine, coneCosine)
+                    : 1.0;
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        vec3 lightColor = light.colorAttenuation.rgb;
+        float contribution = attenuation * max(intensity, 0.0);
+        result += color * lightColor * contribution * ndotl;
+        if (ndotl > 0.0 && dot(specularColor, specularColor) > 1e-6)
+        {
+            vec3 H = normalize(L + V);
+            float specular = pow(max(dot(N, H), 0.0), specularExponent);
+            result += specularColor * lightColor * contribution * specular;
+        }
+    }
+
+    return result;
+}
 
 vec3 applyLighting(vec3 color, vec3 normal)
 {
@@ -791,7 +1057,9 @@ vec3 applyLighting(vec3 color, vec3 normal)
     vec3 N = normal / nLen;
     vec3 L = normalize(vec3(0.35, 0.55, 0.75));
     float ndotl = max(dot(N, L), 0.0);
-    if (uLightingModel == 2 || uLightingModel == 4)
+    if (uLightingModel == 4)
+        return applyMaterialLighting(color, normal, vsPosition);
+    if (uLightingModel == 2)
         return color * (0.35 + 0.65 * ndotl);
     if (uLightingModel == 3)
     {

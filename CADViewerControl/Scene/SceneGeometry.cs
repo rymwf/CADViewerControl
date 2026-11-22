@@ -82,7 +82,9 @@ namespace CadViewer3D.Scene
         PointMarkerStyle PointMarkerStyle,
         int MaterialTextureIndex = -1,
         uint MaterialColor = 0,
-        bool HasMaterial = false);
+        bool HasMaterial = false,
+        uint MaterialSpecularColor = 0,
+        float MaterialGloss = 0.5f);
 
     internal sealed class GeometryRenderState
     {
@@ -90,6 +92,8 @@ namespace CadViewer3D.Scene
         internal int TextureIndex { get; set; } = -1;
         internal int MaterialTextureIndex { get; set; } = -1;
         internal uint MaterialColor { get; set; }
+        internal uint MaterialSpecularColor { get; set; }
+        internal float MaterialGloss { get; set; } = 0.5f;
         internal bool HasMaterial { get; set; }
         internal bool MaterialIsByBlock { get; set; }
         internal bool MaterialFollowsLayer { get; set; }
@@ -112,7 +116,9 @@ namespace CadViewer3D.Scene
             PointMarkerStyle,
             MaterialTextureIndex,
             MaterialColor,
-            HasMaterial);
+            HasMaterial,
+            MaterialSpecularColor,
+            MaterialGloss);
 
         internal GeometryRenderState Clone() => new()
         {
@@ -120,6 +126,8 @@ namespace CadViewer3D.Scene
             TextureIndex = TextureIndex,
             MaterialTextureIndex = MaterialTextureIndex,
             MaterialColor = MaterialColor,
+            MaterialSpecularColor = MaterialSpecularColor,
+            MaterialGloss = MaterialGloss,
             HasMaterial = HasMaterial,
             MaterialIsByBlock = MaterialIsByBlock,
             MaterialFollowsLayer = MaterialFollowsLayer,

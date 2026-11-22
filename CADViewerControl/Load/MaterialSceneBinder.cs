@@ -45,6 +45,21 @@ internal static class MaterialSceneBinder
             0,
             255);
         geometry.RenderState.MaterialColor = Common.PackUnorm4x8(red, green, blue, alpha);
+        var specularColor = !material.ChannelFlags.HasFlag(MaterialChannelFlags.UseSpecular)
+            ? System.Drawing.Color.Black
+            : material.SpecularColorMethod == ColorMethod.Override
+                ? System.Drawing.Color.FromArgb(
+                    material.SpecularColor.R,
+                    material.SpecularColor.G,
+                    material.SpecularColor.B)
+                : System.Drawing.Color.FromArgb(red, green, blue);
+        var specularFactor = Math.Clamp(material.SpecularColorFactor, 0, 1);
+        geometry.RenderState.MaterialSpecularColor = Common.PackUnorm4x8(
+            (byte)Math.Round(specularColor.R * specularFactor),
+            (byte)Math.Round(specularColor.G * specularFactor),
+            (byte)Math.Round(specularColor.B * specularFactor),
+            255);
+        geometry.RenderState.MaterialGloss = (float)Math.Clamp(material.SpecularGlossFactor, 0, 1);
         geometry.RenderState.HasMaterial = true;
         geometry.RenderState.MaterialTextureIndex = LoadTexture(scene, material, entity, sourceEntity, baseDirectory, issues);
         geometry.RenderState.MaterialHasTransparency = alpha < 255 ||

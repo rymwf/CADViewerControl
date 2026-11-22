@@ -915,6 +915,7 @@ public sealed class Ordered2DRenderingTests
 
         using var renderer = new RendererContext();
         using var renderScene = renderer.UploadScene(scene);
+        Assert.Equal(0, renderScene.Resources.LightingBufferUpdateCount);
         var camera = new Camera
         {
             Width = 64,
@@ -940,6 +941,7 @@ public sealed class Ordered2DRenderingTests
                 VisualStyleCatalog.Get(VisualStyle.Shaded),
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
+            Assert.Equal(0, renderScene.Resources.LightingBufferUpdateCount);
             AssertPixel(ReadPixel(32, 32), 0, 200, 0, "Non-Realistic shading must keep entity color and ignore material textures.");
 
             FrameRenderer.Render(
@@ -952,6 +954,16 @@ public sealed class Ordered2DRenderingTests
             var realistic = ReadPixel(32, 32);
             Assert.True(realistic[0] < 5 && realistic[1] < 5 && realistic[2] > 180,
                 $"Realistic must use the diffuse map. Expected a blue pixel, got ({realistic[0]}, {realistic[1]}, {realistic[2]}).");
+            Assert.Equal(1, renderScene.Resources.LightingBufferUpdateCount);
+
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Realistic),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+            Assert.Equal(1, renderScene.Resources.LightingBufferUpdateCount);
 
             geometry.RenderState.MaterialColor = 0x80FFFFFFu;
             geometry.RenderState.MaterialHasTransparency = true;
@@ -971,6 +983,16 @@ public sealed class Ordered2DRenderingTests
             var transparent = ReadPixel(32, 32);
             Assert.True(transparent[0] is >= 80 and <= 90 && transparent[1] < 5 && transparent[2] is >= 97 and <= 105,
                 $"Material opacity should reveal and blend with geometry behind it. Got ({transparent[0]}, {transparent[1]}, {transparent[2]}).");
+
+            camera.ParentTransform.Rotation = OpenTK.Mathematics.Quaternion.FromAxisAngle(Vector3.UnitZ, MathF.PI / 6f);
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Realistic),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(33, 40, 48));
+            Assert.Equal(2, renderScene.Resources.LightingBufferUpdateCount);
         }
         finally
         {

@@ -651,6 +651,8 @@ namespace CadViewer3D.Scene
                         .ThenBy(group => group.Key.RenderKey.TextureIndex)
                         .ThenBy(group => group.Key.RenderKey.MaterialTextureIndex)
                         .ThenBy(group => group.Key.RenderKey.MaterialColor)
+                        .ThenBy(group => group.Key.RenderKey.MaterialSpecularColor)
+                        .ThenBy(group => group.Key.RenderKey.MaterialGloss)
                         .ThenBy(group => group.Key.PrimitiveType)
                         .ThenBy(group => group.Key.RenderKey.Role)
                         .ThenBy(group => group.Key.RenderKey.PointMarkerStyle)
@@ -669,6 +671,8 @@ namespace CadViewer3D.Scene
                                 TextureIndex = -1,
                                 MaterialTextureIndex = -1,
                                 MaterialColor = 0,
+                                MaterialSpecularColor = 0,
+                                MaterialGloss = 0.5f,
                                 HasMaterial = false,
                                 Role = GeometryRenderRole.Standard,
                                 PointMarkerStyle = PointMarkerStyle.Native
@@ -698,6 +702,10 @@ namespace CadViewer3D.Scene
                 result = left.Key.RenderKey.MaterialTextureIndex.CompareTo(right.Key.RenderKey.MaterialTextureIndex);
             if (result == 0)
                 result = left.Key.RenderKey.MaterialColor.CompareTo(right.Key.RenderKey.MaterialColor);
+            if (result == 0)
+                result = left.Key.RenderKey.MaterialSpecularColor.CompareTo(right.Key.RenderKey.MaterialSpecularColor);
+            if (result == 0)
+                result = left.Key.RenderKey.MaterialGloss.CompareTo(right.Key.RenderKey.MaterialGloss);
             if (result == 0)
                 result = left.Key.PrimitiveType.CompareTo(right.Key.PrimitiveType);
             if (result == 0)

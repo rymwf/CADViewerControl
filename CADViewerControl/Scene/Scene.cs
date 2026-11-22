@@ -3,6 +3,7 @@ using OpenTK.Mathematics;
 using System.Drawing;
 using CadViewer3D.Mathematics;
 using CadViewer3D;
+using CadViewer3D.Render;
 
 namespace CadViewer3D.Scene
 {
@@ -12,6 +13,8 @@ namespace CadViewer3D.Scene
         public List<UInt16> Indices { get; set; } = [];
         public List<InstanceAttribute> InstanceAttributes = [];
         public List<SceneImageTexture> ImageTextures { get; } = [];
+
+        internal SceneLighting Lighting { get; } = new();
 
         public List<Layer> Layers { get; set; } = [];
 

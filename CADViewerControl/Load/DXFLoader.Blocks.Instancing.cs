@@ -280,6 +280,7 @@ namespace CadViewer3D.Load
 
             var template = new BlockTemplate();
             template.Issues.AddRange(bakeIssues);
+            template.Lights.AddRange(bakeScene.Lighting.Lights);
 
             foreach (var layer in bakeScene.Layers)
             {
@@ -404,6 +405,18 @@ namespace CadViewer3D.Load
 
             var loaded = false;
             var cellOrder = rowIndex * insert.ColumnCount + columnIndex;
+            foreach (var light in template.Lights)
+            {
+                var position = TransformPoint(transform, arrayOffset, new XYZ(light.Position.X, light.Position.Y, light.Position.Z));
+                var target = TransformPoint(transform, arrayOffset, new XYZ(light.Target.X, light.Target.Y, light.Target.Z));
+                scene.Lighting.Lights.Add(light with
+                {
+                    Position = new GpuVector3((float)position.X, (float)position.Y, (float)position.Z),
+                    Target = new GpuVector3((float)target.X, (float)target.Y, (float)target.Z)
+                });
+                loaded = true;
+            }
+
             foreach (var piece in template.GeometryPieces)
             {
                 var resolveByBlockAtThisInsert = piece.StyleInheritance.LineTypeIsByBlock &&

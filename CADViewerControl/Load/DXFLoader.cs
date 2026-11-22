@@ -13,6 +13,7 @@ using CSMath;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -86,6 +87,7 @@ namespace CadViewer3D.Load
         {
             internal List<BlockGeometryPiece> GeometryPieces { get; } = [];
             internal List<BlockInfiniteLine> InfiniteLines { get; } = [];
+            internal List<SceneLight> Lights { get; } = [];
             internal List<DxfLoadIssue> Issues { get; } = [];
             /// <summary>When true, inserts of this block must use Explode (e.g. embedded images).</summary>
             internal bool RequiresExplode { get; set; }
@@ -530,6 +532,7 @@ namespace CadViewer3D.Load
                 var pointDisplaySize = document.Header.PointDisplaySize;
                 scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
                 scene.FillMode = document.Header.FillMode;
+                ConfigureSceneLighting(scene, document, file, issues);
                 // ACadSharp maps DXF $LTSCALE onto CadHeader.LineTypeScale.
                 var globalLineTypeScale = document.Header.LineTypeScale;
                 scene.GlobalLineTypeScale = double.IsFinite(globalLineTypeScale) && globalLineTypeScale > 0
@@ -1133,6 +1136,7 @@ namespace CadViewer3D.Load
         {
             return entity switch
             {
+                Light light => AddLight(scene, light, context),
                 Arc arc => AddEntity(scene, arc, context),
                 Circle circle => AddEntity(scene, circle, context),
                 Dimension dimension => AddEntity(scene, dimension, context),
@@ -1168,6 +1172,139 @@ namespace CadViewer3D.Load
                 XLine xline => AddEntity(scene, xline, sourceEntity, context),
                 _ => false
             };
+        }
+
+        private static void ConfigureSceneLighting(
+            SceneGraph scene,
+            CadDocument document,
+            string file,
+            List<DxfLoadIssue> issues)
+        {
+            var activeViewport = document.VPorts.FirstOrDefault(viewport =>
+                viewport.Name.Equals(ACadSharp.Tables.VPort.DefaultName, StringComparison.OrdinalIgnoreCase));
+            if (activeViewport != null)
+            {
+                scene.Lighting.DefaultLightingEnabled = activeViewport.UseDefaultLighting;
+                scene.Lighting.UseTwoDefaultLights =
+                    activeViewport.DefaultLighting == ACadSharp.Tables.DefaultLightingType.TwoDistantLights;
+                var ambient = activeViewport.AmbientColor;
+                scene.Lighting.AmbientColor = ambient.Index == ACadSharp.Color.Black.Index
+                    ? GpuVector3.One
+                    : new GpuVector3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f);
+            }
+
+            var lightingUnits = ReadLightingUnits(file);
+            if (lightingUnits.HasValue)
+            {
+                if (lightingUnits is 0 or 1 or 2)
+                    scene.Lighting.LightingUnits = lightingUnits.Value;
+                else
+                    issues.Add(new DxfLoadIssue(
+                        "HEADER",
+                        null,
+                        DxfLoadIssueKind.StyleDegraded,
+                        $"Unsupported $LIGHTINGUNITS value {lightingUnits.Value}; AutoCAD's default units were used."));
+            }
+        }
+
+        private static int? ReadLightingUnits(string file)
+        {
+            using var stream = File.OpenRead(file);
+            using var reader = new StreamReader(stream);
+            var inHeader = false;
+            var expectingSectionName = false;
+            var expectingLightingUnitsValue = false;
+
+            while (reader.ReadLine() is { } codeLine)
+            {
+                var valueLine = reader.ReadLine();
+                if (valueLine == null ||
+                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
+                    return null;
+
+                var value = valueLine.Trim();
+                if (expectingLightingUnitsValue)
+                {
+                    return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var units)
+                        ? units
+                        : null;
+                }
+
+                if (expectingSectionName && code == 2)
+                {
+                    inHeader = value.Equals("HEADER", StringComparison.OrdinalIgnoreCase);
+                    expectingSectionName = false;
+                    continue;
+                }
+
+                if (code == 0 && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                {
+                    expectingSectionName = true;
+                    inHeader = false;
+                    continue;
+                }
+
+                if (code == 0 && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (inHeader)
+                        break;
+                    inHeader = false;
+                    continue;
+                }
+
+                if (inHeader && code == 9 && value.Equals("$LIGHTINGUNITS", StringComparison.OrdinalIgnoreCase))
+                    expectingLightingUnitsValue = true;
+            }
+
+            return null;
+        }
+
+        private static bool AddLight(SceneGraph scene, ACadSharp.Entities.Light light, LoadContext context)
+        {
+            if (!light.IsOn)
+                return true;
+
+            if (!Enum.IsDefined(light.Type))
+            {
+                AddIssue(context, light, light, DxfLoadIssueKind.StyleDegraded,
+                    $"LIGHT type {(int)light.Type} is not supported; only distant, point, and spot lights are rendered.");
+                return true;
+            }
+
+            if (!double.IsFinite(light.Intensity) || light.Intensity < 0 ||
+                !double.IsFinite(light.Position.X) || !double.IsFinite(light.Position.Y) || !double.IsFinite(light.Position.Z) ||
+                !double.IsFinite(light.Target.X) || !double.IsFinite(light.Target.Y) || !double.IsFinite(light.Target.Z))
+            {
+                AddIssue(context, light, light, DxfLoadIssueKind.ConversionFailed,
+                    "LIGHT contains a non-finite position, target, or intensity and was ignored.");
+                return true;
+            }
+
+            var packedColor = GetEntityColor(light);
+            var lightColor = new GpuVector3(
+                (packedColor & 0xFF) / 255f,
+                ((packedColor >> 8) & 0xFF) / 255f,
+                ((packedColor >> 16) & 0xFF) / 255f);
+            var position = new GpuVector3((float)light.Position.X, (float)light.Position.Y, (float)light.Position.Z);
+            var target = new GpuVector3((float)light.Target.X, (float)light.Target.Y, (float)light.Target.Z);
+            scene.Lighting.Lights.Add(new SceneLight(
+                (SceneLightType)(int)light.Type,
+                position,
+                target,
+                lightColor,
+                (float)light.Intensity,
+                Enum.IsDefined(light.Attenuation) ? (SceneLightAttenuation)(int)light.Attenuation : SceneLightAttenuation.None,
+                light.UseAttenuationLimits,
+                (float)light.AttenuationStartLimit,
+                (float)light.AttenuationEndLimit,
+                (float)light.HotspotAngle,
+                (float)light.FalloffAngle));
+
+            if (light.CastShadows)
+                AddIssue(context, light, light, DxfLoadIssueKind.StyleDegraded,
+                    "LIGHT shadow settings were read, but shadow rendering is not supported.");
+
+            return true;
         }
 
         private static string? HandleOf(Entity? entity) =>

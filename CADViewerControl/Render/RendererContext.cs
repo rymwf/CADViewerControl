@@ -199,7 +199,11 @@ namespace CadViewer3D.Render
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
-                pipeline.ApplyMaterial(hasMaterial, batch.Key.RenderKey.MaterialColor);
+                pipeline.ApplyMaterial(
+                    hasMaterial,
+                    batch.Key.RenderKey.MaterialColor,
+                    batch.Key.RenderKey.MaterialSpecularColor,
+                    batch.Key.RenderKey.MaterialGloss);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
@@ -260,7 +264,11 @@ namespace CadViewer3D.Render
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
-                pipeline.ApplyMaterial(hasMaterial, batch.Key.RenderKey.MaterialColor);
+                pipeline.ApplyMaterial(
+                    hasMaterial,
+                    batch.Key.RenderKey.MaterialColor,
+                    batch.Key.RenderKey.MaterialSpecularColor,
+                    batch.Key.RenderKey.MaterialGloss);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);

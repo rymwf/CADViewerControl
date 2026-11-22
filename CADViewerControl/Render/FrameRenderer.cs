@@ -35,6 +35,12 @@ namespace CadViewer3D.Render
             // OpenGL context is current, before using its frustum and uniform buffer.
             camera.UploadToGPU();
             camera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
+            if (descriptor.LightingModel == LightingModel.Material)
+            {
+                var cameraWorld = camera.LocalTransform.GetMatrix() * camera.ParentTransform.GetMatrix();
+                scene.Resources.UpdateLighting(scene.Data, cameraWorld);
+                scene.Resources.BindLightingBuffer();
+            }
             renderer.Pipelines.ApplyDescriptor(descriptor);
 
             var frustum = camera.Frustum;
