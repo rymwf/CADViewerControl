@@ -7,6 +7,7 @@ using ACadSharp.XData;
 using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
+using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using CSMath;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
@@ -251,6 +252,8 @@ public sealed class HatchLoadingTests : IDisposable
         var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
             mesh => mesh.primitiveType == PrimitiveType.Triangles &&
                     mesh.EntityRanges.Any(range => range.Entity.Handle == clone.Handle.ToString("X")));
+        Assert.True(gradientMesh.RenderState.IsAnnotationFill);
+        Assert.Equal(GeometryEdgePolicy.Suppress, gradientMesh.RenderState.EdgePolicy);
         Assert.InRange(gradientMesh.RenderState.TextureIndex, 0, scene.ImageTextures.Count - 1);
         var texture = scene.ImageTextures[gradientMesh.RenderState.TextureIndex];
         Assert.Equal(256, texture.Width);

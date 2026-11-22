@@ -126,10 +126,12 @@ namespace CadViewer3D.Load
                     color: gradientTextureIndex >= 0
                         ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(hatch.Layer, hatch.Transparency))
                         : gradientFallbackColor,
+                    keepFilledInWireframe: true,
                     context: context,
                     textureIndex: gradientTextureIndex,
                     textureBounds: gradientTextureIndex >= 0 ? BoundsOf(triangles) : null,
-                    useHatchGradientUv: gradientTextureIndex >= 0);
+                    useHatchGradientUv: gradientTextureIndex >= 0,
+                    generateMeshEdges: false);
             }
 
             if (!hatch.IsSolid && !isGradient)

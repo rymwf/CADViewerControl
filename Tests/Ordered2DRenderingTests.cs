@@ -447,7 +447,7 @@ public sealed class Ordered2DRenderingTests
                 renderer,
                 camera,
                 renderScene,
-                OpaqueStyle,
+                VisualStyleCatalog.Get(VisualStyle.Wireframe),
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(backgroundR, backgroundG, backgroundB));
 
