@@ -14,7 +14,9 @@ namespace CadViewer3D.Load
             uint SecondColor,
             double Shift,
             double CenteredPosition,
-            double MaximumOffsetFraction);
+            double MaximumOffsetFraction,
+            double RadialStartTangent,
+            double RadialEndTangent);
 
         private static bool TryGetHatchGradientTexture(
             SceneGraph scene,
@@ -50,7 +52,9 @@ namespace CadViewer3D.Load
                 second,
                 gradient.Shift,
                 shiftOptions.CenteredPosition,
-                shiftOptions.MaximumOffsetFraction);
+                shiftOptions.MaximumOffsetFraction,
+                shiftOptions.RadialStartTangent,
+                shiftOptions.RadialEndTangent);
             if (context.HatchGradientTextureIndexes.TryGetValue(key, out textureIndex))
             {
                 unsupported = string.Empty;
@@ -97,7 +101,12 @@ namespace CadViewer3D.Load
                     // A unit hemisphere has z = sqrt(1 - x^2 - y^2).
                     // INVSPHERICAL reverses that surface value.
                     var surface = Math.Sqrt(1 - squaredRadius);
-                    var amount = profile == "HEMISPHERICAL" ? surface : 1 - surface;
+                    var radialProgress = 1 - surface;
+                    var easedProgress = EvaluateRadialHermite(
+                        radialProgress,
+                        shiftOptions.RadialStartTangent,
+                        shiftOptions.RadialEndTangent);
+                    var amount = profile == "HEMISPHERICAL" ? 1 - easedProgress : easedProgress;
                     var offset = (y * HatchGradientTextureSize + x) * 4;
                     pixels[offset] = Interpolate(first.R, second.R, amount);
                     pixels[offset + 1] = Interpolate(first.G, second.G, amount);
@@ -107,6 +116,17 @@ namespace CadViewer3D.Load
             }
 
             return pixels;
+        }
+
+        private static double EvaluateRadialHermite(double progress, double startTangent, double endTangent)
+        {
+            var t = Math.Clamp(progress, 0, 1);
+            var tSquared = t * t;
+            var tCubed = tSquared * t;
+            var h10 = tCubed - 2 * tSquared + t;
+            var h01 = -2 * tCubed + 3 * tSquared;
+            var h11 = tCubed - tSquared;
+            return Math.Clamp(h10 * startTangent + h01 + h11 * endTangent, 0, 1);
         }
 
         private static byte Interpolate(byte start, byte end, double amount) =>

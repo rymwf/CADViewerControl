@@ -56,7 +56,7 @@ $$
 - `CenteredPosition`：未偏移时的中心，默认 `0.5`；
 - `MaximumOffsetFraction`：完全偏移时的最大归一化偏移，默认 `0.45`。
 
-当前公式为：
+偏移中心公式为：
 
 $$
 d=MaximumOffsetFraction\times s
@@ -76,7 +76,9 @@ $$
 
     viewer.GradientShiftOptions = new HatchGradientShiftOptions(
         centeredPosition: 0.5,
-        maximumOffsetFraction: 0.45);
+        maximumOffsetFraction: 0.45,
+        radialStartTangent: 2.25,
+        radialEndTangent: 0);
 
 该偏移比例是可配置近似值。Autodesk 公开文档只说明 `461` 在未偏移定义和偏移定义之间插值，并说明方向向左上，没有公开这里的数值位移公式。
 
@@ -103,32 +105,48 @@ $$
 
 因此中心 \(r=0\) 时 \(z=1\)，边缘 \(r=1\) 时 \(z=0\)。
 
-颜色使用两个停靠点 \(C_0\)、\(C_1\) 插值：
+令从中心向边缘的径向进度为 \(p=1-z\)。当前实现先用三次 Hermite 曲线将径向进度映射为颜色进度：
 
 $$
-C(t)=(1-t)C_0+tC_1
+H(p)=h_{10}(p)m_0+h_{01}(p)+h_{11}(p)m_1
 $$
 
-当前实现按 RGB 字节通道分别计算并四舍五入：
+其中：
 
 $$
-channel=round(channel_0+(channel_1-channel_0)\times t)
+h_{10}(p)=p^3-2p^2+p,\quad
+h_{01}(p)=-2p^3+3p^2,\quad
+h_{11}(p)=p^3-p^2
+$$
+
+默认切线为 \(m_0=2.25\)、\(m_1=0\)，因此：
+
+$$
+H(p)=2.25p-1.5p^2+0.25p^3
 $$
 
 两种已实现的径向类型对应关系如下：
 
 | 类型 | 插值参数 \(t\) | 中心颜色 | 边缘颜色 |
 | --- | --- | --- | --- |
-| `HEMISPHERICAL` | \(t=z\) | `C1` | `C0` |
-| `INVSPHERICAL` | \(t=1-z\) | `C0` | `C1` |
+| `HEMISPHERICAL` | \(t=1-H(p)\) | `C1` | `C0` |
+| `INVSPHERICAL` | \(t=H(p)\) | `C0` | `C1` |
 
-对 `#BD9`（`INVSPHERICAL`，`C0=#4C5F99`，`C1=#F4D143`）：
+颜色仍按 RGB 字节通道线性插值并四舍五入：
 
 $$
-t(r)=1-\sqrt{1-r^2}
+channel=round(channel_0+(channel_1-channel_0)\times t)
 $$
 
-所以中心为深蓝色，边缘逐渐变为黄色。该曲线在中心处斜率为 0，接近边缘时斜率增大，因此视觉上会出现“中心过渡慢、边缘过渡快”的效果。这是半球面公式的直接结果。
+`RadialStartTangent` 和 `RadialEndTangent` 可通过 `HatchGradientShiftOptions` 配置。切线必须非负，且和不超过 `3`，以保持曲线单调。较大的起始切线会让中心附近颜色更早变化；结束切线为零会让边缘平缓到达末端颜色。
+
+对于由中心颜色向边缘颜色过渡的径向类型：
+
+$$
+t(r)=H(p),\qquad p=1-\sqrt{1-r^2}
+$$
+
+其中 `C0` 表示中心颜色，`C1` 表示边缘颜色。默认 Hermite 曲线会增强中心附近的颜色变化，并平缓边缘过渡。曲线参数可调，但当前默认值尚未通过 AutoCAD 对照确认。
 
 实现位置：[DXFLoader.HatchGradient.cs](../CADViewerControl/Load/DXFLoader.HatchGradient.cs) 的 `GenerateHatchGradientPixels`。
 
@@ -138,7 +156,7 @@ $$
 2. 缺少两个有效颜色停靠点、停靠点位置不是 `0`/`1`，或参数非法时，使用纯色降级。
 3. 当前径向纹理生成没有应用 DXF `460` 角度；径向公式本身是旋转对称的，但偏移中心和后续角度语义仍需进一步核对。
 4. 纹理颜色按 sRGB 字节值直接插值，没有转换到线性光颜色空间。
-5. 当前偏移公式和半球面公式都没有通过 AutoCAD 像素级对照；测试验证的是数据读取、纹理生成、偏移配置、缓存隔离和渲染趋势。
+5. 当前偏移、半球面和 Hermite 颜色曲线都没有通过 AutoCAD 像素级对照；测试验证的是数据读取、纹理生成、配置参数、缓存隔离和渲染趋势。
 
 ## 官方依据
 

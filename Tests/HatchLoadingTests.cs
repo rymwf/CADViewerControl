@@ -300,6 +300,48 @@ public sealed class HatchLoadingTests : IDisposable
         AssertColorNear(Pixel(centeredTexture.Pixels, centeredTexture.Width, 128, 128), 0x4C5F99, 3);
     }
 
+    [Fact]
+    public void InvertedSphericalGradientUsesConfiguredHermiteTangentsForRadialColorProgress()
+    {
+        Assert.NotNull(typeof(HatchGradientShiftOptions).GetConstructor([typeof(double), typeof(double)]));
+        var hatch = GradientHatch("INVSPHERICAL", centered: true);
+        var drawing = Save(hatch);
+        var linear = DXFLoader.Load(
+            drawing,
+            gradientShiftOptions: new HatchGradientShiftOptions(
+                centeredPosition: 0.5,
+                maximumOffsetFraction: 0.45,
+                radialStartTangent: 1,
+                radialEndTangent: 1));
+        var eased = DXFLoader.Load(drawing);
+        using var linearScene = Assert.IsType<Scene>(linear.Scene);
+        using var easedScene = Assert.IsType<Scene>(eased.Scene);
+        var linearTexture = Assert.Single(linearScene.ImageTextures);
+        var easedTexture = Assert.Single(easedScene.ImageTextures);
+
+        const int sampleX = 192;
+        const int sampleY = 128;
+        var px = (sampleX + 0.5) * (2.0 / linearTexture.Width) - 1;
+        var py = (sampleY + 0.5) * (2.0 / linearTexture.Height) - 1;
+        var surface = Math.Sqrt(1 - Math.Min(1, px * px + py * py));
+        var radialProgress = 1 - surface;
+        var expectedAmount = 2.25 * radialProgress - 1.5 * radialProgress * radialProgress +
+                             0.25 * radialProgress * radialProgress * radialProgress;
+        var expectedRed = (int)Math.Round(76 + (176 - 76) * expectedAmount, MidpointRounding.AwayFromZero);
+        var linearRed = (byte)(Pixel(linearTexture.Pixels, linearTexture.Width, sampleX, sampleY) >> 16);
+        var easedRed = (byte)(Pixel(easedTexture.Pixels, easedTexture.Width, sampleX, sampleY) >> 16);
+        Assert.Equal(expectedRed, easedRed);
+        Assert.True(easedRed > linearRed + 5,
+            $"The configured center tangent should advance the color transition; linear red={linearRed}, eased red={easedRed}.");
+        Assert.InRange((byte)(Pixel(easedTexture.Pixels, easedTexture.Width, 128, 128) >> 16), (byte)76, (byte)78);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new HatchGradientShiftOptions(
+                centeredPosition: 0.5,
+                maximumOffsetFraction: 0.45,
+                radialStartTangent: 2,
+                radialEndTangent: 1.1));
+    }
+
     private static uint Pixel(byte[] rgba, int width, int x, int y)
     {
         var index = (y * width + x) * 4;

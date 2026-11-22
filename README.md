@@ -43,7 +43,9 @@ Use a pattern library that matches the drawing's units. File paths are searched 
 ```csharp
 viewer.GradientShiftOptions = new HatchGradientShiftOptions(
     centeredPosition: 0.5,
-    maximumOffsetFraction: 0.45);
+    maximumOffsetFraction: 0.45,
+    radialStartTangent: 2.25,
+    radialEndTangent: 0);
 await viewer.LoadDxfAsync(drawingPath);
 ```
 

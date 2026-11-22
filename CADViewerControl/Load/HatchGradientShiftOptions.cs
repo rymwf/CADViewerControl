@@ -1,14 +1,15 @@
 namespace CadViewer3D.Load
 {
     /// <summary>
-    /// Controls the normalized center offset used to render shifted radial HATCH gradients.
+    /// Controls radial HATCH gradient placement and color-transition shaping.
     /// </summary>
     /// <remarks>
     /// For group code 461 value <c>shift</c>, the center is placed at
     /// <c>(CenteredPosition - MaximumOffsetFraction * shift, CenteredPosition + MaximumOffsetFraction * shift)</c>
     /// in the texture's normalized coordinates. The defaults use the configurable approximation
     /// <c>0.5 - 0.45 * shift</c> on X and mirror that offset upward on Y. This rendering formula
-    /// has not been verified against AutoCAD.
+    /// has not been verified against AutoCAD. Radial color progress is mapped through a cubic
+    /// Hermite curve using the configured start and end tangents.
     /// </remarks>
     public sealed class HatchGradientShiftOptions
     {
@@ -21,9 +22,30 @@ namespace CadViewer3D.Load
         /// <summary>The maximum normalized offset on each axis when the DXF shift is one.</summary>
         public double MaximumOffsetFraction { get; }
 
+        /// <summary>
+        /// The cubic Hermite tangent at the gradient center, measured against normalized
+        /// center-to-edge progress. The default is 2.25.
+        /// </summary>
+        public double RadialStartTangent { get; }
+
+        /// <summary>
+        /// The cubic Hermite tangent at the gradient edge. The default is zero, smoothing the
+        /// color transition as it reaches the outer stop.
+        /// </summary>
+        public double RadialEndTangent { get; }
+
         public HatchGradientShiftOptions(
             double centeredPosition = 0.5,
             double maximumOffsetFraction = 0.45)
+            : this(centeredPosition, maximumOffsetFraction, 2.25, 0)
+        {
+        }
+
+        public HatchGradientShiftOptions(
+            double centeredPosition,
+            double maximumOffsetFraction,
+            double radialStartTangent,
+            double radialEndTangent)
         {
             if (!double.IsFinite(centeredPosition) || centeredPosition < 0 || centeredPosition > 1)
                 throw new ArgumentOutOfRangeException(nameof(centeredPosition), centeredPosition,
@@ -37,8 +59,18 @@ namespace CadViewer3D.Load
                     $"The maximum offset fraction must be between zero and {maximumAllowedOffset} for the selected center position.");
             }
 
+            if (!double.IsFinite(radialStartTangent) || radialStartTangent < 0 ||
+                !double.IsFinite(radialEndTangent) || radialEndTangent < 0 ||
+                radialStartTangent + radialEndTangent > 3)
+            {
+                throw new ArgumentOutOfRangeException(nameof(radialStartTangent),
+                    "Radial Hermite tangents must be finite, nonnegative, and sum to at most three.");
+            }
+
             CenteredPosition = centeredPosition;
             MaximumOffsetFraction = maximumOffsetFraction;
+            RadialStartTangent = radialStartTangent;
+            RadialEndTangent = radialEndTangent;
         }
     }
 }
