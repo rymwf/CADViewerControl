@@ -1,54 +1,151 @@
-# Support Entities
+# CADViewerControl
 
-- [ ] 3dFace
-- [x] ArArc
-- [x] Circle
-- [x] Dimensions (aligned, linear, radial, diametric, 3 point angular, 2 line angular, arc length, and ordinate)
-- [x] Ellipse
-- [x] Hatch (solid fill, line patterns, hemispherical and inverted-spherical gradient fills)
-- [ ] Image
-- [x] Insert (block references and attributes; dynamic blocks are not supported)
-- [x] Leader (LEADER and MULTILEADER line paths, doglegs, default arrowheads, and embedded MTEXT annotations)
-- [x] Line
-- [ ] LwPolyline (light weight polyline)
-- [ ] Mesh
-- [ ] MLine
-- [ ] ~~MText~~
-- [x] Point (uses DXF $PDMODE/$PDSIZE marker styles)
-- [ ] Polyline (Polyline2D, Polyline3D, PolyfaceMesh, and PolygonMesh)
-- [ ] Ray
-- [ ] Shape
-- [ ] Solid
-- [ ] ~~Spline~~
-- [x] Text
-- [ ] Tolerance
-- [ ] Trace
-- [ ] Underlay (DGN, DWF, and PDF underlays)
-- [ ] Wipeout
-- [ ] XLine (aka construction line)
+可嵌入的 WPF DXF 浏览控件：解析 AutoCAD 2000–2018 图纸，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
 
-## External hatch patterns
+目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；详细 API 备忘见 [CADViewer.md](CADViewer.md)。
 
-The viewer uses a HATCH entity's embedded line definitions when they are present. To resolve a predefined or custom pattern with no embedded definition, set `HatchPatternFiles` before loading the drawing:
+## 特性
+
+- 加载 DXF（同步 `LoadDxf` / 异步 `LoadDxfAsync`，支持拖放）
+- OpenGL 实时渲染（OpenTK + GLWpfControl）
+- AutoCAD 风格视觉样式（二维线框、真实、概念、着色、X 射线等）
+- 图层显隐、实体拾取与属性快照
+- 自适应绘图网格、导航指南针、正交/透视切换
+- 块参照、标注、HATCH（图案与部分渐变）、SHX 文本等常见实体
+- 加载诊断：`DxfLoadResult` / `Issues` 报告降级与缺失资源
+
+## 要求
+
+- Windows
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- 支持 OpenGL 4.5 的显卡驱动
+
+## 快速开始
+
+### 克隆与构建
+
+本仓库通过 Git submodule 引用 [ACadSharp](https://github.com/DomCR/ACadSharp) 作为 DXF 解析库：
+
+```bash
+git clone --recurse-submodules https://github.com/rymwf/CADViewerControl.git
+cd CADViewerControl
+dotnet build CADViewerControl.sln
+```
+
+若已克隆但未拉取 submodule：
+
+```bash
+git submodule update --init --recursive
+```
+
+### 运行 Demo
+
+```bash
+dotnet run --project Demo
+```
+
+在 Demo 中打开 `.dxf`，可切换视觉样式、图层树、实体属性与网格显示。
+
+### 嵌入宿主应用
+
+1. 引用 `CADViewerControl` 项目（或程序集）
+2. 在 XAML 中声明控件并初始化
+
+```xml
+xmlns:cad="clr-namespace:CadViewer3D;assembly=CADViewerControl"
+
+<cad:CADViewerControl x:Name="Viewer" />
+```
+
+```csharp
+Viewer.Init();
+var result = await Viewer.LoadDxfAsync(@"C:\drawings\sample.dxf");
+if (result.Status != DxfLoadStatus.Success)
+{
+    // 查看 result.Issues 了解降级/失败原因
+}
+```
+
+常用 API：`ShowAllLayers` / `SetLayerVisibility`、`SelectEntity` / `SelectionChanged`、`CenterAndFitContent`、`ResetView`、`ZoomIn` / `ZoomOut`、`ToggleProjection`。完整列表见 [CADViewer.md](CADViewer.md)。
+
+## 支持的实体
+
+| 实体 | 状态 |
+| --- | --- |
+| 3dFace | |
+| Arc | ✅ |
+| Circle | ✅ |
+| Dimensions（对齐、线性、径向、直径、三点角、两边角、弧长、坐标） | ✅ |
+| Ellipse | ✅ |
+| Hatch（实体填充、线型图案、半球/倒半球渐变） | ✅ |
+| Image | |
+| Insert（块参照与属性；不支持动态块） | ✅ |
+| Leader / Multileader（路径、dogleg、默认箭头、内嵌 MTEXT） | ✅ |
+| Line | ✅ |
+| LwPolyline | |
+| Mesh | |
+| MLine | |
+| MText | 划掉 / 未完成 |
+| Point（`$PDMODE` / `$PDSIZE`） | ✅ |
+| Polyline（2D/3D、多面网格、多边形网格） | |
+| Ray | |
+| Shape | |
+| Solid | |
+| Spline | 划掉 / 未完成 |
+| Text | ✅ |
+| Tolerance | |
+| Trace | |
+| Underlay（DGN / DWF / PDF） | |
+| Wipeout | |
+| XLine | |
+
+## Hatch 图案与渐变
+
+HATCH 优先使用实体内嵌线定义。若预定义/自定义图案无内嵌定义，可在加载前设置 `HatchPatternFiles`：
 
 ```csharp
 viewer.HatchPatternFiles = [@"C:\CadSupport\acadiso.pat", "project-patterns.pat"];
 await viewer.LoadDxfAsync(drawingPath);
 ```
 
-Use a pattern library that matches the drawing's units. File paths are searched in the configured order for a case-insensitive pattern name match. Relative paths start at the DXF directory. The same setting applies to `LoadDxf` and `LoadDxfAsync`; it is empty by default. Unresolved or invalid patterns are listed in `DxfLoadResult.Issues` with the hatch handle.
+- 按配置顺序、不区分大小写匹配图案名；相对路径相对 DXF 所在目录
+- 默认列表为空；无法解析的图案会写入 `DxfLoadResult.Issues`（含 hatch handle）
+- 请使用与图纸单位匹配的 PAT 库
 
-`HEMISPHERICAL` and `INVSPHERICAL` gradients use a generated texture from the HATCH color stops. Shifted gradients use the configurable normalized center formula `x = center - maxOffset * shift`, `y = center + maxOffset * shift`; defaults are `center = 0.5` and `maxOffset = 0.45`.
+`HEMISPHERICAL` / `INVSPHERICAL` 渐变由颜色停靠点生成纹理。带偏移的渐变使用可配置的归一化中心公式（近似，尚未与 AutoCAD 对照验证；非零 shift 会报告 `StyleDegraded`）。其他渐变族回退为实体填充。
 
-```csharp
-viewer.GradientShiftOptions = new HatchGradientShiftOptions(
-    centeredPosition: 0.5,
-    maximumOffsetFraction: 0.45,
-    radialStartTangent: 2.25,
-    radialEndTangent: 0);
-await viewer.LoadDxfAsync(drawingPath);
+公式与推导见 [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md)。
+
+## 仓库结构
+
+```
+CADViewerControl/     # WPF 控件库（解析、场景、渲染、宿主 API）
+Demo/                 # 示例宿主应用
+Tests/                # 单元 / 集成测试
+ACadSharp/            # submodule：DXF/DWG 解析
+docs/                 # DXF 行为与渲染说明
+CADViewer.md          # 公开 API 备忘
 ```
 
-The shifted placement is an approximation and has not been verified against AutoCAD, so nonzero shifts are reported as `StyleDegraded`. Other gradient families fall back to a solid fill and report the unsupported family.
+## 文档
 
-计算过程和公式见 [DXF HATCH 渐变填充实现公式](docs/dxf-hatch-gradient-formulas.md)。
+| 文档 | 内容 |
+| --- | --- |
+| [CADViewer.md](CADViewer.md) | 公开 API、线程模型、加载流程 |
+| [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
+| [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
+| [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
+
+显示行为以 **AutoCAD** 为对照标准；未经验证的行为会在文档或加载诊断中标明。
+
+## 依赖
+
+| 组件 | 用途 |
+| --- | --- |
+| [ACadSharp](https://github.com/DomCR/ACadSharp) | DXF 文档解析 |
+| [OpenTK](https://opentk.net/) / [OpenTK.GLWpfControl](https://www.nuget.org/packages/OpenTK.GLWpfControl) | OpenGL 与 WPF 集成 |
+| [LibTessDotNet](https://github.com/speps/LibTessDotNet) | 多边形三角化 |
+
+## 许可
+
+`ACadSharp` submodule 遵循其上游 [MIT License](ACadSharp/LICENSE)。本仓库根目录尚未单独声明许可证；使用或分发前请自行确认适用条款。

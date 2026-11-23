@@ -219,7 +219,7 @@ namespace CadViewer3D
             var settings = new GLWpfControlSettings
             {
                 MajorVersion = 4,
-                MinorVersion = 6,
+                MinorVersion = 5,
                 // 4x MSAA via GLWpfControl's DXGI interop FBO; ignored when SupportsMSAA is false.
                 Samples = 4,
             };

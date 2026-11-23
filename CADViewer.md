@@ -168,7 +168,7 @@ flowchart TD
 
 ## 渲染流程
 
-控件基于 OpenTK / OpenGL 4.6，通过 `GLWpfControl` 嵌入 WPF。每帧由宿主 `Render` 事件驱动，经 `FrameRenderer` 按视觉样式拆成多个 Pass 提交到 GPU。
+控件基于 OpenTK / OpenGL 4.5，通过 `GLWpfControl` 嵌入 WPF。每帧由宿主 `Render` 事件驱动，经 `FrameRenderer` 按视觉样式拆成多个 Pass 提交到 GPU。
 
 ### 总览
 
