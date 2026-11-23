@@ -111,6 +111,17 @@ namespace CadViewer3D
             }
         }
 
+        /// <summary>Current adaptive minor and major grid spacing, in drawing units.</summary>
+        public GridSpacingInfo CurrentGridSpacing
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                var scale = GridScale.ForCamera(mainCamera);
+                return new GridSpacingInfo(scale.MinorStep, scale.MajorStep);
+            }
+        }
+
         /// <summary>Viewport visual style (AutoCAD-like: wireframe, shaded, realistic, x-ray, …).</summary>
         public VisualStyle VisualStyle
         {

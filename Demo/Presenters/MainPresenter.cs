@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows;
@@ -38,8 +39,11 @@ namespace Demo.Presenters
         private string _loadStatusText = "就绪";
         private string _entityStatsText = "图层 — · 实体 —";
         private string _fpsText = "FPS: 0";
+        private string _gridSpacingText = string.Empty;
         private bool _showGrid = true;
         private bool _isOrtho = true;
+        private GridSpacingInfo? _lastDisplayedGridSpacing;
+        private bool? _lastDisplayedGridVisibility;
         private string _selectedVisualStyleOption = StyleTwoDWireframe;
         private ViewerEntityDetails? _selectedEntityDetails;
         private bool _syncingTreeSelection;
@@ -72,6 +76,7 @@ namespace Demo.Presenters
             EntityTree = new ObservableCollection<EntityLayerNode>();
             _viewer.SelectionChanged += OnViewerSelectionChanged;
             UpdateProjectionText();
+            UpdateGridSpacingText();
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
@@ -164,6 +169,12 @@ namespace Demo.Presenters
             private set => SetField(ref _fpsText, value);
         }
 
+        public string GridSpacingText
+        {
+            get => _gridSpacingText;
+            private set => SetField(ref _gridSpacingText, value);
+        }
+
         public bool ShowGrid
         {
             get => _showGrid;
@@ -233,6 +244,7 @@ namespace Demo.Presenters
             }
 
             SyncProjectionFromViewer();
+            UpdateGridSpacingText();
             SyncEntityTreeLayerVisibility();
 
             var result = _viewer.LastDxfLoadResult;
@@ -630,6 +642,30 @@ namespace Demo.Presenters
         private void UpdateProjectionText()
         {
             ProjectionText = _isOrtho ? "正交" : "透视";
+        }
+
+        private void UpdateGridSpacingText()
+        {
+            if (!_viewer.ShowGrid)
+            {
+                if (_lastDisplayedGridVisibility == false)
+                    return;
+
+                _lastDisplayedGridVisibility = false;
+                _lastDisplayedGridSpacing = null;
+                GridSpacingText = "网格关闭";
+                return;
+            }
+
+            var spacing = _viewer.CurrentGridSpacing;
+            if (_lastDisplayedGridVisibility == true && _lastDisplayedGridSpacing == spacing)
+                return;
+
+            _lastDisplayedGridVisibility = true;
+            _lastDisplayedGridSpacing = spacing;
+            var minor = spacing.MinorStep.ToString("G6", CultureInfo.CurrentCulture);
+            var major = spacing.MajorStep.ToString("G6", CultureInfo.CurrentCulture);
+            GridSpacingText = $"网格: {minor} / {major}";
         }
 
         private static string ToStyleOption(VisualStyle style) => style switch

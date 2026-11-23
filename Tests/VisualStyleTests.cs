@@ -3,6 +3,7 @@ using CadViewer3D.Mathematics;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using Demo.Presenters;
+using System.Globalization;
 using OpenTK.Graphics.OpenGL;
 using System.Runtime.ExceptionServices;
 using System.Threading;
@@ -77,9 +78,32 @@ public sealed class VisualStyleTests
         {
             var viewer = new ViewerControl();
             var presenter = new MainPresenter(viewer);
+            var gridTextUpdates = 0;
+            presenter.PropertyChanged += (_, eventArgs) =>
+            {
+                if (eventArgs.PropertyName == nameof(MainPresenter.GridSpacingText))
+                    gridTextUpdates++;
+            };
+
+            string ExpectedGridText()
+            {
+                var spacing = viewer.CurrentGridSpacing;
+                return $"网格: {spacing.MinorStep.ToString("G6", CultureInfo.CurrentCulture)} / {spacing.MajorStep.ToString("G6", CultureInfo.CurrentCulture)}";
+            }
 
             Assert.Equal(VisualStyle.TwoDWireframe, viewer.VisualStyle);
             Assert.Equal(MainPresenter.StyleTwoDWireframe, presenter.SelectedVisualStyleOption);
+            Assert.Equal(ExpectedGridText(), presenter.GridSpacingText);
+
+            presenter.ShowGrid = false;
+            presenter.OnRenderTick(TimeSpan.Zero);
+            Assert.Equal("网格关闭", presenter.GridSpacingText);
+
+            presenter.ShowGrid = true;
+            presenter.OnRenderTick(TimeSpan.Zero);
+            Assert.Equal(ExpectedGridText(), presenter.GridSpacingText);
+            presenter.OnRenderTick(TimeSpan.Zero);
+            Assert.Equal(2, gridTextUpdates);
 
             presenter.SelectedVisualStyleOption = MainPresenter.StyleShaded;
             presenter.SelectedVisualStyleOption = "unknown";

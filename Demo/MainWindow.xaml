@@ -63,6 +63,10 @@
                 <TextBlock Text="{Binding ProjectionText}"/>
             </StatusBarItem>
             <Separator/>
+            <StatusBarItem ToolTip="次网格间距 / 主网格间距（图形单位）">
+                <TextBlock Text="{Binding GridSpacingText}"/>
+            </StatusBarItem>
+            <Separator/>
             <StatusBarItem>
                 <TextBlock Text="{Binding EntityStatsText}"
                            Cursor="Hand"
