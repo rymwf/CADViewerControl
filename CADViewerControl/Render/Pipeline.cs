@@ -1462,6 +1462,13 @@ void main()
 
     class GraphicsPipelineGrid3D : GraphicsPipeline
     {
+        private int _minorStepLocation = int.MinValue;
+        private int _majorStepLocation = int.MinValue;
+        private int _minorColorLocation = int.MinValue;
+        private int _majorColorLocation = int.MinValue;
+        private int _xAxisColorLocation = int.MinValue;
+        private int _yAxisColorLocation = int.MinValue;
+
         private static readonly string VertexShaderSource =
             @"#version 450
 uniform UBOCamera {
@@ -1474,6 +1481,7 @@ uniform UBOCamera {
     int _isOrtho;
     float _orthoScale;
 };
+
 vec3 UnprojectPoint(float x, float y, float z) {
     vec4 unprojectedPoint =  _viewProjInv * vec4(x, y, z, 1.0);
     return unprojectedPoint.xyz / unprojectedPoint.w;
@@ -1509,25 +1517,17 @@ uniform UBOCamera {
     float _orthoScale;
 };
 
-vec4 grid(vec3 fragPos3D, float scale) {
-    vec2 coord = fragPos3D.xy * scale; // use the scale variable to set the distance between the lines
-    vec2 derivative = fwidth(coord);
-    vec2 grid = abs(fract(coord - 0.5) - 0.5) / derivative;
-    float line = min(grid.x, grid.y);
-    float minimumz = min(derivative.y, 1);
-    float minimumx = min(derivative.x, 1);
+uniform float uGridMinorStep;
+uniform float uGridMajorStep;
+uniform vec3 uGridMinorColor;
+uniform vec3 uGridMajorColor;
+uniform vec3 uGridXAxisColor;
+uniform vec3 uGridYAxisColor;
 
-    vec4 color = vec4(0.2, 0.2, 0.2, 1.0 - min(line, 1.0));
-
-    // y axis
-    float cx=1.*minimumx;
-    float cz=1.*minimumz;
-    if(coord.x > -cx && coord.x < cx)
-        color.y = 1.0;
-    // x axis
-    if(coord.y > -cz && coord.y < cz)
-        color.x = 1.0;
-    return color;
+float gridLineAlpha(vec2 coord) {
+    vec2 derivative = max(fwidth(coord), vec2(1e-6));
+    vec2 lineDistance = abs(fract(coord - 0.5) - 0.5) / derivative;
+    return 1.0 - min(min(lineDistance.x, lineDistance.y), 1.0);
 }
 
 float computeDepth(vec3 pos) {
@@ -1557,14 +1557,30 @@ void main() {
     float linearDepth = computeLinearDepth(fragPos3D);
     float fading = max(0, (0.5 - linearDepth));
 
-    float c=1.;
-    if(_isOrtho==1)
-        c=.02/(floor(_orthoScale)+1);
-    else
-        c=0.1/abs(floor(_eyePos.z*0.01)+.1);
+    float minorPixelSpacing = 1.0 / max(
+        max(fwidth(fragPos3D.x / uGridMinorStep), fwidth(fragPos3D.y / uGridMinorStep)),
+        1e-6);
+    float minorDensityFade = smoothstep(2.5, 6.0, minorPixelSpacing);
+    float majorDensityFade = smoothstep(2.0, 5.0, minorPixelSpacing * 5.0);
+    float minorAlpha = gridLineAlpha(fragPos3D.xy / uGridMinorStep) * minorDensityFade;
+    float majorAlpha = gridLineAlpha(fragPos3D.xy / uGridMajorStep) * majorDensityFade;
+    float axisXAlpha = 1.0 - min(abs(fragPos3D.y) / max(fwidth(fragPos3D.y) * 1.5, 1e-6), 1.0);
+    float axisYAlpha = 1.0 - min(abs(fragPos3D.x) / max(fwidth(fragPos3D.x) * 1.5, 1e-6), 1.0);
 
-    fragColor = grid(fragPos3D, c);//  + grid(fragPos3D, 1);// * float(t > 0);
-    fragColor.a *= fading;
+    vec3 color = mix(uGridMinorColor, uGridMajorColor, smoothstep(0.05, 0.6, majorAlpha));
+    float alpha = max(minorAlpha * 0.22, majorAlpha * 0.52);
+
+    // AutoCAD-style colored WCS axes: X is red, Y is green.
+    if (axisXAlpha > 0.0) {
+        color = mix(color, uGridXAxisColor, axisXAlpha);
+        alpha = max(alpha, axisXAlpha * 0.8);
+    }
+    if (axisYAlpha > 0.0) {
+        color = mix(color, uGridYAxisColor, axisYAlpha);
+        alpha = max(alpha, axisYAlpha * 0.8);
+    }
+
+    fragColor = vec4(color, alpha * fading);
 
     if (fragColor.a <= 0.01) discard;
 }
@@ -1575,6 +1591,34 @@ void main() {
             ShaderType[] shaderTypes = new ShaderType[] { ShaderType.VertexShader, ShaderType.FragmentShader };
             string[] shaderCodes = new string[] { VertexShaderSource, FragmentShaderSource };
             Program = CreateProgram(shaderTypes, shaderCodes);
+        }
+
+        public void ApplyGridStyle(GridScale scale, GridPalette palette)
+        {
+            if (_minorStepLocation == int.MinValue)
+            {
+                _minorStepLocation = GL.GetUniformLocation(Program, "uGridMinorStep");
+                _majorStepLocation = GL.GetUniformLocation(Program, "uGridMajorStep");
+                _minorColorLocation = GL.GetUniformLocation(Program, "uGridMinorColor");
+                _majorColorLocation = GL.GetUniformLocation(Program, "uGridMajorColor");
+                _xAxisColorLocation = GL.GetUniformLocation(Program, "uGridXAxisColor");
+                _yAxisColorLocation = GL.GetUniformLocation(Program, "uGridYAxisColor");
+            }
+
+            if (_minorStepLocation >= 0)
+                GL.Uniform1(_minorStepLocation, scale.MinorStep);
+            if (_majorStepLocation >= 0)
+                GL.Uniform1(_majorStepLocation, scale.MajorStep);
+            ApplyColor(_minorColorLocation, palette.Minor);
+            ApplyColor(_majorColorLocation, palette.Major);
+            ApplyColor(_xAxisColorLocation, palette.XAxis);
+            ApplyColor(_yAxisColorLocation, palette.YAxis);
+        }
+
+        private static void ApplyColor(int location, OpenTK.Mathematics.Vector3 color)
+        {
+            if (location >= 0)
+                GL.Uniform3(location, color.X, color.Y, color.Z);
         }
     }
 }

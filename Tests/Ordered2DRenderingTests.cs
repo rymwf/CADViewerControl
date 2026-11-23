@@ -1001,6 +1001,92 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Fact]
+    public void AdaptiveGridUsesMajorLinesAndCanBeDisabled()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(400, 400);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "grid-occluder", -2f, -2f, 2f, 2f, 1f, 0xFF00C800u, false, null);
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = 400,
+            Height = 400,
+            IsOrtho = true,
+            OrthoScale = 1f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 400, 400);
+        GL.Enable(EnableCap.Blend);
+        GL.BlendFuncSeparate(
+            BlendingFactorSrc.SrcAlpha,
+            BlendingFactorDest.OneMinusSrcAlpha,
+            BlendingFactorSrc.One,
+            BlendingFactorDest.OneMinusSrcAlpha);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthFunc(DepthFunction.Lequal);
+        GL.DepthMask(true);
+
+        var background = System.Windows.Media.Color.FromRgb(33, 40, 48);
+        try
+        {
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                OpaqueStyle,
+                showGrid: true,
+                background);
+            var minor = ReadPixel(210, 210);
+            var major = ReadPixel(250, 210);
+
+            Assert.True(major[0] > minor[0] + 10,
+                $"Major grid should be brighter than minor grid. Minor=({minor[0]}, {minor[1]}, {minor[2]}), major=({major[0]}, {major[1]}, {major[2]}).");
+            var xAxis = ReadPixel(230, 200);
+            var yAxis = ReadPixel(200, 230);
+            Assert.True(xAxis[0] > xAxis[1] + 15,
+                $"The WCS X axis should be red. Got ({xAxis[0]}, {xAxis[1]}, {xAxis[2]}).");
+            Assert.True(yAxis[1] > yAxis[0] + 15,
+                $"The WCS Y axis should be green. Got ({yAxis[0]}, {yAxis[1]}, {yAxis[2]}).");
+            AssertPixel(ReadPixel(200, 200), 0, 200, 0,
+                "Foreground geometry should occlude the grid at z=0.");
+
+            var lightBackground = System.Windows.Media.Color.FromRgb(245, 245, 245);
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                OpaqueStyle,
+                showGrid: true,
+                lightBackground);
+            var lightGrid = ReadPixel(210, 210);
+            Assert.True(lightGrid[0] < lightBackground.R - 5,
+                $"Grid should remain visible on a light viewport. Got ({lightGrid[0]}, {lightGrid[1]}, {lightGrid[2]}).");
+
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                OpaqueStyle,
+                showGrid: false,
+                background);
+            AssertPixel(ReadPixel(210, 210), background.R, background.G, background.B,
+                "Disabling the grid should leave the empty viewport at its background color.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            scene.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
     private static void AddQuad(
         Scene scene,
         ViewerLayer layer,

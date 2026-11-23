@@ -58,7 +58,9 @@ namespace CadViewer3D.Render
             if (showGrid)
             {
                 GL.DepthMask(false);
-                renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>().Bind(descriptor);
+                var grid = renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>();
+                grid.Bind(descriptor);
+                grid.ApplyGridStyle(GridScale.ForCamera(camera), GridPalette.ForBackground(backgroundColor));
                 GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
                 GL.DepthMask(true);
             }
