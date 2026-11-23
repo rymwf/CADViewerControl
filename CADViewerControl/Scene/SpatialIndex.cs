@@ -168,6 +168,26 @@ namespace CadViewer3D.Scene
         internal int FirstCommand { get; set; }
     }
 
+    /// <summary>
+    /// One planar entity range (plus optional mesh-edge follow-up) sorted once at index build.
+    /// Per-frame ordered collection filters this table without re-sorting.
+    /// </summary>
+    internal sealed class OrderedPlanarEntry
+    {
+        internal required int ChunkId { get; init; }
+        internal required Layer Layer { get; init; }
+        internal required SceneEntity Entity { get; init; }
+        internal required DrawBatchKey GeometryKey { get; init; }
+        internal required bool UsesIndices { get; init; }
+        internal required AABB Bounds { get; init; }
+        internal required bool BoundsFinite { get; init; }
+        internal ChunkDrawArraysCommand ArrayCommand { get; init; }
+        internal ChunkDrawElementsCommand ElementCommand { get; init; }
+        internal bool HasEdgeCommand { get; init; }
+        internal DrawBatchKey EdgeKey { get; init; }
+        internal ChunkDrawElementsCommand EdgeCommand { get; init; }
+    }
+
     internal readonly record struct DrawBatchKey(
         GeometryRenderKey RenderKey,
         PrimitiveType PrimitiveType,
@@ -309,15 +329,25 @@ namespace CadViewer3D.Scene
         private readonly List<SpatialChunk> chunks = [];
         private readonly List<SpatialChunk> visibleChunks = [];
         private readonly HashSet<Layer> activeLayers = new(ReferenceEqualityComparer.Instance);
+        private readonly List<OrderedPlanarEntry> orderedPlanarEntries = [];
+        private readonly List<OrderedDrawBatch> fullOrderedBatches = [];
+        private readonly List<ChunkDrawArraysCommand> fullOrderedArrayCommands = [];
+        private readonly List<ChunkDrawElementsCommand> fullOrderedElementCommands = [];
         private Dictionary<int, SceneGeometry> geometryById = [];
         private Dictionary<int, Layer> layerByGeometryId = [];
         private int[] visibleChunkGeneration = [];
+        private bool[] visibleChunkFlags = [];
         private int generation;
         private int root = -1;
+        private ViewFrustum? cachedOrderedFrustum;
+        private int cachedOrderedLayerGeneration = int.MinValue;
+        private bool orderedCacheValid;
 
         private SceneSpatialIndex() { }
 
         internal IReadOnlyList<SpatialChunk> Chunks => chunks;
+        internal bool HasOrderedPlanarEntities => orderedPlanarEntries.Count > 0;
+        internal int OrderedPlanarEntryCount => orderedPlanarEntries.Count;
 
         internal static SceneSpatialIndex Build(
             IReadOnlyList<Layer> layers,
@@ -348,7 +378,9 @@ namespace CadViewer3D.Scene
             }
 
             index.visibleChunkGeneration = new int[index.chunks.Count];
+            index.visibleChunkFlags = new bool[index.chunks.Count];
             index.BuildChunkBatches(layers);
+            index.BuildOrderedPlanarEntries(layers);
             return index;
         }
 
@@ -358,6 +390,15 @@ namespace CadViewer3D.Scene
             foreach (var chunk in chunks)
                 chunk.ClearDrawData();
             BuildChunkBatches(layers);
+            BuildOrderedPlanarEntries(layers);
+            InvalidateOrderedCache();
+        }
+
+        internal void InvalidateOrderedCache()
+        {
+            orderedCacheValid = false;
+            cachedOrderedFrustum = null;
+            cachedOrderedLayerGeneration = int.MinValue;
         }
 
         internal void CollectVisibleBatches(
@@ -415,17 +456,34 @@ namespace CadViewer3D.Scene
         /// <summary>
         /// Collects planar entity ranges in DXF order while retaining the same BVH
         /// chunk culling used by the depth-rendered geometry path.
+        /// Filters the pre-sorted planar table; does not re-sort.
         /// </summary>
-        internal void CollectVisibleOrderedBatches(
+        /// <returns>True when output command lists changed and need a GPU upload.</returns>
+        internal bool CollectVisibleOrderedBatches(
             ViewFrustum frustum,
             IReadOnlyList<Layer> currentLayers,
             List<OrderedDrawBatch> output,
             List<ChunkDrawArraysCommand> arrayCommands,
             List<ChunkDrawElementsCommand> elementCommands)
         {
+            var layerGeneration = LayerVisibilityGeneration(currentLayers);
+            if (orderedCacheValid &&
+                cachedOrderedFrustum is { } previousFrustum &&
+                previousFrustum.Equals(frustum) &&
+                layerGeneration == cachedOrderedLayerGeneration)
+                return false;
+
             output.Clear();
             arrayCommands.Clear();
             elementCommands.Clear();
+            if (orderedPlanarEntries.Count == 0)
+            {
+                cachedOrderedFrustum = frustum;
+                cachedOrderedLayerGeneration = layerGeneration;
+                orderedCacheValid = true;
+                return true;
+            }
+
             visibleChunks.Clear();
             activeLayers.Clear();
             foreach (var layer in currentLayers)
@@ -453,13 +511,142 @@ namespace CadViewer3D.Scene
                         MarkVisible(chunk);
             }
 
-            var orderedRanges = new List<(SceneGeometry Geometry, Layer Layer, EntityGeometryRange Range, EntityDrawOrderKey Key, int RangeOrder)>();
-            foreach (var chunk in visibleChunks)
-            foreach (var geometryId in chunk.GeometryIds)
+            var allChunksVisible = visibleChunks.Count == chunks.Count;
+            // Every layer Enable && !Frozen ⇒ fit-view can reuse the prebuilt full buffer.
+            var allLayersActive = activeLayers.Count == currentLayers.Count;
+            if (allChunksVisible && allLayersActive)
             {
-                if (!geometryById.TryGetValue(geometryId, out var geometry) ||
-                    !layerByGeometryId.TryGetValue(geometryId, out var layer) ||
-                    !activeLayers.Contains(layer) || geometry.EntityRanges.Count == 0)
+                CopyOrderedCommands(fullOrderedBatches, fullOrderedArrayCommands, fullOrderedElementCommands,
+                    output, arrayCommands, elementCommands);
+            }
+            else
+            {
+                Array.Clear(visibleChunkFlags);
+                foreach (var chunk in visibleChunks)
+                    visibleChunkFlags[chunk.Id] = true;
+
+                EmitFilteredOrderedCommands(
+                    frustum,
+                    requireChunkFlag: true,
+                    output,
+                    arrayCommands,
+                    elementCommands);
+            }
+
+            cachedOrderedFrustum = frustum;
+            cachedOrderedLayerGeneration = layerGeneration;
+            orderedCacheValid = true;
+            return true;
+        }
+
+        private void EmitFilteredOrderedCommands(
+            ViewFrustum frustum,
+            bool requireChunkFlag,
+            List<OrderedDrawBatch> output,
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands)
+        {
+            OrderedDrawBatch? currentBatch = null;
+            foreach (var entry in orderedPlanarEntries)
+            {
+                if (!entry.Entity.Visible || !activeLayers.Contains(entry.Layer))
+                    continue;
+                if (requireChunkFlag && !visibleChunkFlags[entry.ChunkId])
+                    continue;
+                if (frustum.IsValid && entry.BoundsFinite && !frustum.Intersects(entry.Bounds))
+                    continue;
+
+                if (entry.UsesIndices)
+                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, elementCommands.Count,
+                        () => elementCommands.Add(entry.ElementCommand));
+                else
+                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, arrayCommands.Count,
+                        () => arrayCommands.Add(entry.ArrayCommand));
+
+                if (!entry.HasEdgeCommand)
+                    continue;
+
+                AppendOrderedCommand(ref currentBatch, entry.EdgeKey, entry.Layer, output, elementCommands.Count,
+                    () => elementCommands.Add(entry.EdgeCommand));
+            }
+
+            FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
+        }
+
+        private static void AppendOrderedCommand(
+            ref OrderedDrawBatch? currentBatch,
+            DrawBatchKey key,
+            Layer layer,
+            List<OrderedDrawBatch> output,
+            int firstCommand,
+            Action appendCommand)
+        {
+            if (currentBatch == null || currentBatch.Key != key || !ReferenceEquals(currentBatch.Layer, layer))
+            {
+                currentBatch = new OrderedDrawBatch
+                {
+                    Layer = layer,
+                    Key = key,
+                    FirstCommand = firstCommand
+                };
+                output.Add(currentBatch);
+            }
+
+            appendCommand();
+            currentBatch.CommandCount++;
+        }
+
+        private static void FinalizeOrderedBatchOffsets(List<OrderedDrawBatch> output, int arrayCommandCount)
+        {
+            var arrayBytes = arrayCommandCount * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            foreach (var batch in output)
+            {
+                batch.CommandOffsetBytes = batch.Key.UsesIndices
+                    ? arrayBytes + batch.FirstCommand * Unsafe.SizeOf<ChunkDrawElementsCommand>()
+                    : batch.FirstCommand * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            }
+        }
+
+        private static void CopyOrderedCommands(
+            List<OrderedDrawBatch> sourceBatches,
+            List<ChunkDrawArraysCommand> sourceArrays,
+            List<ChunkDrawElementsCommand> sourceElements,
+            List<OrderedDrawBatch> output,
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands)
+        {
+            // Share the prebuilt batch objects; callers must not mutate offsets/counts.
+            output.AddRange(sourceBatches);
+            arrayCommands.AddRange(sourceArrays);
+            elementCommands.AddRange(sourceElements);
+        }
+
+        private void BuildOrderedPlanarEntries(IReadOnlyList<Layer> layers)
+        {
+            _ = layers;
+            orderedPlanarEntries.Clear();
+            fullOrderedBatches.Clear();
+            fullOrderedArrayCommands.Clear();
+            fullOrderedElementCommands.Clear();
+            var geometryChunkIds = new Dictionary<int, int>(geometryById.Count);
+            foreach (var chunk in chunks)
+            foreach (var geometryId in chunk.GeometryIds)
+                geometryChunkIds[geometryId] = chunk.Id;
+
+            var pending = new List<(
+                SceneGeometry Geometry,
+                Layer Layer,
+                EntityGeometryRange Range,
+                EntityDrawOrderKey Key,
+                int RangeOrder,
+                int ChunkId)>();
+
+            foreach (var pair in geometryById)
+            {
+                var geometry = pair.Value;
+                if (geometry.EntityRanges.Count == 0 ||
+                    !layerByGeometryId.TryGetValue(geometry.Id, out var layer) ||
+                    !geometryChunkIds.TryGetValue(geometry.Id, out var chunkId))
                     continue;
 
                 for (var rangeIndex = 0; rangeIndex < geometry.EntityRanges.Count; rangeIndex++)
@@ -467,16 +654,14 @@ namespace CadViewer3D.Scene
                     var range = geometry.EntityRanges[rangeIndex];
                     if (!range.IsVisible || !range.IsPlanar2D || range.DrawOrderKey is not { } drawOrderKey)
                         continue;
-                    if (frustum.IsValid && HasFiniteBounds(range.Bounds) && !frustum.Intersects(range.Bounds))
-                        continue;
                     if (range.IndexCount == 0 && range.VertexCount == 0)
                         continue;
 
-                    orderedRanges.Add((geometry, layer, range, drawOrderKey, rangeIndex));
+                    pending.Add((geometry, layer, range, drawOrderKey, rangeIndex, chunkId));
                 }
             }
 
-            orderedRanges.Sort((left, right) =>
+            pending.Sort(static (left, right) =>
             {
                 var compare = left.Key.CompareTo(right.Key);
                 if (compare == 0)
@@ -486,84 +671,112 @@ namespace CadViewer3D.Scene
                 return compare;
             });
 
-            OrderedDrawBatch? currentBatch = null;
-            void AddOrderedCommand(DrawBatchKey key, Layer layer, Action appendCommand)
-            {
-                if (currentBatch == null || currentBatch.Key != key)
-                {
-                    currentBatch = new OrderedDrawBatch
-                    {
-                        Layer = layer,
-                        Key = key,
-                        FirstCommand = key.UsesIndices ? elementCommands.Count : arrayCommands.Count
-                    };
-                    output.Add(currentBatch);
-                }
-
-                appendCommand();
-                currentBatch.CommandCount++;
-            }
-
-            foreach (var item in orderedRanges)
+            orderedPlanarEntries.Capacity = Math.Max(orderedPlanarEntries.Capacity, pending.Count);
+            foreach (var item in pending)
             {
                 var usesIndices = item.Range.IndexCount > 0;
-                var key = new DrawBatchKey(
+                var geometryKey = new DrawBatchKey(
                     item.Geometry.RenderState.CreateBatchKey(item.Layer),
                     item.Geometry.primitiveType,
                     usesIndices);
-
-                if (usesIndices)
+                var hasEdgeCommand = item.Geometry.HasMeshEdges &&
+                                     item.Geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Generate;
+                DrawBatchKey edgeKey = default;
+                ChunkDrawElementsCommand edgeCommand = default;
+                if (hasEdgeCommand)
                 {
-                    AddOrderedCommand(key, item.Layer, () => elementCommands.Add(new ChunkDrawElementsCommand
+                    edgeKey = new DrawBatchKey(
+                        item.Geometry.RenderState.CreateBatchKey(item.Layer) with
+                        {
+                            TextureIndex = -1,
+                            Role = GeometryRenderRole.Standard,
+                            PointMarkerStyle = PointMarkerStyle.Native
+                        },
+                        PrimitiveType.Lines,
+                        true,
+                        DrawBatchKind.MeshEdges);
+                    edgeCommand = new ChunkDrawElementsCommand
                     {
-                        IndexCount = item.Range.IndexCount,
+                        IndexCount = item.Geometry.edgeIndexCount,
                         InstanceCount = item.Geometry.instanceCount,
-                        FirstIndex = item.Geometry.firstIndex + item.Range.FirstIndex,
+                        FirstIndex = item.Geometry.edgeFirstIndex,
                         VertexOffset = item.Geometry.vertexOffset,
                         FirstInstance = item.Geometry.firstInstance
-                    }));
-                }
-                else
-                {
-                    AddOrderedCommand(key, item.Layer, () => arrayCommands.Add(new ChunkDrawArraysCommand
-                    {
-                        VertexCount = item.Range.VertexCount,
-                        InstanceCount = item.Geometry.instanceCount,
-                        FirstVertex = (uint)item.Geometry.vertexOffset + item.Range.FirstVertex,
-                        FirstInstance = item.Geometry.firstInstance
-                    }));
+                    };
                 }
 
-                if (!item.Geometry.HasMeshEdges || item.Geometry.RenderState.EdgePolicy != GeometryEdgePolicy.Generate)
+                orderedPlanarEntries.Add(new OrderedPlanarEntry
+                {
+                    ChunkId = item.ChunkId,
+                    Layer = item.Layer,
+                    Entity = item.Range.Entity,
+                    GeometryKey = geometryKey,
+                    UsesIndices = usesIndices,
+                    Bounds = item.Range.Bounds,
+                    BoundsFinite = HasFiniteBounds(item.Range.Bounds),
+                    ArrayCommand = usesIndices
+                        ? default
+                        : new ChunkDrawArraysCommand
+                        {
+                            VertexCount = item.Range.VertexCount,
+                            InstanceCount = item.Geometry.instanceCount,
+                            FirstVertex = (uint)item.Geometry.vertexOffset + item.Range.FirstVertex,
+                            FirstInstance = item.Geometry.firstInstance
+                        },
+                    ElementCommand = usesIndices
+                        ? new ChunkDrawElementsCommand
+                        {
+                            IndexCount = item.Range.IndexCount,
+                            InstanceCount = item.Geometry.instanceCount,
+                            FirstIndex = item.Geometry.firstIndex + item.Range.FirstIndex,
+                            VertexOffset = item.Geometry.vertexOffset,
+                            FirstInstance = item.Geometry.firstInstance
+                        }
+                        : default,
+                    HasEdgeCommand = hasEdgeCommand,
+                    EdgeKey = edgeKey,
+                    EdgeCommand = edgeCommand
+                });
+            }
+
+            BuildFullOrderedCommandBuffers();
+        }
+
+        private void BuildFullOrderedCommandBuffers()
+        {
+            fullOrderedBatches.Clear();
+            fullOrderedArrayCommands.Clear();
+            fullOrderedElementCommands.Clear();
+            OrderedDrawBatch? currentBatch = null;
+            foreach (var entry in orderedPlanarEntries)
+            {
+                if (entry.UsesIndices)
+                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                        fullOrderedElementCommands.Count, () => fullOrderedElementCommands.Add(entry.ElementCommand));
+                else
+                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                        fullOrderedArrayCommands.Count, () => fullOrderedArrayCommands.Add(entry.ArrayCommand));
+
+                if (!entry.HasEdgeCommand)
                     continue;
 
-                var edgeKey = new DrawBatchKey(
-                    item.Geometry.RenderState.CreateBatchKey(item.Layer) with
-                    {
-                        TextureIndex = -1,
-                        Role = GeometryRenderRole.Standard,
-                        PointMarkerStyle = PointMarkerStyle.Native
-                    },
-                    PrimitiveType.Lines,
-                    true,
-                    DrawBatchKind.MeshEdges);
-                AddOrderedCommand(edgeKey, item.Layer, () => elementCommands.Add(new ChunkDrawElementsCommand
-                {
-                    IndexCount = item.Geometry.edgeIndexCount,
-                    InstanceCount = item.Geometry.instanceCount,
-                    FirstIndex = item.Geometry.edgeFirstIndex,
-                    VertexOffset = item.Geometry.vertexOffset,
-                    FirstInstance = item.Geometry.firstInstance
-                }));
+                AppendOrderedCommand(ref currentBatch, entry.EdgeKey, entry.Layer, fullOrderedBatches,
+                    fullOrderedElementCommands.Count, () => fullOrderedElementCommands.Add(entry.EdgeCommand));
             }
 
-            var arrayBytes = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
-            foreach (var batch in output)
+            FinalizeOrderedBatchOffsets(fullOrderedBatches, fullOrderedArrayCommands.Count);
+        }
+
+        private static int LayerVisibilityGeneration(IReadOnlyList<Layer> layers)
+        {
+            var hash = layers.Count;
+            foreach (var layer in layers)
             {
-                batch.CommandOffsetBytes = batch.Key.UsesIndices
-                    ? arrayBytes + batch.FirstCommand * Unsafe.SizeOf<ChunkDrawElementsCommand>()
-                    : batch.FirstCommand * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+                hash = hash * 31 + (layer.Enable ? 1 : 0);
+                hash = hash * 31 + (layer.Frozen ? 1 : 0);
+                hash = hash * 31 + RuntimeHelpers.GetHashCode(layer);
             }
+            return hash;
         }
 
         internal void CollectRayCandidates(

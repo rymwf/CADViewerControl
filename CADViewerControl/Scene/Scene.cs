@@ -60,6 +60,7 @@ namespace CadViewer3D.Scene
         }
         internal bool HasTransparentMaterials => hasTransparentMaterials;
         internal bool HasWipeouts => hasWipeouts;
+        internal bool HasOrderedPlanarEntities => spatialIndex?.HasOrderedPlanarEntities == true;
         internal int LastVisibleChunkCount { get; private set; }
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }

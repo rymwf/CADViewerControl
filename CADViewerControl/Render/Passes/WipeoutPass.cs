@@ -15,11 +15,7 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor descriptor,
             uint maskColor)
         {
-            var hasOrderedEntities = scene.Data.Layers
-                .SelectMany(layer => layer.Drawables)
-                .Any(mesh => mesh.EntityRanges.Any(range =>
-                    range.IsVisible && range.IsPlanar2D && range.DrawOrderKey != null));
-            if (!scene.Data.HasWipeouts && !hasOrderedEntities)
+            if (!scene.Data.HasWipeouts && !scene.HasOrderedPlanarEntities)
                 return;
 
             var orderedBatches = scene.CollectVisibleOrderedBatches(frustum);
@@ -34,6 +30,9 @@ namespace CadViewer3D.Render.Passes
             GL.GetInteger(GetPName.BlendSrcAlpha, out var previousBlendSourceAlpha);
             GL.GetInteger(GetPName.BlendDstAlpha, out var previousBlendDestinationAlpha);
             GL.GetBoolean(GetPName.DepthWritemask, out var previousDepthWriteMask);
+
+            // Reused across run submissions so dense ordered frames do not allocate per batch.
+            var runBatches = new List<OrderedDrawBatch>(Math.Min(orderedBatches.Count, 64));
 
             try
             {
@@ -62,73 +61,52 @@ namespace CadViewer3D.Render.Passes
                     SketchyEnabled = false,
                     ShowUcsIcon = false,
                 };
-                var maskDescriptorActive = false;
-                foreach (var batch in orderedBatches)
+
+                var hasTransparentMaterials = scene.Data.HasTransparentMaterials;
+                for (var start = 0; start < orderedBatches.Count;)
                 {
-                    var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges ||
-                                      batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshEdge;
-                    if (isMeshEdges && descriptor.EdgeMode == EdgeMode.Off)
+                    var lead = orderedBatches[start];
+                    if (!TryClassifyBatch(lead, descriptor, hasTransparentMaterials, out var leadKind))
+                    {
+                        start++;
                         continue;
-
-                    var isWipeout = batch.Key.RenderKey.Role == GeometryRenderRole.Wipeout;
-                    if (isWipeout != maskDescriptorActive)
-                    {
-                        renderer.Pipelines.ApplyDescriptor(isWipeout ? maskDescriptor : descriptor);
-                        maskDescriptorActive = isWipeout;
                     }
 
-                    if (!isWipeout && !isMeshEdges && descriptor.FaceMode == FaceMode.None &&
-                        (batch.Key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan) &&
-                        batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
-                        continue;
-
-                    if (isWipeout)
+                    runBatches.Clear();
+                    runBatches.Add(lead);
+                    var end = start + 1;
+                    while (end < orderedBatches.Count)
                     {
-                        GL.Enable(EnableCap.Blend);
-                        GL.BlendFuncSeparate(
-                            BlendingFactorSrc.SrcAlpha,
-                            BlendingFactorDest.OneMinusSrcAlpha,
-                            BlendingFactorSrc.One,
-                            BlendingFactorDest.OneMinusSrcAlpha);
-                    }
-                    else
-                    {
-                        var blendMaterial = !isMeshEdges && descriptor.LightingModel == LightingModel.Material &&
-                                            descriptor.FaceOpacity >= 0.999f && scene.Data.HasTransparentMaterials &&
-                                            batch.Key.RenderKey.HasMaterial;
-                        if (blendMaterial)
-                        {
-                            GL.BlendFuncSeparate(
-                                BlendingFactorSrc.SrcAlpha,
-                                BlendingFactorDest.OneMinusSrcAlpha,
-                                BlendingFactorSrc.One,
-                                BlendingFactorDest.OneMinusSrcAlpha);
-                            GL.Enable(EnableCap.Blend);
-                        }
-                        else
-                        {
-                            GL.BlendFuncSeparate(
-                                (BlendingFactorSrc)previousBlendSourceRgb,
-                                (BlendingFactorDest)previousBlendDestinationRgb,
-                                (BlendingFactorSrc)previousBlendSourceAlpha,
-                                (BlendingFactorDest)previousBlendDestinationAlpha);
-                            if (blendWasEnabled)
-                                GL.Enable(EnableCap.Blend);
-                            else
-                                GL.Disable(EnableCap.Blend);
-                        }
+                        var next = orderedBatches[end];
+                        if (!TryClassifyBatch(next, descriptor, hasTransparentMaterials, out var nextKind) ||
+                            nextKind != leadKind)
+                            break;
+                        runBatches.Add(next);
+                        end++;
                     }
 
-                    if (isMeshEdges)
+                    ApplyRunState(
+                        renderer,
+                        scene,
+                        descriptor,
+                        maskDescriptor,
+                        leadKind,
+                        blendWasEnabled,
+                        previousBlendSourceRgb,
+                        previousBlendDestinationRgb,
+                        previousBlendSourceAlpha,
+                        previousBlendDestinationAlpha);
+
+                    if (leadKind == OrderedRunKind.MeshEdges)
                     {
                         var width = descriptor.ShowLineweightAndLinetype ? 1f : descriptor.SketchyEnabled ? 2f : 1f;
                         LineRasterState.SetWidth(width);
                         try
                         {
                             if (descriptor.FaceOpacity >= 0.999f)
-                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch }));
+                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, runBatches));
                             else
-                                SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch });
+                                SceneRenderer.DrawOrdered2D(renderer, scene, runBatches);
                         }
                         finally
                         {
@@ -137,8 +115,10 @@ namespace CadViewer3D.Render.Passes
                     }
                     else
                     {
-                        SceneRenderer.DrawOrdered2D(renderer, scene, new[] { batch });
+                        SceneRenderer.DrawOrdered2D(renderer, scene, runBatches);
                     }
+
+                    start = end;
                 }
             }
             finally
@@ -156,6 +136,133 @@ namespace CadViewer3D.Render.Passes
                 if (!depthWasEnabled)
                     GL.Disable(EnableCap.DepthTest);
             }
+        }
+
+        private enum OrderedRunKind : byte
+        {
+            Geometry = 0,
+            Wipeout = 1,
+            MeshEdges = 2,
+            MaterialBlend = 3,
+        }
+
+        private static bool TryClassifyBatch(
+            OrderedDrawBatch batch,
+            VisualStyleDescriptor descriptor,
+            bool hasTransparentMaterials,
+            out OrderedRunKind kind)
+        {
+            var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges ||
+                              batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshEdge;
+            if (isMeshEdges)
+            {
+                if (descriptor.EdgeMode == EdgeMode.Off)
+                {
+                    kind = default;
+                    return false;
+                }
+
+                kind = OrderedRunKind.MeshEdges;
+                return true;
+            }
+
+            var isWipeout = batch.Key.RenderKey.Role == GeometryRenderRole.Wipeout;
+            if (isWipeout)
+            {
+                kind = OrderedRunKind.Wipeout;
+                return true;
+            }
+
+            if (descriptor.FaceMode == FaceMode.None &&
+                (batch.Key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan) &&
+                batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
+            {
+                kind = default;
+                return false;
+            }
+
+            var blendMaterial = hasTransparentMaterials &&
+                                descriptor.LightingModel == LightingModel.Material &&
+                                descriptor.FaceOpacity >= 0.999f &&
+                                batch.Key.RenderKey.HasMaterial;
+            kind = blendMaterial ? OrderedRunKind.MaterialBlend : OrderedRunKind.Geometry;
+            return true;
+        }
+
+        private static void ApplyRunState(
+            RendererContext renderer,
+            RenderScene scene,
+            VisualStyleDescriptor descriptor,
+            VisualStyleDescriptor maskDescriptor,
+            OrderedRunKind kind,
+            bool blendWasEnabled,
+            int previousBlendSourceRgb,
+            int previousBlendDestinationRgb,
+            int previousBlendSourceAlpha,
+            int previousBlendDestinationAlpha)
+        {
+            switch (kind)
+            {
+                case OrderedRunKind.Wipeout:
+                    renderer.Pipelines.ApplyDescriptor(maskDescriptor);
+                    GL.Enable(EnableCap.Blend);
+                    GL.BlendFuncSeparate(
+                        BlendingFactorSrc.SrcAlpha,
+                        BlendingFactorDest.OneMinusSrcAlpha,
+                        BlendingFactorSrc.One,
+                        BlendingFactorDest.OneMinusSrcAlpha);
+                    break;
+
+                case OrderedRunKind.MaterialBlend:
+                    renderer.Pipelines.ApplyDescriptor(descriptor);
+                    if (scene.Data.HasTransparentMaterials)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
+                    break;
+
+                default:
+                    renderer.Pipelines.ApplyDescriptor(descriptor);
+                    RestoreBlend(
+                        blendWasEnabled,
+                        previousBlendSourceRgb,
+                        previousBlendDestinationRgb,
+                        previousBlendSourceAlpha,
+                        previousBlendDestinationAlpha);
+                    break;
+            }
+        }
+
+        private static void RestoreBlend(
+            bool blendWasEnabled,
+            int previousBlendSourceRgb,
+            int previousBlendDestinationRgb,
+            int previousBlendSourceAlpha,
+            int previousBlendDestinationAlpha)
+        {
+            GL.BlendFuncSeparate(
+                (BlendingFactorSrc)previousBlendSourceRgb,
+                (BlendingFactorDest)previousBlendDestinationRgb,
+                (BlendingFactorSrc)previousBlendSourceAlpha,
+                (BlendingFactorDest)previousBlendDestinationAlpha);
+            if (blendWasEnabled)
+                GL.Enable(EnableCap.Blend);
+            else
+                GL.Disable(EnableCap.Blend);
         }
 
         internal static int[] UpdateWipeoutInstanceColors(SceneData scene, uint maskColor)

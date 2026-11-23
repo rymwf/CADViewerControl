@@ -23,8 +23,8 @@ namespace CadViewer3D.Render.Passes
 
             if (descriptor.FaceMode == FaceMode.None)
             {
-                // Wireframe / Hidden: CAD curves as native lines. Skip blend so thin
-                // coverage does not darken into the transparent/black clear color.
+                // Wireframe / Hidden: non-planar CAD curves as native lines. Planar ordered
+                // geometry is submitted only by WipeoutPass so draw order stays intact.
                 // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
                 LineRasterState.SetWidth(1f);
                 LineRasterState.DrawWithLequalDepth(() =>
@@ -33,6 +33,8 @@ namespace CadViewer3D.Render.Passes
                 LineRasterState.SetWidth(1f);
 
                 // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
+                // Planar annotation fills are omitted from chunk batches and drawn by WipeoutPass;
+                // this pass still covers any non-planar annotation geometry.
                 DrawFilledAnnotations(renderer, scene, frustum, descriptor);
                 return;
             }
@@ -57,6 +59,7 @@ namespace CadViewer3D.Render.Passes
             }
 
             // Style-affected geometry only; annotation fills are drawn stably below.
+            // Planar ordered ranges are omitted from chunk batches and drawn solely by WipeoutPass.
             LineRasterState.DrawWithLequalDepth(() =>
                 scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
                 {

@@ -80,6 +80,8 @@ namespace CadViewer3D.Render
         internal SceneData Data { get; }
         internal SceneGpuResources Resources { get; }
         internal uint? WipeoutMaskColor { get; set; }
+        /// <summary>Visible ordered array+element commands from the last ordered collect.</summary>
+        internal int LastOrderedCommandCount { get; private set; }
 
         internal RenderScene(SceneData data, SceneGpuResources resources)
         {
@@ -105,23 +107,29 @@ namespace CadViewer3D.Render
         {
             if (Data.SpatialIndex is { } spatialIndex)
             {
-                spatialIndex.CollectVisibleOrderedBatches(
+                var commandsChanged = spatialIndex.CollectVisibleOrderedBatches(
                     frustum,
                     Data.Layers,
                     orderedDrawBatches,
                     orderedArrayCommands,
                     orderedElementCommands);
-                Resources.UploadOrderedDrawCommands(orderedArrayCommands, orderedElementCommands);
+                LastOrderedCommandCount = orderedArrayCommands.Count + orderedElementCommands.Count;
+                if (commandsChanged)
+                    Resources.UploadOrderedDrawCommands(orderedArrayCommands, orderedElementCommands);
             }
             else
             {
                 orderedDrawBatches.Clear();
                 orderedArrayCommands.Clear();
                 orderedElementCommands.Clear();
+                LastOrderedCommandCount = 0;
             }
 
             return orderedDrawBatches;
         }
+
+        internal bool HasOrderedPlanarEntities =>
+            Data.SpatialIndex?.HasOrderedPlanarEntities == true;
 
         internal void UpdateInfiniteLineGeometry(ViewFrustum frustum)
         {
@@ -161,6 +169,12 @@ namespace CadViewer3D.Render
 
     internal static class SceneRenderer
     {
+        /// <summary>
+        /// Above this many visible ordered commands, skip screen-space WideLine expansion for the
+        /// frame so dense overview draws stay interactive. Zoomed views fall back under the budget.
+        /// </summary>
+        internal const int WideLineCommandBudget = 50_000;
+
         internal static void Draw(
             RendererContext renderer,
             RenderScene renderScene,
@@ -174,6 +188,7 @@ namespace CadViewer3D.Render
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
             var submitted = 0;
+            var widenLines = AllowWideLines(pipelines.ActiveDescriptor, renderScene.LastOrderedCommandCount);
 
             foreach (var batch in batches)
             {
@@ -185,7 +200,6 @@ namespace CadViewer3D.Render
                     ? batch.Key.RenderKey.MaterialTextureIndex
                     : batch.Key.RenderKey.TextureIndex;
                 var textureHandle = resources.GetTextureHandle(textureIndex);
-                var widenLines = pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true;
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
                     batch.Key.PrimitiveType,
@@ -243,6 +257,7 @@ namespace CadViewer3D.Render
             var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
             GraphicsPipeline? boundPipeline = null;
             var submitted = 0;
+            var widenLines = AllowWideLines(pipelines.ActiveDescriptor, renderScene.LastOrderedCommandCount);
 
             foreach (var batch in batches)
             {
@@ -255,7 +270,7 @@ namespace CadViewer3D.Render
                     batch.Key.RenderKey.LineType,
                     batch.Key.PrimitiveType,
                     textureHandle != 0,
-                    pipelines.ActiveDescriptor?.ShowLineweightAndLinetype == true,
+                    widenLines,
                     batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
@@ -296,6 +311,10 @@ namespace CadViewer3D.Render
 
             scene.RecordSubmittedBatchCount(submitted);
         }
+
+        private static bool AllowWideLines(VisualStyleDescriptor? descriptor, int orderedCommandCount) =>
+            descriptor?.ShowLineweightAndLinetype == true &&
+            orderedCommandCount <= WideLineCommandBudget;
 
         private static bool IsMaterialBatch(DrawBatchKey key, VisualStyleDescriptor? descriptor) =>
             key.Kind == DrawBatchKind.Geometry &&
