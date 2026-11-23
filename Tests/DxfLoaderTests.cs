@@ -3261,7 +3261,7 @@ public sealed class DxfLoaderTests
             Assert.Equal(12u, geometry.indexCount);
             Assert.Equal(14u, geometry.edgeIndexCount);
             Assert.True(scene.Indices.Skip((int)geometry.firstIndex).Take(6)
-                .SequenceEqual(new ushort[] { 0, 1, 3, 0, 3, 2 }));
+                .SequenceEqual(new ushort[] { 0, 2, 3, 0, 3, 1 }));
             Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene.AABB.Min);
             Assert.Equal(new OpenTK.Mathematics.Vector3(10, 10, 0), outcome.Scene.AABB.Max);
             scene.Dispose();
@@ -3391,7 +3391,7 @@ public sealed class DxfLoaderTests
             Assert.Equal(12u, geometry.indexCount);
             Assert.Equal(14u, geometry.edgeIndexCount);
             Assert.True(scene.Indices.Skip((int)geometry.firstIndex).Take(6)
-                .SequenceEqual(new ushort[] { 0, 1, 3, 0, 3, 2 }));
+                .SequenceEqual(new ushort[] { 0, 2, 3, 0, 3, 1 }));
             Assert.DoesNotContain(points, point => Nearly(point, -10, -10, 0));
             Assert.DoesNotContain(points, point => Nearly(point, 20, 20, 0));
             scene.Dispose();
@@ -6334,7 +6334,7 @@ public sealed class DxfLoaderTests
         Assert.Equal(1026u, fittedSurface.indexCount);
         Assert.Equal(740u, fittedSurface.edgeIndexCount);
         Assert.True(outcome.Scene.Indices.Skip((int)fittedSurface.firstIndex).Take(6)
-            .SequenceEqual(new ushort[] { 0, 1, 11, 0, 11, 10 }));
+            .SequenceEqual(new ushort[] { 0, 10, 11, 0, 11, 1 }));
         Assert.DoesNotContain(EntityPoints(outcome.Scene, "1A66"), point => Nearly(point, 300, -420, 20));
 
         var lineTypes = new[] { OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, OpenTK.Graphics.OpenGL.PrimitiveType.Lines };

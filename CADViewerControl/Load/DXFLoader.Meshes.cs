@@ -380,11 +380,13 @@ namespace CadViewer3D.Load
                 for (var column = 0; column < columnCells; column++)
                 {
                     var nextColumn = (column + 1) % columns;
+                    // Walk +M then +N so the right-hand normal faces the side of
+                    // increasing M×N (for the common XY grid that is +Z).
                     faces.Add([
                         row * columns + column,
-                        row * columns + nextColumn,
+                        nextRow * columns + column,
                         nextRow * columns + nextColumn,
-                        nextRow * columns + column
+                        row * columns + nextColumn
                     ]);
                 }
             }
