@@ -1,0 +1,33 @@
+using ACadSharp.Entities;
+using SceneGraph = CadViewer3D.Scene.Scene;
+
+namespace CadViewer3D.Load
+{
+    internal sealed class EntityConverterRegistry
+    {
+        internal static EntityConverterRegistry Default { get; } = new(
+            new MeshEntityConverter(),
+            new TextEntityConverter(),
+            new CurveEntityConverter(),
+            new InfiniteLineConverter(),
+            new BlockEntityConverter());
+
+        private readonly IEntityConverter[] _converters;
+
+        private EntityConverterRegistry(params IEntityConverter[] converters)
+        {
+            _converters = converters;
+        }
+
+        internal bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
+        {
+            foreach (var converter in _converters)
+            {
+                if (converter.TryConvert(scene, entity, sourceEntity, context))
+                    return true;
+            }
+
+            return false;
+        }
+    }
+}

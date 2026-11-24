@@ -1,0 +1,55 @@
+using CSMath;
+using GpuVector3 = OpenTK.Mathematics.Vector3;
+using CadViewer3D.Mathematics;
+
+namespace CadViewer3D.Load
+{
+    internal static class DxfCoordinateMap
+    {
+        private const double Epsilon = 1e-8;
+
+        internal static GpuVector3 Map(XYZ value) =>
+            new((float)value.X, (float)value.Y, (float)value.Z);
+
+        internal static GpuVector3 Map(XY value, XYZ normal, double elevation) =>
+            Map(DxfGeometryTransform.OcsToWorld(value, normal, elevation));
+
+        internal static GpuVector3 Map(XY value) =>
+            new((float)value.X, (float)value.Y, 0f);
+
+        internal static XYZ TransformOcsOffsetToWorld(double x, double y, XYZ normal)
+        {
+            if (Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon)
+                return new XYZ(normal.Z < 0 ? -x : x, y, 0);
+
+            return DxfGeometryTransform.OcsToWorld(new XY(x, y), normal);
+        }
+
+        private static XYZ TransformPlanarOffsetToWorld(
+            double x,
+            double y,
+            double rotation,
+            XYZ normal)
+        {
+            var angle = Common.Deg2Rad(rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var rotated = new XY(x * cos - y * sin, x * sin + y * cos);
+            return TransformOcsOffsetToWorld(rotated.X, rotated.Y, normal);
+        }
+
+        internal static XYZ AddPlanarOffsetToWorld(
+            XYZ origin,
+            double x,
+            double y,
+            double rotation,
+            XYZ normal)
+        {
+            var offset = TransformPlanarOffsetToWorld(x, y, rotation, normal);
+            return new XYZ(origin.X + offset.X, origin.Y + offset.Y, origin.Z + offset.Z);
+        }
+
+        internal static bool SamePoint(XYZ a, XYZ b) =>
+            Math.Abs(a.X - b.X) <= Epsilon && Math.Abs(a.Y - b.Y) <= Epsilon && Math.Abs(a.Z - b.Z) <= Epsilon;
+    }
+}

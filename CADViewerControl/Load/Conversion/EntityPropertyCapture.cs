@@ -6,9 +6,9 @@ using CadViewer3D;
 
 namespace CadViewer3D.Load
 {
-    internal static partial class DXFLoader
+    internal static class EntityPropertyCapture
     {
-        private static IReadOnlyList<ViewerEntityProperty> CaptureEntityProperties(Entity entity)
+        internal static IReadOnlyList<ViewerEntityProperty> Capture(Entity entity)
         {
             var properties = new List<ViewerEntityProperty>();
 
@@ -72,7 +72,7 @@ namespace CadViewer3D.Load
             return properties;
         }
 
-        private static IReadOnlyList<ViewerEntityProperty> CaptureEntityProperties(AttributeDefinition attribute)
+        internal static IReadOnlyList<ViewerEntityProperty> Capture(AttributeDefinition attribute)
         {
             var properties = new List<ViewerEntityProperty>
             {

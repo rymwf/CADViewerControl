@@ -1,34 +1,42 @@
-using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
-using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
-using ACadSharp.Objects;
 using ACadSharp.Tables;
 using ACadSharp.XData;
 using CSMath;
-using CSMath.Extensions;
 using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
-using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
-using ViewerVertex = CadViewer3D.Scene.Vertex;
-using ViewerInstanceAttribute = CadViewer3D.Scene.InstanceAttribute;
-using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
 using CadViewer3D;
 
 namespace CadViewer3D.Load
 {
-    internal static partial class DXFLoader
+
+    internal sealed class TextEntityConverter : IEntityConverter
     {
+        private const double Epsilon = 1e-8;
         private const double MTextDefaultLinePitchScale = 5.0 / 3.0;
+
+        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+            entity switch
+            {
+                TextEntity text => ConvertTextEntity(scene, text, context),
+                MText mtext => ConvertMText(scene, mtext, context),
+                Dimension dimension => ConvertDimension(scene, dimension, context),
+                Shape shape => ConvertShape(scene, shape, context),
+                Tolerance tolerance => ConvertTolerance(scene, tolerance, context),
+                _ => false
+            };
+
+        internal static double MeasureMTextLinePitch(double textHeight, double lineSpacingFactor)
+        {
+            var spacingFactor = lineSpacingFactor > 0 ? lineSpacingFactor : 1.0;
+            return textHeight * spacingFactor * MTextDefaultLinePitchScale;
+        }
 
         private sealed record MTextColumnLayout(
             int ColumnCount,
@@ -113,7 +121,7 @@ namespace CadViewer3D.Load
 
             start = TextEntityPointToWorld(text, text.InsertPoint);
             end = TextEntityPointToWorld(text, text.AlignmentPoint);
-            if (SamePoint(start, end))
+            if (DxfCoordinateMap.SamePoint(start, end))
             {
                 start = default;
                 end = default;
@@ -123,12 +131,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool HasAlignmentPoint(TextEntity text)
-        {
-            // ACadSharp leaves an omitted optional DXF group 11 at the default zero vector.
-            // It no longer exposes the separate presence flag used by the previous dependency.
-            return !text.AlignmentPoint.Equals(XYZ.Zero);
-        }
+        private static bool HasAlignmentPoint(TextEntity text) => TextPathGeometry.HasAlignmentPoint(text);
 
         private static XYZ TextEntityPointToWorld(TextEntity text, XYZ point) =>
             text is AttributeEntity
@@ -165,11 +168,11 @@ namespace CadViewer3D.Load
             };
         }
 
-        private static bool AddEntity(SceneGraph scene, TextEntity text, LoadContext context)
+        private bool ConvertTextEntity(SceneGraph scene, TextEntity text, LoadContext context)
         {
-            var layer = GetLayer(scene, text.Layer?.Name);
-            var fontName = GetFontName(text.Style);
-            var cjkFontName = GetCjkFontName(text.Style);
+            var layer = GeometryWriter.GetLayer(scene, text.Layer?.Name);
+            var fontName = TextPathGeometry.GetFontName(text.Style);
+            var cjkFontName = TextPathGeometry.GetCjkFontName(text.Style);
             var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
             // STYLE flag 4 stacks characters down the column. Horizontal TEXT keeps the baseline path below.
             if (text.Style?.Flags.HasFlag(StyleFlags.VerticalText) == true)
@@ -198,7 +201,7 @@ namespace CadViewer3D.Load
                     alignmentEnd.Y - alignmentStart.Y,
                     alignmentEnd.Z - alignmentStart.Z);
                 var objectDirection = DxfGeometryTransform.WorldToOcs(worldDirection, text.Normal);
-                if (Math.Abs(objectDirection.X) > Epsilon || Math.Abs(objectDirection.Y) > Epsilon)
+                if (Math.Abs(objectDirection.X) > 1e-8 || Math.Abs(objectDirection.Y) > 1e-8)
                 {
                     rotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI;
                     alignmentWidth = Math.Sqrt(objectDirection.X * objectDirection.X + objectDirection.Y * objectDirection.Y);
@@ -213,7 +216,7 @@ namespace CadViewer3D.Load
             if (alignment is TextAlignment.Fit or TextAlignment.Aligned)
             {
                 width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height) * widthFactor;
-                if (alignmentWidth > 0 && width > Epsilon)
+                if (alignmentWidth > 0 && width > 1e-8)
                 {
                     var scale = alignmentWidth / width;
                     if (alignment == TextAlignment.Aligned)
@@ -252,9 +255,9 @@ namespace CadViewer3D.Load
             };
 
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
-            var position = AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
-            return AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
-                GetColor(text.Color, text.Layer, text.Transparency), text.Style,
+            var position = DxfCoordinateMap.AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
+            return TextPathGeometry.AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
+                StyleResolver.GetColor(text.Color, text.Layer, text.Transparency), text.Style,
                 mirrorX: mirrorX,
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
@@ -296,7 +299,7 @@ namespace CadViewer3D.Load
                     alignmentEnd.Y - alignmentStart.Y,
                     alignmentEnd.Z - alignmentStart.Z);
                 var objectDirection = DxfGeometryTransform.WorldToOcs(worldDirection, text.Normal);
-                if (Math.Abs(objectDirection.X) > Epsilon || Math.Abs(objectDirection.Y) > Epsilon)
+                if (Math.Abs(objectDirection.X) > 1e-8 || Math.Abs(objectDirection.Y) > 1e-8)
                 {
                     alignmentWidth = Math.Sqrt(objectDirection.X * objectDirection.X + objectDirection.Y * objectDirection.Y);
                     // Local -Y runs from the first point toward the second. The angle is counterclockwise
@@ -320,7 +323,7 @@ namespace CadViewer3D.Load
 
             var glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
             var travel = StackedTravel(glyphs);
-            if (alignment == TextAlignment.Aligned && alignmentWidth > 0 && travel > Epsilon)
+            if (alignment == TextAlignment.Aligned && alignmentWidth > 0 && travel > 1e-8)
             {
                 height *= (float)(alignmentWidth / travel);
                 if (height <= 0)
@@ -331,7 +334,7 @@ namespace CadViewer3D.Load
             else if (alignment == TextAlignment.Fit && alignmentWidth > 0)
             {
                 var columnWidth = StackedColumnWidth(characters, glyphs) * widthFactor;
-                if (columnWidth > Epsilon)
+                if (columnWidth > 1e-8)
                     widthFactor *= alignmentWidth / columnWidth;
             }
 
@@ -353,7 +356,7 @@ namespace CadViewer3D.Load
             // The column still has to lean: a lower character's origin moves by its column y.
             var obliqueAngle = Common.Rad2Deg(text.ObliqueAngle);
             var obliqueShear = Math.Tan(Common.Deg2Rad(obliqueAngle));
-            var color = GetColor(text.Color, text.Layer, text.Transparency);
+            var color = StyleResolver.GetColor(text.Color, text.Layer, text.Transparency);
             var loaded = false;
             var cursor = 0.0;
             for (var index = 0; index < characters.Length; index++)
@@ -371,8 +374,8 @@ namespace CadViewer3D.Load
 
                 if (!string.IsNullOrWhiteSpace(characters[index]))
                 {
-                    var position = AddPlanarOffsetToWorld(insertionPoint, localX, localY, rotation, text.Normal);
-                    loaded |= AddTextPath(
+                    var position = DxfCoordinateMap.AddPlanarOffsetToWorld(insertionPoint, localX, localY, rotation, text.Normal);
+                    loaded |= TextPathGeometry.AddTextPath(
                         scene,
                         layer,
                         characters[index],
@@ -521,9 +524,9 @@ namespace CadViewer3D.Load
             return text;
         }
 
-        private static bool AddEntity(SceneGraph scene, MText mtext, LoadContext context)
+        private bool ConvertMText(SceneGraph scene, MText mtext, LoadContext context)
         {
-            var layer = GetLayer(scene, mtext.Layer?.Name);
+            var layer = GeometryWriter.GetLayer(scene, mtext.Layer?.Name);
             var columnValues = SplitMTextColumns(mtext.Value, out var hasColumnBreaks);
             var sourceColumnData = mtext.ColumnData;
             var columnLayout = sourceColumnData.ColumnType != ColumnType.NoColumns
@@ -538,7 +541,7 @@ namespace CadViewer3D.Load
                     sourceColumnData.AutoHeight)
                 : TryReadLegacyMTextColumnLayout(mtext);
             var hasColumnLayout = columnLayout is not null;
-            var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > Epsilon };
+            var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > 1e-8 };
             var parsedColumnTexts = hasColumnBreaks || hasUsableColumnLayout
                 ? columnValues.Select(value => new MText(value).PlainText).ToList()
                 : [];
@@ -551,7 +554,7 @@ namespace CadViewer3D.Load
                 plainText = DecodeRawMText(DecodeCaretEncoding(mtext.Value), out var formattingWasReduced);
                 usedRawTextFallback = true;
                 if (formattingWasReduced)
-                    AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT formatting could not be fully interpreted; raw text was used.");
+                    GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT formatting could not be fully interpreted; raw text was used.");
             }
             if (string.IsNullOrEmpty(plainText))
                 return false;
@@ -564,15 +567,15 @@ namespace CadViewer3D.Load
                 var message = hasColumnLayout
                     ? "MTEXT column positions use the DXF column layout; column wrapping and automatic height flow are approximated."
                     : "MTEXT column breaks were preserved as line breaks because the embedded column layout was unavailable.";
-                AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded,
+                GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded,
                     message);
             }
 
             if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
-                AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
+                GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
 
-            var fontName = GetFontName(mtext.Style);
-            var cjkFontName = GetCjkFontName(mtext.Style);
+            var fontName = TextPathGeometry.GetFontName(mtext.Style);
+            var cjkFontName = TextPathGeometry.GetCjkFontName(mtext.Style);
             var linePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacing);
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
@@ -590,7 +593,7 @@ namespace CadViewer3D.Load
             if (IsVerticalMText(mtext))
             {
                 if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
-                    AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Inline formatting in vertical MTEXT uses the base text style.");
+                    GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Inline formatting in vertical MTEXT uses the base text style.");
 
                 // Top-to-bottom MTEXT stacks characters in each paragraph; \P starts a new column.
                 var verticalSource = hasUsableColumnLayout
@@ -613,7 +616,7 @@ namespace CadViewer3D.Load
                     verticalColumnPitch,
                     fontName,
                     cjkFontName,
-                    GetColor(mtext.Color, mtext.Layer, mtext.Transparency));
+                    StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency));
             }
 
             if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
@@ -657,8 +660,8 @@ namespace CadViewer3D.Load
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
                     var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
-                    loaded |= AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, orientation.Rotation, widthFactor,
-                        GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style,
+                    loaded |= TextPathGeometry.AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, orientation.Rotation, widthFactor,
+                        StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style,
                         mirrorY: orientation.MirrorY,
                         normal: GetMTextPathNormal(mtext),
                         styleEntity: mtext);
@@ -779,7 +782,7 @@ namespace CadViewer3D.Load
             }
 
             // Older DXF releases store MTEXT columns in ACAD XData; the embedded 101 fields take precedence.
-            return columnType != 0 && columnCount > 0 && columnWidth > Epsilon
+            return columnType != 0 && columnCount > 0 && columnWidth > 1e-8
                 ? new MTextColumnLayout(
                     columnCount,
                     columnType,
@@ -799,7 +802,7 @@ namespace CadViewer3D.Load
         private static (double Rotation, bool MirrorY) GetMTextPlanarOrientation(MText mtext)
         {
             var normal = mtext.Normal;
-            if (Math.Abs(normal.X) > Epsilon || Math.Abs(normal.Y) > Epsilon || normal.Z >= 0)
+            if (Math.Abs(normal.X) > 1e-8 || Math.Abs(normal.Y) > 1e-8 || normal.Z >= 0)
                 return (Common.Rad2Deg(mtext.Rotation), false);
 
             // A -Z normal reverses the OCS frame's handedness in world XY; preserve that reflection with a local Y mirror.
@@ -807,7 +810,7 @@ namespace CadViewer3D.Load
         }
 
         private static bool UsesWorldXYPlane(XYZ normal) =>
-            Math.Abs(normal.X) <= Epsilon && Math.Abs(normal.Y) <= Epsilon;
+            Math.Abs(normal.X) <= 1e-8 && Math.Abs(normal.Y) <= 1e-8;
 
         // MTEXT already encodes its +/-Z mirroring in rotation and MirrorY; tilted normals need the OCS basis too.
         private static XYZ? GetMTextPathNormal(MText mtext) =>
@@ -824,7 +827,7 @@ namespace CadViewer3D.Load
 
             // Keep the legacy +/-Z placement convention while mapping tilted planes through their actual normal.
             var normal = UsesWorldXYPlane(mtext.Normal) ? XYZ.AxisZ : mtext.Normal;
-            return AddPlanarOffsetToWorld(mtext.InsertPoint, localX, localY, orientation.Rotation, normal);
+            return DxfCoordinateMap.AddPlanarOffsetToWorld(mtext.InsertPoint, localX, localY, orientation.Rotation, normal);
         }
 
         private static bool AddVerticalMText(
@@ -889,7 +892,7 @@ namespace CadViewer3D.Load
                     var localX = horizontalOffset + columnIndex * columnPitch + charOffset;
                     var localY = verticalOffset - charIndex * charPitch;
                     var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
-                    loaded |= AddTextPath(
+                    loaded |= TextPathGeometry.AddTextPath(
                         scene,
                         layer,
                         characters[charIndex],
@@ -971,7 +974,7 @@ namespace CadViewer3D.Load
                     if (!string.IsNullOrWhiteSpace(characters[charIndex]))
                     {
                         var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
-                        loaded |= AddTextPath(
+                        loaded |= TextPathGeometry.AddTextPath(
                             scene,
                             layer,
                             characters[charIndex],
@@ -1008,9 +1011,9 @@ namespace CadViewer3D.Load
 
         private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext)
         {
-            var baseColor = GetColor(mtext.Color, mtext.Layer, mtext.Transparency);
-            var paragraphs = ParseMTextInlineContent(mtext.Value, baseColor, GetFontName(mtext.Style), mtext);
-            var cjkFontName = GetCjkFontName(mtext.Style);
+            var baseColor = StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency);
+            var paragraphs = ParseMTextInlineContent(mtext.Value, baseColor, TextPathGeometry.GetFontName(mtext.Style), mtext);
+            var cjkFontName = TextPathGeometry.GetCjkFontName(mtext.Style);
             var baseWidthFactor = mtext.Style?.Width ?? 1.0;
             var rectangleWidth = (float)mtext.RectangleWidth;
             var linesByParagraph = paragraphs
@@ -1090,7 +1093,7 @@ namespace CadViewer3D.Load
                         var runHeight = mtext.Height * token.HeightScale;
                         var runWidthFactor = baseWidthFactor * token.WidthFactor;
                         var position = GetMTextWorldPosition(mtext, localX + cursorX, localY, orientation);
-                        loaded |= AddTextPath(scene, layer, token.Text, position, runHeight, orientation.Rotation, runWidthFactor,
+                        loaded |= TextPathGeometry.AddTextPath(scene, layer, token.Text, position, runHeight, orientation.Rotation, runWidthFactor,
                             token.Color, mtext.Style, token.FontName,
                             mirrorY: orientation.MirrorY,
                             normal: GetMTextPathNormal(mtext));
@@ -1350,7 +1353,7 @@ namespace CadViewer3D.Load
                                 {
                                     Color = colorValue is 0 or 256
                                         ? defaultColor
-                                        : GetColor(new ACadSharp.Color((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
+                                        : StyleResolver.GetColor(new ACadSharp.Color((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
                                 };
                             }
                             else
@@ -1361,7 +1364,7 @@ namespace CadViewer3D.Load
                                 {
                                     Color = PackMTextTrueColor(
                                         System.Drawing.Color.FromArgb(rgb[0], rgb[1], rgb[2]),
-                                        GetAlpha(mtext.Layer, mtext.Transparency))
+                                        StyleResolver.GetAlpha(mtext.Layer, mtext.Transparency))
                                 };
                             }
                         }
@@ -1438,8 +1441,8 @@ namespace CadViewer3D.Load
             {
                 var previous = runs[^1];
                 if (previous.Color == run.Color && previous.FontName == run.FontName &&
-                    Math.Abs(previous.HeightScale - run.HeightScale) <= Epsilon &&
-                    Math.Abs(previous.WidthFactor - run.WidthFactor) <= Epsilon)
+                    Math.Abs(previous.HeightScale - run.HeightScale) <= 1e-8 &&
+                    Math.Abs(previous.WidthFactor - run.WidthFactor) <= 1e-8)
                 {
                     runs[^1] = previous with { Text = previous.Text + run.Text };
                     return;
@@ -1604,14 +1607,7 @@ namespace CadViewer3D.Load
             if (columnHeight <= 0)
                 return int.MaxValue;
 
-            return Math.Max(1, (int)Math.Floor((columnHeight + Epsilon) / Math.Max(linePitch, Epsilon)));
-        }
-
-        internal static double MeasureMTextLinePitch(double textHeight, double lineSpacingFactor)
-        {
-            var spacingFactor = lineSpacingFactor > 0 ? lineSpacingFactor : 1.0;
-            // MTEXT line pitch is a layout distance; it is independent of the glyph outline height.
-            return textHeight * spacingFactor * MTextDefaultLinePitchScale;
+            return Math.Max(1, (int)Math.Floor((columnHeight + 1e-8) / Math.Max(linePitch, 1e-8)));
         }
 
         private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height)
@@ -1676,166 +1672,85 @@ namespace CadViewer3D.Load
             }
             return wrapped;
         }
-
-        private static bool AddTextPath(
-            SceneGraph scene,
-            ViewerLayer layer,
-            string value,
-            XYZ position,
-            double height,
-            double rotation,
-            double widthFactor,
-            uint color,
-            TextStyle? style,
-            string? fontNameOverride = null,
-            bool mirrorX = false,
-            bool mirrorY = false,
-            double mirrorOriginX = 0,
-            double mirrorOriginY = 0,
-            bool vertical = false,
-            double obliqueAngle = 0,
-            Entity? styleEntity = null,
-            XYZ? normal = null,
-            bool forceContinuousLineType = false,
-            Func<GpuVector3, GpuVector3>? transformPoint = null,
-            CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
-            bool isPlanar2D = false,
-            float? lineWidthOverride = null)
+        private bool ConvertTolerance(SceneGraph scene, Tolerance tolerance, LoadContext context)
         {
-            if (string.IsNullOrWhiteSpace(value) || height <= 0)
-                return false;
-
-            var geometry = FontLoader.GetFontGeometry(
+            var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(tolerance.Text), preserveLineBreaks: false);
+            var direction = tolerance.Direction;
+            var rotation = Math.Abs(direction.X) > 1e-8 || Math.Abs(direction.Y) > 1e-8
+                ? Math.Atan2(direction.Y, direction.X) * 180.0 / Math.PI
+                : 0.0;
+            return TextPathGeometry.AddTextPath(
+                scene,
+                GeometryWriter.GetLayer(scene, tolerance.Layer?.Name),
                 value,
-                fontNameOverride ?? GetFontName(style),
-                GetCjkFontName(style),
-                (float)height,
-                vertical);
-            if (geometry.OutlineTriangles.Length < 6 && geometry.ShapeLineSegments.Length < 4)
-                return false;
+                tolerance.InsertionPoint,
+                tolerance.Style?.TextHeight ?? 1.0,
+                rotation,
+                1.0,
+                StyleResolver.GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency),
+                tolerance.Style?.Style ?? TextStyle.Default,
+                normal: tolerance.Normal,
+                styleEntity: tolerance);
+        }
 
-            var angle = Common.Deg2Rad(rotation);
-            var cos = Math.Cos(angle);
-            var sin = Math.Sin(angle);
-            var textNormal = normal ?? XYZ.AxisZ;
-            // Positive oblique leans +Y toward +X. Width factor scales x first; the shear
-            // offset stays in unscaled font space, and y = 0 (the baseline) does not move.
-            var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
-            List<GpuVector3> TransformVertices(float[] vertices)
+        private bool ConvertDimension(SceneGraph scene, Dimension dimension, LoadContext context)
+        {
+            if (dimension.Block != null && dimension.Block.Entities.Count > 0)
             {
-                var points = new List<GpuVector3>(vertices.Length / 2);
-                for (var i = 0; i < vertices.Length; i += 2)
+                var loaded = false;
+                foreach (var child in dimension.Block.Entities)
                 {
-                    var x = vertices[i] * (float)widthFactor;
-                    var y = vertices[i + 1];
-                    x += y * obliqueShear;
-                    // TEXT alignment moves the glyph origin away from the DXF insertion anchor.
-                    if (mirrorX)
-                        x = (float)(2 * mirrorOriginX - x);
-                    if (mirrorY)
-                        y = (float)(2 * mirrorOriginY - y);
-                    var rotatedX = x * cos - y * sin;
-                    var rotatedY = x * sin + y * cos;
-                    var offset = TransformOcsOffsetToWorld(rotatedX, rotatedY, textNormal);
-                    var mapped = Map(new XYZ(
-                        position.X + offset.X,
-                        position.Y + offset.Y,
-                        position.Z + offset.Z));
-                    points.Add(transformPoint?.Invoke(mapped) ?? mapped);
+                    // DimensionBlock keeps reference points on the non-plotting Defpoints layer;
+                    // they are construction data and must not become visible POINT geometry.
+                    if (child is ACadSharp.Entities.Point &&
+                        child.Layer is { PlotFlag: false } pointLayer &&
+                        string.Equals(pointLayer.Name, "Defpoints", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    var dimensionChild = child;
+                    if (child.Color.IsByBlock)
+                    {
+                        // Anonymous dimension blocks store their generated geometry as BYBLOCK.
+                        // Resolve it against the owning DIMENSION before rendering, without mutating
+                        // the document's shared block entities.
+                        dimensionChild = (Entity)child.Clone();
+                        dimensionChild.Color = dimension.GetActiveColor();
+                    }
+
+                    loaded |= DXFLoader.ConvertNestedEntity(scene, dimensionChild, dimension, context);
                 }
-
-                return points;
+                return loaded;
             }
 
-            var loaded = false;
-            if (geometry.OutlineTriangles.Length >= 6)
-            {
-                loaded |= AddTriangles(
-                    scene,
-                    layer,
-                    TransformVertices(geometry.OutlineTriangles),
-                    new Line(),
-                    color,
-                    keepFilledInWireframe: true,
-                    styleEntity: styleEntity,
-                    inheritLayerStyle: styleEntity != null);
-            }
-
-            if (geometry.ShapeLineSegments.Length >= 4)
-            {
-                loaded |= AddTextLineSegments(
-                    scene,
-                    layer,
-                    TransformVertices(geometry.ShapeLineSegments),
-                    color,
-                    styleEntity,
-                    forceContinuousLineType,
-                    drawOrderKey,
-                    isPlanar2D,
-                    lineWidthOverride);
-            }
-
-            return loaded;
+            var text = string.IsNullOrWhiteSpace(dimension.Text)
+                ? dimension.Measurement.ToString("G", System.Globalization.CultureInfo.InvariantCulture)
+                : dimension.Text;
+            text = RemoveNonPrintableCharacters(DecodeCaretEncoding(text), preserveLineBreaks: false);
+            GeometryWriter.AddIssue(context, dimension, dimension, DxfLoadIssueKind.StyleDegraded, "Dimension block was unavailable; only dimension text was rendered.");
+            return TextPathGeometry.AddTextPath(
+                scene,
+                GeometryWriter.GetLayer(scene, dimension.Layer?.Name),
+                text,
+                DxfGeometryTransform.OcsToWorld(dimension.TextMiddlePoint, dimension.Normal),
+                dimension.Style?.TextHeight > 0 ? dimension.Style.TextHeight : 1,
+                Common.Rad2Deg(dimension.TextRotation),
+                1.0,
+                StyleResolver.GetColor(dimension.Color, dimension.Layer, dimension.Transparency),
+                dimension.Style?.Style ?? TextStyle.Default,
+                normal: dimension.Normal,
+                styleEntity: dimension);
         }
 
-        private static bool AddTextLineSegments(
-            SceneGraph scene,
-            ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
-            uint color,
-            Entity? styleEntity,
-            bool forceContinuousLineType,
-            CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
-            bool isPlanar2D = false,
-            float? lineWidthOverride = null)
+
+        private bool ConvertShape(SceneGraph scene, Shape shape, LoadContext context)
         {
-            if (points.Count < 2)
-                return false;
-
-            var mesh = BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color, lineWidthOverride);
-            if (forceContinuousLineType)
-                mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
-            mesh.DrawOrderKey = drawOrderKey;
-            mesh.IsPlanar2D = isPlanar2D;
-
-            foreach (var point in points)
-                scene.Vertices.Add(new ViewerVertex(point));
-            mesh.vertexCount = (uint)points.Count;
-            return true;
+            var shapeFile = shape.ShapeStyle?.Filename;
+            if (string.IsNullOrWhiteSpace(shapeFile) || !File.Exists(DXFLoader.ResolvePath(context.BaseDirectory, shapeFile)))
+                GeometryWriter.AddIssue(context, shape, shape, DxfLoadIssueKind.MissingExternalResource, $"SHX shape file '{shapeFile}' is unavailable; SHAPE geometry was omitted.");
+            else
+                GeometryWriter.AddIssue(context, shape, shape, DxfLoadIssueKind.StyleDegraded, "SHX shape geometry is not supported; SHAPE geometry was omitted.");
+            return false;
         }
-
-        private static string GetFontName(TextStyle? style)
-        {
-            const string defaultFontFileName = "simplex.shx";
-            var font = string.IsNullOrWhiteSpace(style?.Filename) ? defaultFontFileName : style.Filename;
-            if (string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-                return EmbeddedShxFont.FontName;
-
-            var fontFamily = Path.GetFileNameWithoutExtension(font);
-            return string.IsNullOrWhiteSpace(fontFamily) ? "Arial" : fontFamily;
-        }
-
-        private static string GetCjkFontName(TextStyle? style)
-        {
-            var bigFont = style?.BigFontFilename;
-            if (!string.IsNullOrWhiteSpace(bigFont))
-            {
-                if (string.Equals(Path.GetExtension(bigFont), ".shx", StringComparison.OrdinalIgnoreCase))
-                    return "FangSong";
-
-                var bigFontFamily = Path.GetFileNameWithoutExtension(bigFont);
-                if (!string.IsNullOrWhiteSpace(bigFontFamily))
-                    return bigFontFamily;
-            }
-
-            var font = style?.Filename;
-            if (!string.IsNullOrWhiteSpace(font) &&
-                !string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-                return Path.GetFileNameWithoutExtension(font);
-
-            return "FangSong";
-        }
-
         private static string DecodeCaretEncoding(string value)
         {
             var decoded = new StringBuilder(value.Length);
@@ -1992,213 +1907,5 @@ namespace CadViewer3D.Load
 
             return false;
         }
-
-
-        private static bool AddEntity(SceneGraph scene, Leader leader, LoadContext context)
-        {
-            var layer = GetLayer(scene, leader.Layer?.Name);
-            var points = leader.Vertices.Select(Map).ToList();
-            var color = GetColor(leader.Color, leader.Layer, leader.Transparency);
-            var loaded = AddLineStrip(scene, layer, points, leader, false, color);
-            if (loaded && leader.ArrowHeadEnabled && points.Count >= 2)
-            {
-                var tip = points[0];
-                var basePoint = points[1];
-                var direction = tip - basePoint;
-                if (direction.LengthSquared > 1e-12f)
-                {
-                    direction.Normalize();
-                    var side = GpuVector3.Cross(direction, Map(leader.Normal));
-                    if (side.LengthSquared < 1e-12f)
-                        side = GpuVector3.UnitY;
-                    side.Normalize();
-                    var size = (float)(leader.Style?.ArrowSize ?? 1.0);
-                    if (size > 1e-6f)
-                        AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, context: context);
-                }
-            }
-            if (leader.AssociatedAnnotation != null)
-                loaded |= AddEntity(scene, leader.AssociatedAnnotation, leader, context);
-            return loaded;
-        }
-
-        private static bool AddEntity(SceneGraph scene, MultiLeader multiLeader, LoadContext context)
-        {
-            var layer = GetLayer(scene, multiLeader.Layer?.Name);
-            var data = multiLeader.ContextData;
-            var color = GetColor(multiLeader.LineColor.IsByBlock ? multiLeader.Color : multiLeader.LineColor,
-                multiLeader.Layer, multiLeader.Transparency);
-            var arrowhead = multiLeader.Arrowhead ?? multiLeader.Style?.Arrowhead;
-            var drawsDefaultFilledArrowhead = arrowhead == null ||
-                string.Equals(arrowhead.Name, "_CLOSED_FILLED", StringComparison.OrdinalIgnoreCase);
-            var hasCustomArrowhead = arrowhead != null && !drawsDefaultFilledArrowhead;
-            if (hasCustomArrowhead)
-                AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
-                    "Custom MULTILEADER arrowhead blocks are not rendered.");
-            var loaded = false;
-            foreach (var root in data.LeaderRoots)
-            {
-                foreach (var leaderLine in root.Lines)
-                {
-                    var points = leaderLine.Points.Select(Map).ToList();
-                    if (points.Count == 0)
-                        continue;
-
-                    var connection = Map(root.ConnectionPoint);
-                    if ((points[^1] - connection).LengthSquared > 1e-12f)
-                        points.Add(connection);
-
-                    // DXF stores the MLeader dogleg direction and length on the leader root, separately from its line points.
-                    if (root.LandingDistance > 1e-9 && root.Direction.GetLength() > 1e-9)
-                    {
-                        var doglegEnd = Map(root.ConnectionPoint + root.Direction * root.LandingDistance);
-                        if ((points[^1] - doglegEnd).LengthSquared > 1e-12f)
-                            points.Add(doglegEnd);
-                    }
-
-                    var lineLoaded = AddLineStrip(scene, layer, points, multiLeader, false, color);
-                    loaded |= lineLoaded;
-                    if (lineLoaded && !hasCustomArrowhead && points.Count >= 2)
-                    {
-                        var tip = points[0];
-                        var basePoint = points[1];
-                        var direction = tip - basePoint;
-                        if (direction.LengthSquared > 1e-12f)
-                        {
-                            direction.Normalize();
-                            var side = GpuVector3.Cross(direction, Map(data.TextNormal));
-                            if (side.LengthSquared < 1e-12f)
-                                side = GpuVector3.UnitY;
-                            side.Normalize();
-                            var size = (float)(leaderLine.ArrowheadSize > 0 ? leaderLine.ArrowheadSize : data.ArrowheadSize);
-                            loaded |= AddTriangles(
-                                scene,
-                                layer,
-                                [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
-                                multiLeader,
-                                color,
-                                context: context);
-                        }
-                    }
-                }
-            }
-
-            if (multiLeader.ContentType == LeaderContentType.MText && !string.IsNullOrWhiteSpace(data.TextLabel))
-            {
-                var radians = data.TextRotation;
-                var textColor = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.TextColor)
-                    ? data.TextColor
-                    : multiLeader.Style?.TextColor ?? multiLeader.TextColor;
-                if (textColor.IsByBlock)
-                    textColor = multiLeader.Color;
-
-                var annotation = new MText(data.TextLabel)
-                {
-                    InsertPoint = data.TextLocation,
-                    AlignmentPoint = new XYZ(Math.Cos(radians), Math.Sin(radians), 0),
-                    Height = data.TextHeight > 0 ? data.TextHeight : multiLeader.Style?.TextHeight ?? 1,
-                    RectangleWidth = data.BoundaryWidth,
-                    AttachmentPoint = data.TextAttachmentPoint switch
-                    {
-                        TextAttachmentPointType.Center => AttachmentPointType.MiddleCenter,
-                        TextAttachmentPointType.Right => AttachmentPointType.MiddleRight,
-                        _ => AttachmentPointType.MiddleLeft
-                    },
-                    Normal = data.TextNormal.X * data.TextNormal.X + data.TextNormal.Y * data.TextNormal.Y + data.TextNormal.Z * data.TextNormal.Z > Epsilon
-                        ? data.TextNormal
-                        : XYZ.AxisZ,
-                    Style = data.TextStyle ?? multiLeader.TextStyle,
-                    Color = textColor,
-                    Layer = multiLeader.Layer,
-                    Transparency = multiLeader.Transparency
-                };
-                // Embedded MTEXT belongs to this entity; the outer conversion assigns its pick ranges once.
-                loaded |= AddEntity(scene, annotation, context);
-            }
-
-            return loaded;
-        }
-
-        private static bool AddEntity(SceneGraph scene, Tolerance tolerance)
-        {
-            var value = RemoveNonPrintableCharacters(DecodeCaretEncoding(tolerance.Text), preserveLineBreaks: false);
-            var direction = tolerance.Direction;
-            var rotation = Math.Abs(direction.X) > Epsilon || Math.Abs(direction.Y) > Epsilon
-                ? Math.Atan2(direction.Y, direction.X) * 180.0 / Math.PI
-                : 0.0;
-            return AddTextPath(
-                scene,
-                GetLayer(scene, tolerance.Layer?.Name),
-                value,
-                tolerance.InsertionPoint,
-                tolerance.Style?.TextHeight ?? 1.0,
-                rotation,
-                1.0,
-                GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency),
-                tolerance.Style?.Style ?? TextStyle.Default,
-                normal: tolerance.Normal,
-                styleEntity: tolerance);
-        }
-
-        private static bool AddEntity(SceneGraph scene, Dimension dimension, LoadContext context)
-        {
-            if (dimension.Block != null && dimension.Block.Entities.Count > 0)
-            {
-                var loaded = false;
-                foreach (var child in dimension.Block.Entities)
-                {
-                    // DimensionBlock keeps reference points on the non-plotting Defpoints layer;
-                    // they are construction data and must not become visible POINT geometry.
-                    if (child is ACadSharp.Entities.Point &&
-                        child.Layer is { PlotFlag: false } pointLayer &&
-                        string.Equals(pointLayer.Name, "Defpoints", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    var dimensionChild = child;
-                    if (child.Color.IsByBlock)
-                    {
-                        // Anonymous dimension blocks store their generated geometry as BYBLOCK.
-                        // Resolve it against the owning DIMENSION before rendering, without mutating
-                        // the document's shared block entities.
-                        dimensionChild = (Entity)child.Clone();
-                        dimensionChild.Color = dimension.GetActiveColor();
-                    }
-
-                    loaded |= AddEntity(scene, dimensionChild, dimension, context);
-                }
-                return loaded;
-            }
-
-            var text = string.IsNullOrWhiteSpace(dimension.Text)
-                ? dimension.Measurement.ToString("G", System.Globalization.CultureInfo.InvariantCulture)
-                : dimension.Text;
-            text = RemoveNonPrintableCharacters(DecodeCaretEncoding(text), preserveLineBreaks: false);
-            AddIssue(context, dimension, dimension, DxfLoadIssueKind.StyleDegraded, "Dimension block was unavailable; only dimension text was rendered.");
-            return AddTextPath(
-                scene,
-                GetLayer(scene, dimension.Layer?.Name),
-                text,
-                DxfGeometryTransform.OcsToWorld(dimension.TextMiddlePoint, dimension.Normal),
-                dimension.Style?.TextHeight > 0 ? dimension.Style.TextHeight : 1,
-                Common.Rad2Deg(dimension.TextRotation),
-                1.0,
-                GetColor(dimension.Color, dimension.Layer, dimension.Transparency),
-                dimension.Style?.Style ?? TextStyle.Default,
-                normal: dimension.Normal,
-                styleEntity: dimension);
-        }
-
-
-        private static bool AddEntity(SceneGraph scene, Shape shape, LoadContext context)
-        {
-            var shapeFile = shape.ShapeStyle?.Filename;
-            if (string.IsNullOrWhiteSpace(shapeFile) || !File.Exists(ResolvePath(context.BaseDirectory, shapeFile)))
-                AddIssue(context, shape, shape, DxfLoadIssueKind.MissingExternalResource, $"SHX shape file '{shapeFile}' is unavailable; SHAPE geometry was omitted.");
-            else
-                AddIssue(context, shape, shape, DxfLoadIssueKind.StyleDegraded, "SHX shape geometry is not supported; SHAPE geometry was omitted.");
-            return false;
-        }
-
-
     }
 }

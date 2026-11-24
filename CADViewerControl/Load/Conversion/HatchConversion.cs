@@ -25,11 +25,13 @@ using CadViewer3D;
 
 namespace CadViewer3D.Load
 {
-    internal static partial class DXFLoader
+    internal static class HatchConversion
     {
+        private const double Epsilon = 1e-8;
         private const int MaxHatchPatternSegments = 1024;
+        private const int HatchGradientTextureSize = 256;
 
-        private static bool AddEntity(SceneGraph scene, Hatch hatch, LoadContext context)
+        internal static bool Convert(SceneGraph scene, Hatch hatch, LoadContext context)
         {
             // FILLMODE controls all HATCH fill geometry, including solid fills and pattern strokes.
             // Boundary paths clip the HATCH; they are not independent visible edges.
@@ -52,7 +54,7 @@ namespace CadViewer3D.Load
                 // Edges are the serialized HATCH boundary; associated source entities are optional.
                 var points = boundary.Edges.Any(edge => edge is Hatch.BoundaryPath.Spline)
                     ? GetBoundaryEdgePoints(boundary)
-                    : boundary.GetPoints(Precision)
+                    : boundary.GetPoints(DxfLoadTessellation.Precision)
                         .Select(point => new XY(point.X, point.Y))
                         .ToList();
                 if (points.Count == 0)
@@ -75,17 +77,17 @@ namespace CadViewer3D.Load
             if (isGradient)
             {
                 var name = string.IsNullOrWhiteSpace(gradient.Name) ? "(unnamed)" : gradient.Name;
-                if (TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
+                if (HatchConversion.TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
                 {
                     if (Math.Abs(gradient.Shift) > Epsilon)
                     {
-                        AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                        GeometryWriter.AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
                             $"HATCH gradient '{name}' used the configured shift formula; its placement has not been verified against AutoCAD.");
                     }
                 }
                 else
                 {
-                    var alpha = GetAlpha(hatch.Layer, hatch.Transparency);
+                    var alpha = StyleResolver.GetAlpha(hatch.Layer, hatch.Transparency);
                     gradientFallbackColor = gradient.Colors.Count > 0
                         ? Common.PackUnorm4x8(
                             gradient.Colors[0].Color.R,
@@ -93,12 +95,12 @@ namespace CadViewer3D.Load
                             gradient.Colors[0].Color.B,
                             alpha)
                         : null;
-                    AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                    GeometryWriter.AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
                         $"HATCH gradient '{name}' was rendered with a solid color because {unsupported}.");
                 }
             }
 
-            var layer = GetLayer(scene, hatch.Layer?.Name);
+            var layer = GeometryWriter.GetLayer(scene, hatch.Layer?.Name);
             if (hatch.IsSolid || isGradient)
             {
                 var solidContours = contours;
@@ -116,27 +118,27 @@ namespace CadViewer3D.Load
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 Common.Triangulate(solidContours, windingRule, out var tessellated);
                 var triangles = tessellated.Chunk(2)
-                    .Select(pair => Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
+                    .Select(pair => DxfCoordinateMap.Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
                     .ToList();
-                AddTriangles(
+                GeometryWriter.AddTriangles(
                     scene,
                     layer,
                     triangles,
                     hatch,
                     color: gradientTextureIndex >= 0
-                        ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(hatch.Layer, hatch.Transparency))
+                        ? Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(hatch.Layer, hatch.Transparency))
                         : gradientFallbackColor,
                     keepFilledInWireframe: true,
                     context: context,
                     textureIndex: gradientTextureIndex,
-                    textureBounds: gradientTextureIndex >= 0 ? BoundsOf(triangles) : null,
+                    textureBounds: gradientTextureIndex >= 0 ? GeometryWriter.BoundsOf(triangles) : null,
                     useHatchGradientUv: gradientTextureIndex >= 0,
                     generateMeshEdges: false);
             }
 
             if (!hatch.IsSolid && !isGradient)
             {
-                var definitions = ResolveHatchPatternLines(hatch, context, out var definitionIssue);
+                var definitions = HatchConversion.ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
                 var lineCount = AddHatchPatternLines(scene, layer, hatch, contours, definitions, out var truncated, out var unsupported);
 
@@ -152,7 +154,7 @@ namespace CadViewer3D.Load
                 if (reasons.Count > 0)
                 {
                     var patternName = string.IsNullOrWhiteSpace(hatch.Pattern?.Name) ? "(unnamed)" : hatch.Pattern.Name;
-                    AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
+                    GeometryWriter.AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
                         $"HATCH pattern '{patternName}' was degraded: {string.Join("; ", reasons)}.");
                 }
             }
@@ -344,11 +346,11 @@ namespace CadViewer3D.Load
 
             if (lineSegments.Count > 0)
             {
-                var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Lines);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, PrimitiveType.Lines);
                 foreach (var (start, end) in lineSegments)
                 {
-                    scene.Vertices.Add(new ViewerVertex(Map(new XY(start.X, start.Y), hatch.Normal, hatch.Elevation)));
-                    scene.Vertices.Add(new ViewerVertex(Map(new XY(end.X, end.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(new XY(start.X, start.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(new XY(end.X, end.Y), hatch.Normal, hatch.Elevation)));
                 }
                 mesh.vertexCount = (uint)(lineSegments.Count * 2);
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
@@ -356,9 +358,9 @@ namespace CadViewer3D.Load
 
             if (dots.Count > 0)
             {
-                var mesh = BeginMesh(scene, layer, hatch, PrimitiveType.Points);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, PrimitiveType.Points);
                 foreach (var point in dots)
-                    scene.Vertices.Add(new ViewerVertex(Map(new XY(point.X, point.Y), hatch.Normal, hatch.Elevation)));
+                    scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(new XY(point.X, point.Y), hatch.Normal, hatch.Elevation)));
                 mesh.vertexCount = (uint)dots.Count;
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             }
@@ -636,11 +638,11 @@ namespace CadViewer3D.Load
                     break;
                 case Hatch.BoundaryPath.Polyline polyline:
                     if (polyline.ToEntity() is Polyline2D hatchPolyline)
-                        foreach (var point in hatchPolyline.GetPoints<XY>(Precision))
+                        foreach (var point in hatchPolyline.GetPoints<XY>(DxfLoadTessellation.Precision))
                             AppendPoint(points, point);
                     break;
                 case Hatch.BoundaryPath.Spline spline:
-                    foreach (var point in GetSplinePoints(spline))
+                    foreach (var point in SplineTessellation.GetSplinePoints(spline))
                         AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
@@ -675,19 +677,19 @@ namespace CadViewer3D.Load
                     AppendArc(points, new XY(circle.Center.X, circle.Center.Y), circle.Radius, 0, 360, true);
                     break;
                 case Ellipse ellipse:
-                    foreach (var point in ellipse.PolygonalVertexes(Precision))
+                    foreach (var point in ellipse.PolygonalVertexes(DxfLoadTessellation.Precision))
                         AppendPoint(points, new XY(point.X, point.Y));
                     break;
                 case Polyline2D polyline:
-                    foreach (var point in polyline.GetPoints<XY>(Precision))
+                    foreach (var point in polyline.GetPoints<XY>(DxfLoadTessellation.Precision))
                         AppendPoint(points, point);
                     break;
                 case LwPolyline polyline:
-                    foreach (var point in polyline.GetPoints<XY>(Precision))
+                    foreach (var point in polyline.GetPoints<XY>(DxfLoadTessellation.Precision))
                         AppendPoint(points, point);
                     break;
                 case Spline spline:
-                    foreach (var point in GetSplinePoints(spline))
+                    foreach (var point in SplineTessellation.GetSplinePoints(spline))
                         AppendPoint(points, new XY(point.X, point.Y));
                     break;
             }
@@ -712,7 +714,7 @@ namespace CadViewer3D.Load
             {
                 while (delta > 0) delta -= Math.PI * 2;
             }
-            var count = Math.Max(2, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * Precision));
+            var count = Math.Max(2, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * DxfLoadTessellation.Precision));
             for (var i = 0; i <= count; i++)
             {
                 var angle = start + delta * i / count;
@@ -741,7 +743,7 @@ namespace CadViewer3D.Load
                 while (delta > 0) delta -= Math.PI * 2;
             }
             var minorAxis = new XY(-majorAxis.Y * minorRatio, majorAxis.X * minorRatio);
-            var count = Math.Max(4, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * Precision));
+            var count = Math.Max(4, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * DxfLoadTessellation.Precision));
             for (var i = 0; i <= count; i++)
             {
                 var angle = start + delta * i / count;
@@ -768,183 +770,147 @@ namespace CadViewer3D.Load
                 points.RemoveAt(points.Count - 1);
         }
 
-
-        private static bool AddEntity(SceneGraph scene, RasterImage image, LoadContext context)
+        internal static bool TryGetHatchGradientTexture(
+            SceneGraph scene,
+            LoadContext context,
+            HatchGradientPattern gradient,
+            out int textureIndex,
+            out string unsupported)
         {
-            var resourcePath = image.Definition == null ? null : ResolvePath(context.BaseDirectory, image.Definition.FileName);
-            ViewerImageTexture? texture = null;
-            if (!string.IsNullOrWhiteSpace(resourcePath) && File.Exists(resourcePath))
+            textureIndex = -1;
+            var profile = (gradient.Name ?? string.Empty).Trim().ToUpperInvariant();
+            if (profile is not ("HEMISPHERICAL" or "INVSPHERICAL"))
             {
-                try
-                {
-                    texture = LoadImageTexture(resourcePath, image);
-                }
-                catch (Exception exception)
-                {
-                    AddIssue(context, image, image, DxfLoadIssueKind.MissingExternalResource, $"Image '{resourcePath}' could not be decoded: {exception.Message}");
-                }
-            }
-            else
-            {
-                AddIssue(context, image, image, DxfLoadIssueKind.MissingExternalResource, $"Image resource '{image.Definition?.FileName}' was not found.");
-            }
-
-            var layer = GetLayer(scene, image.Layer?.Name);
-            var width = image.Size.X > 0 ? image.Size.X : image.Definition?.Size.X ?? 1;
-            var height = image.Size.Y > 0 ? image.Size.Y : image.Definition?.Size.Y ?? 1;
-            var definitionWidth = Math.Max(1, image.Definition?.Size.X ?? (int)width);
-            var definitionHeight = Math.Max(1, image.Definition?.Size.Y ?? (int)height);
-            var textureIndex = -1;
-            if (texture != null)
-            {
-                textureIndex = scene.ImageTextures.Count;
-                scene.ImageTextures.Add(texture);
-            }
-
-            var uvTriangles = new List<(GpuVector3 Position, OpenTK.Mathematics.Vector2 Uv)>();
-            var clipBoundary = image.ClippingState ? image.ClipBoundaryVertices : null;
-            if (clipBoundary != null && clipBoundary.Count >= 3)
-            {
-                var contour = clipBoundary.Select(point => new PointF((float)(point.X / definitionWidth), (float)(point.Y / definitionHeight))).ToList();
-                Common.Triangulate([contour], LibTessDotNet.WindingRule.Positive, out var tessellated);
-                foreach (var pair in tessellated.Chunk(2))
-                {
-                    var uv = new OpenTK.Mathematics.Vector2(pair[0], pair[1]);
-                    uvTriangles.Add((ImagePosition(image, width, height, uv.X, uv.Y), uv));
-                }
-            }
-            else
-            {
-                var uv00 = new OpenTK.Mathematics.Vector2(0, 0);
-                var uv10 = new OpenTK.Mathematics.Vector2(1, 0);
-                var uv11 = new OpenTK.Mathematics.Vector2(1, 1);
-                var uv01 = new OpenTK.Mathematics.Vector2(0, 1);
-                uvTriangles.AddRange([
-                    (ImagePosition(image, width, height, uv00.X, uv00.Y), uv00),
-                    (ImagePosition(image, width, height, uv10.X, uv10.Y), uv10),
-                    (ImagePosition(image, width, height, uv11.X, uv11.Y), uv11),
-                    (ImagePosition(image, width, height, uv00.X, uv00.Y), uv00),
-                    (ImagePosition(image, width, height, uv11.X, uv11.Y), uv11),
-                    (ImagePosition(image, width, height, uv01.X, uv01.Y), uv01)
-                ]);
-            }
-
-            if (uvTriangles.Count < 3)
+                unsupported = $"the '{profile}' profile is not supported";
                 return false;
+            }
 
-            var mesh = BeginMesh(
-                scene,
-                layer,
-                image,
-                PrimitiveType.Triangles,
-                textureIndex >= 0
-                    ? Common.PackUnorm4x8(255, 255, 255, GetAlpha(image.Layer, image.Transparency))
-                    : Common.PackUnorm4x8(180, 180, 180, GetAlpha(image.Layer, image.Transparency)));
-            mesh.RenderState.TextureIndex = textureIndex;
-            mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
-            foreach (var (position, uv) in uvTriangles)
-                scene.Vertices.Add(new ViewerVertex(position, OpenTK.Mathematics.Vector3.UnitZ, uv));
-            mesh.vertexCount = (uint)uvTriangles.Count;
-            if (textureIndex < 0)
-                AddIssue(context, image, image, DxfLoadIssueKind.StyleDegraded, "Image placement was rendered as a footprint because its raster resource could not be loaded.");
+            if (!double.IsFinite(gradient.Angle) || !double.IsFinite(gradient.Shift) ||
+                gradient.Shift < 0 || gradient.Shift > 1 ||
+                gradient.Colors.Count != 2 ||
+                gradient.Colors[0].Value != 0 ||
+                gradient.Colors[1].Value != 1)
+            {
+                unsupported = "its angle, shift, or color stops are invalid";
+                return false;
+            }
+
+            var first = PackRgb(gradient.Colors[0].Color);
+            var second = PackRgb(gradient.Colors[1].Color);
+            var shiftOptions = context.GradientShiftOptions;
+            var key = new HatchGradientTextureKey(
+                profile,
+                first,
+                second,
+                gradient.Shift,
+                shiftOptions.CenteredPosition,
+                shiftOptions.MaximumOffsetFraction,
+                shiftOptions.RadialStartTangent,
+                shiftOptions.RadialEndTangent);
+            if (context.HatchGradientTextureIndexes.TryGetValue(key, out textureIndex))
+            {
+                unsupported = string.Empty;
+                return true;
+            }
+
+            var pixels = GenerateHatchGradientPixels(
+                profile,
+                gradient.Colors[0].Color,
+                gradient.Colors[1].Color,
+                gradient.Shift,
+                shiftOptions);
+            textureIndex = scene.ImageTextures.Count;
+            scene.ImageTextures.Add(new ViewerImageTexture(HatchGradientTextureSize, HatchGradientTextureSize, pixels));
+            context.HatchGradientTextureIndexes.Add(key, textureIndex);
+            unsupported = string.Empty;
             return true;
         }
 
-        private static GpuVector3 ImagePosition(RasterImage image, double width, double height, float u, float v)
-        {
-            return Map(new XYZ(
-                image.InsertPoint.X + image.UVector.X * width * u + image.VVector.X * height * v,
-                image.InsertPoint.Y + image.UVector.Y * width * u + image.VVector.Y * height * v,
-                image.InsertPoint.Z + image.UVector.Z * width * u + image.VVector.Z * height * v));
-        }
+        private static uint PackRgb(ACadSharp.Color color) =>
+            (uint)(color.R << 16 | color.G << 8 | color.B);
 
-        private static ViewerImageTexture LoadImageTexture(string path, RasterImage image)
+        private static byte[] GenerateHatchGradientPixels(
+            string profile,
+            ACadSharp.Color first,
+            ACadSharp.Color second,
+            double shift,
+            HatchGradientShiftOptions shiftOptions)
         {
-            using var source = new Bitmap(path);
-            using var bitmap = new Bitmap(source.Width, source.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            using (var graphics = System.Drawing.Graphics.FromImage(bitmap))
-                graphics.DrawImage(source, 0, 0, source.Width, source.Height);
-
-            var bounds = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-            var data = bitmap.LockBits(bounds, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-            try
+            var pixels = new byte[HatchGradientTextureSize * HatchGradientTextureSize * 4];
+            var shiftDistance = shiftOptions.MaximumOffsetFraction * shift;
+            var centerX = shiftOptions.CenteredPosition - shiftDistance;
+            var centerY = shiftOptions.CenteredPosition + shiftDistance;
+            var normalizedCenterX = centerX * 2 - 1;
+            var normalizedCenterY = centerY * 2 - 1;
+            for (var y = 0; y < HatchGradientTextureSize; y++)
             {
-                var sourcePixels = new byte[Math.Abs(data.Stride) * data.Height];
-                Marshal.Copy(data.Scan0, sourcePixels, 0, sourcePixels.Length);
-                var rgba = new byte[bitmap.Width * bitmap.Height * 4];
-                var contrast = Math.Clamp((image.Contrast + 50.0) / 100.0, 0.0, 2.0);
-                var brightness = (image.Brightness - 50.0) * 2.55;
-                var fade = Math.Clamp(image.Fade / 100.0, 0.0, 1.0);
-                for (var y = 0; y < bitmap.Height; y++)
+                var py = (y + 0.5) * (2.0 / HatchGradientTextureSize) - 1 - normalizedCenterY;
+                for (var x = 0; x < HatchGradientTextureSize; x++)
                 {
-                    var sourceY = data.Stride >= 0 ? y : bitmap.Height - 1 - y;
-                    var destinationY = bitmap.Height - 1 - y;
-                    for (var x = 0; x < bitmap.Width; x++)
-                    {
-                        var sourceOffset = sourceY * Math.Abs(data.Stride) + x * 4;
-                        var targetOffset = (destinationY * bitmap.Width + x) * 4;
-                        var blue = AdjustPixel(sourcePixels[sourceOffset], contrast, brightness, fade);
-                        var green = AdjustPixel(sourcePixels[sourceOffset + 1], contrast, brightness, fade);
-                        var red = AdjustPixel(sourcePixels[sourceOffset + 2], contrast, brightness, fade);
-                        rgba[targetOffset] = red;
-                        rgba[targetOffset + 1] = green;
-                        rgba[targetOffset + 2] = blue;
-                        rgba[targetOffset + 3] = sourcePixels[sourceOffset + 3];
-                    }
+                    var px = (x + 0.5) * (2.0 / HatchGradientTextureSize) - 1 - normalizedCenterX;
+                    var squaredRadius = Math.Min(1, px * px + py * py);
+
+                    var surface = Math.Sqrt(1 - squaredRadius);
+                    var radialProgress = 1 - surface;
+                    var easedProgress = EvaluateRadialHermite(
+                        radialProgress,
+                        shiftOptions.RadialStartTangent,
+                        shiftOptions.RadialEndTangent);
+                    var amount = profile == "HEMISPHERICAL" ? 1 - easedProgress : easedProgress;
+                    var offset = (y * HatchGradientTextureSize + x) * 4;
+                    pixels[offset] = Interpolate(first.R, second.R, amount);
+                    pixels[offset + 1] = Interpolate(first.G, second.G, amount);
+                    pixels[offset + 2] = Interpolate(first.B, second.B, amount);
+                    pixels[offset + 3] = 255;
                 }
-                return new ViewerImageTexture(bitmap.Width, bitmap.Height, rgba);
             }
-            finally
-            {
-                bitmap.UnlockBits(data);
-            }
+
+            return pixels;
         }
 
-        private static byte AdjustPixel(byte value, double contrast, double brightness, double fade)
+        private static double EvaluateRadialHermite(double progress, double startTangent, double endTangent)
         {
-            var adjusted = Math.Clamp(((value - 127.5) * contrast) + 127.5 + brightness, 0.0, 255.0);
-            adjusted = adjusted * (1.0 - fade) + 255.0 * fade;
-            return (byte)Math.Clamp((int)Math.Round(adjusted), 0, 255);
+            var t = Math.Clamp(progress, 0, 1);
+            var tSquared = t * t;
+            var tCubed = tSquared * t;
+            var h10 = tCubed - 2 * tSquared + t;
+            var h01 = -2 * tCubed + 3 * tSquared;
+            var h11 = tCubed - tSquared;
+            return Math.Clamp(h10 * startTangent + h01 + h11 * endTangent, 0, 1);
         }
 
-        private static bool AddEntity(SceneGraph scene, PdfUnderlay underlay, LoadContext context)
+        private static byte Interpolate(byte start, byte end, double amount) =>
+            (byte)Math.Clamp((int)Math.Round(start + (end - start) * amount, MidpointRounding.AwayFromZero), 0, 255);
+
+        internal static IReadOnlyList<HatchPattern.Line> ResolveHatchPatternLines(
+            Hatch hatch,
+            LoadContext context,
+            out string? issue)
         {
-            var resourcePath = underlay.Definition == null ? null : ResolvePath(context.BaseDirectory, underlay.Definition.File);
-            if (string.IsNullOrWhiteSpace(resourcePath) || !File.Exists(resourcePath))
-                AddIssue(context, underlay, underlay, DxfLoadIssueKind.MissingExternalResource, $"Underlay resource '{underlay.Definition?.File}' was not found.");
+            issue = null;
+            if (hatch.Pattern?.Lines is { Count: > 0 } embedded)
+                return embedded;
 
-            var local = underlay.ClipBoundaryVertices;
-            if (local == null || local.Count < 2)
+            var name = hatch.Pattern?.Name;
+            if (hatch.PatternType is not (HatchPatternType.Predefined or HatchPatternType.Custom) ||
+                string.IsNullOrWhiteSpace(name))
             {
-                AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
-                    "PDF underlay has no explicit clip boundary; placeholder geometry was omitted.");
-                return false;
+                issue = "embedded line definitions are unavailable";
+                return [];
             }
 
-            AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
-                "PDF underlay content is not rendered; its explicit clip boundary is shown.");
-            if (local.Count == 2)
+            if (!context.HatchPatterns.TryGetPattern(name, out var template, out issue))
+                return [];
+
+            if (!double.IsFinite(hatch.PatternAngle) || !double.IsFinite(hatch.PatternScale) || hatch.PatternScale <= Epsilon)
             {
-                var lowerLeft = local[0];
-                var upperRight = local[1];
-                local =
-                [
-                    lowerLeft,
-                    new XY(upperRight.X, lowerLeft.Y),
-                    upperRight,
-                    new XY(lowerLeft.X, upperRight.Y)
-                ];
+                issue = "the PAT definition could not be placed because the DXF angle or scale is invalid";
+                return [];
             }
 
-            var points = local.Select(point => Map(AddPlanarOffsetToWorld(
-                underlay.InsertPoint,
-                point.X * underlay.XScale,
-                point.Y * underlay.YScale,
-                underlay.Rotation,
-                underlay.Normal))).ToList();
-            return AddLineStrip(scene, GetLayer(scene, underlay.Layer?.Name), points, underlay, true);
+            var resolved = template.Clone();
+            resolved.Update(XY.Zero, hatch.PatternAngle, hatch.PatternScale);
+            return resolved.Lines;
         }
-
-
     }
 }

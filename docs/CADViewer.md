@@ -125,7 +125,7 @@ flowchart TD
 
 - 不可见 / 冻结图层实体记 `StyleDegraded` 并跳过。
 - 失败时 **回滚** 本实体写入的顶点、索引、实例、纹理与 mesh，避免脏数据。
-- 支持类型按 `EntityType` 分发到 `DXFLoader.*.cs`（曲线、网格、文字、块、影像等）。
+- 支持类型经 `EntityConverterRegistry` 分发到 `Load/Conversion/Converters/*`（曲线、网格、文字、块、无限线等）。
 - 不支持类型 → `UnsupportedEntity`；转换异常 → `ConversionFailed`。
 
 块参照（`Insert`）：
@@ -153,18 +153,16 @@ flowchart TD
 | 文件 | 职责 |
 | --- | --- |
 | `Host/CADViewerControl.cs` | `LoadDxf` / `LoadDxfAsync` / `ApplyLoadOutcome` |
-| `Load/DXFLoader.cs` | 主流程、实体分发、无限线、回滚 |
-| `Load/DXFLoader.Curves.cs` | 线、弧、样条、多段线等 |
-| `Load/DXFLoader.Meshes.cs` | 面、实体、Mesh、Wipeout 等 |
-| `Load/DXFLoader.Text.cs` | Text / MText / Dimension / Shape 等 |
-| `Load/DXFLoader.Blocks.cs` | Hatch / Image / Underlay 等 |
-| `Load/DXFLoader.Blocks.Instancing.cs` | Insert 模板实例化与 Explode |
+| `Load/DXFLoader.cs` | 加载编排、AddEntity 包装、Registry 调度、灯光/无限线收尾 |
+| `Load/Conversion/EntityConverterRegistry.cs` | 实体族 Converter 注册 |
+| `Load/Conversion/Converters/*` | Mesh/Curve/Text/Block/Infinite 转换 |
+| `Load/Conversion/StyleResolver.cs` / `GeometryWriter.cs` / `LinetypeApplier.cs` | 共享样式/几何/线型 |
+| `Load/Conversion/BlockInstancing.cs` / `HatchConversion.cs` / `XClipConversion.cs` | 块实例化、Hatch、XClip |
 | `Load/DxfLoadResult.cs` | 状态、Issue、Profile、Outcome |
 | `Load/FontLoader.cs` | 文字轮廓字体路径 |
 | `Scene/MeshCoalescer.cs` | 线网合并 |
-| `Scene/Scene.cs` | CPU 场景数据、空间索引与实体映射 |
-| `Render/RendererContext.cs` | 每控件 Pipeline 状态、RenderScene 与绘制提交 |
-| `Render/SceneGpuResources.cs` | 场景 GPU 缓冲、纹理与间接命令资源 |
+| `Scene/Scene.cs` | CPU 场景 |
+| `Render/RendererContext.cs` / `SceneGpuResources.cs` | GPU |
 
 ## 渲染流程
 

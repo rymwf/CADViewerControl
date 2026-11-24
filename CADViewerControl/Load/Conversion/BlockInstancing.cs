@@ -19,11 +19,11 @@ using CadViewer3D;
 
 namespace CadViewer3D.Load
 {
-    internal static partial class DXFLoader
+    internal static class BlockInstancing
     {
-        private static bool AddEntity(
-            SceneGraph scene,
-            Insert insert,
+        private const double Epsilon = 1e-8;
+
+        internal static bool ConvertInsert(SceneGraph scene, Insert insert,
             Entity sourceEntity,
             LoadContext context)
         {
@@ -32,7 +32,7 @@ namespace CadViewer3D.Load
 
             if (insert.ColumnCount == 0 || insert.RowCount == 0)
             {
-                AddIssue(
+                GeometryWriter.AddIssue(
                     context,
                     sourceEntity,
                     insert,
@@ -142,11 +142,11 @@ namespace CadViewer3D.Load
 
                             if (entity is Insert nestedInsert)
                             {
-                                loaded |= AddEntity(scene, nestedInsert, sourceEntity, context);
+                                loaded |= DXFLoader.ConvertNestedEntity(scene, nestedInsert, sourceEntity, context);
                                 continue;
                             }
 
-                            loaded |= AddEntity(scene, entity, sourceEntity, context);
+                            loaded |= DXFLoader.ConvertNestedEntity(scene, entity, sourceEntity, context);
                         }
 
                         for (var attributeIndex = 0; attributeIndex < cellInsert.Attributes.Count; attributeIndex++)
@@ -155,7 +155,7 @@ namespace CadViewer3D.Load
                             RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
                             attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedEntities.Length + attributeIndex);
-                            loaded |= AddEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
+                            loaded |= DXFLoader.ConvertNestedEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
                         }
                     }
                 }
@@ -169,7 +169,7 @@ namespace CadViewer3D.Load
 
         private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
         {
-            if (HasAlignmentPoint(attribute) ||
+            if (TextPathGeometry.HasAlignmentPoint(attribute) ||
                 attribute.HorizontalAlignment is not (TextHorizontalAlignment.Aligned or TextHorizontalAlignment.Fit))
             {
                 return;
@@ -177,7 +177,7 @@ namespace CadViewer3D.Load
 
             var definition = insert.Block.AttributeDefinitions.FirstOrDefault(item =>
                 string.Equals(item.Tag, attribute.Tag, StringComparison.OrdinalIgnoreCase));
-            if (definition == null || !HasAlignmentPoint(definition))
+            if (definition == null || !TextPathGeometry.HasAlignmentPoint(definition))
                 return;
 
             // ATTRIB may omit group 11 even when its ATTDEF provides the aligned pen span.
@@ -190,11 +190,11 @@ namespace CadViewer3D.Load
 
         private static Entity PlaceOnInsertLayer(Entity entity, Insert insert)
         {
-            if (!IsLayerZero(entity.Layer?.Name))
+            if (!StyleResolver.IsLayerZero(entity.Layer?.Name))
                 return entity;
 
             var target = insert.Layer;
-            if (target == null || IsLayerZero(target.Name))
+            if (target == null || StyleResolver.IsLayerZero(target.Name))
                 return entity;
 
             // Explode is expected to return clones. Copy first if this entity is still owned by the block.
@@ -259,7 +259,7 @@ namespace CadViewer3D.Load
                 bakeContext.CurrentEntityHandle = null;
                 bakeContext.CurrentDrawOrderPath = new EntityDrawOrderKey(entityIndex);
                 bakeContext.CurrentBlockStyleInheritance = BlockStyleInheritance.FromEntity(entity);
-                AddEntity(bakeScene, entity, entity, bakeContext);
+                DXFLoader.ConvertNestedEntity(bakeScene, entity, entity, bakeContext);
             }
 
             // Embedded images keep complex texture ownership across nested bakes; use Explode for those blocks.
@@ -345,7 +345,7 @@ namespace CadViewer3D.Load
             return template;
         }
 
-        private static Entity[] GetBlockEntitiesInDrawOrder(
+        internal static Entity[] GetBlockEntitiesInDrawOrder(
             BlockRecord block,
             bool excludeAttributeDefinitions = true)
         {
@@ -385,7 +385,7 @@ namespace CadViewer3D.Load
             {
                 context.Issues.Add(new DxfLoadIssue(
                     issue.EntityType,
-                    HandleOf(sourceEntity) ?? issue.EntityHandle,
+                    GeometryWriter.HandleOf(sourceEntity) ?? issue.EntityHandle,
                     issue.Kind,
                     issue.Message));
             }
@@ -393,7 +393,7 @@ namespace CadViewer3D.Load
             var transform = insert.GetTransform();
             // MINSERT spacing is in block coordinates and follows the same transform as the block geometry.
             var arrayOffset = GetInsertArrayOffset(insert, transform, rowIndex, columnIndex);
-            var clipFilter = context.XClipFilters.TryGetValue(HandleOf(insert) ?? string.Empty, out var xclip) && xclip.Enabled
+            var clipFilter = context.XClipFilters.TryGetValue(GeometryWriter.HandleOf(insert) ?? string.Empty, out var xclip) && xclip.Enabled
                 ? xclip
                 : null;
             var clipBoundary = clipFilter is null
@@ -420,9 +420,9 @@ namespace CadViewer3D.Load
             foreach (var piece in template.GeometryPieces)
             {
                 var resolveByBlockAtThisInsert = piece.StyleInheritance.LineTypeIsByBlock &&
-                                                !IsByBlockLineType(insert.LineType);
+                                                !StyleResolver.IsByBlockLineType(insert.LineType);
                 var shouldRetessellate = (!context.CaptureBlockStyleInheritance || resolveByBlockAtThisInsert) &&
-                                          NeedsInheritedBlockLinetypeRetessellation(piece);
+                                          LinetypeApplier.NeedsInheritedBlockLinetypeRetessellation(piece);
                 var primitiveType = piece.PrimitiveType;
                 var vertices = piece.Vertices;
                 var indices = piece.Indices;
@@ -436,18 +436,18 @@ namespace CadViewer3D.Load
                         continue;
                 }
 
-                var layerName = EffectiveBlockLayerName(piece.LayerName, insert);
-                var adoptsLayer = AdoptsInsertLayer(piece.LayerName, layerName);
-                var layer = GetLayer(scene, layerName);
+                var layerName = StyleResolver.EffectiveBlockLayerName(piece.LayerName, insert);
+                var adoptsLayer = StyleResolver.AdoptsInsertLayer(piece.LayerName, layerName);
+                var layer = GeometryWriter.GetLayer(scene, layerName);
                 var color = piece.StyleInheritance.ColorIsByBlock
-                    ? GetColor(insert.Color, insert.Layer, insert.Transparency)
+                    ? StyleResolver.GetColor(insert.Color, insert.Layer, insert.Transparency)
                     : adoptsLayer && piece.StyleInheritance.ColorIsByLayer
-                        ? InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
+                        ? StyleResolver.InheritByLayerColor(piece.Color, piece.StyleInheritance.TransparencyFollowsLayer, insert.Layer)
                         : piece.Color;
                 var lineWidth = piece.StyleInheritance.LineWidthIsByBlock
-                    ? GetLineWidth(insert.LineWeight, insert.Layer)
+                    ? StyleResolver.GetLineWidth(insert.LineWeight, insert.Layer)
                     : adoptsLayer && piece.StyleInheritance.LineWidthIsByLayer
-                        ? GetLineWidth(LineWeightType.ByLayer, insert.Layer)
+                        ? StyleResolver.GetLineWidth(LineWeightType.ByLayer, insert.Layer)
                         : piece.LineWidth;
                 var styleInheritance = piece.StyleInheritance.ResolveLayerAdoption(adoptsLayer);
                 EntityDrawOrderKey? drawOrderKey = context.CurrentDrawOrderPath is { } parentOrder && piece.DrawOrderKey is { } pieceOrder
@@ -483,7 +483,7 @@ namespace CadViewer3D.Load
 
                 var renderState = piece.RenderState.Clone();
                 renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
-                    ? MapLineType(insert.LineType)
+                    ? StyleResolver.MapLineType(insert.LineType)
                     : piece.RenderState.AssignedLineType;
                 var geometry = new ViewerMesh()
                 {
@@ -537,9 +537,9 @@ namespace CadViewer3D.Load
 
             foreach (var infinite in template.InfiniteLines)
             {
-                var layerName = EffectiveBlockLayerName(infinite.LayerName, insert);
-                var adoptsLayer = AdoptsInsertLayer(infinite.LayerName, layerName);
-                var layer = GetLayer(scene, layerName);
+                var layerName = StyleResolver.EffectiveBlockLayerName(infinite.LayerName, insert);
+                var adoptsLayer = StyleResolver.AdoptsInsertLayer(infinite.LayerName, layerName);
+                var layer = GeometryWriter.GetLayer(scene, layerName);
                 // ByBlock color/weight still retarget StyleSource onto the INSERT for unresolved
                 // inheritance. LTYPE resolution uses LineTypeOverride + captured group 48 so a
                 // nested concrete INSERT (or named-layer adopt) is not overridden by an outer one.
@@ -552,14 +552,14 @@ namespace CadViewer3D.Load
                 var lineWidthOverride = infinite.ResolvedLineWidth;
                 if (adoptsLayer && infinite.StyleInheritance.ColorIsByLayer && !infinite.StyleInheritance.ColorIsByBlock)
                 {
-                    colorOverride = GetColor(
+                    colorOverride = StyleResolver.GetColor(
                         ACadSharp.Color.ByLayer,
                         insert.Layer,
                         infinite.StyleInheritance.TransparencyFollowsLayer ? Transparency.ByLayer : infinite.StyleSource.Transparency);
                 }
 
                 if (adoptsLayer && infinite.StyleInheritance.LineWidthIsByLayer && !infinite.StyleInheritance.LineWidthIsByBlock)
-                    lineWidthOverride = GetLineWidth(LineWeightType.ByLayer, insert.Layer);
+                    lineWidthOverride = StyleResolver.GetLineWidth(LineWeightType.ByLayer, insert.Layer);
 
                 var originalDirection = infinite.Direction;
                 var transformedDirection = TransformDirection(transform, infinite.Direction);
@@ -580,9 +580,9 @@ namespace CadViewer3D.Load
                     // Nested bake: keep deferring while this INSERT is ByBlock (walk outward).
                     // A concrete or ByLayer INSERT is the nearest style stop — capture its LTYPE
                     // and clear inheritance so an outer INSERT cannot override it.
-                    if (!IsByBlockLineType(insert.LineType))
+                    if (!StyleResolver.IsByBlockLineType(insert.LineType))
                     {
-                        lineTypeOverride = ResolveLinetype(insert);
+                        lineTypeOverride = StyleResolver.ResolveLinetype(insert);
                         styleInheritance = styleInheritance.WithResolvedLineType();
                     }
                 }
@@ -642,8 +642,8 @@ namespace CadViewer3D.Load
         {
             ACadSharp.Tables.LineType? lineType;
             if (piece.StyleInheritance.LineTypeIsByBlock)
-                lineType = ResolveLinetype(insert);
-            else if (piece.StyleInheritance.LineTypeIsByLayer && IsLayerZero(piece.LayerName))
+                lineType = StyleResolver.ResolveLinetype(insert);
+            else if (piece.StyleInheritance.LineTypeIsByLayer && StyleResolver.IsLayerZero(piece.LayerName))
                 lineType = insert.Layer?.LineType;
             else
                 return false;
@@ -653,7 +653,7 @@ namespace CadViewer3D.Load
 
             // Pattern in block space with $LTSCALE * child group 48 (not INSERT group 48), then
             // transform — same scale composition as explicit block-local patterning.
-            var scale = EffectiveLineTypeScale(scene, piece.LineTypeScale);
+            var scale = StyleResolver.EffectiveLineTypeScale(scene, piece.LineTypeScale);
             var path = new List<GpuVector3>(blockVertices.Count);
             foreach (var vertex in blockVertices)
                 path.Add(vertex.Position);
@@ -680,7 +680,7 @@ namespace CadViewer3D.Load
                 };
                 var generatedLayer = new ViewerLayer(layer.Name);
                 generatedScene.Layers.Add(generatedLayer);
-                var wideLoaded = AddPatternedWidePolyline(
+                var wideLoaded = WidePolylineGeometry.AddPatternedWidePolyline(
                     generatedScene,
                     generatedLayer,
                     wideSpec.Vertices,
@@ -767,7 +767,7 @@ namespace CadViewer3D.Load
                 .Where(segment => segment.IsShape || segment.IsText)
                 .ToArray() ?? [];
             if (complexSegments.Length > 0 &&
-                TryAddLineTypeComplexGeometry(
+                ComplexLinetypeGeometry.TryAddLineTypeComplexGeometry(
                     scene,
                     layer,
                     insert,
@@ -793,13 +793,13 @@ namespace CadViewer3D.Load
                 return true;
             }
 
-            var pattern = BuildSimpleLinetypePattern(lineType, scale);
+            var pattern = LinetypeApplier.BuildSimpleLinetypePattern(lineType, scale);
             if (pattern == null)
                 return false;
 
             var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
             var dots = new List<GpuVector3>();
-            if (!ApplyLinetypePatternToPath(path, pattern, dashes, dots))
+            if (!LinetypeApplier.ApplyLinetypePatternToPath(path, pattern, dashes, dots))
             {
                 System.Diagnostics.Trace.WriteLine(
                     "Inherited linetype pattern exceeds supported buffer capacity; omitting the affected block path.");

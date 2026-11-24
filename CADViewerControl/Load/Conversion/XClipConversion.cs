@@ -5,9 +5,9 @@ using CSMath;
 
 namespace CadViewer3D.Load
 {
-    internal static partial class DXFLoader
+    internal static class XClipConversion
     {
-        private static Dictionary<string, XClipFilter> ReadXClipFilters(
+        internal static Dictionary<string, XClipFilter> ReadXClipFilters(
             string file,
             CancellationToken cancellationToken)
         {
@@ -19,7 +19,7 @@ namespace CadViewer3D.Load
             var invertedClipBoundaries = new Dictionary<string, List<XYZ>>(StringComparer.OrdinalIgnoreCase);
 
             using var stream = File.OpenRead(file);
-            var signature = Encoding.ASCII.GetBytes(BinaryDxfSignature);
+            var signature = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1A\0");
             var header = new byte[signature.Length];
             var headerLength = 0;
             while (headerLength < header.Length)
@@ -32,7 +32,7 @@ namespace CadViewer3D.Load
 
             // ACadSharp does not expose OBJECTS/SPATIAL_FILTER records here. Binary DXF has no
             // line-oriented fallback, so leave those files on the existing load path.
-            if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == BinaryDxfSignature)
+            if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == "AutoCAD Binary DXF\r\n\x1A\0")
                 return new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
 
             stream.Position = 0;
