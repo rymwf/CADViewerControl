@@ -7,6 +7,9 @@ using ACadSharp.XData;
 using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+using CadViewer3D.Render;
+using CadViewer3D.Scene;
 using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using CSMath;
 using OpenTK.Graphics.OpenGL;
@@ -119,7 +122,7 @@ public sealed class HatchLoadingTests : IDisposable
     {
         var byBlock = MakeHatch("GRID", HatchPatternType.Custom);
         byBlock.Color = Color.ByBlock;
-        var cyan = new Layer("PAT_CYAN") { Color = new Color(24, 156, 180) };
+        var cyan = new ACadSharp.Tables.Layer("PAT_CYAN") { Color = new Color(24, 156, 180) };
         var byLayer = MakeHatch("GRID", HatchPatternType.Predefined);
         byLayer.Layer = cyan;
         byLayer.Color = Color.ByLayer;
@@ -197,8 +200,8 @@ public sealed class HatchLoadingTests : IDisposable
         File.Delete(pat);
 
         var changed = new List<SceneGeometry>();
-        var wide = new ViewFrustum(GpuMatrix4.CreateOrthographicOffCenter(-5, 25, -5, 25, -20, 20));
-        var moved = new ViewFrustum(GpuMatrix4.CreateOrthographicOffCenter(5, 15, -5, 15, -20, 20));
+        var wide = new ViewFrustum(OpenTkAdapter.FromOpenTk(GpuMatrix4.CreateOrthographicOffCenter(-5, 25, -5, 25, -20, 20)));
+        var moved = new ViewFrustum(OpenTkAdapter.FromOpenTk(GpuMatrix4.CreateOrthographicOffCenter(5, 15, -5, 15, -20, 20)));
         Assert.False(scene.UpdateInfiniteLineGeometry(wide, changed).CapacityGrew);
         Assert.True(Assert.Single(changed).InfiniteLine.HasValue);
         scene.UpdateInfiniteLineGeometry(wide, changed);
@@ -250,7 +253,7 @@ public sealed class HatchLoadingTests : IDisposable
         }
 
         var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-            mesh => mesh.primitiveType == PrimitiveType.Triangles &&
+            mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                     mesh.EntityRanges.Any(range => range.Entity.Handle == clone.Handle.ToString("X")));
         Assert.True(gradientMesh.RenderState.IsAnnotationFill);
         Assert.Equal(GeometryEdgePolicy.Suppress, gradientMesh.RenderState.EdgePolicy);
@@ -287,7 +290,7 @@ public sealed class HatchLoadingTests : IDisposable
         Assert.Single(outcome.Result.Issues);
         Assert.Equal(2, scene.ImageTextures.Count);
         var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
-            .Where(mesh => mesh.RenderState.TextureIndex >= 0 && mesh.primitiveType == PrimitiveType.Triangles)
+            .Where(mesh => mesh.RenderState.TextureIndex >= 0 && mesh.primitiveType == GeometryPrimitive.Triangles)
             .ToArray();
         Assert.Equal(2, meshes.Length);
         var shiftedMesh = Assert.Single(meshes,
@@ -416,7 +419,7 @@ public sealed class HatchLoadingTests : IDisposable
         var texture = scene.ImageTextures[0];
         AssertColorNear(Pixel(texture.Pixels, texture.Width, 64, 192), 0xB0BAD8, 3);
         var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
-            .Where(mesh => mesh.primitiveType == PrimitiveType.Triangles &&
+            .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                            mesh.RenderState.TextureIndex >= 0 &&
                            mesh.EntityRanges.Count > 0)
             .ToArray();
@@ -438,7 +441,7 @@ public sealed class HatchLoadingTests : IDisposable
         Assert.Contains("LINEAR", issue.Message);
         Assert.Contains("solid color", issue.Message);
         var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-            candidate => candidate.primitiveType == PrimitiveType.Triangles &&
+            candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
                          candidate.EntityRanges.Any(range => range.Entity.Handle == hatch.Handle.ToString("X")));
         Assert.Equal(-1, mesh.RenderState.TextureIndex);
         Assert.Equal(Common.PackUnorm4x8(76, 95, 153, 255),
@@ -504,10 +507,10 @@ public sealed class HatchLoadingTests : IDisposable
         new HatchBoundaryPath([new DxfTestPolyline2D(
             [new XY(minX, minY), new XY(maxX, minY), new XY(maxX, maxY), new XY(minX, maxY)], true)]);
 
-    private static List<(Vector3 Start, Vector3 End, uint Color)> HatchSegments(Scene scene, string? handle = null)
+    private static List<(Vec3 Start, Vec3 End, uint Color)> HatchSegments(Scene scene, string? handle = null)
     {
-        var result = new List<(Vector3, Vector3, uint)>();
-        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables).Where(mesh => mesh.primitiveType == PrimitiveType.Lines))
+        var result = new List<(Vec3, Vec3, uint)>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables).Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines))
         {
             var color = scene.InstanceAttributes[(int)mesh.firstInstance].Color;
             foreach (var range in mesh.EntityRanges.Where(range => handle == null || range.Entity.Handle == handle))
@@ -520,9 +523,9 @@ public sealed class HatchLoadingTests : IDisposable
         return result;
     }
 
-    private static bool SegmentMatches((Vector3 Start, Vector3 End, uint Color) segment, float x1, float y1, float x2, float y2)
+    private static bool SegmentMatches((Vec3 Start, Vec3 End, uint Color) segment, float x1, float y1, float x2, float y2)
     {
-        static bool Near(Vector3 p, float x, float y) => Math.Abs(p.X - x) < 1e-4 && Math.Abs(p.Y - y) < 1e-4;
+        static bool Near(Vec3 p, float x, float y) => Math.Abs(p.X - x) < 1e-4 && Math.Abs(p.Y - y) < 1e-4;
         return Near(segment.Start, x1, y1) && Near(segment.End, x2, y2) ||
                Near(segment.Start, x2, y2) && Near(segment.End, x1, y1);
     }

@@ -1,6 +1,4 @@
 using System.Drawing;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
@@ -8,8 +6,6 @@ using CSMath;
 using CSMath.Extensions;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
-using GpuVector2 = OpenTK.Mathematics.Vector2;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
@@ -398,9 +394,9 @@ namespace CadViewer3D.Load
                 : null;
             var clipBoundary = clipFilter is null
                 ? null
-                : clipFilter.Boundary.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray();
+                : clipFilter.Boundary.Select(point => new Vec2((float)point.X, (float)point.Y)).ToArray();
             var excludedBoundary = clipFilter?.ExcludedBoundary is { } excluded
-                ? excluded.Select(point => new GpuVector2((float)point.X, (float)point.Y)).ToArray()
+                ? excluded.Select(point => new Vec2((float)point.X, (float)point.Y)).ToArray()
                 : null;
 
             var loaded = false;
@@ -411,8 +407,8 @@ namespace CadViewer3D.Load
                 var target = TransformPoint(transform, arrayOffset, new XYZ(light.Target.X, light.Target.Y, light.Target.Z));
                 scene.Lighting.Lights.Add(light with
                 {
-                    Position = new GpuVector3((float)position.X, (float)position.Y, (float)position.Z),
-                    Target = new GpuVector3((float)target.X, (float)target.Y, (float)target.Z)
+                    Position = new Vec3((float)position.X, (float)position.Y, (float)position.Z),
+                    Target = new Vec3((float)target.X, (float)target.Y, (float)target.Z)
                 });
                 loaded = true;
             }
@@ -637,8 +633,8 @@ namespace CadViewer3D.Load
             BlockStyleInheritance styleInheritance,
             EntityDrawOrderKey? drawOrderKey,
             LoadContext context,
-            IReadOnlyList<GpuVector2>? clipBoundary = null,
-            IReadOnlyList<GpuVector2>? excludedBoundary = null)
+            IReadOnlyList<Vec2>? clipBoundary = null,
+            IReadOnlyList<Vec2>? excludedBoundary = null)
         {
             ACadSharp.Tables.LineType? lineType;
             if (piece.StyleInheritance.LineTypeIsByBlock)
@@ -654,11 +650,11 @@ namespace CadViewer3D.Load
             // Pattern in block space with $LTSCALE * child group 48 (not INSERT group 48), then
             // transform — same scale composition as explicit block-local patterning.
             var scale = StyleResolver.EffectiveLineTypeScale(scene, piece.LineTypeScale);
-            var path = new List<GpuVector3>(blockVertices.Count);
+            var path = new List<Vec3>(blockVertices.Count);
             foreach (var vertex in blockVertices)
                 path.Add(vertex.Position);
 
-            GpuVector3 TransformInherited(GpuVector3 point) =>
+            Vec3 TransformInherited(Vec3 point) =>
                 TransformPoint(transform, arrayOffset, point);
 
             // Nested bake may resolve ByBlock at this INSERT; clear LTYPE inheritance so an outer
@@ -704,8 +700,8 @@ namespace CadViewer3D.Load
                         .ToArray();
                     var clipped = clipBoundary is null
                         ? new ClippedBlockMesh
-                        {
-                            PrimitiveType = generated.primitiveType,
+                    {
+                        PrimitiveType = generated.primitiveType,
                             Vertices = generatedVertices.ToList(),
                             Indices = []
                         }
@@ -797,8 +793,8 @@ namespace CadViewer3D.Load
             if (pattern == null)
                 return false;
 
-            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
-            var dots = new List<GpuVector3>();
+            var dashes = new List<(Vec3 Start, Vec3 End)>();
+            var dots = new List<Vec3>();
             if (!LinetypeApplier.ApplyLinetypePatternToPath(path, pattern, dashes, dots))
             {
                 System.Diagnostics.Trace.WriteLine(
@@ -817,7 +813,7 @@ namespace CadViewer3D.Load
                 var mesh = new ViewerMesh()
                 {
                     vertexOffset = scene.Vertices.Count,
-                    primitiveType = PrimitiveType.Lines,
+                    primitiveType = GeometryPrimitive.Lines,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                     RenderState = piece.RenderState.Clone(),
                     DrawOrderKey = drawOrderKey,
@@ -838,7 +834,7 @@ namespace CadViewer3D.Load
                 {
                     Color = color,
                     LineWidth = lineWidth,
-                    primitiveType = (int)PrimitiveType.Lines
+                    primitiveType = (int)GeometryPrimitive.Lines
                 });
                 loaded = true;
             }
@@ -848,7 +844,7 @@ namespace CadViewer3D.Load
                 var mesh = new ViewerMesh()
                 {
                     vertexOffset = scene.Vertices.Count,
-                    primitiveType = PrimitiveType.Points,
+                    primitiveType = GeometryPrimitive.Points,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                     RenderState = piece.RenderState.Clone(),
                     DrawOrderKey = drawOrderKey,
@@ -867,7 +863,7 @@ namespace CadViewer3D.Load
                 {
                     Color = color,
                     LineWidth = lineWidth,
-                    primitiveType = (int)PrimitiveType.Points
+                    primitiveType = (int)GeometryPrimitive.Points
                 });
                 loaded = true;
             }
@@ -877,25 +873,25 @@ namespace CadViewer3D.Load
 
         private sealed class ClippedBlockMesh
         {
-            internal required PrimitiveType PrimitiveType { get; init; }
+            internal required GeometryPrimitive PrimitiveType { get; init; }
             internal required List<ViewerVertex> Vertices { get; init; }
             internal required List<ushort> Indices { get; init; }
         }
 
         private static ClippedBlockMesh ClipBlockMesh(
             BlockGeometryPiece piece,
-            IReadOnlyList<GpuVector2> boundary,
-            IReadOnlyList<GpuVector2>? excludedBoundary)
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary)
         {
             if (piece.Indices.Count > 0 &&
-                piece.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan)
+                piece.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan)
             {
                 var indexedVertices = new List<ViewerVertex>();
                 foreach (var (first, second, third) in EnumerateTriangles(piece))
                     AppendClippedTriangle(indexedVertices, first, second, third, boundary, excludedBoundary);
                 return new ClippedBlockMesh
-                {
-                    PrimitiveType = PrimitiveType.Triangles,
+                    {
+                        PrimitiveType = GeometryPrimitive.Triangles,
                     Vertices = indexedVertices,
                     Indices = []
                 };
@@ -905,15 +901,15 @@ namespace CadViewer3D.Load
         }
 
         private static ClippedBlockMesh ClipBlockMesh(
-            PrimitiveType primitiveType,
+            GeometryPrimitive primitiveType,
             IReadOnlyList<ViewerVertex> sourceVertices,
-            IReadOnlyList<GpuVector2> boundary,
-            IReadOnlyList<GpuVector2>? excludedBoundary)
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary)
         {
             var vertices = new List<ViewerVertex>();
             switch (primitiveType)
             {
-                case PrimitiveType.Points:
+                case GeometryPrimitive.Points:
                     foreach (var vertex in sourceVertices)
                     {
                         if (IsInsideXClip(vertex.Position, boundary, excludedBoundary))
@@ -921,45 +917,45 @@ namespace CadViewer3D.Load
                     }
                     return new ClippedBlockMesh
                     {
-                        PrimitiveType = PrimitiveType.Points,
+                        PrimitiveType = GeometryPrimitive.Points,
                         Vertices = vertices,
                         Indices = []
                     };
 
-                case PrimitiveType.Lines:
+                case GeometryPrimitive.Lines:
                     for (var i = 0; i + 1 < sourceVertices.Count; i += 2)
                         AppendClippedSegment(vertices, sourceVertices[i], sourceVertices[i + 1], boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
-                        PrimitiveType = PrimitiveType.Lines,
+                        PrimitiveType = GeometryPrimitive.Lines,
                         Vertices = vertices,
                         Indices = []
                     };
 
-                case PrimitiveType.LineStrip:
-                case PrimitiveType.LineLoop:
+                case GeometryPrimitive.LineStrip:
+                case GeometryPrimitive.LineLoop:
                     if (sourceVertices.Count >= 2)
                     {
                         for (var i = 1; i < sourceVertices.Count; i++)
                             AppendClippedSegment(vertices, sourceVertices[i - 1], sourceVertices[i], boundary, excludedBoundary);
-                        if (primitiveType == PrimitiveType.LineLoop)
+                        if (primitiveType == GeometryPrimitive.LineLoop)
                             AppendClippedSegment(vertices, sourceVertices[^1], sourceVertices[0], boundary, excludedBoundary);
                     }
                     return new ClippedBlockMesh
                     {
-                        PrimitiveType = PrimitiveType.Lines,
+                        PrimitiveType = GeometryPrimitive.Lines,
                         Vertices = vertices,
                         Indices = []
                     };
 
-                case PrimitiveType.Triangles:
-                case PrimitiveType.TriangleStrip:
-                case PrimitiveType.TriangleFan:
+                case GeometryPrimitive.Triangles:
+                case GeometryPrimitive.TriangleStrip:
+                case GeometryPrimitive.TriangleFan:
                     foreach (var (first, second, third) in EnumerateTriangles(primitiveType, sourceVertices))
                         AppendClippedTriangle(vertices, first, second, third, boundary, excludedBoundary);
                     return new ClippedBlockMesh
                     {
-                        PrimitiveType = PrimitiveType.Triangles,
+                        PrimitiveType = GeometryPrimitive.Triangles,
                         Vertices = vertices,
                         Indices = []
                     };
@@ -980,22 +976,22 @@ namespace CadViewer3D.Load
         }
 
         private static IEnumerable<(ViewerVertex First, ViewerVertex Second, ViewerVertex Third)> EnumerateTriangles(
-            PrimitiveType primitiveType,
+            GeometryPrimitive primitiveType,
             IReadOnlyList<ViewerVertex> vertices)
         {
             switch (primitiveType)
             {
-                case PrimitiveType.Triangles:
+                case GeometryPrimitive.Triangles:
                     for (var i = 0; i + 2 < vertices.Count; i += 3)
                         yield return (vertices[i], vertices[i + 1], vertices[i + 2]);
                     break;
-                case PrimitiveType.TriangleStrip:
+                case GeometryPrimitive.TriangleStrip:
                     for (var i = 2; i < vertices.Count; i++)
                         yield return (i % 2 == 0
                             ? (vertices[i - 2], vertices[i - 1], vertices[i])
                             : (vertices[i - 1], vertices[i - 2], vertices[i]));
                     break;
-                case PrimitiveType.TriangleFan:
+                case GeometryPrimitive.TriangleFan:
                     for (var i = 2; i < vertices.Count; i++)
                         yield return (vertices[0], vertices[i - 1], vertices[i]);
                     break;
@@ -1014,11 +1010,11 @@ namespace CadViewer3D.Load
             {
                 switch (piece.PrimitiveType)
                 {
-                    case PrimitiveType.Triangles:
+                    case GeometryPrimitive.Triangles:
                         for (var i = 0; i + 2 < piece.Indices.Count; i += 3)
                             yield return (GetVertex(piece.Indices[i]), GetVertex(piece.Indices[i + 1]), GetVertex(piece.Indices[i + 2]));
                         yield break;
-                    case PrimitiveType.TriangleStrip:
+                    case GeometryPrimitive.TriangleStrip:
                         for (var i = 2; i < piece.Indices.Count; i++)
                         {
                             var a = GetVertex(piece.Indices[i - 2]);
@@ -1027,7 +1023,7 @@ namespace CadViewer3D.Load
                             yield return (i % 2 == 0 ? a : b, i % 2 == 0 ? b : a, c);
                         }
                         yield break;
-                    case PrimitiveType.TriangleFan:
+                    case GeometryPrimitive.TriangleFan:
                         for (var i = 2; i < piece.Indices.Count; i++)
                             yield return (GetVertex(piece.Indices[0]), GetVertex(piece.Indices[i - 1]), GetVertex(piece.Indices[i]));
                         yield break;
@@ -1036,17 +1032,17 @@ namespace CadViewer3D.Load
 
             switch (piece.PrimitiveType)
             {
-                case PrimitiveType.Triangles:
+                case GeometryPrimitive.Triangles:
                     for (var i = 0; i + 2 < piece.Vertices.Count; i += 3)
                         yield return (piece.Vertices[i], piece.Vertices[i + 1], piece.Vertices[i + 2]);
                     break;
-                case PrimitiveType.TriangleStrip:
+                case GeometryPrimitive.TriangleStrip:
                     for (var i = 2; i < piece.Vertices.Count; i++)
                         yield return (i % 2 == 0
                             ? (piece.Vertices[i - 2], piece.Vertices[i - 1], piece.Vertices[i])
                             : (piece.Vertices[i - 1], piece.Vertices[i - 2], piece.Vertices[i]));
                     break;
-                case PrimitiveType.TriangleFan:
+                case GeometryPrimitive.TriangleFan:
                     for (var i = 2; i < piece.Vertices.Count; i++)
                         yield return (piece.Vertices[0], piece.Vertices[i - 1], piece.Vertices[i]);
                     break;
@@ -1057,8 +1053,8 @@ namespace CadViewer3D.Load
             List<ViewerVertex> output,
             ViewerVertex first,
             ViewerVertex second,
-            IReadOnlyList<GpuVector2> boundary,
-            IReadOnlyList<GpuVector2>? excludedBoundary)
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary)
         {
             var start = first.Position;
             var end = second.Position;
@@ -1076,7 +1072,7 @@ namespace CadViewer3D.Load
                     var denominator = direction.X * edge.Y - direction.Y * edge.X;
                     if (Math.Abs(denominator) <= Epsilon)
                         continue;
-                    var offset = a - new GpuVector2(start.X, start.Y);
+                    var offset = a - new Vec2(start.X, start.Y);
                     var t = (offset.X * edge.Y - offset.Y * edge.X) / denominator;
                     var u = (offset.X * direction.Y - offset.Y * direction.X) / denominator;
                     if (t > Epsilon && t < 1 - Epsilon && u >= -Epsilon && u <= 1 + Epsilon)
@@ -1105,8 +1101,8 @@ namespace CadViewer3D.Load
             ViewerVertex first,
             ViewerVertex second,
             ViewerVertex third,
-            IReadOnlyList<GpuVector2> boundary,
-            IReadOnlyList<GpuVector2>? excludedBoundary)
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary)
         {
             var a = new PointF(first.Position.X, first.Position.Y);
             var b = new PointF(second.Position.X, second.Position.Y);
@@ -1163,9 +1159,9 @@ namespace CadViewer3D.Load
             var position = first.Position + (second.Position - first.Position) * amount;
             var normal = first.Normal + (second.Normal - first.Normal) * amount;
             if (normal.LengthSquared > 1e-12f)
-                normal.Normalize();
+                normal = normal.Normalized();
             else
-                normal = GpuVector3.UnitZ;
+                normal = Vec3.UnitZ;
             var texCoord = first.TexCoord + (second.TexCoord - first.TexCoord) * amount;
             return new ViewerVertex(position, normal, texCoord);
         }
@@ -1199,24 +1195,24 @@ namespace CadViewer3D.Load
             var position = first.Position * firstAmount + second.Position * secondAmount + third.Position * thirdAmount;
             var normal = first.Normal * firstAmount + second.Normal * secondAmount + third.Normal * thirdAmount;
             if (normal.LengthSquared > 1e-12f)
-                normal.Normalize();
+                normal = normal.Normalized();
             else
-                normal = GpuVector3.UnitZ;
+                normal = Vec3.UnitZ;
             var texCoord = first.TexCoord * firstAmount + second.TexCoord * secondAmount + third.TexCoord * thirdAmount;
             return new ViewerVertex(position, normal, texCoord);
         }
 
         private static bool IsInsideXClip(
-            GpuVector3 point,
-            IReadOnlyList<GpuVector2> boundary,
-            IReadOnlyList<GpuVector2>? excludedBoundary)
+            Vec3 point,
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary)
         {
-            var p = new GpuVector2(point.X, point.Y);
+            var p = new Vec2(point.X, point.Y);
             return IsInsideXClipPolygon(p, boundary) &&
                    (excludedBoundary is null || !IsInsideXClipPolygon(p, excludedBoundary));
         }
 
-        private static bool IsInsideXClipPolygon(GpuVector2 p, IReadOnlyList<GpuVector2> boundary)
+        private static bool IsInsideXClipPolygon(Vec2 p, IReadOnlyList<Vec2> boundary)
         {
             var inside = false;
             for (var i = 0; i < boundary.Count; i++)
@@ -1232,7 +1228,7 @@ namespace CadViewer3D.Load
             return inside;
         }
 
-        private static bool PointOnSegment(GpuVector2 point, GpuVector2 first, GpuVector2 second)
+        private static bool PointOnSegment(Vec2 point, Vec2 first, Vec2 second)
         {
             var direction = second - first;
             var offset = point - first;
@@ -1265,11 +1261,11 @@ namespace CadViewer3D.Load
             return transform.ApplyTransform(localOffset) - transform.ApplyTransform(XYZ.Zero);
         }
 
-        private static GpuVector3 TransformPoint(CSMath.Transform transform, XYZ offset, GpuVector3 point)
+        private static Vec3 TransformPoint(CSMath.Transform transform, XYZ offset, Vec3 point)
         {
             var local = new XYZ(point.X, point.Y, point.Z);
             var world = transform.ApplyTransform(local) + offset;
-            return new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
+            return new Vec3((float)world.X, (float)world.Y, (float)world.Z);
         }
 
         private static XYZ TransformPoint(CSMath.Transform transform, XYZ offset, XYZ point)
@@ -1277,15 +1273,15 @@ namespace CadViewer3D.Load
             return transform.ApplyTransform(point) + offset;
         }
 
-        private static GpuVector3 TransformDirection(CSMath.Transform transform, GpuVector3 direction)
+        private static Vec3 TransformDirection(CSMath.Transform transform, Vec3 direction)
         {
             var local = new XYZ(direction.X, direction.Y, direction.Z);
             var world = transform.ApplyTransform(local) - transform.ApplyTransform(XYZ.Zero);
-            var result = new GpuVector3((float)world.X, (float)world.Y, (float)world.Z);
+            var result = new Vec3((float)world.X, (float)world.Y, (float)world.Z);
             if (result.LengthSquared > 1e-12f)
-                result.Normalize();
+                result = result.Normalized();
             else
-                result = GpuVector3.UnitZ;
+                result = Vec3.UnitZ;
             return result;
         }
 

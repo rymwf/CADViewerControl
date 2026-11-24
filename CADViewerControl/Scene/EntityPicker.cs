@@ -1,5 +1,4 @@
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
+using CadViewer3D.Mathematics;
 
 namespace CadViewer3D.Scene
 {
@@ -9,8 +8,8 @@ namespace CadViewer3D.Scene
             SceneGeometry geometry,
             IReadOnlyList<Vertex> vertices,
             IReadOnlyList<ushort> indices,
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
             out int entityId,
             out float distance)
@@ -53,8 +52,8 @@ namespace CadViewer3D.Scene
             uint vertexCount,
             uint firstIndex,
             uint indexCount,
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
             out float distance)
         {
@@ -65,7 +64,7 @@ namespace CadViewer3D.Scene
             if (elementCount <= 0)
                 return false;
 
-            Vector3 PositionAt(int elementIndex)
+            Vec3 PositionAt(int elementIndex)
             {
                 var vertexIndex = indexed
                     ? geometry.vertexOffset + indices[(int)geometry.firstIndex + (int)firstIndex + elementIndex]
@@ -83,7 +82,7 @@ namespace CadViewer3D.Scene
             void TestPoint(int index)
             {
                 var point = PositionAt(index);
-                var candidate = Vector3.Dot(point - rayOrigin, rayDirection);
+                var candidate = Vec3.Dot(point - rayOrigin, rayDirection);
                 if (candidate < 0)
                     return;
                 var nearest = rayOrigin + rayDirection * candidate;
@@ -100,29 +99,29 @@ namespace CadViewer3D.Scene
 
             switch (geometry.primitiveType)
             {
-                case PrimitiveType.Points:
+                case GeometryPrimitive.Points:
                     for (var i = 0; i < elementCount; i++)
                         TestPoint(i);
                     break;
-                case PrimitiveType.Lines:
+                case GeometryPrimitive.Lines:
                     for (var i = 0; i + 1 < elementCount; i += 2)
                         TestLine(i, i + 1);
                     break;
-                case PrimitiveType.LineStrip:
+                case GeometryPrimitive.LineStrip:
                     for (var i = 1; i < elementCount; i++)
                         TestLine(i - 1, i);
                     break;
-                case PrimitiveType.LineLoop:
+                case GeometryPrimitive.LineLoop:
                     for (var i = 1; i < elementCount; i++)
                         TestLine(i - 1, i);
                     if (elementCount > 2)
                         TestLine(elementCount - 1, 0);
                     break;
-                case PrimitiveType.Triangles:
+                case GeometryPrimitive.Triangles:
                     for (var i = 0; i + 2 < elementCount; i += 3)
                         TestTriangle(i, i + 1, i + 2);
                     break;
-                case PrimitiveType.TriangleStrip:
+                case GeometryPrimitive.TriangleStrip:
                     for (var i = 2; i < elementCount; i++)
                     {
                         if ((i & 1) == 0)
@@ -131,7 +130,7 @@ namespace CadViewer3D.Scene
                             TestTriangle(i - 1, i - 2, i);
                     }
                     break;
-                case PrimitiveType.TriangleFan:
+                case GeometryPrimitive.TriangleFan:
                     for (var i = 2; i < elementCount; i++)
                         TestTriangle(0, i - 1, i);
                     break;
@@ -142,10 +141,10 @@ namespace CadViewer3D.Scene
         }
 
         private static bool TryRaySegment(
-            Vector3 origin,
-            Vector3 direction,
-            Vector3 start,
-            Vector3 end,
+            Vec3 origin,
+            Vec3 direction,
+            Vec3 start,
+            Vec3 end,
             out float rayDistance,
             out float separation)
         {
@@ -154,7 +153,7 @@ namespace CadViewer3D.Scene
             var offset = origin - start;
             if (segmentLengthSquared <= 1e-20f)
             {
-                rayDistance = Vector3.Dot(start - origin, direction);
+                rayDistance = Vec3.Dot(start - origin, direction);
                 if (rayDistance < 0)
                 {
                     separation = float.PositiveInfinity;
@@ -164,32 +163,32 @@ namespace CadViewer3D.Scene
                 return true;
             }
 
-            var directionDotSegment = Vector3.Dot(direction, segment);
-            var directionDotOffset = Vector3.Dot(direction, offset);
-            var segmentDotOffset = Vector3.Dot(segment, offset);
+            var directionDotSegment = Vec3.Dot(direction, segment);
+            var directionDotOffset = Vec3.Dot(direction, offset);
+            var segmentDotOffset = Vec3.Dot(segment, offset);
             var denominator = segmentLengthSquared - directionDotSegment * directionDotSegment;
             var segmentParameter = denominator > 1e-20f
                 ? Math.Clamp((segmentDotOffset - directionDotSegment * directionDotOffset) / denominator, 0f, 1f)
                 : 0f;
             var closestSegmentPoint = start + segment * segmentParameter;
-            rayDistance = Math.Max(0f, Vector3.Dot(closestSegmentPoint - origin, direction));
+            rayDistance = Math.Max(0f, Vec3.Dot(closestSegmentPoint - origin, direction));
             var closestRayPoint = origin + direction * rayDistance;
             separation = (closestRayPoint - closestSegmentPoint).Length;
             return float.IsFinite(rayDistance) && float.IsFinite(separation);
         }
 
         private static bool TryRayTriangle(
-            Vector3 origin,
-            Vector3 direction,
-            Vector3 a,
-            Vector3 b,
-            Vector3 c,
+            Vec3 origin,
+            Vec3 direction,
+            Vec3 a,
+            Vec3 b,
+            Vec3 c,
             out float distance)
         {
             var edge1 = b - a;
             var edge2 = c - a;
-            var p = Vector3.Cross(direction, edge2);
-            var determinant = Vector3.Dot(edge1, p);
+            var p = Vec3.Cross(direction, edge2);
+            var determinant = Vec3.Dot(edge1, p);
             if (MathF.Abs(determinant) <= 1e-8f)
             {
                 distance = float.PositiveInfinity;
@@ -198,22 +197,22 @@ namespace CadViewer3D.Scene
 
             var inverseDeterminant = 1f / determinant;
             var fromA = origin - a;
-            var u = Vector3.Dot(fromA, p) * inverseDeterminant;
+            var u = Vec3.Dot(fromA, p) * inverseDeterminant;
             if (u < 0f || u > 1f)
             {
                 distance = float.PositiveInfinity;
                 return false;
             }
 
-            var q = Vector3.Cross(fromA, edge1);
-            var v = Vector3.Dot(direction, q) * inverseDeterminant;
+            var q = Vec3.Cross(fromA, edge1);
+            var v = Vec3.Dot(direction, q) * inverseDeterminant;
             if (v < 0f || u + v > 1f)
             {
                 distance = float.PositiveInfinity;
                 return false;
             }
 
-            distance = Vector3.Dot(edge2, q) * inverseDeterminant;
+            distance = Vec3.Dot(edge2, q) * inverseDeterminant;
             if (distance < 0f || !float.IsFinite(distance))
             {
                 distance = float.PositiveInfinity;

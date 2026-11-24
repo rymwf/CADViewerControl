@@ -27,8 +27,11 @@ using Xunit;
 using DxfPoint = ACadSharp.Entities.Point;
 using Lineweight = ACadSharp.LineWeightType;
 using GpuMesh = CadViewer3D.Scene.SceneGeometry;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using SceneGraph = CadViewer3D.Scene.Scene;
+
+using CadViewer3D.Render;
+using Vec3 = CadViewer3D.Mathematics.Vec3;
+using Vec2 = CadViewer3D.Mathematics.Vec2;
 
 namespace CADViewerControl.Tests;
 
@@ -64,7 +67,7 @@ public sealed class DxfLoaderTests
             Assert.Equal((int)mode, scene.PointDisplayMode);
             Assert.Equal((float)size, scene.PointDisplaySize);
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                candidate => candidate.primitiveType == GeometryPrimitive.Points);
             Assert.Equal(1u, mesh.vertexCount);
             Assert.Equal(PointMarkerStyle.AutoCad, mesh.RenderState.PointMarkerStyle);
         }
@@ -95,7 +98,7 @@ public sealed class DxfLoaderTests
             outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var pointMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Points)
                 .ToArray();
             var styledPoints = Assert.Single(pointMeshes,
                 mesh => mesh.RenderState.PointMarkerStyle == PointMarkerStyle.AutoCad);
@@ -127,8 +130,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(10, 20, 0), outcome.Scene!.AABB.Min);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(30, 40, 0), outcome.Scene.AABB.Max);
+            Assert.Equal(new Vec3(10, 20, 0), outcome.Scene!.AABB.Min);
+            Assert.Equal(new Vec3(30, 40, 0), outcome.Scene.AABB.Max);
             Assert.NotNull(outcome.Profile);
             Assert.True(outcome.Profile!.TotalMilliseconds >= 0);
             Assert.Equal(1, outcome.Profile.EntityTypeCounts["Line"]);
@@ -351,13 +354,13 @@ public sealed class DxfLoaderTests
             Assert.True(lineEntity.AABB.IsValid);
 
             Assert.True(scene.TryPickEntity(
-                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out var pickedLineId));
+                new Vec3(5, 0, 10), -Vec3.UnitZ, _ => 0.1f, out var pickedLineId));
             Assert.Equal(lineId, pickedLineId);
             Assert.True(scene.TryPickEntity(
-                new GpuVector3(5, 12, 10), -GpuVector3.UnitZ, _ => 0.1f, out var pickedFaceId));
+                new Vec3(5, 12, 10), -Vec3.UnitZ, _ => 0.1f, out var pickedFaceId));
             Assert.Equal(faceId, pickedFaceId);
             Assert.False(scene.TryPickEntity(
-                new GpuVector3(5, 5, 10), -GpuVector3.UnitZ, _ => 0.1f, out _));
+                new Vec3(5, 5, 10), -Vec3.UnitZ, _ => 0.1f, out _));
 
             scene.Dispose();
         }
@@ -407,13 +410,13 @@ public sealed class DxfLoaderTests
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.Empty(outcome.Result.Issues);
 
-            var quadFill = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var quadFill = EntityPoints(scene, handles[0], GeometryPrimitive.Triangles);
             Assert.Equal(6, quadFill.Length);
             var quadFillMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == handles[0]) &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                        mesh.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(quadFillMesh.RenderState.IsFace3DFill);
-            var quadEdges = EntityPoints(scene, handles[0], OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var quadEdges = EntityPoints(scene, handles[0], GeometryPrimitive.Lines);
             Assert.Equal(4, quadEdges.Length);
             var quadEdgePairs = quadEdges.Chunk(2).ToArray();
             Assert.Contains(quadEdgePairs, edge => Nearly(edge[0], 10, 0) && Nearly(edge[1], 10, 10));
@@ -422,11 +425,11 @@ public sealed class DxfLoaderTests
                 Nearly(edge[0], 0, 0) && Nearly(edge[1], 10, 10) ||
                 Nearly(edge[0], 10, 10) && Nearly(edge[1], 0, 0));
 
-            var degenerateEdges = EntityPoints(scene, handles[1], OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var degenerateEdges = EntityPoints(scene, handles[1], GeometryPrimitive.Lines);
             Assert.Equal(2, degenerateEdges.Length);
             Assert.Contains(degenerateEdges, point => Nearly(point, 0, 20));
             Assert.Contains(degenerateEdges, point => Nearly(point, 10, 20));
-            Assert.Empty(EntityPoints(scene, handles[2], OpenTK.Graphics.OpenGL.PrimitiveType.Lines));
+            Assert.Empty(EntityPoints(scene, handles[2], GeometryPrimitive.Lines));
         }
         finally
         {
@@ -450,9 +453,9 @@ public sealed class DxfLoaderTests
 
             Assert.NotEmpty(fillMeshes);
             Assert.All(fillMeshes, mesh =>
-                Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, mesh.primitiveType));
+                Assert.Equal(GeometryPrimitive.Triangles, mesh.primitiveType));
             Assert.Contains(batches, batch => batch.Key.RenderKey.Role == GeometryRenderRole.Face3DFill);
-            Assert.Contains(batches, batch => batch.Key.PrimitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines &&
+            Assert.Contains(batches, batch => batch.Key.PrimitiveType == GeometryPrimitive.Lines &&
                                               batch.Key.RenderKey.Role != GeometryRenderRole.Face3DFill);
         }
         finally
@@ -484,7 +487,7 @@ public sealed class DxfLoaderTests
             {
                 var fillMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
                     mesh => mesh.RenderState.IsFace3DFill);
-                Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, fillMesh.primitiveType);
+                Assert.Equal(GeometryPrimitive.Triangles, fillMesh.primitiveType);
                 Assert.Contains(scene.SpatialIndex!.Chunks.SelectMany(chunk => chunk.Batches),
                     batch => batch.Key.RenderKey.Role == GeometryRenderRole.Face3DFill);
             }
@@ -520,23 +523,23 @@ public sealed class DxfLoaderTests
             Assert.Equal(2, packed.EntityRanges.Count);
 
             Assert.True(scene.TryPickEntity(
-                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out var firstPickedId));
+                new Vec3(5, 0, 10), -Vec3.UnitZ, _ => 0.1f, out var firstPickedId));
             Assert.Equal(firstId, firstPickedId);
             Assert.True(scene.SetEntityVisibility(firstId, false));
             scene.RebuildDrawBatches();
             Assert.False(packed.EntityRanges[0].IsVisible);
             Assert.True(packed.IsVisible);
             Assert.False(scene.TryPickEntity(
-                new GpuVector3(5, 0, 10), -GpuVector3.UnitZ, _ => 0.1f, out _));
+                new Vec3(5, 0, 10), -Vec3.UnitZ, _ => 0.1f, out _));
             Assert.True(scene.TryPickEntity(
-                new GpuVector3(5, 10, 10), -GpuVector3.UnitZ, _ => 0.1f, out var secondPickedId));
+                new Vec3(5, 10, 10), -Vec3.UnitZ, _ => 0.1f, out var secondPickedId));
             Assert.Equal(secondId, secondPickedId);
 
             var visible = new List<OrderedDrawBatch>();
             var arrays = new List<ChunkDrawArraysCommand>();
             var elements = new List<ChunkDrawElementsCommand>();
-            var frustum = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -5, 15, -5, 15, -20, 20));
+            var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -5, 15, -5, 15, -20, 20)));
             scene.SpatialIndex!.CollectVisibleOrderedBatches(frustum, scene.Layers, visible, arrays, elements);
             Assert.Equal(1, visible.Sum(batch => batch.CommandCount));
             scene.Dispose();
@@ -887,8 +890,8 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene!.AABB.Min);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(10, 0, 0), outcome.Scene.AABB.Max);
+            Assert.Equal(new Vec3(0, 0, 0), outcome.Scene!.AABB.Min);
+            Assert.Equal(new Vec3(10, 0, 0), outcome.Scene.AABB.Max);
             outcome.Scene.Dispose();
         }
         finally
@@ -1079,16 +1082,16 @@ public sealed class DxfLoaderTests
             Assert.Equal(1, arrayOutcome.Profile!.InsertExplodeFallbacks);
             var singleTriangleVertices = singleCellOutcome.Scene.Layers
                 .SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                 .Sum(mesh => (int)mesh.vertexCount);
             var arrayTriangleVertices = arrayOutcome.Scene!.Layers
                 .SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                 .Sum(mesh => (int)mesh.vertexCount);
             Assert.Equal(singleTriangleVertices * 25, arrayTriangleVertices);
 
-            var expectedMin = new GpuVector3(float.MaxValue);
-            var expectedMax = new GpuVector3(float.MinValue);
+            var expectedMin = new Vec3(float.MaxValue);
+            var expectedMax = new Vec3(float.MinValue);
             var arrayTransformation = insert.GetTransformation();
             for (var row = 0; row < insert.RowCount; row++)
             {
@@ -1098,9 +1101,9 @@ public sealed class DxfLoaderTests
                         column * insert.ColumnSpacing,
                         row * insert.RowSpacing,
                         0);
-                    var delta = new GpuVector3((float)offset.X, (float)offset.Y, (float)offset.Z);
-                    expectedMin = GpuVector3.ComponentMin(expectedMin, singleCellOutcome.Scene.AABB.Min + delta);
-                    expectedMax = GpuVector3.ComponentMax(expectedMax, singleCellOutcome.Scene.AABB.Max + delta);
+                    var delta = new Vec3((float)offset.X, (float)offset.Y, (float)offset.Z);
+                    expectedMin = Vec3.ComponentMin(expectedMin, singleCellOutcome.Scene.AABB.Min + delta);
+                    expectedMax = Vec3.ComponentMax(expectedMax, singleCellOutcome.Scene.AABB.Max + delta);
                 }
             }
 
@@ -1265,8 +1268,8 @@ public sealed class DxfLoaderTests
 
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(-100, -100, 0), outcome.Scene!.AABB.Min);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(110, 110, 0), outcome.Scene.AABB.Max);
+            Assert.Equal(new Vec3(-100, -100, 0), outcome.Scene!.AABB.Min);
+            Assert.Equal(new Vec3(110, 110, 0), outcome.Scene.AABB.Max);
 
             outcome.Scene.Dispose();
         }
@@ -1297,16 +1300,16 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Empty(outcome.Scene!.Indices);
             var meshes = outcome.Scene.Layers.Single(layer => layer.Name == "0").Drawables;
-            Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines && mesh.vertexCount == 4);
-            Assert.Contains(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles && mesh.vertexCount == 3);
-            var edgeMesh = Assert.Single(meshes, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            Assert.Contains(meshes, mesh => mesh.primitiveType == GeometryPrimitive.Lines && mesh.vertexCount == 4);
+            Assert.Contains(meshes, mesh => mesh.primitiveType == GeometryPrimitive.Triangles && mesh.vertexCount == 3);
+            var edgeMesh = Assert.Single(meshes, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
             Assert.Equal(
                 new[]
                 {
-                    new OpenTK.Mathematics.Vector3(10, 0, 0),
-                    new OpenTK.Mathematics.Vector3(10, 10, 0),
-                    new OpenTK.Mathematics.Vector3(10, 10, 0),
-                    new OpenTK.Mathematics.Vector3(0, 0, 0),
+                    new Vec3(10, 0, 0),
+                    new Vec3(10, 10, 0),
+                    new Vec3(10, 10, 0),
+                    new Vec3(0, 0, 0),
                 },
                 outcome.Scene.Vertices.Skip(edgeMesh.vertexOffset).Take((int)edgeMesh.vertexCount).Select(vertex => vertex.Position));
             Assert.Equal(2, meshes.Count);
@@ -1448,7 +1451,7 @@ public sealed class DxfLoaderTests
             var defaultLayer = outcome.Scene.Layers.Single(layer => layer.Name == "0");
             var textEntity = Assert.Single(outcome.Scene.Entities, entity => entity.EntityType == "Text");
             var textGeometry = textLayer.Drawables.Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == textEntity.Id) &&
-                mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles);
             Assert.NotEmpty(textGeometry);
             Assert.DoesNotContain(defaultLayer.Drawables, mesh => mesh.EntityRanges.Any(range => range.Entity.Id == textEntity.Id));
 
@@ -1496,17 +1499,17 @@ public sealed class DxfLoaderTests
         Assert.Equal(original.Length, mirrored.Length);
         Assert.NotEmpty(original);
         var angle = rotation * Math.PI / 180;
-        var baseline = new GpuVector3((float)Math.Cos(angle), (float)Math.Sin(angle), 0);
-        var vertical = new GpuVector3(-baseline.Y, baseline.X, 0);
-        var anchor = new GpuVector3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
+        var baseline = new Vec3((float)Math.Cos(angle), (float)Math.Sin(angle), 0);
+        var vertical = new Vec3(-baseline.Y, baseline.X, 0);
+        var anchor = new Vec3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
         for (var index = 0; index < original.Length; index++)
         {
             var relative = original[index] - anchor;
             var expected = original[index];
             if (backward)
-                expected -= 2 * GpuVector3.Dot(relative, baseline) * baseline;
+                expected -= 2 * Vec3.Dot(relative, baseline) * baseline;
             if (upsideDown)
-                expected -= 2 * GpuVector3.Dot(relative, vertical) * vertical;
+                expected -= 2 * Vec3.Dot(relative, vertical) * vertical;
             Assert.InRange(Math.Abs(expected.X - mirrored[index].X), 0, 1e-4f);
             Assert.InRange(Math.Abs(expected.Y - mirrored[index].Y), 0, 1e-4f);
             Assert.Equal(expected.Z, mirrored[index].Z);
@@ -1530,7 +1533,7 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var textMeshes = outcome.Scene!.Layers
                 .SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                 .ToArray();
             Assert.NotEmpty(textMeshes);
             Assert.All(textMeshes, mesh =>
@@ -1566,7 +1569,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == GeometryPrimitive.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
             var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
@@ -1603,7 +1606,7 @@ public sealed class DxfLoaderTests
                 Assert.NotNull(outcome.Scene);
                 Assert.Single(
                     outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
-                    drawable => drawable.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                    drawable => drawable.primitiveType == GeometryPrimitive.Lines);
             }
             finally
             {
@@ -1632,11 +1635,11 @@ public sealed class DxfLoaderTests
             Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
             Assert.Equal("Point", entity!.EntityType);
             var pointGeometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), geometry =>
-                geometry.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                geometry.primitiveType == GeometryPrimitive.Points &&
                 geometry.RenderState.PointMarkerStyle == PointMarkerStyle.AutoCad &&
                 geometry.EntityRanges.Any(range => range.Entity.Id == entityId));
             var point = scene.Vertices[pointGeometry.vertexOffset].Position;
-            Assert.Equal(new GpuVector3(34.343067f, 46.398247f, 0f), point);
+            Assert.Equal(new Vec3(34.343067f, 46.398247f, 0f), point);
         }
         finally
         {
@@ -1820,25 +1823,25 @@ public sealed class DxfLoaderTests
                 var vertices = GetTextMeshRanges(scene, entity).SelectMany(range => range).ToArray();
                 Assert.NotEmpty(vertices);
 
-                var axis = new GpuVector3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
-                axis.Normalize();
-                var normal = new GpuVector3((float)attribute.Normal.X, (float)attribute.Normal.Y, (float)attribute.Normal.Z);
-                var side = GpuVector3.Cross(normal, axis);
-                side.Normalize();
-                var origin = new GpuVector3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
+                var axis = new Vec3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
+                axis = axis.Normalized();
+                var normal = new Vec3((float)attribute.Normal.X, (float)attribute.Normal.Y, (float)attribute.Normal.Z);
+                var side = Vec3.Cross(normal, axis);
+                side = side.Normalized();
+                var origin = new Vec3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
                 var baselineLength = (expectedEnd - expectedStart).GetLength();
-                var sideOffset = GpuVector3.Dot(new GpuVector3((float)arrayOffset.X, (float)arrayOffset.Y, (float)arrayOffset.Z), side);
+                var sideOffset = Vec3.Dot(new Vec3((float)arrayOffset.X, (float)arrayOffset.Y, (float)arrayOffset.Z), side);
 
                 foreach (var (cellIndex, expectedSideOffset) in new[] { (0, 0f), (1, sideOffset) })
                 {
                     var cellVertices = vertices.Where(point =>
                     {
-                        var sideProjection = GpuVector3.Dot(point - origin, side);
+                        var sideProjection = Vec3.Dot(point - origin, side);
                         return Math.Abs(sideProjection - expectedSideOffset) < 100;
                     }).ToArray();
                     Assert.NotEmpty(cellVertices);
-                    var cellOffset = new GpuVector3((float)(arrayOffset.X * cellIndex), (float)(arrayOffset.Y * cellIndex), (float)(arrayOffset.Z * cellIndex));
-                    var projections = cellVertices.Select(point => GpuVector3.Dot(point - origin - cellOffset, axis)).ToArray();
+                    var cellOffset = new Vec3((float)(arrayOffset.X * cellIndex), (float)(arrayOffset.Y * cellIndex), (float)(arrayOffset.Z * cellIndex));
+                    var projections = cellVertices.Select(point => Vec3.Dot(point - origin - cellOffset, axis)).ToArray();
                     Assert.InRange(projections.Min(), -1, 2);
                     Assert.InRange(projections.Max(), baselineLength - 4, baselineLength + 2);
                 }
@@ -1905,8 +1908,8 @@ public sealed class DxfLoaderTests
                 var vertices = GetTextMeshRanges(outcome.Scene, entity).SelectMany(range => range).ToArray();
                 Assert.NotEmpty(vertices);
 
-                var origin = new GpuVector3((float)fallbackAttribute.InsertPoint.X, (float)fallbackAttribute.InsertPoint.Y, (float)fallbackAttribute.InsertPoint.Z);
-                var projections = vertices.Select(point => GpuVector3.Dot(point - origin, GpuVector3.UnitX)).ToArray();
+                var origin = new Vec3((float)fallbackAttribute.InsertPoint.X, (float)fallbackAttribute.InsertPoint.Y, (float)fallbackAttribute.InsertPoint.Z);
+                var projections = vertices.Select(point => Vec3.Dot(point - origin, Vec3.UnitX)).ToArray();
                 var width = projections.Max() - projections.Min();
                 Assert.InRange(width, (float)(expectedWidth * 0.75), (float)(expectedWidth * 1.25));
             }
@@ -1983,21 +1986,21 @@ public sealed class DxfLoaderTests
                 var vertices = GetTextMeshRanges(outcome.Scene, entity).SelectMany(range => range).ToArray();
                 Assert.NotEmpty(vertices);
 
-                var origin = new GpuVector3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
-                var axis = new GpuVector3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
+                var origin = new Vec3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
+                var axis = new Vec3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
                 var baselineLength = axis.Length;
-                axis.Normalize();
-                var side = GpuVector3.Cross(new GpuVector3(0, 0, 1), axis);
-                side.Normalize();
+                axis = axis.Normalized();
+                var side = Vec3.Cross(new Vec3(0, 0, 1), axis);
+                side = side.Normalized();
                 var nestedVertices = vertices.Where(point =>
                 {
-                    var sideProjection = GpuVector3.Dot(point - origin, side);
-                    var axisProjection = GpuVector3.Dot(point - origin, axis);
+                    var sideProjection = Vec3.Dot(point - origin, side);
+                    var axisProjection = Vec3.Dot(point - origin, axis);
                     return Math.Abs(sideProjection) < 40 && axisProjection > -10;
                 }).ToArray();
 
                 Assert.NotEmpty(nestedVertices);
-                var projections = nestedVertices.Select(point => GpuVector3.Dot(point - origin, axis)).ToArray();
+                var projections = nestedVertices.Select(point => Vec3.Dot(point - origin, axis)).ToArray();
                 Assert.True(projections.Max() > baselineLength - 10,
                     $"Nested {alignment} attribute did not reach its transformed endpoint: handle={attribute.Handle}, " +
                     $"source=({attribute.InsertPoint.X:F2},{attribute.InsertPoint.Y:F2}), start=({expectedStart.X:F2},{expectedStart.Y:F2}), " +
@@ -2039,7 +2042,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == GeometryPrimitive.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
             var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
@@ -2297,11 +2300,11 @@ public sealed class DxfLoaderTests
         });
 
         Assert.Equal(original.Length, mirrored.Length);
-        var anchor = new GpuVector3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
+        var anchor = new Vec3((float)insertionPoint.X, (float)insertionPoint.Y, 0);
         for (var index = 0; index < original.Length; index++)
         {
-            var expected = original[index];
-            expected.Y = 2 * anchor.Y - expected.Y;
+            var point = original[index];
+            var expected = new Vec3(point.X, 2 * anchor.Y - point.Y, point.Z);
             Assert.InRange(Math.Abs(expected.X - mirrored[index].X), 0, 1e-3f);
             Assert.InRange(Math.Abs(expected.Y - mirrored[index].Y), 0, 1e-3f);
         }
@@ -2348,7 +2351,7 @@ public sealed class DxfLoaderTests
         if (!FontLoader.HasFont(expectedFontFamily))
             return;
 
-        static GpuVector3[] LoadGeometry(string fontFile, string? bigFont, string? fontFamilyName)
+        static Vec3[] LoadGeometry(string fontFile, string? bigFont, string? fontFamilyName)
         {
             var path = Save(document =>
             {
@@ -2428,12 +2431,12 @@ public sealed class DxfLoaderTests
                         var cy = expected[offset + 5];
                         var area = Math.Abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
                         return area < 1e-6f
-                            ? Array.Empty<GpuVector3>()
+                            ? Array.Empty<Vec3>()
                             : new[]
                             {
-                                new GpuVector3(ax, ay, 0),
-                                new GpuVector3(bx, by, 0),
-                                new GpuVector3(cx, cy, 0)
+                                new Vec3(ax, ay, 0),
+                                new Vec3(bx, by, 0),
+                                new Vec3(cx, cy, 0)
                             };
                     })
                     .OrderBy(vertex => vertex.X)
@@ -2555,9 +2558,9 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == GeometryPrimitive.Triangles);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            var center = new OpenTK.Mathematics.Vector2(
+            var center = new Vec2(
                 (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2,
                 (vertices.Min(vertex => vertex.Y) + vertices.Max(vertex => vertex.Y)) / 2);
 
@@ -2595,8 +2598,8 @@ public sealed class DxfLoaderTests
                 var points = EntityPoints(
                     scene,
                     handle,
-                    OpenTK.Graphics.OpenGL.PrimitiveType.Lines,
-                    OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                    GeometryPrimitive.Lines,
+                    GeometryPrimitive.Triangles);
                 Assert.NotEmpty(points);
                 return points.Min(point => point.Y);
             }
@@ -2633,7 +2636,7 @@ public sealed class DxfLoaderTests
                 outcome.Result.Status == DxfLoadStatus.Success,
                 string.Join(Environment.NewLine, outcome.Result.Issues.Select(issue => $"{issue.Kind}: {issue.Message}")));
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            var textMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
+            var textMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables).Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles).ToArray();
             Assert.True(textMeshes.Length >= 2);
             var expectedLineBounds = new[] { "First", "Second" }.Select(line =>
             {
@@ -2834,7 +2837,7 @@ public sealed class DxfLoaderTests
             var scene = outcome.Scene!;
             var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
             var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == GeometryPrimitive.Triangles)
                 .ToArray();
 
             (float MinX, float MaxX, float MinY, float MaxY) BoundsForAci(short index)
@@ -2891,7 +2894,7 @@ public sealed class DxfLoaderTests
             var scene = outcome.Scene!;
             var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
             var wordBounds = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == GeometryPrimitive.Triangles)
                 .Select(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                     .Select(index => scene.Vertices[mesh.vertexOffset + index].Position)
                     .ToArray())
@@ -2933,7 +2936,7 @@ public sealed class DxfLoaderTests
             var scene = outcome.Scene!;
             var entity = Assert.Single(scene.Entities, item => item.Handle == "9A");
             var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) && mesh.primitiveType == GeometryPrimitive.Triangles)
                 .ToArray();
 
             foreach (short aciIndex in new short[] { 1, 2, 3, 4, 5 })
@@ -2981,12 +2984,12 @@ public sealed class DxfLoaderTests
         {
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
-            GpuVector3[] GetTriangleVertices(string handle)
+            Vec3[] GetTriangleVertices(string handle)
             {
                 var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
                 return scene.Layers.SelectMany(layer => layer.Drawables)
                     .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) &&
-                                   mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                                   mesh.primitiveType == GeometryPrimitive.Triangles)
                     .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                         .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
                     .ToArray();
@@ -3000,7 +3003,7 @@ public sealed class DxfLoaderTests
             Assert.NotEmpty(uprightVertices);
             for (var index = 0; index < uprightVertices.Length; index++)
             {
-                var expected = new GpuVector3(
+                var expected = new Vec3(
                     uprightVertices[index].X - (float)upright.InsertPoint.X + (float)mirrored.InsertPoint.X,
                     (float)mirrored.InsertPoint.Y - (uprightVertices[index].Y - (float)upright.InsertPoint.Y),
                     uprightVertices[index].Z);
@@ -3159,7 +3162,7 @@ public sealed class DxfLoaderTests
     public void CaretEncodedPrintableCharactersMatchTheirDecodedText(bool multiline)
     {
         var decodedGeometry = LoadTextGeometry("abc!def", multiline);
-        GpuVector3[] encodedGeometry;
+        Vec3[] encodedGeometry;
 
         if (multiline)
         {
@@ -3241,7 +3244,7 @@ public sealed class DxfLoaderTests
             Assert.Contains("column breaks were preserved", issue.Message, StringComparison.Ordinal);
 
             var columnBreakGeometry = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Triangles or OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Where(mesh => mesh.primitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.Lines)
                 .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
                 .Select(vertex => vertex.Position)
                 .ToArray();
@@ -3267,7 +3270,7 @@ public sealed class DxfLoaderTests
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
             Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh =>
-                mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles);
             outcome.Scene.Dispose();
         }
         finally
@@ -3294,8 +3297,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Equal(3, outcome.Result.LoadedEntityCount);
             Assert.True(outcome.Scene!.AABB.IsValid);
-            Assert.Equal(new GpuVector3(0, 0, 0), outcome.Scene.AABB.Min);
-            Assert.Equal(new GpuVector3(10, 10, 0), outcome.Scene.AABB.Max);
+            Assert.Equal(new Vec3(0, 0, 0), outcome.Scene.AABB.Min);
+            Assert.Equal(new Vec3(10, 10, 0), outcome.Scene.AABB.Max);
             Assert.True(outcome.Scene.Vertices.Count >= 6);
 
             var infiniteMeshes = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
@@ -3304,8 +3307,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(2, infiniteMeshes.Length);
 
             var changed = new List<GpuMesh>();
-            var initialView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -5, 15, -5, 15, -20, 20));
+            var initialView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -5, 15, -5, 15, -20, 20)));
             outcome.Scene.UpdateInfiniteLineGeometry(initialView, changed);
 
             var rayMesh = Assert.Single(infiniteMeshes, mesh => !mesh.InfiniteLine!.Value.BothDirections);
@@ -3315,8 +3318,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(5, rayVertices[0].X);
             Assert.Equal(15, rayVertices[1].X);
 
-            var movedView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                100, 120, -5, 15, -20, 20));
+            var movedView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 15, -20, 20)));
             outcome.Scene.UpdateInfiniteLineGeometry(movedView, changed);
             rayVertices = outcome.Scene.Vertices.Skip(rayMesh.vertexOffset).Take(2).Select(vertex => vertex.Position).ToArray();
             Assert.Equal(100, rayVertices[0].X);
@@ -3325,7 +3328,7 @@ public sealed class DxfLoaderTests
             var xlineMesh = Assert.Single(infiniteMeshes, mesh => mesh.InfiniteLine!.Value.BothDirections);
             var xlineVertices = outcome.Scene.Vertices.Skip(xlineMesh.vertexOffset).Take(2).Select(vertex => vertex.Position).ToArray();
             Assert.Equal(xlineVertices[0], xlineVertices[1]);
-            Assert.Equal(new GpuVector3(5, 5, 0), xlineVertices[0]);
+            Assert.Equal(new Vec3(5, 5, 0), xlineVertices[0]);
 
             outcome.Scene.Dispose();
         }
@@ -3367,8 +3370,8 @@ public sealed class DxfLoaderTests
             Assert.Equal(14u, geometry.edgeIndexCount);
             Assert.True(scene.Indices.Skip((int)geometry.firstIndex).Take(6)
                 .SequenceEqual(new ushort[] { 0, 2, 3, 0, 3, 1 }));
-            Assert.Equal(new OpenTK.Mathematics.Vector3(0, 0, 0), outcome.Scene.AABB.Min);
-            Assert.Equal(new OpenTK.Mathematics.Vector3(10, 10, 0), outcome.Scene.AABB.Max);
+            Assert.Equal(new Vec3(0, 0, 0), outcome.Scene.AABB.Min);
+            Assert.Equal(new Vec3(10, 10, 0), outcome.Scene.AABB.Max);
             scene.Dispose();
         }
         finally
@@ -3450,11 +3453,11 @@ public sealed class DxfLoaderTests
         Assert.True(shapeFile.TryRender(134, out var strokes));
         var stroke = Assert.Single(strokes);
         Assert.True(stroke.Points.Count >= 20);
-        Assert.Equal(new OpenTK.Mathematics.Vector2(0, 0), stroke.Points[0]);
+        Assert.Equal(new Vec2(0, 0), stroke.Points[0]);
         Assert.InRange(stroke.Points.Min(point => point.X), -1.01f, -0.99f);
         Assert.InRange(stroke.Points.Max(point => point.X), 2.99f, 3.01f);
         Assert.InRange(stroke.Points.Max(point => point.Y), 3.99f, 4.01f);
-        Assert.Equal(new OpenTK.Mathematics.Vector2(2, 0), stroke.Points[^1]);
+        Assert.Equal(new Vec2(2, 0), stroke.Points[^1]);
     }
 
     [Fact]
@@ -3639,14 +3642,14 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
 
             Assert.NotNull(outcome.Scene);
-            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var area = 0.0;
             for (var index = triangles.vertexOffset; index < triangles.vertexOffset + triangles.vertexCount; index += 3)
             {
                 var a = outcome.Scene.Vertices[index].Position;
                 var b = outcome.Scene.Vertices[index + 1].Position;
                 var c = outcome.Scene.Vertices[index + 2].Position;
-                area += OpenTK.Mathematics.Vector3.Cross(b - a, c - a).Length / 2.0;
+                area += Vec3.Cross(b - a, c - a).Length / 2.0;
             }
             Assert.Equal(100, area);
             Assert.True(outcome.Scene.AABB.Size().Z > 0);
@@ -3776,7 +3779,7 @@ public sealed class DxfLoaderTests
 
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
-            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            var triangles = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var area = 0.0;
             for (var index = triangles.vertexOffset; index < triangles.vertexOffset + triangles.vertexCount; index += 3)
             {
@@ -3820,7 +3823,7 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(
                 outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == hatchHandle) && candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == hatchHandle) && candidate.primitiveType == GeometryPrimitive.Triangles);
             var area = 0.0;
             for (var index = mesh.vertexOffset; index < mesh.vertexOffset + mesh.vertexCount; index += 3)
             {
@@ -3882,8 +3885,8 @@ public sealed class DxfLoaderTests
             var textEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "MText");
             Assert.NotEmpty(textEntity.GeometryRanges);
 
-            var hatchMesh = Assert.Single(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => !mesh.EntityRanges.Any(range => range.Entity.Id == textEntity.Id) && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
-            var holeCenter = new OpenTK.Mathematics.Vector2(50, 50);
+            var hatchMesh = Assert.Single(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => !mesh.EntityRanges.Any(range => range.Entity.Id == textEntity.Id) && mesh.primitiveType == GeometryPrimitive.Triangles);
+            var holeCenter = new Vec2(50, 50);
             for (var index = hatchMesh.vertexOffset; index < hatchMesh.vertexOffset + hatchMesh.vertexCount; index += 3)
             {
                 Assert.False(PointInTriangle(
@@ -3923,8 +3926,8 @@ public sealed class DxfLoaderTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
-            var center = new OpenTK.Mathematics.Vector2(50, 50);
+            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            var center = new Vec2(50, 50);
             Assert.DoesNotContain(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
             {
                 var index = hatchMesh.vertexOffset + triangle * 3;
@@ -3965,8 +3968,8 @@ public sealed class DxfLoaderTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
-            var overlappingFillPoint = new OpenTK.Mathematics.Vector2(45, 50);
+            var hatchMesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            var overlappingFillPoint = new Vec2(45, 50);
             Assert.Contains(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
             {
                 var index = hatchMesh.vertexOffset + triangle * 3;
@@ -3976,7 +3979,7 @@ public sealed class DxfLoaderTests
                     outcome.Scene.Vertices[index + 1].Position,
                     outcome.Scene.Vertices[index + 2].Position);
             });
-            var existingHolePoint = new OpenTK.Mathematics.Vector2(55, 50);
+            var existingHolePoint = new Vec2(55, 50);
             Assert.DoesNotContain(Enumerable.Range(0, (int)hatchMesh.vertexCount / 3), triangle =>
             {
                 var index = hatchMesh.vertexOffset + triangle * 3;
@@ -4020,7 +4023,7 @@ public sealed class DxfLoaderTests
             {
                 if (mesh.vertexCount < 2)
                     return false;
-                for (var i = 0; i + 1 < mesh.vertexCount; i += mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines ? 2 : 1)
+                for (var i = 0; i + 1 < mesh.vertexCount; i += mesh.primitiveType == GeometryPrimitive.Lines ? 2 : 1)
                 {
                     var first = outcome.Scene.Vertices[mesh.vertexOffset + i].Position;
                     var second = outcome.Scene.Vertices[mesh.vertexOffset + i + 1].Position;
@@ -4269,7 +4272,7 @@ public sealed class DxfLoaderTests
         {
             Assert.NotNull(outcome.Scene);
             var pointMeshes = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Points)
                 .ToArray();
             Assert.NotEmpty(pointMeshes);
             Assert.All(pointMeshes, mesh => Assert.Equal(PointMarkerStyle.Native, mesh.RenderState.PointMarkerStyle));
@@ -4322,7 +4325,7 @@ public sealed class DxfLoaderTests
             Assert.Contains("1024", issue.Message);
             Assert.False(string.IsNullOrWhiteSpace(issue.EntityHandle));
             var generatedLineVertices = denseOutcome.Scene!.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
                 .Sum(mesh => (int)mesh.vertexCount);
             Assert.InRange(generatedLineVertices, 1, 2048);
         }
@@ -4385,7 +4388,7 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables));
-            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Lines, mesh.primitiveType);
+            Assert.Equal(GeometryPrimitive.Lines, mesh.primitiveType);
             Assert.Equal(4u, mesh.vertexCount);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).ToArray();
             Assert.Equal(0, vertices[0].Position.X);
@@ -4422,7 +4425,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
 
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                candidate => candidate.primitiveType == GeometryPrimitive.Points);
             Assert.Equal(3u, mesh.vertexCount);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X).ToArray();
@@ -4462,12 +4465,12 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
 
-            var dashMesh = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var dashMesh = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
             var dashXs = scene.Vertices.Skip(dashMesh.vertexOffset).Take((int)dashMesh.vertexCount)
                 .Select(vertex => vertex.Position.X).ToArray();
             Assert.Equal(new[] { 0f, 5f, 10f, 15f }, dashXs);
 
-            var dotMesh = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var dotMesh = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Points);
             var dots = scene.Vertices.Skip(dotMesh.vertexOffset).Take((int)dotMesh.vertexCount)
                 .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
             Assert.Equal(new[] { 5f, 15f }, dots);
@@ -4506,7 +4509,7 @@ public sealed class DxfLoaderTests
             Assert.Equal(2.0, scene.GlobalLineTypeScale);
 
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
-            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Lines, mesh.primitiveType);
+            Assert.Equal(GeometryPrimitive.Lines, mesh.primitiveType);
             var xs = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X).ToArray();
             Assert.Equal(new[] { 0f, 10f, 20f, 30f }, xs);
@@ -4555,10 +4558,10 @@ public sealed class DxfLoaderTests
             var points = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position).ToArray();
             Assert.Equal(4, points.Length);
-            Assert.Equal(new GpuVector3(0, 0, 0), points[0]);
-            Assert.Equal(new GpuVector3(5, 0, 0), points[1]);
-            Assert.Equal(new GpuVector3(10, 0, 0), points[2]);
-            Assert.Equal(new GpuVector3(10, 5, 0), points[3]);
+            Assert.Equal(new Vec3(0, 0, 0), points[0]);
+            Assert.Equal(new Vec3(5, 0, 0), points[1]);
+            Assert.Equal(new Vec3(10, 0, 0), points[2]);
+            Assert.Equal(new Vec3(10, 5, 0), points[3]);
 
             scene.Dispose();
         }
@@ -4604,15 +4607,15 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
             var xlineMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: true } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                        mesh.primitiveType == GeometryPrimitive.Lines);
 
             var changed = new List<GpuMesh>();
-            var wideView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                0, 250, -20, 20, -20, 20));
+            var wideView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 250, -20, 20, -20, 20)));
             scene.UpdateInfiniteLineGeometry(wideView, changed);
 
             // Frustum clip may exclude an endpoint by a ULP; require >2048 and exact active==distinct.
@@ -4638,8 +4641,8 @@ public sealed class DxfLoaderTests
             var wideRayCount = rayMesh.vertexCount;
             var wideXlineCount = xlineMesh.vertexCount;
 
-            var tightView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                0, 1, -20, 20, -20, 20));
+            var tightView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 1, -20, 20, -20, 20)));
             scene.UpdateInfiniteLineGeometry(tightView, changed);
             Assert.True(rayMesh.vertexCount < 20);
             Assert.True(xlineMesh.vertexCount < 40);
@@ -4688,11 +4691,11 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
 
             var changed = new List<GpuMesh>();
-            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                100, 120, -5, 5, -20, 20));
+            var view = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(view, changed);
             Assert.Contains(changed, mesh => ReferenceEquals(mesh, rayMesh));
             Assert.Equal(5u, rayMesh.vertexCount);
@@ -4754,17 +4757,17 @@ public sealed class DxfLoaderTests
             var meshes = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
             var dotXLine = Assert.Single(meshes, mesh =>
                 mesh.InfiniteLine is { BothDirections: true } &&
-                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                mesh.primitiveType == GeometryPrimitive.Points &&
                 Math.Abs(mesh.InfiniteLine.Value.Origin.Y) < 1e-4f);
             var dashXLine = Assert.Single(meshes, mesh =>
                 mesh.InfiniteLine is { BothDirections: true } &&
-                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh.primitiveType == GeometryPrimitive.Lines);
             var wideDots = Assert.Single(meshes, mesh =>
                 !mesh.InfiniteLine.HasValue &&
-                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                mesh.primitiveType == GeometryPrimitive.Points);
 
-            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -1, 100, -2, 12, -20, 20));
+            var view = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 100, -2, 12, -20, 20)));
             scene.UpdateInfiniteLineGeometry(view, []);
 
             // The clipped interval contains more than 100,000 periods. The endpoint counts follow
@@ -4805,20 +4808,21 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var ray = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
                 mesh.InfiniteLine is { BothDirections: false } &&
-                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                mesh.primitiveType == GeometryPrimitive.Points);
             var changed = new List<GpuMesh>();
 
-            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Graphics.OpenGL.PrimitiveType.Points == ray.primitiveType
-                ? OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(0, 100, -5, 5, -20, 20)
-                : OpenTK.Mathematics.Matrix4.Identity), changed);
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTkAdapter.FromOpenTk(
+                GeometryPrimitive.Points == ray.primitiveType
+                    ? OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(0, 100, -5, 5, -20, 20)
+                    : OpenTK.Mathematics.Matrix4.Identity)), changed);
             var firstCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
 
-            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                0, 100.1f, -5, 5, -20, 20)), changed);
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 100.1f, -5, 5, -20, 20))), changed);
             var secondCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
 
-            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                0, 100.2f, -5, 5, -20, 20)), changed);
+            scene.UpdateInfiniteLineGeometry(new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                0, 100.2f, -5, 5, -20, 20))), changed);
             var thirdCapacity = ray.InfiniteLine!.Value.ReservedVertexCount;
 
             Assert.True(secondCapacity >= firstCapacity);
@@ -4859,13 +4863,13 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
             Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
             // Initial clip follows drawing bounds (seed Line length 1); active count grows with the view.
 
             var changed = new List<GpuMesh>();
-            var nearView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -1, 12, -5, 5, -20, 20));
+            var nearView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 12, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(nearView, changed);
             Assert.Equal(3u, rayMesh.vertexCount);
             var nearDots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
@@ -4874,8 +4878,8 @@ public sealed class DxfLoaderTests
                 .ToArray();
             Assert.Equal(new[] { 0f, 5f, 10f }, nearDots);
 
-            var farView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                100, 120, -5, 5, -20, 20));
+            var farView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                100, 120, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(farView, changed);
             var farDots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -4911,14 +4915,14 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } pattern &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                        mesh.primitiveType == GeometryPrimitive.Points &&
                         Math.Abs(pattern.Origin.Y - 100f) < 1e-3f);
 
             var period = 6.349999999999997;
             var step = (float)(period / Math.Sqrt(2.0));
             var changed = new List<GpuMesh>();
-            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -1, step * 3 + 1, 99, 100 + step * 3 + 1, -20, 20));
+            var view = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, step * 3 + 1, 99, 100 + step * 3 + 1, -20, 20)));
             scene.UpdateInfiniteLineGeometry(view, changed);
 
             var stations = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
@@ -4970,7 +4974,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Lines &&
                              !candidate.InfiniteLine.HasValue);
             var xs = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X).ToArray();
@@ -5052,7 +5056,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                candidate => candidate.primitiveType == GeometryPrimitive.Points);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X).ToArray();
             Assert.Equal(new[] { 0f, 5f, 10f }, dots);
@@ -5115,7 +5119,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Points &&
                              !candidate.InfiniteLine.HasValue);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5177,7 +5181,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Points &&
                              !candidate.InfiniteLine.HasValue);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5240,11 +5244,11 @@ public sealed class DxfLoaderTests
             var xlineMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: true } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
 
             var changed = new List<GpuMesh>();
-            var negativeView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -21, -4, -5, 5, -20, 20));
+            var negativeView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -21, -4, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(negativeView, changed);
             var negativeDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5255,8 +5259,8 @@ public sealed class DxfLoaderTests
             // Middle period 3 → -18,-15,-12,-9,-6. Outer period 5 would be -20,-15,-10,-5.
             Assert.Equal(new[] { -18f, -15f, -12f, -9f, -6f }, negativeDots);
 
-            var positiveView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                4, 21, -5, 5, -20, 20));
+            var positiveView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                4, 21, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(positiveView, changed);
             var positiveDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5316,12 +5320,12 @@ public sealed class DxfLoaderTests
 
             var fill = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(fill.vertexCount >= 3);
 
             var dots = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                mesh => mesh.primitiveType == GeometryPrimitive.Points &&
                         !mesh.InfiniteLine.HasValue);
             var xs = scene.Vertices.Skip(dots.vertexOffset).Take((int)dots.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5374,7 +5378,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Points &&
                              !candidate.InfiniteLine.HasValue);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5425,7 +5429,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Points &&
                              !candidate.InfiniteLine.HasValue);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5485,18 +5489,18 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
                 .ToArray();
             Assert.NotEmpty(textMeshes);
 
             var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
             var glyphCount = geometry.ShapeLineSegments.Length / 2;
-            var expectedVertices = new GpuVector3[glyphCount];
+            var expectedVertices = new Vec3[glyphCount];
             for (var index = 0; index < glyphCount; index++)
             {
                 var gx = geometry.ShapeLineSegments[index * 2];
                 var gy = geometry.ShapeLineSegments[index * 2 + 1];
-                expectedVertices[index] = new GpuVector3((float)(5.0 + gx), (float)(2.0 + gy), 0);
+                expectedVertices[index] = new Vec3((float)(5.0 + gx), (float)(2.0 + gy), 0);
             }
 
             var textVertices = textMeshes.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
@@ -5559,7 +5563,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points &&
+                candidate => candidate.primitiveType == GeometryPrimitive.Points &&
                              !candidate.InfiniteLine.HasValue);
             var dots = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5636,12 +5640,12 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
             Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
 
             var changed = new List<GpuMesh>();
-            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -1, 21, -5, 5, -20, 20));
+            var view = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 21, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(view, changed);
             var dots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5689,12 +5693,12 @@ public sealed class DxfLoaderTests
             var rayMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: false } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
             Assert.True(rayMesh.InfiniteLine!.Value.HasPattern);
 
             var changed = new List<GpuMesh>();
-            var view = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -1, 21, -5, 5, -20, 20));
+            var view = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -1, 21, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(view, changed);
             var dots = scene.Vertices.Skip(rayMesh.vertexOffset).Take((int)rayMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5741,11 +5745,11 @@ public sealed class DxfLoaderTests
             var xlineMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.InfiniteLine is { BothDirections: true } &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+                        mesh.primitiveType == GeometryPrimitive.Points);
 
             var changed = new List<GpuMesh>();
-            var negativeView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                -21, -4, -5, 5, -20, 20));
+            var negativeView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                -21, -4, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(negativeView, changed);
             var negativeDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5755,8 +5759,8 @@ public sealed class DxfLoaderTests
                 .ToArray();
             Assert.Equal(new[] { -20f, -15f, -10f, -5f }, negativeDots);
 
-            var positiveView = new ViewFrustum(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
-                4, 21, -5, 5, -20, 20));
+            var positiveView = new ViewFrustum(OpenTkAdapter.FromOpenTk(OpenTK.Mathematics.Matrix4.CreateOrthographicOffCenter(
+                4, 21, -5, 5, -20, 20)));
             scene.UpdateInfiniteLineGeometry(positiveView, changed);
             var positiveDots = scene.Vertices.Skip(xlineMesh.vertexOffset).Take((int)xlineMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
@@ -5813,14 +5817,14 @@ public sealed class DxfLoaderTests
 
             var dashMesh = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
             var xs = scene.Vertices.Skip(dashMesh.vertexOffset).Take((int)dashMesh.vertexCount)
                 .Select(vertex => vertex.Position.X)
                 .ToArray();
             Assert.Equal(new[] { 0f, 2f, 8f, 10f }, xs);
             Assert.DoesNotContain(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip &&
+                mesh => mesh.primitiveType == GeometryPrimitive.LineStrip &&
                         mesh.vertexCount >= 2);
 
             scene.Dispose();
@@ -5874,7 +5878,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
                 .ToArray();
             Assert.NotEmpty(textMeshes);
 
@@ -5883,14 +5887,14 @@ public sealed class DxfLoaderTests
             // d=14 on leg2: point (10,4), tangent (+Y), side = Z×tangent = -X → anchor (8,5).
             var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
             var glyphCount = geometry.ShapeLineSegments.Length / 2;
-            var expectedVertices = new GpuVector3[glyphCount * 2];
+            var expectedVertices = new Vec3[glyphCount * 2];
             for (var index = 0; index < glyphCount; index++)
             {
                 var gx = geometry.ShapeLineSegments[index * 2];
                 var gy = geometry.ShapeLineSegments[index * 2 + 1];
-                expectedVertices[index] = new GpuVector3((float)(5.0 + gx), (float)(2.0 + gy), 0);
+                expectedVertices[index] = new Vec3((float)(5.0 + gx), (float)(2.0 + gy), 0);
                 // Second placement: local +X is world +Y, local +Y is world -X.
-                expectedVertices[glyphCount + index] = new GpuVector3(
+                expectedVertices[glyphCount + index] = new Vec3(
                     (float)(8.0 - gy),
                     (float)(5.0 + gx),
                     0);
@@ -5955,7 +5959,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var textMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
                 .ToArray();
 
             Assert.NotEmpty(textMeshes);
@@ -5970,12 +5974,12 @@ public sealed class DxfLoaderTests
             var radians = expectedRotation * Math.PI / 180.0;
             var cosine = Math.Cos(radians);
             var sine = Math.Sin(radians);
-            var expectedVertices = new GpuVector3[geometry.ShapeLineSegments.Length / 2];
+            var expectedVertices = new Vec3[geometry.ShapeLineSegments.Length / 2];
             for (var index = 0; index < expectedVertices.Length; index++)
             {
                 var x = geometry.ShapeLineSegments[index * 2];
                 var y = geometry.ShapeLineSegments[index * 2 + 1];
-                expectedVertices[index] = new GpuVector3(
+                expectedVertices[index] = new Vec3(
                     (float)(anchorX + x * cosine - y * sine),
                     (float)(anchorY + x * sine + y * cosine),
                     0);
@@ -6342,7 +6346,7 @@ public sealed class DxfLoaderTests
 
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables));
-            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, mesh.primitiveType);
+            Assert.Equal(GeometryPrimitive.LineStrip, mesh.primitiveType);
             Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("zero", StringComparison.OrdinalIgnoreCase));
             outcome.Scene.Dispose();
         }
@@ -6442,7 +6446,7 @@ public sealed class DxfLoaderTests
             .SequenceEqual(new ushort[] { 0, 10, 11, 0, 11, 1 }));
         Assert.DoesNotContain(EntityPoints(outcome.Scene, "1A66"), point => Nearly(point, 300, -420, 20));
 
-        var lineTypes = new[] { OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip, OpenTK.Graphics.OpenGL.PrimitiveType.Lines };
+        var lineTypes = new[] { GeometryPrimitive.LineStrip, GeometryPrimitive.Lines };
         var verticalMlinePoints = EntityPoints(outcome.Scene, "3A8", lineTypes);
         var horizontalMlinePoints = EntityPoints(outcome.Scene, "3A9", lineTypes);
         Assert.Equal(6, verticalMlinePoints.Length);
@@ -6454,17 +6458,23 @@ public sealed class DxfLoaderTests
         Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -42.5f, 0));
         Assert.DoesNotContain(horizontalMlinePoints, point => Nearly(point, 110, -57.5f, 0));
 
-        var battingPoints = EntityPoints(outcome.Scene, "2AB", OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+        var battingPoints = EntityPoints(outcome.Scene, "2AB", GeometryPrimitive.Lines);
         Assert.True(battingPoints.Length > 200);
-        var battingStart = new GpuVector3(100, -300, 0);
-        var battingDirection = new GpuVector3(MathF.Sqrt(0.5f), MathF.Sqrt(0.5f), 0);
+        var battingStart = new Vec3(100, -300, 0);
+        var battingDirection = new Vec3(MathF.Sqrt(0.5f), MathF.Sqrt(0.5f), 0);
         var expectedBattingJoin = battingStart + battingDirection * 5.08254f;
-        Assert.Equal(2, battingPoints.Count(point => OpenTK.Mathematics.Vector3.Distance(point, expectedBattingJoin) < 1e-3f));
+        Assert.Equal(2, battingPoints.Count(point =>
+        {
+            var dx = point.X - expectedBattingJoin.X;
+            var dy = point.Y - expectedBattingJoin.Y;
+            var dz = point.Z - expectedBattingJoin.Z;
+            return MathF.Sqrt(dx * dx + dy * dy + dz * dz) < 1e-3f;
+        }));
         Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityHandle == "2AB" &&
             issue.Message.Contains("shape symbols were omitted", StringComparison.OrdinalIgnoreCase));
 
-        var gasPoints = EntityPoints(outcome.Scene, "2B1", OpenTK.Graphics.OpenGL.PrimitiveType.Lines,
-            OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+        var gasPoints = EntityPoints(outcome.Scene, "2B1", GeometryPrimitive.Lines,
+            GeometryPrimitive.Triangles);
         Assert.NotEmpty(gasPoints);
         Assert.Contains(gasPoints, point => Math.Abs(point.X - point.Y - 500) > 1);
         Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityHandle == "2B1" &&
@@ -6605,9 +6615,9 @@ public sealed class DxfLoaderTests
 
     private static IEnumerable<float> LineWidths(SceneGraph scene) =>
         scene.Layers.SelectMany(layer => layer.Drawables)
-            .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines
-                or OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip
-                or OpenTK.Graphics.OpenGL.PrimitiveType.LineLoop)
+            .Where(mesh => mesh.primitiveType is GeometryPrimitive.Lines
+                or GeometryPrimitive.LineStrip
+                or GeometryPrimitive.LineLoop)
             .Select(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].LineWidth);
 
     [Fact]
@@ -6626,7 +6636,7 @@ public sealed class DxfLoaderTests
         {
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
-            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+            Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
             var vertices = MeshPoints(scene, line);
             Assert.Contains(vertices, point => point.X > 9);
@@ -6660,8 +6670,8 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
-            var fills = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
-            var lines = Assert.Single(geometries, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+            var fills = geometries.Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles).ToArray();
+            var lines = Assert.Single(geometries, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
 
             Assert.Equal(fillMode ? 1 : 0, fills.Length);
             Assert.Equal(8u, lines.vertexCount);
@@ -6684,7 +6694,7 @@ public sealed class DxfLoaderTests
             File.Delete(path);
         }
 
-        static bool ContainsSegment(IReadOnlyList<GpuVector3> points, float x1, float y1, float x2, float y2)
+        static bool ContainsSegment(IReadOnlyList<Vec3> points, float x1, float y1, float x2, float y2)
         {
             for (var index = 0; index + 1 < points.Count; index += 2)
             {
@@ -6726,7 +6736,7 @@ public sealed class DxfLoaderTests
 
             Assert.True(scene.FillMode);
             Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             scene.Dispose();
         }
         finally
@@ -6752,11 +6762,11 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
 
             Assert.Equal(6u, line.vertexCount);
             Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             scene.Dispose();
         }
         finally
@@ -6805,9 +6815,9 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
 
-            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles));
-            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines));
-            Assert.Contains(geometries, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip);
+            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == GeometryPrimitive.Triangles));
+            Assert.Equal(fillMode, geometries.Any(mesh => mesh.primitiveType == GeometryPrimitive.Lines));
+            Assert.Contains(geometries, mesh => mesh.primitiveType == GeometryPrimitive.LineStrip);
             scene.Dispose();
         }
         finally
@@ -6836,8 +6846,8 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
-            var triangles = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles).ToArray();
-            var lines = geometries.Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines).ToArray();
+            var triangles = geometries.Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles).ToArray();
+            var lines = geometries.Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines).ToArray();
 
             Assert.Equal(fillMode, triangles.Length > 0);
             Assert.Equal(fillMode, lines.Length == 0);
@@ -6878,11 +6888,11 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
             var points = MeshPoints(scene, line);
 
             Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             Assert.InRange(points.Min(point => point.X), -0.05, 0.05);
             Assert.InRange(points.Max(point => point.X), 11.65, 12.05);
             scene.Dispose();
@@ -6915,9 +6925,9 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
 
             Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
             Assert.Equal(8u, line.vertexCount);
             scene.Dispose();
         }
@@ -6972,7 +6982,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
-            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, mesh.primitiveType);
+            Assert.Equal(GeometryPrimitive.Triangles, mesh.primitiveType);
             Assert.True(mesh.RenderState.IsAnnotationFill);
             Assert.Equal(GeometryEdgePolicy.Suppress, mesh.RenderState.EdgePolicy);
             var vertices = MeshPoints(scene, mesh);
@@ -7015,7 +7025,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var fills = scene.Layers.SelectMany(layer => layer.Drawables)
-                .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                 .Select(mesh => MeshPoints(scene, mesh))
                 .ToArray();
             Assert.Equal(2, fills.Length);
@@ -7030,7 +7040,7 @@ public sealed class DxfLoaderTests
             File.Delete(path);
         }
 
-        static void AssertBand(GpuVector3[] points, float outerX)
+        static void AssertBand(Vec3[] points, float outerX)
         {
             // The apex is between samples, so it falls a fraction inside the true outer radius.
             // The butt caps are vertices, so they sit on the chord at x = 0 and y = ±12.
@@ -7102,14 +7112,14 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
 
-            var dots = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Points);
+            var dots = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Points);
             var dotXs = scene.Vertices.Skip(dots.vertexOffset).Take((int)dots.vertexCount)
                 .Select(vertex => vertex.Position.X).OrderBy(x => x).ToArray();
             Assert.Equal(new[] { 5f, 15f }, dotXs);
 
             if (fillMode)
             {
-                var fill = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                var fill = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
                 var points = MeshPoints(scene, fill);
                 Assert.Contains(points, point => Nearly(point, 0, 1));
                 Assert.Contains(points, point => Nearly(point, 0, -1));
@@ -7121,7 +7131,7 @@ public sealed class DxfLoaderTests
             }
             else
             {
-                var outline = Assert.Single(drawables, mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                var outline = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
                 var points = MeshPoints(scene, outline);
                 Assert.Contains(points, point => Nearly(point, 0, 1));
                 Assert.Contains(points, point => Nearly(point, 5, 1));
@@ -7171,7 +7181,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var fill = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var points = MeshPoints(scene, fill);
             Assert.True(points.Length >= 6);
             // Width-2 ribbon at the southern start reaches Y≈-11; effective dash length 20 along the
@@ -7214,7 +7224,7 @@ public sealed class DxfLoaderTests
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var outline = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
-                mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines);
+                mesh.primitiveType == GeometryPrimitive.Lines);
             var points = MeshPoints(scene, outline);
 
             Assert.Contains(points, point => Nearly(point, 9, 5));
@@ -7279,7 +7289,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var fill = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var points = MeshPoints(scene, fill);
             // Block-space dash [0,5] then gap; INSERT scale 2 → world dash [0,10], gap to 20, dash [20,30], ...
             // Path length in world is 40, so visible ribbon Xs cover [0,10] and [20,30].
@@ -7340,7 +7350,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var fill = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
             var points = MeshPoints(scene, fill);
             Assert.Contains(points, point => Nearly(point, 0, 1));
             Assert.Contains(points, point => Nearly(point, 5, 1));
@@ -7364,7 +7374,7 @@ public sealed class DxfLoaderTests
         {
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var dc = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "DC"));
-            Assert.Equal(OpenTK.Graphics.OpenGL.PrimitiveType.Triangles, dc.primitiveType);
+            Assert.Equal(GeometryPrimitive.Triangles, dc.primitiveType);
             var dcPoints = MeshPoints(scene, dc);
             Assert.Contains(dcPoints, point => Nearly(point, 191.4f, 201f));
             Assert.Contains(dcPoints, point => Nearly(point, 191.4f, 195f));
@@ -7374,7 +7384,7 @@ public sealed class DxfLoaderTests
 
             var deFill = Assert.Single(
                 scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "DE") && mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "DE") && mesh.primitiveType == GeometryPrimitive.Triangles);
             var dePoints = MeshPoints(scene, deFill);
             const float chordX = 374.8749f;
             const float y0 = 374f;
@@ -7386,7 +7396,7 @@ public sealed class DxfLoaderTests
             Assert.InRange(dePoints.Max(point => point.Y), y1 + 2f - 0.05f, y1 + 2f + 0.05f);
             Assert.InRange(TriangleArea(dePoints), 0.97 * 4 * Math.PI * radius, 1.01 * 4 * Math.PI * radius);
 
-            var linePoints = EntityPoints(scene, "DE", OpenTK.Graphics.OpenGL.PrimitiveType.Lines, OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip);
+            var linePoints = EntityPoints(scene, "DE", GeometryPrimitive.Lines, GeometryPrimitive.LineStrip);
             Assert.Contains(linePoints, point => Nearly(point, 294f, y0) );
             Assert.Contains(linePoints, point => Nearly(point, chordX, y0));
             Assert.Contains(linePoints, point => Nearly(point, chordX, y1));
@@ -7399,11 +7409,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static GpuVector3[] EntityPoints(SceneGraph scene, string handle, params OpenTK.Graphics.OpenGL.PrimitiveType[] types)
+    private static Vec3[] EntityPoints(SceneGraph scene, string handle, params GeometryPrimitive[] types)
     {
         Assert.True(scene.TryGetSceneEntityId(handle, out var id));
         var accepted = types.Length == 0 ? null : types.ToHashSet();
-        var points = new List<GpuVector3>();
+        var points = new List<Vec3>();
         foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables))
         {
             if (accepted != null && !accepted.Contains(mesh.primitiveType))
@@ -7422,12 +7432,12 @@ public sealed class DxfLoaderTests
         return points.ToArray();
     }
 
-    private static GpuVector3[] MeshPoints(SceneGraph scene, GpuMesh mesh)
+    private static Vec3[] MeshPoints(SceneGraph scene, GpuMesh mesh)
     {
         return scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
     }
 
-    private static double TriangleArea(IReadOnlyList<GpuVector3> vertices)
+    private static double TriangleArea(IReadOnlyList<Vec3> vertices)
     {
         var area = 0.0;
         for (var index = 0; index + 2 < vertices.Count; index += 3)
@@ -7435,18 +7445,18 @@ public sealed class DxfLoaderTests
             var a = vertices[index];
             var b = vertices[index + 1];
             var c = vertices[index + 2];
-            area += OpenTK.Mathematics.Vector3.Cross(b - a, c - a).Length / 2.0;
+            area += Vec3.Cross(b - a, c - a).Length / 2.0;
         }
 
         return area;
     }
 
-    private static bool Nearly(GpuVector3 point, float x, float y)
+    private static bool Nearly(Vec3 point, float x, float y)
     {
         return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z) < 0.01f;
     }
 
-    private static bool Nearly(GpuVector3 point, float x, float y, float z)
+    private static bool Nearly(Vec3 point, float x, float y, float z)
     {
         return Math.Abs(point.X - x) < 0.01f && Math.Abs(point.Y - y) < 0.01f && Math.Abs(point.Z - z) < 0.01f;
     }
@@ -7698,15 +7708,15 @@ public sealed class DxfLoaderTests
             var entity = Assert.Single(scene.EntityMappings.Values);
             var vertices = GetTextMeshRanges(scene, entity).SelectMany(range => range).ToArray();
             Assert.NotEmpty(vertices);
-            static GpuVector3 ToGpu(XYZ point) => new((float)point.X, (float)point.Y, (float)point.Z);
+            static Vec3 ToGpu(XYZ point) => new((float)point.X, (float)point.Y, (float)point.Z);
 
             var axis = ToGpu(expectedEnd - expectedStart);
-            axis.Normalize();
-            var side = GpuVector3.Cross(ToGpu(normal), axis);
-            side.Normalize();
+            axis = axis.Normalized();
+            var side = Vec3.Cross(ToGpu(normal), axis);
+            side = side.Normalized();
             var origin = ToGpu(expectedStart);
-            var axisValues = vertices.Select(point => GpuVector3.Dot(point - origin, axis)).ToArray();
-            var sideValues = vertices.Select(point => GpuVector3.Dot(point - origin, side)).ToArray();
+            var axisValues = vertices.Select(point => Vec3.Dot(point - origin, axis)).ToArray();
+            var sideValues = vertices.Select(point => Vec3.Dot(point - origin, side)).ToArray();
             return (axisValues.Max() - axisValues.Min(), sideValues.Max() - sideValues.Min());
         }
         finally
@@ -7715,7 +7725,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static GpuVector3[] LoadTextGeometryFromPath(string path)
+    private static Vec3[] LoadTextGeometryFromPath(string path)
     {
         var outcome = DXFLoader.Load(path);
 
@@ -7732,7 +7742,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static GpuVector3[] LoadTextGeometry(string value, bool multiline)
+    private static Vec3[] LoadTextGeometry(string value, bool multiline)
     {
         EntityObject text = multiline
             ? new MText(value, new XY(10, 20), 5)
@@ -7740,9 +7750,9 @@ public sealed class DxfLoaderTests
         return LoadTextGeometry(text);
     }
 
-    private static GpuVector3[] LoadTextGeometry(Text text) => LoadTextGeometry((EntityObject)text);
+    private static Vec3[] LoadTextGeometry(Text text) => LoadTextGeometry((EntityObject)text);
 
-    private static GpuVector3[][] LoadTextMeshes(Text text)
+    private static Vec3[][] LoadTextMeshes(Text text)
     {
         var path = Save(document =>
         {
@@ -7766,7 +7776,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static GpuVector3[] LoadTextGeometry(EntityObject text)
+    private static Vec3[] LoadTextGeometry(EntityObject text)
     {
         var path = Save(document =>
         {
@@ -7792,7 +7802,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    private static GpuVector3[][] GetTextMeshRanges(SceneGraph scene, SceneEntity entity)
+    private static Vec3[][] GetTextMeshRanges(SceneGraph scene, SceneEntity entity)
     {
         return scene.Layers.SelectMany(layer => layer.Drawables)
             .SelectMany(geometry => geometry.EntityRanges
@@ -7848,11 +7858,11 @@ public sealed class DxfLoaderTests
         ],
         true);
 
-    private static List<(GpuVector3 Start, GpuVector3 End)> GetLineSegments(SceneGraph scene)
+    private static List<(Vec3 Start, Vec3 End)> GetLineSegments(SceneGraph scene)
     {
-        var segments = new List<(GpuVector3 Start, GpuVector3 End)>();
+        var segments = new List<(Vec3 Start, Vec3 End)>();
         foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables)
-                     .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines))
+                     .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines))
         {
             for (var i = 0; i + 1 < (int)mesh.vertexCount; i += 2)
             {
@@ -7865,14 +7875,14 @@ public sealed class DxfLoaderTests
     }
 
     private static bool SegmentMatches(
-        (GpuVector3 Start, GpuVector3 End) segment,
+        (Vec3 Start, Vec3 End) segment,
         float startX,
         float startY,
         float endX,
         float endY,
         float tolerance = 1e-4f)
     {
-        bool Near(GpuVector3 point, float x, float y) =>
+        bool Near(Vec3 point, float x, float y) =>
             Math.Abs(point.X - x) < tolerance && Math.Abs(point.Y - y) < tolerance;
 
         return Near(segment.Start, startX, startY) && Near(segment.End, endX, endY) ||
@@ -7880,19 +7890,19 @@ public sealed class DxfLoaderTests
     }
 
     private static bool PointInTriangle(
-        OpenTK.Mathematics.Vector2 point,
-        OpenTK.Mathematics.Vector3 a,
-        OpenTK.Mathematics.Vector3 b,
-        OpenTK.Mathematics.Vector3 c)
+        Vec2 point,
+        Vec3 a,
+        Vec3 b,
+        Vec3 c)
     {
-        static float Cross(OpenTK.Mathematics.Vector2 p1, OpenTK.Mathematics.Vector2 p2, OpenTK.Mathematics.Vector2 p3)
+        static float Cross(Vec2 p1, Vec2 p2, Vec2 p3)
         {
             return (p2.X - p1.X) * (p3.Y - p1.Y) - (p2.Y - p1.Y) * (p3.X - p1.X);
         }
 
-        var va = new OpenTK.Mathematics.Vector2(a.X, a.Y);
-        var vb = new OpenTK.Mathematics.Vector2(b.X, b.Y);
-        var vc = new OpenTK.Mathematics.Vector2(c.X, c.Y);
+        var va = new Vec2(a.X, a.Y);
+        var vb = new Vec2(b.X, b.Y);
+        var vc = new Vec2(c.X, c.Y);
         var first = Cross(va, vb, point);
         var second = Cross(vb, vc, point);
         var third = Cross(vc, va, point);
@@ -7922,8 +7932,8 @@ public sealed class SceneTests
         secondLayer.Drawables.Add(secondMesh);
         scene.UpdateAABB();
 
-        Assert.Equal(new OpenTK.Mathematics.Vector3(-5, -6, 0), scene.AABB.Min);
-        Assert.Equal(new OpenTK.Mathematics.Vector3(-5, -6, 0), scene.AABB.Max);
+        Assert.Equal(new Vec3(-5, -6, 0), scene.AABB.Min);
+        Assert.Equal(new Vec3(-5, -6, 0), scene.AABB.Max);
         scene.Dispose();
     }
 }

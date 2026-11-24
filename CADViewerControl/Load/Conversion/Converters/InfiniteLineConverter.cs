@@ -1,12 +1,9 @@
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
 using ACadSharp.Tables;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;

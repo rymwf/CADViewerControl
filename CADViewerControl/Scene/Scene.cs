@@ -1,5 +1,3 @@
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using System.Drawing;
 using CadViewer3D.Mathematics;
 using CadViewer3D;
@@ -112,8 +110,8 @@ namespace CadViewer3D.Scene
         }
 
         internal bool TryPickEntity(
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
             out int entityId)
         {
@@ -121,7 +119,7 @@ namespace CadViewer3D.Scene
             if (spatialIndex == null || rayDirection.LengthSquared <= 1e-20f)
                 return false;
 
-            rayDirection.Normalize();
+            rayDirection = rayDirection.Normalized();
             spatialIndex.CollectRayCandidates(
                 rayOrigin,
                 rayDirection,
@@ -199,16 +197,16 @@ namespace CadViewer3D.Scene
             entity.LayerName ??= layerName;
         }
 
-        private static float MaxRayDistance(AABB bounds, Vector3 rayOrigin, Vector3 rayDirection)
+        private static float MaxRayDistance(AABB bounds, Vec3 rayOrigin, Vec3 rayDirection)
         {
             var maxDistance = 0f;
             for (var corner = 0; corner < 8; corner++)
             {
-                var point = new Vector3(
+                var point = new Vec3(
                     (corner & 1) == 0 ? bounds.Min.X : bounds.Max.X,
                     (corner & 2) == 0 ? bounds.Min.Y : bounds.Max.Y,
                     (corner & 4) == 0 ? bounds.Min.Z : bounds.Max.Z);
-                maxDistance = Math.Max(maxDistance, Vector3.Dot(point - rayOrigin, rayDirection));
+                maxDistance = Math.Max(maxDistance, Vec3.Dot(point - rayOrigin, rayDirection));
             }
             return maxDistance;
         }
@@ -307,8 +305,8 @@ namespace CadViewer3D.Scene
             return bounds;
         }
 
-        private static bool IsTriangleMesh(PrimitiveType type) =>
-            type is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan;
+        private static bool IsTriangleMesh(GeometryPrimitive type) =>
+            type is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan;
 
         private bool NeedsMeshEdgeRebuild()
         {
@@ -375,8 +373,8 @@ namespace CadViewer3D.Scene
         internal void RecordSubmittedBatchCount(int count) => LastSubmittedBatchCount = count;
 
         // Reused across patterned infinite-line updates to avoid per-frame list allocations.
-        private readonly List<Vector3> infiniteDotScratch = [];
-        private readonly List<(Vector3 Start, Vector3 End)> infiniteDashScratch = [];
+        private readonly List<Vec3> infiniteDotScratch = [];
+        private readonly List<(Vec3 Start, Vec3 End)> infiniteDashScratch = [];
 
         /// <summary>
         /// Updates infinite DXF RAY/XLINE geometry for the current view.
@@ -450,8 +448,8 @@ namespace CadViewer3D.Scene
                 var pattern = infiniteLine.Pattern!;
                 var direction = infiniteLine.Direction;
                 var origin = infiniteLine.Origin;
-                var startParameter = Vector3.Dot(start - origin, direction);
-                var endParameter = Vector3.Dot(end - origin, direction);
+                var startParameter = Vec3.Dot(start - origin, direction);
+                var endParameter = Vec3.Dot(end - origin, direction);
                 if (endParameter < startParameter)
                     (startParameter, endParameter) = (endParameter, startParameter);
 
@@ -461,7 +459,7 @@ namespace CadViewer3D.Scene
                     NearlyEqualParameter(cachedEnd, endParameter))
                     continue;
 
-                if (geometry.primitiveType == PrimitiveType.Points)
+                if (geometry.primitiveType == GeometryPrimitive.Points)
                 {
                     infiniteDotScratch.Clear();
                     if (!TryCollectInfinitePatternDots(
@@ -496,7 +494,7 @@ namespace CadViewer3D.Scene
                     continue;
                 }
 
-                if (geometry.primitiveType != PrimitiveType.Lines)
+                if (geometry.primitiveType != GeometryPrimitive.Lines)
                 {
                     allGeometryUpdated = false;
                     continue;
@@ -651,7 +649,7 @@ namespace CadViewer3D.Scene
             }
         }
 
-        private void WriteInfiniteDots(SceneGeometry geometry, List<Vector3> dots)
+        private void WriteInfiniteDots(SceneGeometry geometry, List<Vec3> dots)
         {
             for (var i = 0; i < dots.Count; i++)
             {
@@ -663,7 +661,7 @@ namespace CadViewer3D.Scene
             geometry.vertexCount = (uint)dots.Count;
         }
 
-        private void WriteInfiniteDashes(SceneGeometry geometry, List<(Vector3 Start, Vector3 End)> dashes)
+        private void WriteInfiniteDashes(SceneGeometry geometry, List<(Vec3 Start, Vec3 End)> dashes)
         {
             for (var i = 0; i < dashes.Count; i++)
             {
@@ -685,12 +683,12 @@ namespace CadViewer3D.Scene
         }
 
         private static bool TryCollectInfinitePatternDots(
-            Vector3 origin,
-            Vector3 direction,
+            Vec3 origin,
+            Vec3 direction,
             double startParameter,
             double endParameter,
             IReadOnlyList<double> pattern,
-            List<Vector3> dots)
+            List<Vec3> dots)
         {
             var period = 0.0;
             foreach (var length in pattern)
@@ -751,12 +749,12 @@ namespace CadViewer3D.Scene
         }
 
         private static bool TryCollectInfinitePatternDashes(
-            Vector3 origin,
-            Vector3 direction,
+            Vec3 origin,
+            Vec3 direction,
             double startParameter,
             double endParameter,
             IReadOnlyList<double> pattern,
-            List<(Vector3 Start, Vector3 End)> dashes)
+            List<(Vec3 Start, Vec3 End)> dashes)
         {
             var period = 0.0;
             foreach (var length in pattern)
@@ -991,9 +989,9 @@ namespace CadViewer3D.Scene
                 return IncludeSolidFaces;
             }
 
-            private static bool IsLinePrimitive(PrimitiveType type) =>
-                type is PrimitiveType.Points or PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop or
-                        PrimitiveType.LinesAdjacency or PrimitiveType.LineStripAdjacency;
+            private static bool IsLinePrimitive(GeometryPrimitive type) =>
+                type is GeometryPrimitive.Points or GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop or
+                        GeometryPrimitive.LinesAdjacency or GeometryPrimitive.LineStripAdjacency;
         }
 
         public void Dispose()
@@ -1003,22 +1001,22 @@ namespace CadViewer3D.Scene
 
         public static void BuildCube(Scene scene)
         {
-            Vector3 a = (-1, -1, -1);
-            Vector3 b = (1, 1, 1);
+            var a = new Vec3(-1, -1, -1);
+            var b = new Vec3(1, 1, 1);
 
-            Vector3[] pos = {
+            Vec3[] pos = {
                 a,
-                (b.X, a.Y, a.Z),
-                (b.X, b.Y, a.Z),
-                (a.X, b.Y, a.Z),
+                new Vec3(b.X, a.Y, a.Z),
+                new Vec3(b.X, b.Y, a.Z),
+                new Vec3(a.X, b.Y, a.Z),
 
-                (a.X, a.Y, b.Z),
-                (b.X, a.Y, b.Z),
+                new Vec3(a.X, a.Y, b.Z),
+                new Vec3(b.X, a.Y, b.Z),
                 b,
-                (a.X, b.Y, b.Z),
+                new Vec3(a.X, b.Y, b.Z),
             };
 
-            Vector3[] Positions = [
+            Vec3[] Positions = [
                 pos[0], pos[2], pos[1], pos[0], pos[3], pos[2],  //-z
                 pos[4], pos[5], pos[6], pos[4], pos[6], pos[7],  // z
                 pos[0], pos[4], pos[7], pos[0], pos[7], pos[3],  //-x
@@ -1027,13 +1025,13 @@ namespace CadViewer3D.Scene
                 pos[3], pos[7], pos[6], pos[3], pos[6], pos[2],  //+y
             ];
 
-            Vector3[] Normals = [
-                (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1),  //
-                (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1),   //
-                (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0),  //
-                (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0),   //
-                (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0),  //
-                (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0),   //
+            Vec3[] Normals = [
+                new Vec3(0, 0, -1), new Vec3(0, 0, -1), new Vec3(0, 0, -1), new Vec3(0, 0, -1), new Vec3(0, 0, -1), new Vec3(0, 0, -1),  //
+                new Vec3(0, 0, 1), new Vec3(0, 0, 1), new Vec3(0, 0, 1), new Vec3(0, 0, 1), new Vec3(0, 0, 1), new Vec3(0, 0, 1),   //
+                new Vec3(-1, 0, 0), new Vec3(-1, 0, 0), new Vec3(-1, 0, 0), new Vec3(-1, 0, 0), new Vec3(-1, 0, 0), new Vec3(-1, 0, 0),  //
+                new Vec3(1, 0, 0), new Vec3(1, 0, 0), new Vec3(1, 0, 0), new Vec3(1, 0, 0), new Vec3(1, 0, 0), new Vec3(1, 0, 0),   //
+                new Vec3(0, -1, 0), new Vec3(0, -1, 0), new Vec3(0, -1, 0), new Vec3(0, -1, 0), new Vec3(0, -1, 0), new Vec3(0, -1, 0),  //
+                new Vec3(0, 1, 0), new Vec3(0, 1, 0), new Vec3(0, 1, 0), new Vec3(0, 1, 0), new Vec3(0, 1, 0), new Vec3(0, 1, 0),   //
             ];
 
             for (var i = 0; i < Positions.Length; i++)
@@ -1043,22 +1041,22 @@ namespace CadViewer3D.Scene
             scene.Layers.Add(layer);
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.primitiveType = (int)PrimitiveType.Triangles;
+            instanceAttribute.primitiveType = (int)GeometryPrimitive.Triangles;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             SceneGeometry mesh = new();
             mesh.vertexCount = (uint)scene.Vertices.Count;
-            mesh.primitiveType = PrimitiveType.Triangles;
+            mesh.primitiveType = GeometryPrimitive.Triangles;
             layer.Drawables.Add(mesh);
         }
         public static void BuildTriangle(Scene scene)
         {
-            scene.Vertices.Add(new Vertex(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f)));
-            scene.Vertices.Add(new Vertex(new Vector3(1f, 0f, 0f), new Vector3(0f, 0f, 1f)));
-            scene.Vertices.Add(new Vertex(new Vector3(0f, 1f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(1f, 0f, 0f), new Vec3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(0f, 1f, 0f), new Vec3(0f, 0f, 1f)));
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.primitiveType = (int)PrimitiveType.Triangles;
+            instanceAttribute.primitiveType = (int)GeometryPrimitive.Triangles;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             Layer layer;
@@ -1076,13 +1074,13 @@ namespace CadViewer3D.Scene
         }
         public static void BuildQuad(Scene scene)
         {
-            scene.Vertices.Add(new Vertex(new Vector3(0f, 0f, 0f), new Vector3(0f, 0f, 1f)));
-            scene.Vertices.Add(new Vertex(new Vector3(100f, 0f, 0f), new Vector3(0f, 0f, 1f)));
-            scene.Vertices.Add(new Vertex(new Vector3(100f, 100f, 0f), new Vector3(0f, 0f, 1f)));
-            scene.Vertices.Add(new Vertex(new Vector3(0f, 100f, 0f), new Vector3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(0f, 0f, 0f), new Vec3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(100f, 0f, 0f), new Vec3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(100f, 100f, 0f), new Vec3(0f, 0f, 1f)));
+            scene.Vertices.Add(new Vertex(new Vec3(0f, 100f, 0f), new Vec3(0f, 0f, 1f)));
 
             var instanceAttribute = new InstanceAttribute();
-            instanceAttribute.primitiveType = (int)PrimitiveType.LineLoop;
+            instanceAttribute.primitiveType = (int)GeometryPrimitive.LineLoop;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             Layer layer;
@@ -1105,13 +1103,13 @@ namespace CadViewer3D.Scene
             //}
             {
                 SceneGeometry mesh = new();
-                mesh.primitiveType = PrimitiveType.LineLoop;
+                mesh.primitiveType = GeometryPrimitive.LineLoop;
                 mesh.vertexCount = 4;
 
                 layer.Drawables.Add(mesh);
             }
         }
-        public static void BuildLine(Scene scene, Vector3 a,Vector3 b, Vector3 color)
+        public static void BuildLine(Scene scene, Vec3 a,Vec3 b, Vec3 color)
         {
             Layer layer;
             if (scene.Layers.Count > 0)
@@ -1123,7 +1121,7 @@ namespace CadViewer3D.Scene
             }
 
             SceneGeometry mesh = new();
-            mesh.primitiveType = PrimitiveType.Lines;
+            mesh.primitiveType = GeometryPrimitive.Lines;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
 
@@ -1132,7 +1130,7 @@ namespace CadViewer3D.Scene
 
             var instanceAttribute = new InstanceAttribute();
             instanceAttribute.Color = Common.PackUnorm4x8(color.X, color.Y, color.Z, 1f);
-            instanceAttribute.primitiveType = (int)PrimitiveType.Lines;
+            instanceAttribute.primitiveType = (int)GeometryPrimitive.Lines;
             scene.InstanceAttributes.Add(instanceAttribute);
 
             mesh.vertexCount = 2;
@@ -1140,9 +1138,9 @@ namespace CadViewer3D.Scene
         }
         public static void BuildAxis(Scene scene)
         {
-            BuildLine(scene, (0, 0, 0), (1000, 0, 0), (1, 0, 0));
-            BuildLine(scene, (0, 0, 0), (0, 1000, 0), (0, 1, 0));
-            BuildLine(scene, (0, 0, 0), (0, 0, 1000), (0, 0, 1));
+            BuildLine(scene, Vec3.Zero, new Vec3(1000, 0, 0), Vec3.UnitX);
+            BuildLine(scene, Vec3.Zero, new Vec3(0, 1000, 0), Vec3.UnitY);
+            BuildLine(scene, Vec3.Zero, new Vec3(0, 0, 1000), Vec3.UnitZ);
         }
 
         /// <summary>Three-plane wire compass with positive, color-coded XYZ axis arrows.</summary>
@@ -1159,11 +1157,11 @@ namespace CadViewer3D.Scene
                 scene.Layers.Add(layer);
             }
 
-            void AddRing(Func<int, Vector3> pointAt)
+            void AddRing(Func<int, Vec3> pointAt)
             {
                 var mesh = new SceneGeometry()
                 {
-                    primitiveType = PrimitiveType.LineLoop,
+                    primitiveType = GeometryPrimitive.LineLoop,
                     vertexOffset = scene.Vertices.Count,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                 };
@@ -1175,31 +1173,31 @@ namespace CadViewer3D.Scene
                 scene.InstanceAttributes.Add(new InstanceAttribute
                 {
                     Color = Common.PackUnorm4x8(180, 180, 220, 255),
-                    primitiveType = (int)PrimitiveType.LineLoop,
+                    primitiveType = (int)GeometryPrimitive.LineLoop,
                 });
             }
 
             AddRing(i =>
             {
                 var a = i * (MathF.PI * 2f / segments);
-                return new Vector3(MathF.Cos(a) * radius, MathF.Sin(a) * radius, 0);
+                return new Vec3(MathF.Cos(a) * radius, MathF.Sin(a) * radius, 0);
             });
             AddRing(i =>
             {
                 var a = i * (MathF.PI * 2f / segments);
-                return new Vector3(MathF.Cos(a) * radius, 0, MathF.Sin(a) * radius);
+                return new Vec3(MathF.Cos(a) * radius, 0, MathF.Sin(a) * radius);
             });
             AddRing(i =>
             {
                 var a = i * (MathF.PI * 2f / segments);
-                return new Vector3(0, MathF.Cos(a) * radius, MathF.Sin(a) * radius);
+                return new Vec3(0, MathF.Cos(a) * radius, MathF.Sin(a) * radius);
             });
 
-            AddAxis(Vector3.UnitX, Vector3.UnitY, Common.PackUnorm4x8(255, 0, 0, 255));
-            AddAxis(Vector3.UnitY, Vector3.UnitZ, Common.PackUnorm4x8(0, 255, 0, 255));
-            AddAxis(Vector3.UnitZ, Vector3.UnitX, Common.PackUnorm4x8(0, 0, 255, 255));
+            AddAxis(Vec3.UnitX, Vec3.UnitY, Common.PackUnorm4x8(255, 0, 0, 255));
+            AddAxis(Vec3.UnitY, Vec3.UnitZ, Common.PackUnorm4x8(0, 255, 0, 255));
+            AddAxis(Vec3.UnitZ, Vec3.UnitX, Common.PackUnorm4x8(0, 0, 255, 255));
 
-            void AddAxis(Vector3 direction, Vector3 wingDirection, uint color)
+            void AddAxis(Vec3 direction, Vec3 wingDirection, uint color)
             {
                 var axisBase = direction * (radius * CompassAxisShaftFraction);
                 var arrowTip = direction * (radius * CompassAxisArrowTipFraction);
@@ -1209,12 +1207,12 @@ namespace CadViewer3D.Scene
 
                 var mesh = new SceneGeometry
                 {
-                    primitiveType = PrimitiveType.Lines,
+                    primitiveType = GeometryPrimitive.Lines,
                     vertexOffset = scene.Vertices.Count,
                     firstInstance = (uint)scene.InstanceAttributes.Count,
                     vertexCount = 6,
                 };
-                scene.Vertices.Add(new Vertex(Vector3.Zero));
+                scene.Vertices.Add(new Vertex(Vec3.Zero));
                 scene.Vertices.Add(new Vertex(axisBase));
                 scene.Vertices.Add(new Vertex(leftWing));
                 scene.Vertices.Add(new Vertex(arrowTip));
@@ -1224,7 +1222,7 @@ namespace CadViewer3D.Scene
                 scene.InstanceAttributes.Add(new InstanceAttribute
                 {
                     Color = color,
-                    primitiveType = (int)PrimitiveType.Lines,
+                    primitiveType = (int)GeometryPrimitive.Lines,
                 });
             }
         }
@@ -1232,7 +1230,7 @@ namespace CadViewer3D.Scene
         internal const float CompassAxisShaftFraction = 0.70f;
         internal const float CompassAxisArrowTipFraction = 0.82f;
         internal const float CompassAxisArrowWingFraction = 0.05f;
-        public static void BuildLineStrip(Scene scene, Vector3[] points)
+        public static void BuildLineStrip(Scene scene, Vec3[] points)
         {
             //
             Layer layer;
@@ -1245,7 +1243,7 @@ namespace CadViewer3D.Scene
             }
 
             SceneGeometry mesh = new();
-            mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.primitiveType = GeometryPrimitive.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
 
@@ -1264,9 +1262,9 @@ namespace CadViewer3D.Scene
         }
         public static void BuildLineStrip(Scene scene, PointF[] points)
         {
-            List<Vector3> points2 = [];
+            List<Vec3> points2 = [];
             foreach (var p in points)
-                points2.Add(new Vector3(p.X, p.Y, 0));
+                points2.Add(new Vec3(p.X, p.Y, 0));
             var arr = points2.ToArray();
             BuildLineStrip(scene, arr);
         }
@@ -1282,8 +1280,8 @@ namespace CadViewer3D.Scene
             }
 
             SceneGeometry mesh = new();
-            mesh.primitiveType = PrimitiveType.Triangles;
-            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.primitiveType = GeometryPrimitive.Triangles;
+            //mesh.primitiveType = GeometryPrimitive.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
 
@@ -1300,7 +1298,7 @@ namespace CadViewer3D.Scene
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
             layer.Drawables.Add(mesh);
         }
-        public static void BuildTriangles(Scene scene, Vector2[] points)
+        public static void BuildTriangles(Scene scene, Vec2[] points)
         {
             Layer layer;
             if (scene.Layers.Count > 0)
@@ -1312,8 +1310,8 @@ namespace CadViewer3D.Scene
             }
 
             SceneGeometry mesh = new();
-            mesh.primitiveType = PrimitiveType.Triangles;
-            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.primitiveType = GeometryPrimitive.Triangles;
+            //mesh.primitiveType = GeometryPrimitive.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
 
@@ -1328,19 +1326,19 @@ namespace CadViewer3D.Scene
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
             layer.Drawables.Add(mesh);
         }
-        public static void BuildTriangles(Scene scene, Vector3[] points, uint col)
+        public static void BuildTriangles(Scene scene, Vec3[] points, uint col)
         {
             if (scene.Layers.Count == 0)
                 scene.Layers.Add(new Layer());
             BuildTriangles(scene, scene.Layers[0], points, col);
         }
 
-        public static void BuildTriangles(Scene scene, Layer layer, Vector3[] points, uint col)
+        public static void BuildTriangles(Scene scene, Layer layer, Vec3[] points, uint col)
         {
 
             SceneGeometry mesh = new();
-            mesh.primitiveType = PrimitiveType.Triangles;
-            //mesh.primitiveType = PrimitiveType.LineStrip;
+            mesh.primitiveType = GeometryPrimitive.Triangles;
+            //mesh.primitiveType = GeometryPrimitive.LineStrip;
             mesh.vertexOffset = scene.Vertices.Count;
             mesh.firstInstance = (UInt32)scene.InstanceAttributes.Count;
 

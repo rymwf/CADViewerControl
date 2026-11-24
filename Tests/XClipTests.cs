@@ -5,6 +5,8 @@ using ACadSharp.Entities;
 using ACadSharp.IO;
 using CSMath;
 using CadViewer3D.Load;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
@@ -217,7 +219,7 @@ public sealed class XClipTests
             var scene = outcome.Scene!;
             Assert.True(scene.TryGetSceneEntityId("B9", out var entityId));
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
-                mesh.EntityRanges.Any(range => range.Entity.Id == entityId) && mesh.primitiveType == PrimitiveType.Triangles);
+                mesh.EntityRanges.Any(range => range.Entity.Id == entityId) && mesh.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(mesh.vertexCount >= 3);
 
             var area = 0.0;
@@ -243,7 +245,7 @@ public sealed class XClipTests
 
             Assert.True(scene.TryGetSceneEntityId("819", out var concaveEntityId));
             var concaveMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
-                candidate.EntityRanges.Any(range => range.Entity.Id == concaveEntityId) && candidate.primitiveType == PrimitiveType.Triangles);
+                candidate.EntityRanges.Any(range => range.Entity.Id == concaveEntityId) && candidate.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(concaveMesh.vertexCount >= 3);
             Vector2[] concaveBoundary =
             [
@@ -264,7 +266,7 @@ public sealed class XClipTests
 
             Assert.True(scene.TryGetSceneEntityId("822", out var invertedEntityId));
             var invertedMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
-                candidate.EntityRanges.Any(range => range.Entity.Id == invertedEntityId) && candidate.primitiveType == PrimitiveType.Triangles);
+                candidate.EntityRanges.Any(range => range.Entity.Id == invertedEntityId) && candidate.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(invertedMesh.vertexCount >= 3);
             const float invertedY = -9.458689f;
             Vector2[] invertedBoundary =
@@ -314,7 +316,7 @@ public sealed class XClipTests
             var scene = Assert.IsType<Scene>(outcome.Scene);
             Assert.True(scene.TryGetSceneEntityId("822", out var entityId));
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), candidate =>
-                candidate.EntityRanges.Any(range => range.Entity.Id == entityId) && candidate.primitiveType == PrimitiveType.Triangles);
+                candidate.EntityRanges.Any(range => range.Entity.Id == entityId) && candidate.primitiveType == GeometryPrimitive.Triangles);
             Assert.True(mesh.vertexCount >= 3);
             for (var index = mesh.vertexOffset; index < mesh.vertexOffset + mesh.vertexCount; index += 3)
             {
@@ -467,10 +469,10 @@ public sealed class XClipTests
         return path;
     }
 
-    private static List<Vector3> EntityPoints(Scene scene, string handle)
+    private static List<Vec3> EntityPoints(Scene scene, string handle)
     {
         Assert.True(scene.TryGetSceneEntityId(handle, out var entityId));
-        var points = new List<Vector3>();
+        var points = new List<Vec3>();
         foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables))
         {
             foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == entityId))

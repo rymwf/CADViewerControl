@@ -442,7 +442,7 @@ public sealed class Ordered2DRenderingTests
         {
             var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.RenderState.TextureIndex >= 0 &&
-                        mesh.primitiveType == PrimitiveType.Triangles);
+                        mesh.primitiveType == GeometryPrimitive.Triangles);
             FrameRenderer.Render(
                 renderer,
                 camera,
@@ -691,7 +691,7 @@ public sealed class Ordered2DRenderingTests
             Assert.All(textRanges, item => Assert.True(item.Range.IsPlanar2D));
 
             var segment = textRanges
-                .Where(item => item.Mesh.primitiveType == PrimitiveType.Lines)
+                .Where(item => item.Mesh.primitiveType == GeometryPrimitive.Lines)
                 .SelectMany(item => Enumerable.Range(0, checked((int)item.Range.VertexCount) / 2)
                     .Select(index =>
                     {
@@ -699,8 +699,8 @@ public sealed class Ordered2DRenderingTests
                         var second = scene.Vertices[item.Mesh.vertexOffset + (int)item.Range.FirstVertex + index * 2 + 1].Position;
                         return (Start: first, End: second);
                     }))
-                .Where(candidate => Vector3.DistanceSquared(candidate.Start, candidate.End) > 1e-6f)
-                .MaxBy(candidate => Vector3.DistanceSquared(candidate.Start, candidate.End));
+                .Where(candidate => (candidate.Start - candidate.End).LengthSquared > 1e-6f)
+                .MaxBy(candidate => (candidate.Start - candidate.End).LengthSquared);
             Assert.NotEqual(default, segment);
 
             foreach (var entity in scene.Entities)
@@ -713,7 +713,7 @@ public sealed class Ordered2DRenderingTests
                 Width = 64,
                 Height = 64,
                 IsOrtho = true,
-                OrthoScale = MathF.Sqrt(Vector3.DistanceSquared(segment.Start, segment.End)) / 24f,
+                OrthoScale = MathF.Sqrt((segment.Start - segment.End).LengthSquared) / 24f,
             };
             var midpoint = (segment.Start + segment.End) * 0.5f;
             camera.LocalTransform.Translation = new Vector3(midpoint.X, midpoint.Y, midpoint.Z + 10f);
@@ -766,14 +766,14 @@ public sealed class Ordered2DRenderingTests
             layer.Drawables.RemoveAll(geometry => geometry.RenderState.PointMarkerStyle != PointMarkerStyle.AutoCad);
         var point = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
         var location = scene.Vertices[point.vertexOffset].Position;
-        Assert.Equal(new Vector3(350f, -50f, 0f), location);
+        Assert.Equal(new Vec3(350f, -50f, 0f), location);
         scene.PointDisplaySize = size;
         scene.UpdateAABB();
 
         using var renderer = new RendererContext();
         using var renderScene = renderer.UploadScene(scene);
         var camera = new Camera { Width = 400, Height = 800, IsOrtho = true, OrthoScale = scale };
-        camera.LocalTransform.Translation = location + new Vector3(0f, 0f, 10f);
+        camera.LocalTransform.Translation = OpenTkAdapter.ToOpenTk(location + new Vec3(0f, 0f, 10f));
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
         GL.Disable(EnableCap.Blend);
         GL.Enable(EnableCap.DepthTest);
@@ -845,7 +845,7 @@ public sealed class Ordered2DRenderingTests
             Assert.Equal(35, scene.PointDisplayMode);
             Assert.Equal(0.8f, scene.PointDisplaySize);
             var pointGeometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), geometry =>
-                geometry.primitiveType == PrimitiveType.Points &&
+                geometry.primitiveType == GeometryPrimitive.Points &&
                 geometry.RenderState.PointMarkerStyle == PointMarkerStyle.AutoCad &&
                 geometry.EntityRanges.Any(range => range.Entity.Handle == "4AA"));
             foreach (var layer in scene.Layers)
@@ -857,7 +857,7 @@ public sealed class Ordered2DRenderingTests
             using var renderer = new RendererContext();
             using var renderScene = renderer.UploadScene(scene);
             var camera = new Camera { Width = 400, Height = 800, IsOrtho = true, OrthoScale = 0.02f };
-            camera.LocalTransform.Translation = location + new Vector3(0f, 0f, 10f);
+            camera.LocalTransform.Translation = OpenTkAdapter.ToOpenTk(location + new Vec3(0f, 0f, 10f));
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
             GL.Disable(EnableCap.Blend);
             GL.Enable(EnableCap.DepthTest);
@@ -1108,20 +1108,20 @@ public sealed class Ordered2DRenderingTests
             vertexOffset = scene.Vertices.Count,
             firstIndex = (uint)scene.Indices.Count,
             firstInstance = (uint)scene.InstanceAttributes.Count,
-            primitiveType = PrimitiveType.Triangles,
+            primitiveType = GeometryPrimitive.Triangles,
             RenderState = new GeometryRenderState { Role = role },
             DrawOrderKey = drawOrderKey,
             IsPlanar2D = planar,
         };
-        scene.Vertices.Add(new ViewerVertex(new Vector3(minX, minY, z), Vector3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vector3(maxX, minY, z), Vector3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vector3(maxX, maxY, z), Vector3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vector3(minX, maxY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, minY, z), Vec3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, minY, z), Vec3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, maxY, z), Vec3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, maxY, z), Vec3.UnitZ));
         var firstIndex = (uint)scene.Indices.Count;
         scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
         geometry.vertexCount = 4;
         geometry.indexCount = 6;
-        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)PrimitiveType.Triangles });
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)GeometryPrimitive.Triangles });
         geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 4, 0, 6, drawOrderKey: drawOrderKey, isPlanar2D: planar));
         layer.Drawables.Add(geometry);
     }
@@ -1144,15 +1144,15 @@ public sealed class Ordered2DRenderingTests
         {
             vertexOffset = scene.Vertices.Count,
             firstInstance = (uint)scene.InstanceAttributes.Count,
-            primitiveType = PrimitiveType.Lines,
+            primitiveType = GeometryPrimitive.Lines,
             RenderState = new GeometryRenderState(),
             DrawOrderKey = drawOrderKey,
             IsPlanar2D = true,
         };
-        scene.Vertices.Add(new ViewerVertex(new Vector3(startX, startY, z), Vector3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vector3(endX, endY, z), Vector3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(startX, startY, z), Vec3.UnitZ));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(endX, endY, z), Vec3.UnitZ));
         geometry.vertexCount = 2;
-        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)PrimitiveType.Lines });
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)GeometryPrimitive.Lines });
         geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 2, 0, 0, drawOrderKey: drawOrderKey, isPlanar2D: true));
         layer.Drawables.Add(geometry);
     }

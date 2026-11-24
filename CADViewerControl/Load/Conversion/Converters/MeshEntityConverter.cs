@@ -1,11 +1,8 @@
 using System.Drawing;
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
@@ -40,13 +37,13 @@ namespace CadViewer3D.Load
             };
             var hasFourthVertex = !DxfCoordinateMap.SamePoint(face.ThirdCorner, face.FourthCorner) &&
                                   !DxfCoordinateMap.SamePoint(face.FirstCorner, face.FourthCorner);
-            var triangles = new List<GpuVector3> { vertices[0], vertices[1], vertices[2] };
+            var triangles = new List<Vec3> { vertices[0], vertices[1], vertices[2] };
             if (hasFourthVertex)
                 triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
 
             GeometryWriter.AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
 
-            var visibleEdges = new List<GpuVector3>(8);
+            var visibleEdges = new List<Vec3>(8);
             AddVisibleEdge(InvisibleEdgeFlags.First, vertices[0], vertices[1]);
             AddVisibleEdge(InvisibleEdgeFlags.Second, vertices[1], vertices[2]);
             if (hasFourthVertex)
@@ -62,7 +59,7 @@ namespace CadViewer3D.Load
 
             return true;
 
-            void AddVisibleEdge(InvisibleEdgeFlags edgeFlag, GpuVector3 start, GpuVector3 end)
+            void AddVisibleEdge(InvisibleEdgeFlags edgeFlag, Vec3 start, Vec3 end)
             {
                 if (face.Flags.HasFlag(edgeFlag) || (end - start).LengthSquared <= 1e-12f)
                     return;
@@ -82,7 +79,7 @@ namespace CadViewer3D.Load
                 visibleEdges.Add(end);
             }
 
-            static bool SameMappedPoint(GpuVector3 left, GpuVector3 right) =>
+            static bool SameMappedPoint(Vec3 left, Vec3 right) =>
                 (left - right).LengthSquared <= 1e-12f;
         }
 
@@ -97,7 +94,7 @@ namespace CadViewer3D.Load
 
             if (scene.FillMode)
             {
-                var triangles = new List<GpuVector3> { first, second, third };
+                var triangles = new List<Vec3> { first, second, third };
                 if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
                     triangles.AddRange([second, third, fourth]);
                 loaded |= GeometryWriter.AddTriangles(
@@ -109,7 +106,7 @@ namespace CadViewer3D.Load
                     context: context);
             }
 
-            var perimeter = new List<GpuVector3>(8);
+            var perimeter = new List<Vec3>(8);
             AddBoundaryEdge(first, second);
             AddBoundaryEdge(second, fourth);
             AddBoundaryEdge(fourth, third);
@@ -117,7 +114,7 @@ namespace CadViewer3D.Load
             loaded |= GeometryWriter.AddLineSegments(scene, layer, perimeter, solid);
             return loaded;
 
-            void AddBoundaryEdge(GpuVector3 start, GpuVector3 end)
+            void AddBoundaryEdge(Vec3 start, Vec3 end)
             {
                 if ((end - start).LengthSquared <= 1e-12f)
                     return;
@@ -135,7 +132,7 @@ namespace CadViewer3D.Load
                 perimeter.Add(end);
             }
 
-            static bool SameMappedPoint(GpuVector3 left, GpuVector3 right) =>
+            static bool SameMappedPoint(Vec3 left, Vec3 right) =>
                 (left - right).LengthSquared <= 1e-12f;
         }
 
@@ -159,7 +156,7 @@ namespace CadViewer3D.Load
                 dxfMesh,
                 context,
                 dxfMesh.TextureCoordinates
-                    .Select(uv => new OpenTK.Mathematics.Vector2((float)uv.X, (float)uv.Y))
+                    .Select(uv => new Vec2((float)uv.X, (float)uv.Y))
                     .ToArray());
         }
 
@@ -169,7 +166,7 @@ namespace CadViewer3D.Load
             var sourceVertices = polyFaceMesh.Vertices
                 .Select(vertex => DxfCoordinateMap.Map(vertex.Location))
                 .ToArray();
-            var visibleEdges = new List<GpuVector3>();
+            var visibleEdges = new List<Vec3>();
             var fillLoaded = false;
 
             foreach (var face in polyFaceMesh.Faces)
@@ -177,7 +174,7 @@ namespace CadViewer3D.Load
                 var indexes = new[] { face.Index1, face.Index2, face.Index3, face.Index4 }
                     .Where(index => index != 0)
                     .ToArray();
-                var faceVertices = new List<GpuVector3>();
+                var faceVertices = new List<Vec3>();
                 for (var i = 0; i < indexes.Length; i++)
                 {
                     var current = indexes[i];
@@ -197,7 +194,7 @@ namespace CadViewer3D.Load
 
                 if (faceVertices.Count >= 3)
                 {
-                    var triangles = new List<GpuVector3> { faceVertices[0], faceVertices[1], faceVertices[2] };
+                    var triangles = new List<Vec3> { faceVertices[0], faceVertices[1], faceVertices[2] };
                     if (faceVertices.Count >= 4)
                         triangles.AddRange([faceVertices[0], faceVertices[2], faceVertices[3]]);
                     fillLoaded |= GeometryWriter.AddTriangles(
@@ -382,12 +379,12 @@ namespace CadViewer3D.Load
         private static bool AddIndexedSurfaceMesh(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> vertices,
+            IReadOnlyList<Vec3> vertices,
             IReadOnlyList<int[]> faces,
             IReadOnlyList<(int Start, int End)> edgeTopology,
             Entity entity,
             LoadContext context,
-            IReadOnlyList<OpenTK.Mathematics.Vector2>? sourceTextureCoordinates = null)
+            IReadOnlyList<Vec2>? sourceTextureCoordinates = null)
         {
             if (vertices.Count < 3 || vertices.Count > ushort.MaxValue + 1)
             {
@@ -397,7 +394,7 @@ namespace CadViewer3D.Load
             }
 
             var triangles = new List<ushort>();
-            var normalSums = new GpuVector3[vertices.Count];
+            var normalSums = new Vec3[vertices.Count];
             foreach (var face in faces)
             {
                 if (face.Length < 3)
@@ -410,7 +407,7 @@ namespace CadViewer3D.Load
                     var first = face[0];
                     var second = face[index];
                     var third = face[index + 1];
-                    var normal = GpuVector3.Cross(vertices[second] - vertices[first], vertices[third] - vertices[first]);
+                    var normal = Vec3.Cross(vertices[second] - vertices[first], vertices[third] - vertices[first]);
                     if (normal.LengthSquared <= 1e-12f)
                         continue;
                     normalSums[first] += normal;
@@ -425,7 +422,7 @@ namespace CadViewer3D.Load
             if (triangles.Count == 0)
                 return false;
 
-            var mesh = GeometryWriter.BeginMesh(scene, layer, entity, PrimitiveType.Triangles);
+            var mesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Triangles);
             mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
             mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
             GeometryWriter.ApplyMaterial(scene, mesh, entity, context);
@@ -448,9 +445,9 @@ namespace CadViewer3D.Load
             {
                 var normal = normalSums[index];
                 if (normal.LengthSquared <= 1e-12f)
-                    normal = GpuVector3.UnitZ;
+                    normal = Vec3.UnitZ;
                 else
-                    normal.Normalize();
+                    normal = normal.Normalized();
                 var uv = useSourceTextureCoordinates
                     ? sourceTextureCoordinates![index]
                     : mesh.RenderState.MaterialTextureIndex >= 0 ? GeometryWriter.ProjectUv(position, planarBounds) : default;
@@ -463,7 +460,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static List<GpuVector3> TriangulatePolygon(
+        private static List<Vec3> TriangulatePolygon(
             IReadOnlyList<XY> points,
             XYZ normal,
             double elevation)

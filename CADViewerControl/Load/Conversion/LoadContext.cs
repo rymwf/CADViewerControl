@@ -1,4 +1,3 @@
-using OpenTK.Graphics.OpenGL;
 using ACadSharp;
 using ACadSharp.Entities;
 using CSMath;
@@ -74,7 +73,7 @@ namespace CadViewer3D.Load
     internal sealed class BlockGeometryPiece
     {
         internal required string LayerName { get; init; }
-        internal required PrimitiveType PrimitiveType { get; init; }
+        internal required GeometryPrimitive PrimitiveType { get; init; }
         internal required GeometryRenderState RenderState { get; init; }
         internal required BlockStyleInheritance StyleInheritance { get; init; }
         internal required List<ViewerVertex> Vertices { get; init; }

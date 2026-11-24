@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using OpenTK.Mathematics;
 using Xunit;
@@ -39,8 +41,8 @@ public sealed class OrderedCollectPerformanceTests
 
         var width = 1920f;
         var height = 1080f;
-        var center = scene.AABB.IsValid ? scene.AABB.Center() : Vector3.Zero;
-        var size = scene.AABB.IsValid ? scene.AABB.Size() : new Vector3(1f);
+        var center = scene.AABB.IsValid ? scene.AABB.Center() : Vec3.Zero;
+        var size = scene.AABB.IsValid ? scene.AABB.Size() : new Vec3(1f);
         var maxSize = Math.Max(size.X, size.Y);
         var orthoScale = maxSize / Math.Min(width, height) * 1.2f;
         var frustum = MakeOrthoFrustum(center, width, height, orthoScale);
@@ -101,14 +103,14 @@ public sealed class OrderedCollectPerformanceTests
         return null;
     }
 
-    private static ViewFrustum MakeOrthoFrustum(Vector3 center, float width, float height, float orthoScale)
+    private static ViewFrustum MakeOrthoFrustum(Vec3 center, float width, float height, float orthoScale)
     {
         var parent = Transform.Identity;
-        parent.Translation = center;
+        parent.Translation = OpenTkAdapter.ToOpenTk(center);
         var view = Matrix4.Invert(Transform.Identity.GetMatrix() * parent.GetMatrix());
         var w = width / 2 * orthoScale;
         var h = height / 2 * orthoScale;
         var proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, -1000, -view.Row3.Z + 1000);
-        return new ViewFrustum(view * proj);
+        return new ViewFrustum(OpenTkAdapter.FromOpenTk(view * proj));
     }
 }

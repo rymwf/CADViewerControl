@@ -18,9 +18,9 @@
 | --- | --- |
 | `Host/` | `CadViewer3D` |
 | `Camera/` | `CadViewer3D.Camera` |
-| `Scene/` | `CadViewer3D.Scene` |
-| `Render/` | `CadViewer3D.Render` |
-| `Load/` | `CadViewer3D.Load` |
+| `Scene/` | `CadViewer3D.Scene`（CPU 场景模型：`Vec2`/`Vec3`/`Mat4`、`GeometryPrimitive`；不依赖 OpenTK） |
+| `Render/` | `CadViewer3D.Render`（OpenGL/OpenTK 边界，`OpenTkAdapter` 与 Scene 类型互转） |
+| `Load/` | `CadViewer3D.Load`（DXF 几何化；与 Scene 相同 CPU 类型，无 OpenTK 源码引用） |
 | `Math/` | `CadViewer3D.Mathematics`（避免与 `System.Math` 冲突） |
 
 WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`

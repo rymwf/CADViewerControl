@@ -1,5 +1,4 @@
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
+using CadViewer3D.Mathematics;
 
 namespace CadViewer3D.Scene
 {
@@ -7,56 +6,56 @@ namespace CadViewer3D.Scene
     {
         public uint Color = 0xffffffff;
         public float LineWidth = 1;
-        public int primitiveType = (int)PrimitiveType.LineStrip;
+        public int primitiveType = (int)GeometryPrimitive.LineStrip;
         private int padding;
         public InstanceAttribute() { }
     }
 
     struct Vertex
     {
-        public Vector3 Position;
-        public Vector3 Normal = new Vector3(0, 0, 1);
-        public Vector2 TexCoord;
+        public Vec3 Position;
+        public Vec3 Normal = new Vec3(0, 0, 1);
+        public Vec2 TexCoord;
 
         public Vertex() { }
 
         public Vertex(float x, float y, float z)
         {
-            Position = new Vector3(x, y, z);
-            TexCoord = Vector2.Zero;
+            Position = new Vec3(x, y, z);
+            TexCoord = Vec2.Zero;
         }
-        public Vertex(Vector3 p)
+        public Vertex(Vec3 p)
         {
-            Position = new Vector3(p);
-            TexCoord = Vector2.Zero;
-        }
-
-        public Vertex(Vector3 p, Vector3 n)
-        {
-            Position = new Vector3(p);
-            Normal = new Vector3(n);
-            TexCoord = Vector2.Zero;
+            Position = p;
+            TexCoord = Vec2.Zero;
         }
 
-        public Vertex(Vector3 p, Vector3 n, Vector2 texCoord)
+        public Vertex(Vec3 p, Vec3 n)
         {
-            Position = new Vector3(p);
-            Normal = new Vector3(n);
-            TexCoord = new Vector2(texCoord.X, texCoord.Y);
+            Position = p;
+            Normal = n;
+            TexCoord = Vec2.Zero;
+        }
+
+        public Vertex(Vec3 p, Vec3 n, Vec2 texCoord)
+        {
+            Position = p;
+            Normal = n;
+            TexCoord = texCoord;
         }
     }
 
     struct AABB
     {
-        public Vector3 Min { get; set; } = new Vector3(float.MaxValue);
-        public Vector3 Max { get; set; } = new Vector3(float.MinValue);
+        public Vec3 Min { get; set; } = new Vec3(float.MaxValue);
+        public Vec3 Max { get; set; } = new Vec3(float.MinValue);
         public AABB() { }
 
-        public Vector3 Size()
+        public Vec3 Size()
         {
             return Max - Min;
         }
-        public Vector3 Center()
+        public Vec3 Center()
         {
             return (Min + Max) / 2;
         }
@@ -65,18 +64,18 @@ namespace CadViewer3D.Scene
 
         public void Merge(AABB other)
         {
-            Min = Vector3.ComponentMin(Min, other.Min);
-            Max = Vector3.ComponentMax(Max, other.Max);
+            Min = Vec3.ComponentMin(Min, other.Min);
+            Max = Vec3.ComponentMax(Max, other.Max);
         }
-        public void Merge(Vector3 p)
+        public void Merge(Vec3 p)
         {
-            Min = Vector3.ComponentMin(Min, p);
-            Max = Vector3.ComponentMax(Max, p);
+            Min = Vec3.ComponentMin(Min, p);
+            Max = Vec3.ComponentMax(Max, p);
         }
         public void Reset()
         {
-            Min = new Vector3(float.MaxValue);
-            Max = new Vector3(float.MinValue);
+            Min = new Vec3(float.MaxValue);
+            Max = new Vec3(float.MinValue);
         }
     }
 }

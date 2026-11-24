@@ -2,14 +2,12 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-using OpenTK.Graphics.OpenGL;
 using DrawingPixelFormat = System.Drawing.Imaging.PixelFormat;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -64,7 +62,7 @@ namespace CadViewer3D.Load
                 scene.ImageTextures.Add(texture);
             }
 
-            var uvTriangles = new List<(GpuVector3 Position, Vector2 Uv)>();
+            var uvTriangles = new List<(Vec3 Position, Vec2 Uv)>();
             var clipBoundary = image.ClippingState ? image.ClipBoundaryVertices : null;
             if (clipBoundary != null && clipBoundary.Count >= 3)
             {
@@ -72,16 +70,16 @@ namespace CadViewer3D.Load
                 Common.Triangulate([contour], LibTessDotNet.WindingRule.Positive, out var tessellated);
                 foreach (var pair in tessellated.Chunk(2))
                 {
-                    var uv = new Vector2(pair[0], pair[1]);
+                    var uv = new Vec2(pair[0], pair[1]);
                     uvTriangles.Add((ImagePosition(image, width, height, uv.X, uv.Y), uv));
                 }
             }
             else
             {
-                var uv00 = new Vector2(0, 0);
-                var uv10 = new Vector2(1, 0);
-                var uv11 = new Vector2(1, 1);
-                var uv01 = new Vector2(0, 1);
+                var uv00 = new Vec2(0, 0);
+                var uv10 = new Vec2(1, 0);
+                var uv11 = new Vec2(1, 1);
+                var uv01 = new Vec2(0, 1);
                 uvTriangles.AddRange([
                     (ImagePosition(image, width, height, uv00.X, uv00.Y), uv00),
                     (ImagePosition(image, width, height, uv10.X, uv10.Y), uv10),
@@ -99,21 +97,21 @@ namespace CadViewer3D.Load
                 scene,
                 layer,
                 image,
-                PrimitiveType.Triangles,
+                GeometryPrimitive.Triangles,
                 textureIndex >= 0
                     ? Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(image.Layer, image.Transparency))
                     : Common.PackUnorm4x8(180, 180, 180, StyleResolver.GetAlpha(image.Layer, image.Transparency)));
             mesh.RenderState.TextureIndex = textureIndex;
             mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
             foreach (var (position, uv) in uvTriangles)
-                scene.Vertices.Add(new ViewerVertex(position, Vector3.UnitZ, uv));
+                scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));
             mesh.vertexCount = (uint)uvTriangles.Count;
             if (textureIndex < 0)
                 GeometryWriter.AddIssue(context, image, image, DxfLoadIssueKind.StyleDegraded, "Image placement was rendered as a footprint because its raster resource could not be loaded.");
             return true;
         }
 
-        private static GpuVector3 ImagePosition(RasterImage image, double width, double height, float u, float v) =>
+        private static Vec3 ImagePosition(RasterImage image, double width, double height, float u, float v) =>
             DxfCoordinateMap.Map(new XYZ(
                 image.InsertPoint.X + image.UVector.X * width * u + image.VVector.X * height * v,
                 image.InsertPoint.Y + image.UVector.Y * width * u + image.VVector.Y * height * v,

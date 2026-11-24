@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using OpenTK.Mathematics;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using GpuBuffer = CadViewer3D.Render.Buffer;
 
@@ -96,7 +97,7 @@ namespace CadViewer3D.Camera
             uboCameraData.zFar = ZFar;
             uboCameraData.isOrtho = IsOrtho ? 1 : 0;
             uboCameraData.orthoScale = OrthoScale;
-            Frustum = new ViewFrustum(uboCameraData.viewProj);
+            Frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(uboCameraData.viewProj));
 
             GPUBuffer.Update(uboCameraData);
         }

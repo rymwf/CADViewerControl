@@ -1,6 +1,4 @@
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
@@ -8,7 +6,6 @@ using ACadSharp.Objects;
 using ACadSharp.Tables;
 using CSMath;
 using CSMath.Extensions;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
@@ -46,7 +43,7 @@ namespace CadViewer3D.Load
         private static bool Convert(SceneGraph scene, ACadSharp.Entities.Point point)
         {
             var layer = GeometryWriter.GetLayer(scene, point.Layer?.Name);
-            var mesh = GeometryWriter.BeginMesh(scene, layer, point, PrimitiveType.Points);
+            var mesh = GeometryWriter.BeginMesh(scene, layer, point, GeometryPrimitive.Points);
             mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.AutoCad;
             scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(point.Location)));
             mesh.vertexCount = 1;
@@ -147,7 +144,7 @@ namespace CadViewer3D.Load
             var loaded = false;
             for (var elementIndex = 0; elementIndex < styleElements.Length; elementIndex++)
             {
-                var linePath = new List<GpuVector3>();
+                var linePath = new List<Vec3>();
 
                 void FlushLinePath()
                 {
@@ -156,7 +153,7 @@ namespace CadViewer3D.Load
                     linePath.Clear();
                 }
 
-                void AppendLine(GpuVector3 start, GpuVector3 end)
+                void AppendLine(Vec3 start, Vec3 end)
                 {
                     if (NearlySame(start, end))
                         return;
@@ -201,13 +198,13 @@ namespace CadViewer3D.Load
                         if (direction.LengthSquared <= 1e-12f)
                             continue;
                     }
-                    direction.Normalize();
+                    direction = direction.Normalized();
 
                     var lineStartOffset = parameters.Count > 1 && double.IsFinite(parameters[1])
                         ? parameters[1]
                         : 0;
                     lineStart += direction * (float)lineStartOffset;
-                    var lineLength = OpenTK.Mathematics.Vector3.Dot(lineEnd - lineStart, direction);
+                    var lineLength = Vec3.Dot(lineEnd - lineStart, direction);
                     if (!float.IsFinite(lineLength) || lineLength <= Epsilon)
                     {
                         FlushLinePath();
@@ -308,11 +305,11 @@ namespace CadViewer3D.Load
                 var direction = tip - basePoint;
                 if (direction.LengthSquared > 1e-12f)
                 {
-                    direction.Normalize();
-                    var side = GpuVector3.Cross(direction, DxfCoordinateMap.Map(leader.Normal));
+                    direction = direction.Normalized();
+                    var side = Vec3.Cross(direction, DxfCoordinateMap.Map(leader.Normal));
                     if (side.LengthSquared < 1e-12f)
-                        side = GpuVector3.UnitY;
-                    side.Normalize();
+                        side = Vec3.UnitY;
+                    side = side.Normalized();
                     var size = (float)(leader.Style?.ArrowSize ?? 1.0);
                     if (size > 1e-6f)
                         GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, context: context);
@@ -366,11 +363,11 @@ namespace CadViewer3D.Load
                         var direction = tip - basePoint;
                         if (direction.LengthSquared > 1e-12f)
                         {
-                            direction.Normalize();
-                            var side = GpuVector3.Cross(direction, DxfCoordinateMap.Map(data.TextNormal));
+                            direction = direction.Normalized();
+                            var side = Vec3.Cross(direction, DxfCoordinateMap.Map(data.TextNormal));
                             if (side.LengthSquared < 1e-12f)
-                                side = GpuVector3.UnitY;
-                            side.Normalize();
+                                side = Vec3.UnitY;
+                            side = side.Normalized();
                             var size = (float)(leaderLine.ArrowheadSize > 0 ? leaderLine.ArrowheadSize : data.ArrowheadSize);
                             loaded |= GeometryWriter.AddTriangles(
                                 scene,
@@ -419,7 +416,7 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private static bool NearlySame(GpuVector3 a, GpuVector3 b) =>
+        private static bool NearlySame(Vec3 a, Vec3 b) =>
             Math.Abs(a.X - b.X) <= 1e-5 && Math.Abs(a.Y - b.Y) <= 1e-5 && Math.Abs(a.Z - b.Z) <= 1e-5;
     }
 }

@@ -15,6 +15,9 @@ using Xunit;
 using Material = ACadSharp.Objects.Material;
 using ColorMethod = ACadSharp.Objects.ColorMethod;
 
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+
 namespace CADViewerControl.Tests;
 
 public sealed class MeshTopologyTests
@@ -23,8 +26,8 @@ public sealed class MeshTopologyTests
     public void TwoDimensionalWireframeHidesMeshFacesButKeepsMeshEdgeBatches()
     {
         var style = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
-        var face = CreateBatch(PrimitiveType.Triangles, GeometryRenderRole.SurfaceMeshFill);
-        var edge = CreateBatch(PrimitiveType.Lines, GeometryRenderRole.SurfaceMeshEdge);
+        var face = CreateBatch(GeometryPrimitive.Triangles, GeometryRenderRole.SurfaceMeshFill);
+        var edge = CreateBatch(GeometryPrimitive.Lines, GeometryRenderRole.SurfaceMeshEdge);
 
         var faceFilter = Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
         {
@@ -297,7 +300,7 @@ public sealed class MeshTopologyTests
         }
     }
 
-    private static ChunkDrawBatch CreateBatch(PrimitiveType primitiveType, GeometryRenderRole role)
+    private static ChunkDrawBatch CreateBatch(GeometryPrimitive primitiveType, GeometryRenderRole role)
     {
         var kind = role == GeometryRenderRole.SurfaceMeshEdge ? DrawBatchKind.MeshEdges : DrawBatchKind.Geometry;
         return new ChunkDrawBatch
@@ -313,7 +316,7 @@ public sealed class MeshTopologyTests
         };
     }
 
-    private static IEnumerable<(OpenTK.Mathematics.Vector3 Start, OpenTK.Mathematics.Vector3 End)> ReadMeshEdges(
+    private static IEnumerable<(Vec3 Start, Vec3 End)> ReadMeshEdges(
         Scene scene,
         SceneGeometry geometry)
     {
@@ -327,7 +330,7 @@ public sealed class MeshTopologyTests
         }
     }
 
-    private static bool IsDiagonal((OpenTK.Mathematics.Vector3 Start, OpenTK.Mathematics.Vector3 End) edge) =>
+    private static bool IsDiagonal((Vec3 Start, Vec3 End) edge) =>
         Math.Abs(edge.Start.X - edge.End.X) > 0.001f &&
         Math.Abs(edge.Start.Y - edge.End.Y) > 0.001f;
 

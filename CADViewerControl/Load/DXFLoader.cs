@@ -3,14 +3,11 @@ using System.IO;
 using System.Globalization;
 using System.Threading;
 using System.Text;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
 using ACadSharp.Objects;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
@@ -455,8 +452,8 @@ namespace CadViewer3D.Load
                     activeViewport.DefaultLighting == ACadSharp.Tables.DefaultLightingType.TwoDistantLights;
                 var ambient = activeViewport.AmbientColor;
                 scene.Lighting.AmbientColor = ambient.Index == ACadSharp.Color.Black.Index
-                    ? GpuVector3.One
-                    : new GpuVector3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f);
+                    ? Vec3.One
+                    : new Vec3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f);
             }
 
             var lightingUnits = ReadLightingUnits(file);
@@ -547,12 +544,12 @@ namespace CadViewer3D.Load
             }
 
             var packedColor = StyleResolver.GetEntityColor(light);
-            var lightColor = new GpuVector3(
+            var lightColor = new Vec3(
                 (packedColor & 0xFF) / 255f,
                 ((packedColor >> 8) & 0xFF) / 255f,
                 ((packedColor >> 16) & 0xFF) / 255f);
-            var position = new GpuVector3((float)light.Position.X, (float)light.Position.Y, (float)light.Position.Z);
-            var target = new GpuVector3((float)light.Target.X, (float)light.Target.Y, (float)light.Target.Z);
+            var position = new Vec3((float)light.Position.X, (float)light.Position.Y, (float)light.Position.Z);
+            var target = new Vec3((float)light.Target.X, (float)light.Target.Y, (float)light.Target.Z);
             scene.Lighting.Lights.Add(new SceneLight(
                 (SceneLightType)(int)light.Type,
                 position,
@@ -587,14 +584,14 @@ namespace CadViewer3D.Load
                 return 0;
 
             var hasDrawingBounds = scene.AABB.IsValid;
-            var min = default(GpuVector3);
-            var max = default(GpuVector3);
+            var min = default(Vec3);
+            var max = default(Vec3);
             if (hasDrawingBounds)
             {
                 var size = scene.AABB.Size();
                 var margin = Math.Max(1f, Math.Max(size.X, Math.Max(size.Y, size.Z)) * 0.05f);
-                min = scene.AABB.Min - new GpuVector3(margin);
-                max = scene.AABB.Max + new GpuVector3(margin);
+                min = scene.AABB.Min - new Vec3(margin);
+                max = scene.AABB.Max + new Vec3(margin);
             }
             var unresolvedRoots = new HashSet<Entity>(ReferenceEqualityComparer.Instance);
             var resolvedRoots = new HashSet<Entity>(ReferenceEqualityComparer.Instance);
@@ -618,7 +615,7 @@ namespace CadViewer3D.Load
                     unresolvedRoots.Add(pending.RootEntity);
                     continue;
                 }
-                direction.Normalize();
+                direction = direction.Normalized();
                 var origin = DxfCoordinateMap.Map(pending.Origin);
                 if (!ClipInfiniteLine(origin, direction, min, max, pending.BothDirections, out var start, out var end))
                 {
@@ -655,10 +652,10 @@ namespace CadViewer3D.Load
         private static bool AddInfiniteLine(
             SceneGraph scene,
             ViewerLayer layer,
-            GpuVector3 start,
-            GpuVector3 end,
-            GpuVector3 origin,
-            GpuVector3 direction,
+            Vec3 start,
+            Vec3 end,
+            Vec3 origin,
+            Vec3 direction,
             PendingInfiniteLine pending)
         {
             // Pattern scale uses the captured source-entity group 48, not INSERT group 48, even
@@ -681,7 +678,7 @@ namespace CadViewer3D.Load
                     scene,
                     layer,
                     pending.Source,
-                    PrimitiveType.Lines,
+                    GeometryPrimitive.Lines,
                     pending.ColorOverride,
                     pending.LineWidthOverride);
                 scene.Vertices.Add(new ViewerVertex(start));
@@ -691,13 +688,13 @@ namespace CadViewer3D.Load
                 return true;
             }
 
-            var startParameter = GpuVector3.Dot(start - origin, direction);
-            var endParameter = GpuVector3.Dot(end - origin, direction);
+            var startParameter = Vec3.Dot(start - origin, direction);
+            var endParameter = Vec3.Dot(end - origin, direction);
             if (endParameter < startParameter)
                 (startParameter, endParameter) = (endParameter, startParameter);
 
-            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
-            var dots = new List<GpuVector3>();
+            var dashes = new List<(Vec3 Start, Vec3 End)>();
+            var dots = new List<Vec3>();
             if (!LinetypeApplier.ApplyLinetypePatternToRay(
                 origin,
                 direction,
@@ -754,7 +751,7 @@ namespace CadViewer3D.Load
                     scene,
                     layer,
                     pending.Source,
-                    PrimitiveType.Lines,
+                    GeometryPrimitive.Lines,
                     pending.ColorOverride,
                     pending.LineWidthOverride);
                 mesh.RenderState.AssignedLineType = LineType.Continuous;
@@ -789,7 +786,7 @@ namespace CadViewer3D.Load
                     scene,
                     layer,
                     pending.Source,
-                    PrimitiveType.Points,
+                    GeometryPrimitive.Points,
                     pending.ColorOverride,
                     pending.LineWidthOverride);
                 mesh.RenderState.AssignedLineType = LineType.Continuous;
@@ -816,13 +813,13 @@ namespace CadViewer3D.Load
         }
 
         private static bool ClipInfiniteLine(
-            GpuVector3 origin,
-            GpuVector3 direction,
-            GpuVector3 min,
-            GpuVector3 max,
+            Vec3 origin,
+            Vec3 direction,
+            Vec3 min,
+            Vec3 max,
             bool bothDirections,
-            out GpuVector3 start,
-            out GpuVector3 end)
+            out Vec3 start,
+            out Vec3 end)
         {
             var low = bothDirections ? double.NegativeInfinity : 0.0;
             var high = double.PositiveInfinity;

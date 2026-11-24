@@ -1,12 +1,9 @@
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
 using ACadSharp.Tables;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
@@ -27,7 +24,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             Entity entity,
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             XYZ entityNormal,
             ACadSharp.Tables.LineType lineType,
             IReadOnlyList<ACadSharp.Tables.LineType.Segment> complexSegments,
@@ -35,7 +32,7 @@ namespace CadViewer3D.Load
             double? lineTypeScaleOverride = null,
             uint? colorOverride = null,
             float? lineWidthOverride = null,
-            Func<GpuVector3, GpuVector3>? transformPoint = null,
+            Func<Vec3, Vec3>? transformPoint = null,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             bool isPlanar2D = false,
             CadViewer3D.Scene.GeometryRenderState? renderStateTemplate = null,
@@ -83,8 +80,8 @@ namespace CadViewer3D.Load
             }
             var maximumCycles = (int)maximumCyclesValue;
 
-            var dashPoints = new List<GpuVector3>();
-            var dots = new List<GpuVector3>();
+            var dashPoints = new List<Vec3>();
+            var dots = new List<Vec3>();
             var textLoaded = true;
             var omittedText = false;
             var lineNormal = entityNormal;
@@ -92,12 +89,12 @@ namespace CadViewer3D.Load
                 lineNormal = XYZ.AxisZ;
             var normal = DxfCoordinateMap.Map(lineNormal);
             if (normal.LengthSquared <= 1e-12f)
-                normal = GpuVector3.UnitZ;
+                normal = Vec3.UnitZ;
             else
-                normal.Normalize();
+                normal = normal.Normalized();
             var color = colorOverride ?? StyleResolver.GetEntityColor(entity);
 
-            GpuVector3 Place(GpuVector3 point) => transformPoint?.Invoke(point) ?? point;
+            Vec3 Place(Vec3 point) => transformPoint?.Invoke(point) ?? point;
 
             var cycleStart = 0.0;
             var cycles = 0;
@@ -142,11 +139,11 @@ namespace CadViewer3D.Load
                                 }
                             }
 
-                            Vector2 TransformShapePoint(Vector2 point)
+                            Vec2 TransformShapePoint(Vec2 point)
                             {
                                 var x = point.X * shapeScale;
                                 var y = point.Y * shapeScale;
-                                return new Vector2(x * cosine - y * sine, x * sine + y * cosine);
+                                return new Vec2(x * cosine - y * sine, x * sine + y * cosine);
                             }
                         }
                     }
@@ -197,7 +194,7 @@ namespace CadViewer3D.Load
                         else if (segment.Length > Epsilon && elementLength > Epsilon)
                         {
                             var segmentEnd = Math.Min(distance + elementLength, pathLength);
-                            var segmentDashes = new List<GpuVector3>();
+                            var segmentDashes = new List<Vec3>();
                             AppendPathDashVertices(path, cumulative, distance, segmentEnd, segmentDashes);
                             foreach (var point in segmentDashes)
                                 dashPoints.Add(Place(point));
@@ -227,7 +224,7 @@ namespace CadViewer3D.Load
             var loaded = false;
             if (dashPoints.Count >= 2)
             {
-                var mesh = GeometryWriter.BeginMesh(scene, layer, entity, PrimitiveType.Lines, color, lineWidthOverride);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Lines, color, lineWidthOverride);
                 if (renderStateTemplate != null)
                 {
                     mesh.RenderState = renderStateTemplate.Clone();
@@ -248,7 +245,7 @@ namespace CadViewer3D.Load
 
             if (dots.Count > 0)
             {
-                var mesh = GeometryWriter.BeginMesh(scene, layer, entity, PrimitiveType.Points, color, lineWidthOverride);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Points, color, lineWidthOverride);
                 if (renderStateTemplate != null)
                     mesh.RenderState = renderStateTemplate.Clone();
                 mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.Native;
@@ -265,13 +262,13 @@ namespace CadViewer3D.Load
         }
 
         internal static void AppendPathDashVertices(
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             IReadOnlyList<double> cumulative,
             double startDistance,
             double endDistance,
-            List<GpuVector3> linePoints)
+            List<Vec3> linePoints)
         {
-            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
+            var dashes = new List<(Vec3 Start, Vec3 End)>();
             LinetypeApplier.AppendPathInterval(path, cumulative, startDistance, endDistance, dashes, int.MaxValue);
             foreach (var (start, end) in dashes)
             {
@@ -281,13 +278,13 @@ namespace CadViewer3D.Load
         }
 
         internal static bool TrySamplePathFrame(
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             IReadOnlyList<double> cumulative,
             double distance,
-            GpuVector3 normal,
-            out GpuVector3 point,
-            out GpuVector3 direction,
-            out GpuVector3 side)
+            Vec3 normal,
+            out Vec3 point,
+            out Vec3 direction,
+            out Vec3 side)
         {
             point = default;
             direction = default;
@@ -312,12 +309,12 @@ namespace CadViewer3D.Load
             if (!found)
                 return false;
 
-            side = GpuVector3.Cross(normal, direction);
+            side = Vec3.Cross(normal, direction);
             if (side.LengthSquared <= 1e-12f)
-                side = GpuVector3.Cross(Math.Abs(direction.Z) < 0.9f ? GpuVector3.UnitZ : GpuVector3.UnitY, direction);
+                side = Vec3.Cross(Math.Abs(direction.Z) < 0.9f ? Vec3.UnitZ : Vec3.UnitY, direction);
             if (side.LengthSquared <= 1e-12f)
                 return false;
-            side.Normalize();
+            side = side.Normalized();
             return true;
         }
 

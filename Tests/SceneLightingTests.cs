@@ -1,3 +1,4 @@
+using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using OpenTK.Mathematics;
 using Xunit;
@@ -43,8 +44,8 @@ public sealed class SceneLightingTests
     [Fact]
     public void SceneLightsRemainInWorldCoordinatesWhenDefaultLightsAreDisabled()
     {
-        var expectedPosition = new Vector3(2f, 3f, 4f);
-        var expectedDirection = Vector3.Normalize(new Vector3(1f, 0f, -2f));
+        var expectedPosition = new Vec3(2f, 3f, 4f);
+        var expectedDirection = new Vec3(1f, 0f, -2f).Normalized();
         var lighting = new SceneLighting
         {
             DefaultLightingEnabled = false,
@@ -53,7 +54,7 @@ public sealed class SceneLightingTests
             SceneLightType.Spot,
             expectedPosition,
             expectedPosition + expectedDirection,
-            Vector3.One,
+            Vec3.One,
             1f,
             SceneLightAttenuation.InverseSquare,
             true,
@@ -67,7 +68,7 @@ public sealed class SceneLightingTests
         Assert.Equal(1, (int)data[1].X);
         Assert.Equal(0, (int)data[1].Y);
         Assert.Equal((float)SceneLightType.Spot, data[2].W);
-        Assert.Equal(expectedPosition, data[2].Xyz);
+        Assert.Equal(new Vector3(expectedPosition.X, expectedPosition.Y, expectedPosition.Z), data[2].Xyz);
         Assert.Equal(expectedDirection.X, data[3].X, 5);
         Assert.Equal(expectedDirection.Y, data[3].Y, 5);
         Assert.Equal(expectedDirection.Z, data[3].Z, 5);

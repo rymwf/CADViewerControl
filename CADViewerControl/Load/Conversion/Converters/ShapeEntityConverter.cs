@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using OpenTK.Mathematics;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
 using SceneGraph = CadViewer3D.Scene.Scene;

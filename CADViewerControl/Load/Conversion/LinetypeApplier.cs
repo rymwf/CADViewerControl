@@ -1,6 +1,6 @@
 using ACadSharp.Entities;
+using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using SceneGraph = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Load
@@ -69,10 +69,10 @@ namespace CadViewer3D.Load
         /// Zero-length elements do not invent a short dash from path length (Autodesk LTYPE group 49).
         /// </summary>
         internal static bool ApplyLinetypePatternToPath(
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             IReadOnlyList<double> pattern,
-            List<(GpuVector3 Start, GpuVector3 End)> dashes,
-            List<GpuVector3> dots,
+            List<(Vec3 Start, Vec3 End)> dashes,
+            List<Vec3> dots,
             int maxPrimitives = int.MaxValue)
         {
             if (path.Count < 2 || pattern.Count == 0 || maxPrimitives <= 0)
@@ -159,13 +159,13 @@ namespace CadViewer3D.Load
         }
 
         internal static bool ApplyLinetypePatternToRay(
-            GpuVector3 origin,
-            GpuVector3 direction,
+            Vec3 origin,
+            Vec3 direction,
             double startParameter,
             double endParameter,
             IReadOnlyList<double> pattern,
-            List<(GpuVector3 Start, GpuVector3 End)> dashes,
-            List<GpuVector3> dots,
+            List<(Vec3 Start, Vec3 End)> dashes,
+            List<Vec3> dots,
             int maxPrimitives)
         {
             if (pattern.Count == 0)
@@ -286,7 +286,7 @@ namespace CadViewer3D.Load
         }
 
         internal static bool FailLinetypePatternCollection<T>(
-            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            List<(Vec3 Start, Vec3 End)> dashes,
             List<T> dots)
         {
             dashes.Clear();
@@ -295,10 +295,10 @@ namespace CadViewer3D.Load
         }
 
         internal static bool TrySamplePath(
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             IReadOnlyList<double> cumulative,
             double distance,
-            out GpuVector3 point)
+            out Vec3 point)
         {
             if (distance <= Epsilon)
             {
@@ -335,11 +335,11 @@ namespace CadViewer3D.Load
         }
 
         internal static void AppendPathInterval(
-            IReadOnlyList<GpuVector3> path,
+            IReadOnlyList<Vec3> path,
             IReadOnlyList<double> cumulative,
             double startDistance,
             double endDistance,
-            List<(GpuVector3 Start, GpuVector3 End)> dashes,
+            List<(Vec3 Start, Vec3 End)> dashes,
             int maxDashes)
         {
             if (endDistance - startDistance <= Epsilon || maxDashes <= 0)

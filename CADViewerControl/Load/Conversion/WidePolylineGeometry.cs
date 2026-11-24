@@ -1,12 +1,9 @@
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
 using ACadSharp.Tables;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
@@ -56,7 +53,7 @@ namespace CadViewer3D.Load
         internal static bool AddPathWithOptionalComplexLinetype(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity entity,
             XYZ normal,
             LoadContext context,
@@ -131,7 +128,7 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             // Store the center path only — never outline/fill — so INSERT retessellates ribbons.
-            var center = new List<GpuVector3>();
+            var center = new List<Vec3>();
             var segmentCount = polyline.IsClosed ? vertices.Length : vertices.Length - 1;
             for (var i = 0; i < segmentCount; i++)
             {
@@ -149,7 +146,7 @@ namespace CadViewer3D.Load
             if (center.Count < 2)
                 return false;
 
-            var deferred = GeometryWriter.BeginMesh(scene, layer, styleSource, PrimitiveType.LineStrip);
+            var deferred = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.LineStrip);
             foreach (var point in center)
                 scene.Vertices.Add(new ViewerVertex(point));
             deferred.vertexCount = (uint)center.Count;
@@ -182,7 +179,7 @@ namespace CadViewer3D.Load
             double lineTypeScale,
             uint? colorOverride = null,
             float? lineWidthOverride = null,
-            Func<GpuVector3, GpuVector3>? transformPoint = null,
+            Func<Vec3, Vec3>? transformPoint = null,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             CadViewer3D.Scene.GeometryRenderState? renderStateTemplate = null)
         {
@@ -277,14 +274,14 @@ namespace CadViewer3D.Load
             Entity styleSource,
             uint? colorOverride = null,
             float? lineWidthOverride = null,
-            Func<GpuVector3, GpuVector3>? transformPoint = null,
+            Func<Vec3, Vec3>? transformPoint = null,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             CadViewer3D.Scene.GeometryRenderState? renderStateTemplate = null)
         {
             var segmentCount = isClosed ? vertices.Length : vertices.Length - 1;
-            var centerline = new List<GpuVector3>();
-            var fill = scene.FillMode ? new List<GpuVector3>() : null;
-            var outline = scene.FillMode ? null : new List<GpuVector3>();
+            var centerline = new List<Vec3>();
+            var fill = scene.FillMode ? new List<Vec3>() : null;
+            var outline = scene.FillMode ? null : new List<Vec3>();
             var loaded = false;
 
             void FlushCenterline()
@@ -302,7 +299,7 @@ namespace CadViewer3D.Load
                 }
 
                 // Inherited continuous stroke is already resolved; keep a plain strip.
-                var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, PrimitiveType.LineStrip, colorOverride, lineWidthOverride);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.LineStrip, colorOverride, lineWidthOverride);
                 if (renderStateTemplate != null)
                     mesh.RenderState = renderStateTemplate.Clone();
                 mesh.DrawOrderKey = drawOrderKey;
@@ -353,7 +350,7 @@ namespace CadViewer3D.Load
             }
 
             FlushCenterline();
-            GpuVector3 Place(GpuVector3 point) => transformPoint?.Invoke(point) ?? point;
+            Vec3 Place(Vec3 point) => transformPoint?.Invoke(point) ?? point;
             if (fill is { Count: >= 3 })
             {
                 if (transformPoint != null)
@@ -552,12 +549,12 @@ namespace CadViewer3D.Load
             double elevation,
             uint? colorOverride,
             float? lineWidthOverride,
-            Func<GpuVector3, GpuVector3>? transformPoint,
+            Func<Vec3, Vec3>? transformPoint,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey,
             CadViewer3D.Scene.GeometryRenderState? renderStateTemplate)
         {
-            var fill = scene.FillMode ? new List<GpuVector3>() : null;
-            var outline = scene.FillMode ? null : new List<GpuVector3>();
+            var fill = scene.FillMode ? new List<Vec3>() : null;
+            var outline = scene.FillMode ? null : new List<Vec3>();
             var loaded = false;
 
             foreach (var (dashStart, dashEnd) in dashIntervals)
@@ -584,7 +581,7 @@ namespace CadViewer3D.Load
                 }
             }
 
-            GpuVector3 Place(GpuVector3 point) => transformPoint?.Invoke(point) ?? point;
+            Vec3 Place(Vec3 point) => transformPoint?.Invoke(point) ?? point;
 
             if (fill is { Count: >= 3 })
             {
@@ -625,7 +622,7 @@ namespace CadViewer3D.Load
 
             if (dotDistances.Count > 0)
             {
-                var dots = new List<GpuVector3>();
+                var dots = new List<Vec3>();
                 foreach (var distance in dotDistances)
                 {
                     if (TrySampleWidePath(pathSamples, distance, out var sample))
@@ -634,7 +631,7 @@ namespace CadViewer3D.Load
 
                 if (dots.Count > 0)
                 {
-                    var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, PrimitiveType.Points, colorOverride, lineWidthOverride);
+                    var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.Points, colorOverride, lineWidthOverride);
                     if (renderStateTemplate != null)
                         mesh.RenderState = renderStateTemplate.Clone();
                     mesh.RenderState.PointMarkerStyle = CadViewer3D.Scene.PointMarkerStyle.Native;
@@ -654,7 +651,7 @@ namespace CadViewer3D.Load
         internal static bool AddWideTriangles(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity styleSource,
             uint? colorOverride,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey,
@@ -663,7 +660,7 @@ namespace CadViewer3D.Load
             if (points.Count < 3)
                 return false;
 
-            var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, PrimitiveType.Triangles, colorOverride);
+            var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.Triangles, colorOverride);
             if (renderStateTemplate != null)
                 mesh.RenderState = renderStateTemplate.Clone();
             mesh.RenderState.Role = CadViewer3D.Scene.GeometryRenderRole.AnnotationFill;
@@ -677,10 +674,10 @@ namespace CadViewer3D.Load
                 var a = points[i];
                 var b = points[i + 1];
                 var c = points[i + 2];
-                var triangleNormal = GpuVector3.Cross(b - a, c - a);
+                var triangleNormal = Vec3.Cross(b - a, c - a);
                 if (triangleNormal.LengthSquared < 1e-12f)
                     continue;
-                triangleNormal.Normalize();
+                triangleNormal = triangleNormal.Normalized();
                 scene.Vertices.Add(new ViewerVertex(a, triangleNormal));
                 scene.Vertices.Add(new ViewerVertex(b, triangleNormal));
                 scene.Vertices.Add(new ViewerVertex(c, triangleNormal));
@@ -700,7 +697,7 @@ namespace CadViewer3D.Load
         internal static bool AddWideOutline(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity styleSource,
             uint? colorOverride,
             float? lineWidthOverride,
@@ -710,7 +707,7 @@ namespace CadViewer3D.Load
             if (points.Count < 2)
                 return false;
 
-            var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, PrimitiveType.Lines, colorOverride, lineWidthOverride);
+            var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.Lines, colorOverride, lineWidthOverride);
             if (renderStateTemplate != null)
                 mesh.RenderState = renderStateTemplate.Clone();
             mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
@@ -816,8 +813,8 @@ namespace CadViewer3D.Load
         }
 
         internal static void AppendWideQuadHalf(
-            List<GpuVector3>? fill,
-            List<GpuVector3>? outline,
+            List<Vec3>? fill,
+            List<Vec3>? outline,
             XYZ normal,
             double elevation,
             (RibbonSample Sample, double HalfWidth) previous,
@@ -916,8 +913,8 @@ namespace CadViewer3D.Load
         }
 
         internal static void AppendWideQuad(
-            List<GpuVector3>? fill,
-            List<GpuVector3>? outline,
+            List<Vec3>? fill,
+            List<Vec3>? outline,
             XYZ normal,
             double elevation,
             RibbonSample previous,
@@ -972,7 +969,7 @@ namespace CadViewer3D.Load
                     AddOutlineSegment(mappedBRight, mappedBLeft);
             }
 
-            void AddOutlineSegment(GpuVector3 start, GpuVector3 end)
+            void AddOutlineSegment(Vec3 start, Vec3 end)
             {
                 if ((end - start).LengthSquared <= 1e-12f)
                     return;
@@ -988,7 +985,7 @@ namespace CadViewer3D.Load
                 sample.Point.Y + sample.LeftY * signedHalfWidth);
         }
 
-        internal static bool NearlySame(GpuVector3 a, GpuVector3 b)
+        internal static bool NearlySame(Vec3 a, Vec3 b)
         {
             return Math.Abs(a.X - b.X) <= 1e-5 && Math.Abs(a.Y - b.Y) <= 1e-5 && Math.Abs(a.Z - b.Z) <= 1e-5;
         }

@@ -1,6 +1,4 @@
 using CadViewer3D.Mathematics;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 
 namespace CadViewer3D.Scene
 {
@@ -146,8 +144,8 @@ namespace CadViewer3D.Scene
     /// <see cref="SceneGeometry.vertexCount"/>; <see cref="ReservedVertexCount"/> is capacity only.
     /// </summary>
     internal readonly record struct InfiniteLineDefinition(
-        Vector3 Origin,
-        Vector3 Direction,
+        Vec3 Origin,
+        Vec3 Direction,
         bool BothDirections,
         double[]? Pattern = null,
         int ReservedVertexCount = 2)
@@ -215,7 +213,7 @@ namespace CadViewer3D.Scene
 
         public UInt32 firstInstance = 0;
         public UInt32 instanceCount = 1;
-        public PrimitiveType primitiveType = PrimitiveType.LineStrip;
+        public GeometryPrimitive primitiveType = GeometryPrimitive.LineStrip;
 
         internal GeometryRenderState RenderState { get; set; } = new();
         internal InfiniteLineDefinition? InfiniteLine { get; set; }

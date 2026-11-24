@@ -3,8 +3,6 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
@@ -12,8 +10,8 @@ using ACadSharp.Objects;
 using ACadSharp.Tables;
 using ACadSharp.XData;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -346,7 +344,7 @@ namespace CadViewer3D.Load
 
             if (lineSegments.Count > 0)
             {
-                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, PrimitiveType.Lines);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, GeometryPrimitive.Lines);
                 foreach (var (start, end) in lineSegments)
                 {
                     scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(new XY(start.X, start.Y), hatch.Normal, hatch.Elevation)));
@@ -358,7 +356,7 @@ namespace CadViewer3D.Load
 
             if (dots.Count > 0)
             {
-                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, PrimitiveType.Points);
+                var mesh = GeometryWriter.BeginMesh(scene, layer, hatch, GeometryPrimitive.Points);
                 foreach (var point in dots)
                     scene.Vertices.Add(new ViewerVertex(DxfCoordinateMap.Map(new XY(point.X, point.Y), hatch.Normal, hatch.Elevation)));
                 mesh.vertexCount = (uint)dots.Count;

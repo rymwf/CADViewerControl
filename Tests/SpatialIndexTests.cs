@@ -1,10 +1,13 @@
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using System.Runtime.CompilerServices;
 using Xunit;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
+
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 
 namespace CADViewerControl.Tests;
 
@@ -73,7 +76,7 @@ public sealed class SpatialIndexTests
         layer.Drawables.Add(MeshAt(layer, 4, 50, 2));
         var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
-        var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10)));
 
         index.CollectVisibleBatches(frustum, [layer], visible, out var visited, out var chunkCount, out var meshCount);
 
@@ -88,14 +91,14 @@ public sealed class SpatialIndexTests
     public void PerspectiveFrustumUsesCurrentCameraDirectionAndDepthRange()
     {
         var layer = new Layer("perspective");
-        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(-0.5f, -0.5f, -5), new GpuVector3(0.5f, 0.5f, -4)));
-        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(8, -0.5f, -5), new GpuVector3(9, 0.5f, -4)));
-        layer.Drawables.Add(MeshAt(layer, 2, 0, 2, new GpuVector3(-0.5f, -0.5f, -0.5f), new GpuVector3(0.5f, 0.5f, -0.25f)));
-        layer.Drawables.Add(MeshAt(layer, 3, 0, 2, new GpuVector3(-0.5f, -0.5f, -12), new GpuVector3(0.5f, 0.5f, -11)));
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new Vec3(-0.5f, -0.5f, -5), new Vec3(0.5f, 0.5f, -4)));
+        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new Vec3(8, -0.5f, -5), new Vec3(9, 0.5f, -4)));
+        layer.Drawables.Add(MeshAt(layer, 2, 0, 2, new Vec3(-0.5f, -0.5f, -0.5f), new Vec3(0.5f, 0.5f, -0.25f)));
+        layer.Drawables.Add(MeshAt(layer, 3, 0, 2, new Vec3(-0.5f, -0.5f, -12), new Vec3(0.5f, 0.5f, -11)));
         var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
         var perspective = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1, 1, 10);
-        var frustum = new ViewFrustum(Matrix4.LookAt(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY) * perspective);
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(Matrix4.LookAt(Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY) * perspective));
 
         index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var meshCount);
 
@@ -108,13 +111,13 @@ public sealed class SpatialIndexTests
     public void RotatedCameraFrustumFollowsViewProjectionMatrix()
     {
         var layer = new Layer("rotated-camera");
-        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new GpuVector3(4, -0.5f, -0.5f), new GpuVector3(5, 0.5f, 0.5f)));
-        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new GpuVector3(-5, -0.5f, -0.5f), new GpuVector3(-4, 0.5f, 0.5f)));
+        layer.Drawables.Add(MeshAt(layer, 0, 0, 2, new Vec3(4, -0.5f, -0.5f), new Vec3(5, 0.5f, 0.5f)));
+        layer.Drawables.Add(MeshAt(layer, 1, 0, 2, new Vec3(-5, -0.5f, -0.5f), new Vec3(-4, 0.5f, 0.5f)));
         var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
         var view = Matrix4.LookAt(Vector3.Zero, Vector3.UnitX, Vector3.UnitY);
         var projection = Matrix4.CreatePerspectiveFieldOfView(MathHelper.PiOver2, 1, 1, 10);
-        var frustum = new ViewFrustum(view * projection);
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(view * projection));
 
         index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var meshCount);
 
@@ -132,7 +135,7 @@ public sealed class SpatialIndexTests
         var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 1);
         var visible = new List<ChunkDrawBatch>();
 
-        index.CollectVisibleBatches(new ViewFrustum(Matrix4.Zero), [layer], visible, out _, out var chunks, out var meshes);
+        index.CollectVisibleBatches(new ViewFrustum(OpenTkAdapter.FromOpenTk(Matrix4.Zero)), [layer], visible, out _, out var chunks, out var meshes);
 
         Assert.Equal(2, chunks);
         Assert.Equal(2, meshes);
@@ -148,7 +151,7 @@ public sealed class SpatialIndexTests
         var index = SceneSpatialIndex.Build([visibleLayer, hiddenLayer]);
         var chunksBeforeToggle = index.Chunks.Count;
         var visible = new List<ChunkDrawBatch>();
-        var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10)));
 
         index.CollectVisibleBatches(frustum, [visibleLayer, hiddenLayer], visible, out _, out _, out var allMeshes);
         Assert.Equal(2, allMeshes);
@@ -170,7 +173,7 @@ public sealed class SpatialIndexTests
         var index = SceneSpatialIndex.Build([layer], maxGeometryPerChunk: 64);
         var chunksBefore = index.Chunks.Count;
         var visible = new List<ChunkDrawBatch>();
-        var frustum = new ViewFrustum(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10));
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(Matrix4.CreateOrthographicOffCenter(-10, 10, -10, 10, -10, 10)));
 
         index.CollectVisibleBatches(frustum, [layer], visible, out _, out _, out var beforeHide);
         Assert.Equal(2, beforeHide);
@@ -218,17 +221,17 @@ public sealed class SpatialIndexTests
     {
         var layer = new Layer("points");
         var styled = MeshAt(layer, 0, 0, 1);
-        styled.primitiveType = PrimitiveType.Points;
+        styled.primitiveType = CadViewer3D.Scene.GeometryPrimitive.Points;
         styled.RenderState.PointMarkerStyle = PointMarkerStyle.AutoCad;
         var ordinary = MeshAt(layer, 1, 1, 1);
-        ordinary.primitiveType = PrimitiveType.Points;
+        ordinary.primitiveType = CadViewer3D.Scene.GeometryPrimitive.Points;
         layer.Drawables.Add(styled);
         layer.Drawables.Add(ordinary);
 
         var index = SceneSpatialIndex.Build([layer]);
 
         var chunk = Assert.Single(index.Chunks);
-        var pointBatches = chunk.Batches.Where(batch => batch.Key.PrimitiveType == PrimitiveType.Points).ToArray();
+        var pointBatches = chunk.Batches.Where(batch => batch.Key.PrimitiveType == GeometryPrimitive.Points).ToArray();
         Assert.Equal(2, pointBatches.Length);
         Assert.Contains(pointBatches, batch => batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
         Assert.Contains(pointBatches, batch => batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.Native);
@@ -257,12 +260,12 @@ public sealed class SpatialIndexTests
         int id,
         float centerX,
         int elementCount,
-        GpuVector3? min = null,
-        GpuVector3? max = null,
+        Vec3? min = null,
+        Vec3? max = null,
         int textureIndex = -1)
     {
-        var boundsMin = min ?? new GpuVector3(centerX - 0.1f, -0.1f, -0.1f);
-        var boundsMax = max ?? new GpuVector3(centerX + 0.1f, 0.1f, 0.1f);
+        var boundsMin = min ?? new Vec3(centerX - 0.1f, -0.1f, -0.1f);
+        var boundsMax = max ?? new Vec3(centerX + 0.1f, 0.1f, 0.1f);
         return new SceneGeometry
         {
             Id = id,

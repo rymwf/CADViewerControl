@@ -200,9 +200,10 @@ namespace CadViewer3D.Render
                     ? batch.Key.RenderKey.MaterialTextureIndex
                     : batch.Key.RenderKey.TextureIndex;
                 var textureHandle = resources.GetTextureHandle(textureIndex);
+                var glPrimitive = OpenTkAdapter.ToOpenTk(batch.Key.PrimitiveType);
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
-                    batch.Key.PrimitiveType,
+                    glPrimitive,
                     textureHandle != 0,
                     widenLines,
                     batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
@@ -226,7 +227,7 @@ namespace CadViewer3D.Render
                 {
                     GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
                     GL.MultiDrawElementsIndirect(
-                        batch.Key.PrimitiveType,
+                        glPrimitive,
                         DrawElementsType.UnsignedShort,
                         (IntPtr)batch.CommandOffsetBytes,
                         batch.CommandCount,
@@ -235,7 +236,7 @@ namespace CadViewer3D.Render
                 else
                 {
                     GL.MultiDrawArraysIndirect(
-                        batch.Key.PrimitiveType,
+                        glPrimitive,
                         (IntPtr)batch.CommandOffsetBytes,
                         batch.CommandCount,
                         Unsafe.SizeOf<ChunkDrawArraysCommand>());
@@ -266,9 +267,10 @@ namespace CadViewer3D.Render
                     ? batch.Key.RenderKey.MaterialTextureIndex
                     : batch.Key.RenderKey.TextureIndex;
                 var textureHandle = resources.GetTextureHandle(textureIndex);
+                var glPrimitive = OpenTkAdapter.ToOpenTk(batch.Key.PrimitiveType);
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
-                    batch.Key.PrimitiveType,
+                    glPrimitive,
                     textureHandle != 0,
                     widenLines,
                     batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
@@ -292,7 +294,7 @@ namespace CadViewer3D.Render
                 {
                     GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
                     GL.MultiDrawElementsIndirect(
-                        batch.Key.PrimitiveType,
+                        glPrimitive,
                         DrawElementsType.UnsignedShort,
                         (IntPtr)batch.CommandOffsetBytes,
                         batch.CommandCount,
@@ -301,7 +303,7 @@ namespace CadViewer3D.Render
                 else
                 {
                     GL.MultiDrawArraysIndirect(
-                        batch.Key.PrimitiveType,
+                        glPrimitive,
                         (IntPtr)batch.CommandOffsetBytes,
                         batch.CommandCount,
                         Unsafe.SizeOf<ChunkDrawArraysCommand>());
@@ -321,6 +323,6 @@ namespace CadViewer3D.Render
             descriptor?.LightingModel == LightingModel.Material &&
             key.RenderKey.HasMaterial &&
             key.RenderKey.Role is not (GeometryRenderRole.SurfaceMeshEdge or GeometryRenderRole.Wipeout) &&
-            key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan;
+            key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan;
     }
 }

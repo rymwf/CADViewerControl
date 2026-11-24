@@ -1,12 +1,10 @@
 using System.IO;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
@@ -38,7 +36,7 @@ namespace CadViewer3D.Load
             Entity? styleEntity = null,
             XYZ? normal = null,
             bool forceContinuousLineType = false,
-            Func<GpuVector3, GpuVector3>? transformPoint = null,
+            Func<Vec3, Vec3>? transformPoint = null,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             bool isPlanar2D = false,
             float? lineWidthOverride = null)
@@ -60,9 +58,9 @@ namespace CadViewer3D.Load
             var sin = Math.Sin(angle);
             var textNormal = normal ?? XYZ.AxisZ;
             var obliqueShear = (float)Math.Tan(Common.Deg2Rad(obliqueAngle));
-            List<GpuVector3> TransformVertices(float[] vertices)
+            List<Vec3> TransformVertices(float[] vertices)
             {
-                var points = new List<GpuVector3>(vertices.Length / 2);
+                var points = new List<Vec3>(vertices.Length / 2);
                 for (var i = 0; i < vertices.Length; i += 2)
                 {
                     var x = vertices[i] * (float)widthFactor;
@@ -119,7 +117,7 @@ namespace CadViewer3D.Load
         private static bool AddTextLineSegments(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             uint color,
             Entity? styleEntity,
             bool forceContinuousLineType,
@@ -130,7 +128,7 @@ namespace CadViewer3D.Load
             if (points.Count < 2)
                 return false;
 
-            var mesh = GeometryWriter.BeginMesh(scene, layer, styleEntity ?? new Line(), PrimitiveType.Lines, color, lineWidthOverride);
+            var mesh = GeometryWriter.BeginMesh(scene, layer, styleEntity ?? new Line(), GeometryPrimitive.Lines, color, lineWidthOverride);
             if (forceContinuousLineType)
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             mesh.DrawOrderKey = drawOrderKey;

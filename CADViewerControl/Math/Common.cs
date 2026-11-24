@@ -54,7 +54,7 @@ namespace CadViewer3D.Mathematics
                 for (int i = 0; i < contour.Count; i++)
                 {
                     //contourVerts[i].Position = new Vec3 { X = contour[i].X, Y = -contour[i].Y, Z = 0 }; // Y 翻转
-                    contourVerts[i].Position = new Vec3 { X = contour[i].X, Y = contour[i].Y, Z = 0 }; 
+                    contourVerts[i].Position = new LibTessDotNet.Vec3 { X = contour[i].X, Y = contour[i].Y, Z = 0f }; 
                 }
                 tess.AddContour(contourVerts, ContourOrientation.Original);
             }

@@ -1,4 +1,3 @@
-using OpenTK.Graphics.OpenGL;
 using System.Threading;
 using CadViewer3D.Mathematics;
 
@@ -110,7 +109,7 @@ namespace CadViewer3D.Scene
             if (geometry.firstInstance >= (uint)instances.Count)
                 return false;
 
-            return geometry.primitiveType is PrimitiveType.Lines or PrimitiveType.LineStrip or PrimitiveType.LineLoop;
+            return geometry.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop;
         }
 
         private static int EstimatePackedVertexCount(SceneGeometry geometry)
@@ -121,9 +120,9 @@ namespace CadViewer3D.Scene
 
             return geometry.primitiveType switch
             {
-                PrimitiveType.Lines => count & ~1,
-                PrimitiveType.LineStrip => count < 2 ? 0 : (count - 1) * 2,
-                PrimitiveType.LineLoop => count < 2 ? 0 : count * 2,
+                GeometryPrimitive.Lines => count & ~1,
+                GeometryPrimitive.LineStrip => count < 2 ? 0 : (count - 1) * 2,
+                GeometryPrimitive.LineLoop => count < 2 ? 0 : count * 2,
                 _ => 0
             };
         }
@@ -254,7 +253,7 @@ namespace CadViewer3D.Scene
             var firstState = geometries[0].RenderState;
             var packed = new SceneGeometry
             {
-                primitiveType = PrimitiveType.Lines,
+                primitiveType = GeometryPrimitive.Lines,
                 RenderState = new GeometryRenderState
                 {
                     AssignedLineType = firstState.AssignedLineType,
@@ -305,7 +304,7 @@ namespace CadViewer3D.Scene
             {
                 Color = key.Color,
                 LineWidth = key.LineWidth,
-                primitiveType = (int)PrimitiveType.Lines
+                primitiveType = (int)GeometryPrimitive.Lines
             });
             layer.Drawables.Add(packed);
         }
@@ -325,13 +324,13 @@ namespace CadViewer3D.Scene
 
             switch (geometry.primitiveType)
             {
-                case PrimitiveType.Lines:
+                case GeometryPrimitive.Lines:
                     count &= ~1;
                     for (var i = 0; i < count; i++)
                         AppendVertex(sourceVertices[offset + i], destination, ref bounds);
                     break;
 
-                case PrimitiveType.LineStrip:
+                case GeometryPrimitive.LineStrip:
                     for (var i = 1; i < count; i++)
                     {
                         AppendVertex(sourceVertices[offset + i - 1], destination, ref bounds);
@@ -339,7 +338,7 @@ namespace CadViewer3D.Scene
                     }
                     break;
 
-                case PrimitiveType.LineLoop:
+                case GeometryPrimitive.LineLoop:
                     if (count < 2)
                         return;
                     for (var i = 0; i < count; i++)

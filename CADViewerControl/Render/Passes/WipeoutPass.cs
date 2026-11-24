@@ -174,7 +174,7 @@ namespace CadViewer3D.Render.Passes
             }
 
             if (descriptor.FaceMode == FaceMode.None &&
-                (batch.Key.PrimitiveType is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan) &&
+                (batch.Key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan) &&
                 batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
             {
                 kind = default;

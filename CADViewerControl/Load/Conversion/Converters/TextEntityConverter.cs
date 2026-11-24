@@ -1,4 +1,3 @@
-using OpenTK.Mathematics;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
 using CSMath;

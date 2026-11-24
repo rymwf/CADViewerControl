@@ -1,5 +1,4 @@
 using CSMath;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using CadViewer3D.Mathematics;
 
 namespace CadViewer3D.Load
@@ -8,13 +7,13 @@ namespace CadViewer3D.Load
     {
         private const double Epsilon = 1e-8;
 
-        internal static GpuVector3 Map(XYZ value) =>
+        internal static Vec3 Map(XYZ value) =>
             new((float)value.X, (float)value.Y, (float)value.Z);
 
-        internal static GpuVector3 Map(XY value, XYZ normal, double elevation) =>
+        internal static Vec3 Map(XY value, XYZ normal, double elevation) =>
             Map(DxfGeometryTransform.OcsToWorld(value, normal, elevation));
 
-        internal static GpuVector3 Map(XY value) =>
+        internal static Vec3 Map(XY value) =>
             new((float)value.X, (float)value.Y, 0f);
 
         internal static XYZ TransformOcsOffsetToWorld(double x, double y, XYZ normal)

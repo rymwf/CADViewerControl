@@ -1,13 +1,10 @@
 using System.Globalization;
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using CSMath;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
-using GpuVector3 = OpenTK.Mathematics.Vector3;
 using SceneGraph = CadViewer3D.Scene.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
@@ -52,7 +49,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             Entity entity,
-            PrimitiveType primitiveType,
+            GeometryPrimitive primitiveType,
             uint? color = null,
             float? lineWidth = null)
         {
@@ -81,7 +78,7 @@ namespace CadViewer3D.Load
         internal static bool AddLineStrip(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity entity,
             bool close = false,
             uint? color = null,
@@ -95,7 +92,7 @@ namespace CadViewer3D.Load
             // Block bake: keep a continuous path so INSERT can retessellate with inherited LTYPE data.
             if (context?.CaptureBlockStyleInheritance == true && LinetypeApplier.ShouldDeferBlockLinetypePattern(entity))
             {
-                var deferred = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color, lineWidth);
+                var deferred = BeginMesh(scene, layer, entity, GeometryPrimitive.LineStrip, color, lineWidth);
                 foreach (var point in points)
                     scene.Vertices.Add(new ViewerVertex(point));
                 if (close)
@@ -121,7 +118,7 @@ namespace CadViewer3D.Load
                     return true;
             }
 
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.LineStrip, color, lineWidth);
+            var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.LineStrip, color, lineWidth);
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             if (close)
@@ -133,13 +130,13 @@ namespace CadViewer3D.Load
         internal static bool AddLineSegments(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity entity,
             GeometryRenderRole role = GeometryRenderRole.Standard)
         {
             if (points.Count < 2)
                 return false;
-            var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines);
+            var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Lines);
             mesh.RenderState.Role = role;
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
@@ -150,7 +147,7 @@ namespace CadViewer3D.Load
         internal static bool AddDashedLineStrip(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity entity,
             double[] pattern,
             bool close,
@@ -161,8 +158,8 @@ namespace CadViewer3D.Load
             if (close && path.Count > 2)
                 path.Add(path[0]);
 
-            var dashes = new List<(GpuVector3 Start, GpuVector3 End)>();
-            var dots = new List<GpuVector3>();
+            var dashes = new List<(Vec3 Start, Vec3 End)>();
+            var dots = new List<Vec3>();
             if (!LinetypeApplier.ApplyLinetypePatternToPath(path, pattern, dashes, dots))
             {
                 System.Diagnostics.Trace.WriteLine(
@@ -173,7 +170,7 @@ namespace CadViewer3D.Load
             var loaded = false;
             if (dashes.Count > 0)
             {
-                var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Lines, color, lineWidth);
+                var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Lines, color, lineWidth);
                 foreach (var (start, end) in dashes)
                 {
                     scene.Vertices.Add(new ViewerVertex(start));
@@ -186,7 +183,7 @@ namespace CadViewer3D.Load
 
             if (dots.Count > 0)
             {
-                var mesh = BeginMesh(scene, layer, entity, PrimitiveType.Points, color, lineWidth);
+                var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Points, color, lineWidth);
                 // Match hatch zero-length dashes: native GL points, not AutoCAD PDMODE markers.
                 mesh.RenderState.PointMarkerStyle = PointMarkerStyle.Native;
                 foreach (var point in dots)
@@ -202,7 +199,7 @@ namespace CadViewer3D.Load
         internal static bool AddTriangles(
             SceneGraph scene,
             ViewerLayer layer,
-            IReadOnlyList<GpuVector3> points,
+            IReadOnlyList<Vec3> points,
             Entity entity,
             uint? color = null,
             bool keepFilledInWireframe = false,
@@ -223,7 +220,7 @@ namespace CadViewer3D.Load
             if (validPointCount < 3)
                 return false;
 
-            var mesh = BeginMesh(scene, layer, styleEntity ?? entity, PrimitiveType.Triangles, color);
+            var mesh = BeginMesh(scene, layer, styleEntity ?? entity, GeometryPrimitive.Triangles, color);
             mesh.RenderState.TextureIndex = textureIndex;
             if (!mesh.RenderState.IsWipeout)
             {
@@ -246,11 +243,11 @@ namespace CadViewer3D.Load
                 var a = points[i];
                 var b = points[i + 1];
                 var c = points[i + 2];
-                var normal = GpuVector3.Cross(b - a, c - a);
+                var normal = Vec3.Cross(b - a, c - a);
                 if (normal.LengthSquared < 1e-12f)
                     continue;
-                normal.Normalize();
-                OpenTK.Mathematics.Vector2 Uv(GpuVector3 point) =>
+                normal = normal.Normalized();
+                Vec2 Uv(Vec3 point) =>
                     useHatchGradientUv
                         ? ProjectHatchGradientUv(point, planarBounds)
                         : ProjectUv(point, planarBounds);
@@ -282,7 +279,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        internal static AABB BoundsOf(IReadOnlyList<GpuVector3> points)
+        internal static AABB BoundsOf(IReadOnlyList<Vec3> points)
         {
             var bounds = new AABB();
             foreach (var point in points)
@@ -290,34 +287,34 @@ namespace CadViewer3D.Load
             return bounds;
         }
 
-        internal static OpenTK.Mathematics.Vector2 ProjectUv(GpuVector3 point, AABB bounds)
+        internal static Vec2 ProjectUv(Vec3 point, AABB bounds)
         {
             var size = bounds.Size();
             if (size.X >= size.Y && size.X >= size.Z)
-                return new OpenTK.Mathematics.Vector2(
+                return new Vec2(
                     size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0,
                     size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
             if (size.Y >= size.Z)
-                return new OpenTK.Mathematics.Vector2(
+                return new Vec2(
                     size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
                     size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
-            return new OpenTK.Mathematics.Vector2(
+            return new Vec2(
                 size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
                 size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
         }
 
-        private static OpenTK.Mathematics.Vector2 ProjectHatchGradientUv(GpuVector3 point, AABB bounds)
+        private static Vec2 ProjectHatchGradientUv(Vec3 point, AABB bounds)
         {
             var size = bounds.Size();
             var diameter = Math.Min(size.X, size.Y);
             if (!float.IsFinite(diameter) || diameter <= 1e-6f)
-                return OpenTK.Mathematics.Vector2.Zero;
+                return Vec2.Zero;
 
             // Keep spherical profiles circular in drawing units. A non-square boundary
             // clips the unit disc to its narrower dimension rather than stretching it.
             var radius = diameter * 0.5f;
             var center = (bounds.Min + bounds.Max) * 0.5f;
-            return new OpenTK.Mathematics.Vector2(
+            return new Vec2(
                 0.5f + (point.X - center.X) / diameter,
                 0.5f + (point.Y - center.Y) / diameter);
         }
@@ -400,7 +397,7 @@ namespace CadViewer3D.Load
             if (meshes.Count == 0 || !HasPlanarEntitySemantics(entity))
                 return false;
 
-            var positions = new List<GpuVector3>();
+            var positions = new List<Vec3>();
             foreach (var mesh in meshes)
             {
                 if (mesh.indexCount > 0)
@@ -485,8 +482,8 @@ namespace CadViewer3D.Load
         }
 
         private static bool LiesOnPlane(
-            IReadOnlyList<GpuVector3> positions,
-            GpuVector3 origin,
+            IReadOnlyList<Vec3> positions,
+            Vec3 origin,
             double normalX,
             double normalY,
             double normalZ,
@@ -510,7 +507,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool TryFitPlane(IReadOnlyList<GpuVector3> positions, double tolerance)
+        private static bool TryFitPlane(IReadOnlyList<Vec3> positions, double tolerance)
         {
             var origin = positions[0];
             var secondIndex = -1;

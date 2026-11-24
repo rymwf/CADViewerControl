@@ -12,6 +12,9 @@ using Text = ACadSharp.Entities.TextEntity;
 using Xunit;
 using Xunit.Abstractions;
 
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+
 namespace CADViewerControl.Tests;
 
 public sealed class ExampleDxfCorpusTests
@@ -126,7 +129,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "4B") &&
-                        mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles);
+                        mesh.primitiveType == GeometryPrimitive.Triangles);
             Assert.Equal(CadViewer3D.Render.ViewportBackground.DefaultPackedColor,
                 outcome.Scene.InstanceAttributes[(int)mesh.firstInstance].Color);
             var positions = outcome.Scene.Vertices
@@ -300,7 +303,7 @@ public sealed class ExampleDxfCorpusTests
 
         void AssertMirroredEntity(
             string handle,
-            OpenTK.Mathematics.Vector3[] original,
+            Vec3[] original,
             double insertionX,
             double insertionY,
             bool backward,
@@ -310,7 +313,7 @@ public sealed class ExampleDxfCorpusTests
             Assert.Equal(original.Length, actual.Length);
             for (var index = 0; index < original.Length; index++)
             {
-                var expected = new OpenTK.Mathematics.Vector3(
+                var expected = new Vec3(
                     backward ? (float)insertionX - original[index].X : original[index].X + (float)insertionX,
                     upsideDown ? 2 * (float)insertionY - original[index].Y : original[index].Y,
                     original[index].Z);
@@ -322,7 +325,7 @@ public sealed class ExampleDxfCorpusTests
 
         void AssertAlignedMirror(
             string handle,
-            OpenTK.Mathematics.Vector3[] original,
+            Vec3[] original,
             double startY,
             double translationX,
             bool backward,
@@ -331,18 +334,18 @@ public sealed class ExampleDxfCorpusTests
             var actual = GetEntityTextVertices(scene, handle);
             Assert.NotEmpty(original);
             Assert.NotEmpty(actual);
-            var start = new OpenTK.Mathematics.Vector3(0.118849688059f, (float)startY, 0);
-            var end = new OpenTK.Mathematics.Vector3(5.118849688059f, -3.981006269827f, 0);
+            var start = new Vec3(0.118849688059f, (float)startY, 0);
+            var end = new Vec3(5.118849688059f, -3.981006269827f, 0);
             var center = (start + end) / 2;
-            var baseline = OpenTK.Mathematics.Vector3.Normalize(end - start);
-            var vertical = new OpenTK.Mathematics.Vector3(-baseline.Y, baseline.X, 0);
-            var expectedLocal = original.Select(point => new OpenTK.Mathematics.Vector2(
-                (backward ? -1 : 1) * OpenTK.Mathematics.Vector3.Dot(point - center, baseline),
-                (upsideDown ? -1 : 1) * OpenTK.Mathematics.Vector3.Dot(point - center, vertical))).ToArray();
-            var translation = new OpenTK.Mathematics.Vector3((float)translationX, 0, 0);
-            var actualLocal = actual.Select(point => new OpenTK.Mathematics.Vector2(
-                OpenTK.Mathematics.Vector3.Dot(point - translation - center, baseline),
-                OpenTK.Mathematics.Vector3.Dot(point - translation - center, vertical))).ToArray();
+            var baseline = (end - start).Normalized();
+            var vertical = new Vec3(-baseline.Y, baseline.X, 0);
+            var expectedLocal = original.Select(point => new Vec2(
+                (backward ? -1 : 1) * Vec3.Dot(point - center, baseline),
+                (upsideDown ? -1 : 1) * Vec3.Dot(point - center, vertical))).ToArray();
+            var translation = new Vec3((float)translationX, 0, 0);
+            var actualLocal = actual.Select(point => new Vec2(
+                Vec3.Dot(point - translation - center, baseline),
+                Vec3.Dot(point - translation - center, vertical))).ToArray();
 
             // Rotation can change which nearly degenerate triangles survive the loader's float-area cutoff.
             Assert.InRange(Math.Abs(expectedLocal.Min(point => point.X) - actualLocal.Min(point => point.X)), 0, 1e-5f);
@@ -352,14 +355,14 @@ public sealed class ExampleDxfCorpusTests
         }
     }
 
-    private static OpenTK.Mathematics.Vector3[] GetEntityTextVertices(Scene scene, string handle)
+    private static Vec3[] GetEntityTextVertices(Scene scene, string handle)
     {
         return GetEntityTextMeshVertices(scene, handle)
             .SelectMany(mesh => mesh)
             .ToArray();
     }
 
-    private static OpenTK.Mathematics.Vector3[][] GetEntityTextMeshVertices(Scene scene, string handle)
+    private static Vec3[][] GetEntityTextMeshVertices(Scene scene, string handle)
     {
         var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
         return scene.Layers.SelectMany(layer => layer.Drawables)
@@ -373,14 +376,14 @@ public sealed class ExampleDxfCorpusTests
             .ToArray();
     }
 
-    private static IEnumerable<(OpenTK.Mathematics.Vector3 Start, OpenTK.Mathematics.Vector3 End)> GetEntityLineSegments(
+    private static IEnumerable<(Vec3 Start, Vec3 End)> GetEntityLineSegments(
         Scene scene,
         string handle)
     {
         var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
         foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables)
-                     .Where(mesh => mesh.primitiveType is OpenTK.Graphics.OpenGL.PrimitiveType.Lines or
-                                    OpenTK.Graphics.OpenGL.PrimitiveType.LineStrip))
+                     .Where(mesh => mesh.primitiveType is GeometryPrimitive.Lines or
+                                    GeometryPrimitive.LineStrip))
         {
             var ranges = mesh.EntityRanges
                 .Where(range => ReferenceEquals(range.Entity, entity))
@@ -388,7 +391,7 @@ public sealed class ExampleDxfCorpusTests
 
             foreach (var (offset, count) in ranges)
             {
-                if (mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Lines)
+                if (mesh.primitiveType == GeometryPrimitive.Lines)
                 {
                     for (var index = 0; index + 1 < count; index += 2)
                         yield return (scene.Vertices[offset + index].Position, scene.Vertices[offset + index + 1].Position);
@@ -636,7 +639,7 @@ public sealed class ExampleDxfCorpusTests
     }
 
     private static void AssertTextMeshInsideBox(
-        OpenTK.Mathematics.Vector3[] mesh,
+        Vec3[] mesh,
         IPolyline box,
         string label,
         string handle)
@@ -1302,7 +1305,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
                 var triangleMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
-                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles &&
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                                    mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id && range.VertexCount > 0))
                     .ToArray();
 
@@ -1391,7 +1394,7 @@ public sealed class ExampleDxfCorpusTests
                 var scene = outcome.Scene!;
                 var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
                 var textRanges = scene.Layers.SelectMany(layer => layer.Drawables)
-                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                     .SelectMany(mesh => mesh.EntityRanges
                         .Where(range => ReferenceEquals(range.Entity, entity))
                         .Select(range => new
@@ -1423,7 +1426,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var entity = Assert.Single(outcome.Scene!.EntityMappings.Values, item => item.Handle == handle);
                 var triangles = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
-                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
                     .SelectMany(mesh => mesh.EntityRanges
                         .Where(range => ReferenceEquals(range.Entity, entity))
                         .Select(range => outcome.Scene.Vertices
@@ -1557,7 +1560,7 @@ public sealed class ExampleDxfCorpusTests
             {
                 var handleSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
                 return scene.Layers.SelectMany(layer => layer.Drawables)
-                    .Where(mesh => mesh.primitiveType == OpenTK.Graphics.OpenGL.PrimitiveType.Triangles &&
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                                    mesh.EntityRanges.Any(range => range.Entity.Handle is { } handle && handleSet.Contains(handle)))
                     .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
                         .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
@@ -1649,8 +1652,8 @@ public sealed class ExampleDxfCorpusTests
         var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C09", 16));
         Assert.Equal("Aligned alignment", source.Value);
         Assert.Equal(CADViewerControl.Tests.TextAlignment.Aligned, NativeTextAlignment(source));
-        var start = new OpenTK.Mathematics.Vector2(0.118849688059f, 43.40279602162f);
-        var end = new OpenTK.Mathematics.Vector2(5.118849688059f, 44.65279602162f);
+        var start = new Vec2(0.118849688059f, 43.40279602162f);
+        var end = new Vec2(5.118849688059f, 44.65279602162f);
         var axis = end - start;
         var axisLength = axis.Length;
         var direction = axis / axisLength;
@@ -1663,9 +1666,9 @@ public sealed class ExampleDxfCorpusTests
             var projections = meshes
                 .Select(mesh =>
                 {
-                    var center = new OpenTK.Mathematics.Vector2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
+                    var center = new Vec2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
                     var offset = center - start;
-                    return OpenTK.Mathematics.Vector2.Dot(offset, direction);
+                    return Vec2.Dot(offset, direction);
                 })
                 .OrderBy(projection => projection)
                 .ToArray();
@@ -1692,8 +1695,8 @@ public sealed class ExampleDxfCorpusTests
         var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64(textHandle, 16));
         var line = document.Entities.OfType<Line>().Single(entity => entity.Handle == Convert.ToUInt64(lineHandle, 16));
         Assert.NotEqual(TextMirrorFlag.None, source.Mirror & (TextMirrorFlag.Backward | TextMirrorFlag.UpsideDown));
-        var start = new OpenTK.Mathematics.Vector2((float)line.StartPoint.X, (float)line.StartPoint.Y);
-        var end = new OpenTK.Mathematics.Vector2((float)line.EndPoint.X, (float)line.EndPoint.Y);
+        var start = new Vec2((float)line.StartPoint.X, (float)line.StartPoint.Y);
+        var end = new Vec2((float)line.EndPoint.X, (float)line.EndPoint.Y);
         var axis = end - start;
         var axisLength = axis.Length;
         var direction = axis / axisLength;
@@ -1706,10 +1709,10 @@ public sealed class ExampleDxfCorpusTests
             var placed = meshes
                 .Select(mesh =>
                 {
-                    var center = new OpenTK.Mathematics.Vector2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
+                    var center = new Vec2(mesh.Average(point => point.X), mesh.Average(point => point.Y));
                     var offset = center - start;
                     return (
-                        Along: OpenTK.Mathematics.Vector2.Dot(offset, direction),
+                        Along: Vec2.Dot(offset, direction),
                         Side: Math.Abs(offset.X * direction.Y - offset.Y * direction.X));
                 })
                 .ToArray();

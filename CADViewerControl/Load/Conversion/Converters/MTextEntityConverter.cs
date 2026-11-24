@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using OpenTK.Mathematics;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;

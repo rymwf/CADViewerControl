@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using OpenTK.Mathematics;
+using CadViewer3D.Mathematics;
 
 namespace CadViewer3D.Load;
 
 internal sealed class ShxShapeFile
 {
-    internal readonly record struct Stroke(IReadOnlyList<Vector2> Points);
+    internal readonly record struct Stroke(IReadOnlyList<Vec2> Points);
 
     private static readonly float[] VectorX = [1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f, 0, 0.5f, 1, 1];
     private static readonly float[] VectorY = [0, 0.5f, 1, 1, 1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f];
@@ -146,7 +146,7 @@ internal sealed class ShxShapeFile
             {
                 var vectorLength = (code >> 4) & 0xF;
                 var angle = code & 0xF;
-                state.DrawTo(state.Current + new Vector2(VectorX[angle], VectorY[angle]) * (vectorLength * state.VectorLength));
+                state.DrawTo(state.Current + new Vec2(VectorX[angle], VectorY[angle]) * (vectorLength * state.VectorLength));
             }
             else if (code == 0)
             {
@@ -187,7 +187,7 @@ internal sealed class ShxShapeFile
                 var x = ReadSignedOperand(codes, ref index);
                 var y = ReadSignedOperand(codes, ref index);
                 if (!skipNext)
-                    state.DrawTo(state.Current + new Vector2(x, y) * state.VectorLength);
+                    state.DrawTo(state.Current + new Vec2(x, y) * state.VectorLength);
             }
             else if (code == 9)
             {
@@ -198,7 +198,7 @@ internal sealed class ShxShapeFile
                     if (x == 0 && y == 0)
                         break;
                     if (!skipNext)
-                        state.DrawTo(state.Current + new Vector2(x, y) * state.VectorLength);
+                        state.DrawTo(state.Current + new Vec2(x, y) * state.VectorLength);
                 }
             }
             else if (code == 10)
@@ -272,19 +272,19 @@ internal sealed class ShxShapeFile
             endAngle = finalOctant * Math.PI / 4.0 + sign * endOffset * Math.PI / (4.0 * 256.0);
         }
 
-        var center = state.Current - new Vector2((float)Math.Cos(startAngle), (float)Math.Sin(startAngle)) * radius;
+        var center = state.Current - new Vec2((float)Math.Cos(startAngle), (float)Math.Sin(startAngle)) * radius;
         var sweep = endAngle - startAngle;
         var samples = Math.Max(2, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 24.0)));
         for (var sample = 1; sample <= samples; sample++)
         {
             var angle = startAngle + sweep * sample / samples;
-            state.DrawTo(center + new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * radius);
+            state.DrawTo(center + new Vec2((float)Math.Cos(angle), (float)Math.Sin(angle)) * radius);
         }
     }
 
     private static void RenderBulge(RenderState state, int x, int y, sbyte bulge)
     {
-        var end = state.Current + new Vector2(x, y) * state.VectorLength;
+        var end = state.Current + new Vec2(x, y) * state.VectorLength;
         if (bulge == 0)
         {
             state.DrawTo(end);
@@ -302,17 +302,17 @@ internal sealed class ShxShapeFile
         }
 
         var tangent = chordVector / chordLength;
-        var normal = new Vector2(-tangent.Y, tangent.X) * Math.Sign(bulge);
+        var normal = new Vec2(-tangent.Y, tangent.X) * Math.Sign(bulge);
         var centerDistance = chordLength / (2.0 * Math.Tan(sweep / 2.0));
         var center = (state.Current + end) / 2 + normal * (float)centerDistance;
         var startAngle = Math.Atan2(state.Current.Y - center.Y, state.Current.X - center.X);
-        var radius = Vector2.Distance(state.Current, center);
+        var radius = MathF.Sqrt((state.Current.X - center.X) * (state.Current.X - center.X) + (state.Current.Y - center.Y) * (state.Current.Y - center.Y));
         var signedSweep = Math.Sign(bulge) * sweep;
         var samples = Math.Max(2, (int)Math.Ceiling(sweep / (Math.PI / 24.0)));
         for (var sample = 1; sample <= samples; sample++)
         {
             var angle = startAngle + signedSweep * sample / samples;
-            state.DrawTo(center + new Vector2((float)Math.Cos(angle), (float)Math.Sin(angle)) * radius);
+            state.DrawTo(center + new Vec2((float)Math.Cos(angle), (float)Math.Sin(angle)) * radius);
         }
     }
 
@@ -346,21 +346,21 @@ internal sealed class ShxShapeFile
 
     private sealed class RenderState
     {
-        private List<Vector2>? currentStroke;
+        private List<Vec2>? currentStroke;
 
-        internal Vector2 Current { get; set; }
+        internal Vec2 Current { get; set; }
         internal float VectorLength { get; set; } = 1;
         internal bool PenDown { get; set; } = true;
-        internal Stack<Vector2> LocationStack { get; } = new();
+        internal Stack<Vec2> LocationStack { get; } = new();
         internal List<Stroke> Strokes { get; } = [];
 
-        internal void MoveTo(Vector2 point)
+        internal void MoveTo(Vec2 point)
         {
             Flush();
             Current = point;
         }
 
-        internal void DrawTo(Vector2 point)
+        internal void DrawTo(Vec2 point)
         {
             if (PenDown)
             {

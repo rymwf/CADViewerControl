@@ -1,4 +1,3 @@
-using OpenTK.Graphics.OpenGL;
 
 namespace CadViewer3D.Scene
 {
@@ -52,8 +51,8 @@ namespace CadViewer3D.Scene
             return result;
         }
 
-        private static bool IsTriangleMesh(PrimitiveType type) =>
-            type is PrimitiveType.Triangles or PrimitiveType.TriangleStrip or PrimitiveType.TriangleFan;
+        private static bool IsTriangleMesh(GeometryPrimitive type) =>
+            type is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan;
 
         private static List<(ushort A, ushort B)> CollectEdges(Scene scene, SceneGeometry geometry)
         {
@@ -76,7 +75,7 @@ namespace CadViewer3D.Scene
             {
                 var start = (int)geometry.firstIndex;
                 var count = (int)geometry.indexCount;
-                if (geometry.primitiveType == PrimitiveType.Triangles)
+                if (geometry.primitiveType == GeometryPrimitive.Triangles)
                 {
                     for (var i = 0; i + 2 < count; i += 3)
                     {
@@ -88,7 +87,7 @@ namespace CadViewer3D.Scene
                         AddEdge(i2, i0);
                     }
                 }
-                else if (geometry.primitiveType == PrimitiveType.TriangleStrip)
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleStrip)
                 {
                     for (var i = 0; i + 2 < count; i++)
                     {
@@ -100,7 +99,7 @@ namespace CadViewer3D.Scene
                         AddEdge(i2, i0);
                     }
                 }
-                else if (geometry.primitiveType == PrimitiveType.TriangleFan)
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
                 {
                     var hub = scene.Indices[start];
                     for (var i = 1; i + 1 < count; i++)
@@ -113,7 +112,7 @@ namespace CadViewer3D.Scene
                     }
                 }
             }
-            else if (geometry.vertexCount >= 3 && geometry.primitiveType == PrimitiveType.Triangles)
+            else if (geometry.vertexCount >= 3 && geometry.primitiveType == GeometryPrimitive.Triangles)
             {
                 var count = (int)geometry.vertexCount;
                 for (var i = 0; i + 2 < count; i += 3)

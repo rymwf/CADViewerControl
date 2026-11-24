@@ -47,7 +47,7 @@ public sealed class DxfLightImportTests
             Assert.False(outcome.Scene.Lighting.UseTwoDefaultLights);
             Assert.Equal(1, outcome.Scene.Lighting.LightingUnits);
             Assert.Equal(
-                new Vector3(parsedAmbientColor.R / 255f, parsedAmbientColor.G / 255f, parsedAmbientColor.B / 255f),
+                new CadViewer3D.Mathematics.Vec3(parsedAmbientColor.R / 255f, parsedAmbientColor.G / 255f, parsedAmbientColor.B / 255f),
                 outcome.Scene.Lighting.AmbientColor);
             Assert.Equal(3, outcome.Scene.Lighting.Lights.Count);
             Assert.Collection(
@@ -110,9 +110,9 @@ public sealed class DxfLightImportTests
             Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage);
             Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityType == "LIGHT");
             Assert.Equal(2, outcome.Scene!.Lighting.Lights.Count);
-            Assert.Equal(new Vector3(10f, 22f, 0f), outcome.Scene.Lighting.Lights[0].Position);
-            Assert.Equal(new Vector3(0f, 22f, 0f), outcome.Scene.Lighting.Lights[1].Position);
-            Assert.Equal(new Vector3(10f, 22f, -0.5f), outcome.Scene.Lighting.Lights[0].Target);
+            Assert.Equal(new CadViewer3D.Mathematics.Vec3(10f, 22f, 0f), outcome.Scene.Lighting.Lights[0].Position);
+            Assert.Equal(new CadViewer3D.Mathematics.Vec3(0f, 22f, 0f), outcome.Scene.Lighting.Lights[1].Position);
+            Assert.Equal(new CadViewer3D.Mathematics.Vec3(10f, 22f, -0.5f), outcome.Scene.Lighting.Lights[0].Target);
             outcome.Scene.Dispose();
         }
         finally

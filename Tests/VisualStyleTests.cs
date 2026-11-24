@@ -30,10 +30,10 @@ public sealed class VisualStyleTests
     [Fact]
     public void FaceAndEdgePassesAcceptTheirTwoDWireframeBatches()
     {
-        var face = CreateBatch(PrimitiveType.Triangles);
-        var nativeLine = CreateBatch(PrimitiveType.Lines);
-        var nativePoint = CreateBatch(PrimitiveType.Points);
-        var meshEdge = CreateBatch(PrimitiveType.Lines, DrawBatchKind.MeshEdges);
+        var face = CreateBatch(GeometryPrimitive.Triangles);
+        var nativeLine = CreateBatch(GeometryPrimitive.Lines);
+        var nativePoint = CreateBatch(GeometryPrimitive.Points);
+        var meshEdge = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges);
 
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(face));
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(nativeLine));
@@ -49,9 +49,9 @@ public sealed class VisualStyleTests
         {
             ExcludeFace3DFill = !descriptor.ShowFace3DFill
         };
-        var face3DFill = CreateBatch(PrimitiveType.Triangles, isFace3DFill: true);
-        var ordinaryFace = CreateBatch(PrimitiveType.Triangles);
-        var face3DEdge = CreateBatch(PrimitiveType.Lines);
+        var face3DFill = CreateBatch(GeometryPrimitive.Triangles, isFace3DFill: true);
+        var ordinaryFace = CreateBatch(GeometryPrimitive.Triangles);
+        var face3DEdge = CreateBatch(GeometryPrimitive.Lines);
 
         Assert.False(filter.Accepts(face3DFill));
         Assert.True(filter.Accepts(ordinaryFace));
@@ -62,8 +62,8 @@ public sealed class VisualStyleTests
     [Fact]
     public void WipeoutMeshesAreExcludedFromNormalPassesAndSelectedForMaskPass()
     {
-        var wipeout = CreateBatch(PrimitiveType.Triangles, isWipeout: true);
-        var ordinaryFace = CreateBatch(PrimitiveType.Triangles);
+        var wipeout = CreateBatch(GeometryPrimitive.Triangles, isWipeout: true);
+        var ordinaryFace = CreateBatch(GeometryPrimitive.Triangles);
 
         Assert.False(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(wipeout));
         Assert.False(Scene.SceneDrawFilter.SolidFacesOnly.Accepts(wipeout));
@@ -141,7 +141,7 @@ public sealed class VisualStyleTests
     }
 
     private static ChunkDrawBatch CreateBatch(
-        PrimitiveType primitiveType,
+        GeometryPrimitive primitiveType,
         DrawBatchKind kind = DrawBatchKind.Geometry,
         bool isWipeout = false,
         bool isFace3DFill = false) => new()

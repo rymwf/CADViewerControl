@@ -1,5 +1,3 @@
-using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using System.Runtime.CompilerServices;
 
 using CadViewer3D.Mathematics;
@@ -25,7 +23,7 @@ namespace CadViewer3D.Scene
 
     internal readonly struct FrustumPlane
     {
-        private readonly Vector3 normal;
+        private readonly Vec3 normal;
         private readonly float distance;
         private readonly bool isFinite;
 
@@ -34,22 +32,22 @@ namespace CadViewer3D.Scene
             var length = MathF.Sqrt(x * x + y * y + z * z);
             if (!float.IsFinite(length) || length <= 1e-20f)
             {
-                normal = Vector3.Zero;
+                normal = Vec3.Zero;
                 this.distance = 0;
                 isFinite = false;
                 return;
             }
-            normal = new Vector3(x, y, z) / length;
+            normal = new Vec3(x, y, z) / length;
             this.distance = distance / length;
             isFinite = float.IsFinite(normal.X) && float.IsFinite(normal.Y) && float.IsFinite(normal.Z) && float.IsFinite(this.distance);
         }
 
         internal bool IsFinite => isFinite;
 
-        internal bool ClipLine(Vector3 origin, Vector3 direction, ref double low, ref double high)
+        internal bool ClipLine(Vec3 origin, Vec3 direction, ref double low, ref double high)
         {
-            var value = Vector3.Dot(normal, origin) + distance;
-            var slope = Vector3.Dot(normal, direction);
+            var value = Vec3.Dot(normal, origin) + distance;
+            var slope = Vec3.Dot(normal, direction);
             var scale = MathF.Abs(value) + MathF.Abs(slope) + 1f;
             if (!float.IsFinite(value) || !float.IsFinite(slope))
                 return false;
@@ -69,11 +67,11 @@ namespace CadViewer3D.Scene
 
         internal bool Intersects(AABB bounds)
         {
-            var positive = new Vector3(
+            var positive = new Vec3(
                 normal.X >= 0 ? bounds.Max.X : bounds.Min.X,
                 normal.Y >= 0 ? bounds.Max.Y : bounds.Min.Y,
                 normal.Z >= 0 ? bounds.Max.Z : bounds.Min.Z);
-            var signedDistance = Vector3.Dot(normal, positive) + distance;
+            var signedDistance = Vec3.Dot(normal, positive) + distance;
             var scale = MathF.Abs(normal.X * positive.X) + MathF.Abs(normal.Y * positive.Y) +
                         MathF.Abs(normal.Z * positive.Z) + MathF.Abs(distance) + 1;
             return signedDistance >= -1e-6f * scale;
@@ -90,7 +88,7 @@ namespace CadViewer3D.Scene
         private readonly FrustumPlane far;
         private readonly bool isValid;
 
-        internal ViewFrustum(Matrix4 viewProjection)
+        internal ViewFrustum(Mat4 viewProjection)
         {
             // Camera matrices use row-vector storage; these are the clip-space columns used by the shaders.
             left = new FrustumPlane(viewProjection.M11 + viewProjection.M14, viewProjection.M21 + viewProjection.M24,
@@ -112,11 +110,11 @@ namespace CadViewer3D.Scene
 
         /// <summary>Clips a ray or line to the six finite view planes.</summary>
         internal bool ClipLine(
-            Vector3 origin,
-            Vector3 direction,
+            Vec3 origin,
+            Vec3 direction,
             bool bothDirections,
-            out Vector3 start,
-            out Vector3 end)
+            out Vec3 start,
+            out Vec3 end)
         {
             start = end = default;
             if (!IsValid ||
@@ -190,7 +188,7 @@ namespace CadViewer3D.Scene
 
     internal readonly record struct DrawBatchKey(
         GeometryRenderKey RenderKey,
-        PrimitiveType PrimitiveType,
+        GeometryPrimitive PrimitiveType,
         bool UsesIndices,
         DrawBatchKind Kind = DrawBatchKind.Geometry);
 
@@ -692,7 +690,7 @@ namespace CadViewer3D.Scene
                             Role = GeometryRenderRole.Standard,
                             PointMarkerStyle = PointMarkerStyle.Native
                         },
-                        PrimitiveType.Lines,
+                        GeometryPrimitive.Lines,
                         true,
                         DrawBatchKind.MeshEdges);
                     edgeCommand = new ChunkDrawElementsCommand
@@ -780,8 +778,8 @@ namespace CadViewer3D.Scene
         }
 
         internal void CollectRayCandidates(
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<AABB, float> toleranceForBounds,
             IReadOnlyList<Layer> currentLayers,
             List<SceneGeometry> output)
@@ -890,7 +888,7 @@ namespace CadViewer3D.Scene
                                 Role = GeometryRenderRole.Standard,
                                 PointMarkerStyle = PointMarkerStyle.Native
                             },
-                            PrimitiveType.Lines,
+                            GeometryPrimitive.Lines,
                             true,
                             DrawBatchKind.MeshEdges))
                         .OrderBy(group => group.Key.RenderKey.LineType);
@@ -947,8 +945,8 @@ namespace CadViewer3D.Scene
 
         private void VisitRay(
             int nodeIndex,
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<AABB, float> toleranceForBounds,
             List<SceneGeometry> output)
         {
@@ -969,8 +967,8 @@ namespace CadViewer3D.Scene
 
         private void AddRayCandidate(
             int geometryId,
-            Vector3 rayOrigin,
-            Vector3 rayDirection,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
             Func<AABB, float> toleranceForBounds,
             List<SceneGeometry> output)
         {
@@ -986,14 +984,14 @@ namespace CadViewer3D.Scene
             output.Add(geometry);
         }
 
-        private static bool RayIntersectsBounds(Vector3 origin, Vector3 direction, AABB bounds, float padding)
+        private static bool RayIntersectsBounds(Vec3 origin, Vec3 direction, AABB bounds, float padding)
         {
             if (!HasFiniteBounds(bounds))
                 return true;
 
             padding = float.IsFinite(padding) ? Math.Max(0f, padding) : 0f;
-            var min = bounds.Min - new Vector3(padding);
-            var max = bounds.Max + new Vector3(padding);
+            var min = bounds.Min - new Vec3(padding);
+            var max = bounds.Max + new Vec3(padding);
             var minimumDistance = 0f;
             var maximumDistance = float.PositiveInfinity;
             for (var axis = 0; axis < 3; axis++)

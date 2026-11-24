@@ -14,6 +14,7 @@ using OpenTK.Mathematics;
 
 using OpenTK.Wpf;
 using CadViewer3D.Camera;
+using CadViewer3D.Mathematics;
 using CadViewer3D.Load;
 using CadViewer3D.Render;
 using CadViewer3D.Render.VisualStyles;
@@ -262,8 +263,8 @@ namespace CadViewer3D
 
             AABB aabb = new AABB();
             aabb.Reset();
-            aabb.Merge((1, 1, 1));
-            aabb.Merge((2, 2, 2));
+            aabb.Merge(new Vec3(1, 1, 1));
+            aabb.Merge(new Vec3(2, 2, 2));
 
             Trace.WriteLine($"{aabb.Center()}");
 
@@ -359,7 +360,7 @@ namespace CadViewer3D
                 {
                     mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
                     mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
-                    mainCamera.ParentTransform.Translation = candidateData.AABB.Center();
+                    mainCamera.ParentTransform.Translation = OpenTkAdapter.ToOpenTk(candidateData.AABB.Center());
 
                     var size = candidateData.AABB.Size();
                     var maxSize = Math.Max(size.X, size.Y);
@@ -904,7 +905,7 @@ namespace CadViewer3D
             if (w <= 0)
                 w = 1f;
 
-            mainCamera.ParentTransform.Translation = c;
+            mainCamera.ParentTransform.Translation = OpenTkAdapter.ToOpenTk(c);
             mainCamera.OrthoScale = smax / w * 1.2f;
         }
         public void ZoomIn()
@@ -953,8 +954,8 @@ namespace CadViewer3D
             mainCamera.CreatePickRay((float)pixel.X, (float)pixel.Y, out var origin, out var direction);
             var pixelTolerance = 6f * (float)Math.Max(dpiScale.DpiScaleX, 1.0);
             var picked = testScene.TryPickEntity(
-                origin,
-                direction,
+                OpenTkAdapter.FromOpenTk(origin),
+                OpenTkAdapter.FromOpenTk(direction),
                 distance => mainCamera.IsOrtho
                     ? mainCamera.OrthoScale * pixelTolerance
                     : Math.Max(1e-6f, 2f * Math.Max(distance, 0f) * MathF.Tan(mainCamera.Fovy * MathF.PI / 360f)
@@ -1037,18 +1038,18 @@ namespace CadViewer3D
 
         private static SceneType CreateSelectionOutline(ViewerEntityBounds bounds)
         {
-            var minimum = new Vector3(bounds.MinX, bounds.MinY, bounds.MinZ);
-            var maximum = new Vector3(bounds.MaxX, bounds.MaxY, bounds.MaxZ);
+            var minimum = new Vec3(bounds.MinX, bounds.MinY, bounds.MinZ);
+            var maximum = new Vec3(bounds.MaxX, bounds.MaxY, bounds.MaxZ);
             var corners = new[]
             {
-                new Vector3(minimum.X, minimum.Y, minimum.Z),
-                new Vector3(maximum.X, minimum.Y, minimum.Z),
-                new Vector3(maximum.X, maximum.Y, minimum.Z),
-                new Vector3(minimum.X, maximum.Y, minimum.Z),
-                new Vector3(minimum.X, minimum.Y, maximum.Z),
-                new Vector3(maximum.X, minimum.Y, maximum.Z),
-                new Vector3(maximum.X, maximum.Y, maximum.Z),
-                new Vector3(minimum.X, maximum.Y, maximum.Z)
+                new Vec3(minimum.X, minimum.Y, minimum.Z),
+                new Vec3(maximum.X, minimum.Y, minimum.Z),
+                new Vec3(maximum.X, maximum.Y, minimum.Z),
+                new Vec3(minimum.X, maximum.Y, minimum.Z),
+                new Vec3(minimum.X, minimum.Y, maximum.Z),
+                new Vec3(maximum.X, minimum.Y, maximum.Z),
+                new Vec3(maximum.X, maximum.Y, maximum.Z),
+                new Vec3(minimum.X, maximum.Y, maximum.Z)
             };
             var edges = new (int Start, int End)[]
             {
@@ -1059,7 +1060,7 @@ namespace CadViewer3D
             var outline = new SceneType();
             foreach (var (start, end) in edges)
             {
-                SceneType.BuildLine(outline, corners[start], corners[end], new Vector3(1f, 0.82f, 0.12f));
+                SceneType.BuildLine(outline, corners[start], corners[end], new Vec3(1f, 0.82f, 0.12f));
                 var instance = outline.InstanceAttributes[^1];
                 instance.LineWidth = 2.5f;
                 outline.InstanceAttributes[^1] = instance;
