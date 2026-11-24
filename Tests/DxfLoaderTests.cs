@@ -142,6 +142,111 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void ToleranceLoadsAsTextGeometry()
+    {
+        var path = Save(document =>
+        {
+            var style = new DimensionStyle("ToleranceDimStyle") { TextHeight = 2.5 };
+            document.DimensionStyles.Add(style);
+            document.Entities.Add(new Tolerance
+            {
+                Text = "%%c0.05",
+                InsertionPoint = new XYZ(5, 5, 0),
+                Direction = XYZ.AxisX,
+                Style = style,
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var toleranceEntity = Assert.Single(scene.Entities, entity => entity.EntityType == "Tolerance");
+            var geometry = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == toleranceEntity.Id) &&
+                    mesh.vertexCount > 0)
+                .ToArray();
+            Assert.NotEmpty(geometry);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void DimensionWithoutBlockRendersTextAndReportsStyleDegraded()
+    {
+        var path = Save(document =>
+        {
+            var emptyBlock = new DxfTestBlock("EmptyDimensionBlock");
+            document.BlockRecords.Add(emptyBlock);
+            var dimension = new DxfTestAlignedDimension(new XY(0, 0), new XY(10, 0), 2.5)
+            {
+                Text = "10",
+                TextMiddlePoint = new XYZ(5, 2.5, 0),
+            };
+            dimension.Block = emptyBlock;
+            document.Entities.Add(dimension);
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("Dimension block was unavailable", issue.Message, StringComparison.Ordinal);
+            var dimensionEntity = Assert.Single(scene.Entities, entity => entity.EntityType == "DimensionAligned");
+            var geometry = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == dimensionEntity.Id) &&
+                    mesh.vertexCount > 0)
+                .ToArray();
+            Assert.NotEmpty(geometry);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ShapeMissingFileReportsMissingExternalResource()
+    {
+        const string styleName = "MissingShapeShx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle(styleName, "missing_shape_phase.shx");
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        InsertRawShapeEntity(path, styleName, new XYZ(0, 0, 0), 2.5);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.SkippedEntityCount);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.MissingExternalResource);
+            Assert.Contains("SHAPE geometry was omitted", issue.Message, StringComparison.Ordinal);
+            var shapeEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "Shape");
+            Assert.NotNull(shapeEntity.Handle);
+            Assert.Empty(EntityPoints(outcome.Scene, shapeEntity.Handle));
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void DimensionTypeCodeCanFollowItsSubclassMarker()
     {
         var path = Save(document =>
@@ -7406,6 +7511,42 @@ public sealed class DxfLoaderTests
     }
 
     private static string Handle(ulong handle) => handle.ToString("X", CultureInfo.InvariantCulture);
+
+    private static void InsertRawShapeEntity(string path, string styleName, XYZ insertionPoint, double size)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        var entityEnd = -1;
+        for (var index = 0; index + 1 < lines.Count; index++)
+        {
+            if (lines[index].Trim() == "2" && lines[index + 1].Trim() == "ENTITIES" &&
+                index > 0 && lines[index - 1].Trim() == "SECTION")
+            {
+                for (var end = index + 2; end + 1 < lines.Count; end++)
+                {
+                    if (lines[end].Trim() == "0" && lines[end + 1].Trim() == "ENDSEC")
+                    {
+                        entityEnd = end;
+                        break;
+                    }
+                }
+
+                break;
+            }
+        }
+
+        Assert.True(entityEnd >= 0, "The generated DXF should expose an ENTITIES section.");
+
+        var shapeLines = new[]
+        {
+            "  0", "SHAPE", "  5", Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(), "100", "AcDbEntity", "  8", "0", "100", "AcDbShape",
+            " 10", insertionPoint.X.ToString(CultureInfo.InvariantCulture),
+            " 20", insertionPoint.Y.ToString(CultureInfo.InvariantCulture),
+            " 30", insertionPoint.Z.ToString(CultureInfo.InvariantCulture),
+            " 40", size.ToString(CultureInfo.InvariantCulture), "  2", styleName,
+        };
+        lines.InsertRange(entityEnd, shapeLines);
+        File.WriteAllLines(path, lines);
+    }
 
     private static string Save(Action<CadDocument> configure)
     {

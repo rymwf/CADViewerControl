@@ -40,7 +40,7 @@ namespace CadViewer3D.Load
             AddEntity(scene, entity, sourceEntity, context);
 
         internal static double MeasureMTextLinePitch(double textHeight, double lineSpacingFactor) =>
-            TextEntityConverter.MeasureMTextLinePitch(textHeight, lineSpacingFactor);
+            MTextEntityConverter.MeasureMTextLinePitch(textHeight, lineSpacingFactor);
 
         /// <summary>
         /// Parses and converts a DXF on the calling thread. Cooperative cancellation is checked

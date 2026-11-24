@@ -155,7 +155,7 @@ flowchart TD
 | `Host/CADViewerControl.cs` | `LoadDxf` / `LoadDxfAsync` / `ApplyLoadOutcome` |
 | `Load/DXFLoader.cs` | 加载编排、AddEntity 包装、Registry 调度、灯光/无限线收尾 |
 | `Load/Conversion/EntityConverterRegistry.cs` | 实体族 Converter 注册 |
-| `Load/Conversion/Converters/*` | Mesh/Curve/Text/Block/Infinite 转换 |
+| `Load/Conversion/Converters/*` | Mesh/Curve/Text 族（TEXT/MTEXT/Dimension/Shape·Tolerance）/Block/Infinite 转换 |
 | `Load/Conversion/StyleResolver.cs` / `GeometryWriter.cs` / `LinetypeApplier.cs` | 共享样式/几何/线型 |
 | `Load/Conversion/BlockInstancing.cs` / `HatchConversion.cs` / `XClipConversion.cs` | 块实例化、Hatch、XClip |
 | `Load/DxfLoadResult.cs` | 状态、Issue、Profile、Outcome |

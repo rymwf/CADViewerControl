@@ -8,6 +8,9 @@ namespace CadViewer3D.Load
         internal static EntityConverterRegistry Default { get; } = new(
             new MeshEntityConverter(),
             new TextEntityConverter(),
+            new MTextEntityConverter(),
+            new DimensionEntityConverter(),
+            new ShapeEntityConverter(),
             new CurveEntityConverter(),
             new InfiniteLineConverter(),
             new BlockEntityConverter());
