@@ -2,7 +2,7 @@
 
 可嵌入的 WPF DXF 浏览控件：解析 AutoCAD 2000–2018 图纸，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
 
-目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；详细 API 备忘见 [CADViewer.md](CADViewer.md)。
+目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；详细 API 备忘见 [docs/CADViewer.md](docs/CADViewer.md)。
 
 ## 特性
 
@@ -66,7 +66,7 @@ if (result.Status != DxfLoadStatus.Success)
 }
 ```
 
-常用 API：`ShowAllLayers` / `SetLayerVisibility`、`SelectEntity` / `SelectionChanged`、`CenterAndFitContent`、`ResetView`、`ZoomIn` / `ZoomOut`、`ToggleProjection`。完整列表见 [CADViewer.md](CADViewer.md)。
+常用 API：`ShowAllLayers` / `SetLayerVisibility`、`SelectEntity` / `SelectionChanged`、`CenterAndFitContent`、`ResetView`、`ZoomIn` / `ZoomOut`、`ToggleProjection`。完整列表见 [docs/CADViewer.md](docs/CADViewer.md)。
 
 ## 支持的实体
 
@@ -123,18 +123,18 @@ CADViewerControl/     # WPF 控件库（解析、场景、渲染、宿主 API）
 Demo/                 # 示例宿主应用
 Tests/                # 单元 / 集成测试
 ACadSharp/            # submodule：DXF/DWG 解析
-docs/                 # DXF 行为与渲染说明
-CADViewer.md          # 公开 API 备忘
+docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [CADViewer.md](CADViewer.md) | 公开 API、线程模型、加载流程 |
+| [docs/CADViewer.md](docs/CADViewer.md) | 公开 API、线程模型、加载流程 |
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
+| [docs/render-fps-optimizations.md](docs/render-fps-optimizations.md) | 渲染帧率优化 |
 
 显示行为以 **AutoCAD** 为对照标准；未经验证的行为会在文档或加载诊断中标明。
 

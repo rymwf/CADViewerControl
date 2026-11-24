@@ -255,6 +255,10 @@ Realistic 使用 DXF 实体/图层材质的漫反射颜色、diffuse map、材�
 
 ## 优化线路
 
+帧率相关的已落地手段（线网合并、空间索引、MultiDraw、有序 2D 预计算与缓存、WideLine LOD 等）见 [render-fps-optimizations.md](render-fps-optimizations.md)。
+
+产品向后续想法（未实现）：
+
 - 坐标轴无限延伸而不是固定长度
 - 首次加载完成或更新后触发`CenterAndFitContent`方法
 - 切换维度时不要重置视图，或者永远都是三维
