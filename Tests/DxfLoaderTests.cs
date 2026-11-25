@@ -6,6 +6,7 @@ using System.Threading;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
+using ACadSharp.Objects;
 using ACadSharp.Tables;
 using ACadSharp.Types.Units;
 using ACadSharp.XData;
@@ -3620,7 +3621,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void WipeoutTriangulatesClockwiseBoundaryAndReportsMaskingLimitations()
+    public void WipeoutTriangulatesClockwiseBoundaryAndDrawsStandardFrameByDefault()
     {
         var boundary = new ClippingBoundary(new[]
         {
@@ -3653,7 +3654,16 @@ public sealed class DxfLoaderTests
             }
             Assert.Equal(100, area);
             Assert.True(outcome.Scene.AABB.Size().Z > 0);
-            Assert.Contains(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("WIPEOUT", StringComparison.Ordinal));
+
+            var frame = Assert.Single(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.Standard, frame.RenderState.Role);
+            Assert.False(frame.RenderState.IsWipeout);
+            Assert.True(frame.vertexCount >= 8 && frame.vertexCount % 2 == 0,
+                $"Expected closed wipeout frame segment pairs, found {frame.vertexCount} vertices.");
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.Message.Contains("WIPEOUT", StringComparison.Ordinal));
             outcome.Scene.Dispose();
         }
         finally
@@ -3742,14 +3752,122 @@ public sealed class DxfLoaderTests
             Assert.Equal(runtimeColor, scene.InstanceAttributes[(int)mesh.firstInstance].Color);
             Assert.Empty(CadViewer3D.Render.Passes.WipeoutPass.UpdateWipeoutInstanceColors(scene, runtimeColor));
 
-            Assert.Contains(outcome.Result.Issues, issue =>
-                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
-                issue.Message.Contains("opaque viewport-background mask", StringComparison.Ordinal));
+            Assert.Empty(outcome.Result.Issues);
             scene.Dispose();
         }
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WipeoutHidesFrameWhenWipeoutVariablesDisableDisplay()
+    {
+        var wipeout = new Wipeout(new ClippingBoundary(new[]
+        {
+            new XY(0, 0),
+            new XY(10, 0),
+            new XY(10, 10),
+            new XY(0, 10)
+        }))
+        {
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            InsertPoint = new XYZ(0, 0, 0)
+        };
+        var path = Save(document =>
+        {
+            document.RootDictionary.Add("ACAD_WIPEOUT_VARS", new WipeoutVariables { DisplayImageFrame = false });
+            document.Entities.Add(wipeout);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.IsWipeout);
+            Assert.DoesNotContain(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip);
+            Assert.Empty(outcome.Result.Issues);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WipeoutSkipsMaskFillWhenFillModeIsOffButStillDrawsFrame()
+    {
+        var wipeout = new Wipeout(new ClippingBoundary(new[]
+        {
+            new XY(0, 0),
+            new XY(10, 0),
+            new XY(10, 10),
+            new XY(0, 10)
+        }))
+        {
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            InsertPoint = new XYZ(0, 0, 0)
+        };
+        var path = Save(document =>
+        {
+            document.Header.FillMode = false;
+            document.RootDictionary.Add("ACAD_WIPEOUT_VARS", new WipeoutVariables { DisplayImageFrame = true });
+            document.Entities.Add(wipeout);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.DoesNotContain(
+                outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.RenderState.IsWipeout);
+            var frame = Assert.Single(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.Standard, frame.RenderState.Role);
+            Assert.Empty(outcome.Result.Issues);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WipeoutDoorCorpusKeepsMaskAndNoLongerReportsFrameDegradation()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(2, outcome.Result.Issues.Count);
+            Assert.All(outcome.Result.Issues, issue =>
+                Assert.Equal("MTEXT", issue.EntityType, ignoreCase: true));
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.EntityType.Equals("WIPEOUT", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.IsWipeout);
+            Assert.Contains(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == GeometryPrimitive.Lines &&
+                        !mesh.RenderState.IsWipeout &&
+                        mesh.RenderState.Role == GeometryRenderRole.Standard);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
         }
     }
 

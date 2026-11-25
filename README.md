@@ -98,7 +98,7 @@ if (result.Status != DxfLoadStatus.Success)
 | Tolerance | |
 | Trace | |
 | Underlay（DGN / DWF / PDF） | |
-| Wipeout | |
+| Wipeout（遮罩 + `WIPEOUTVARIABLES` 边框；`$FILLMODE` 控制填充） | ✅ |
 | XLine | |
 
 ## Hatch 图案与渐变

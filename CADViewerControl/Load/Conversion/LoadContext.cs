@@ -41,6 +41,11 @@ namespace CadViewer3D.Load
         internal Dictionary<string, XClipFilter> XClipFilters { get; }
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal bool FillMode { get; set; } = true;
+        /// <summary>
+        /// Whether WIPEOUT frames are drawn. Mirrors <c>WIPEOUTVARIABLES</c> group 70 /
+        /// AutoCAD <c>WIPEOUTFRAME</c> display (1 or 2); default true matches AutoCAD initial value 1.
+        /// </summary>
+        internal bool DisplayWipeoutFrames { get; set; } = true;
         /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
         internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }

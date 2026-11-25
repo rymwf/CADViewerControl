@@ -155,6 +155,7 @@ namespace CadViewer3D.Load
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions);
                 context.FillMode = scene.FillMode;
+                context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -435,6 +436,23 @@ namespace CadViewer3D.Load
                 Viewport => false,
                 _ => false
             };
+        }
+
+        /// <summary>
+        /// Reads AutoCAD WIPEOUTFRAME display from <c>ACAD_WIPEOUT_VARS</c>.
+        /// Missing object defaults to true (AutoCAD initial WIPEOUTFRAME=1).
+        /// Viewer has no plot path, so DXF bool 1 covers both display-and-plot and display-no-plot.
+        /// </summary>
+        private static bool ResolveDisplayWipeoutFrames(CadDocument document)
+        {
+            if (document.RootDictionary != null &&
+                document.RootDictionary.TryGetEntry("ACAD_WIPEOUT_VARS", out WipeoutVariables? variables) &&
+                variables != null)
+            {
+                return variables.DisplayImageFrame;
+            }
+
+            return true;
         }
 
         private static void ConfigureSceneLighting(

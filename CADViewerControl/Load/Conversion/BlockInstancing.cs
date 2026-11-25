@@ -241,6 +241,7 @@ namespace CadViewer3D.Load
                 context.XClipFilters,
                 context.GradientShiftOptions);
             bakeContext.FillMode = context.FillMode;
+            bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.CaptureBlockStyleInheritance = true;
 

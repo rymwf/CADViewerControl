@@ -75,8 +75,8 @@ public sealed class ExampleDxfCorpusTests
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
             ["VP4.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
-            ["wipeout_door.dxf"] = new(DxfLoadStatus.PartialSuccess, 149, 0, 5),
-            ["wipeout_random.dxf"] = new(DxfLoadStatus.PartialSuccess, 31, 0, 1),
+            ["wipeout_door.dxf"] = new(DxfLoadStatus.PartialSuccess, 149, 0, 2),
+            ["wipeout_random.dxf"] = new(DxfLoadStatus.Success, 31, 0, 0),
             ["xclip.dxf"] = new(DxfLoadStatus.Success, 18, 0, 0)
         };
 

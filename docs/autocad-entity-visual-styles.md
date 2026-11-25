@@ -14,6 +14,9 @@
 - [AutoCAD 2026 Help](https://help.autodesk.com/view/ACD/2026/ENU/)：搜索 `About Visual Styles`、`About 3D Visual Styles`、`Visual Styles Manager`、`Visual Style Manager`。
 - 同一帮助站点中的 [DXF Reference](https://help.autodesk.com/view/OARX/2026/ENU/)：搜索 `$FILLMODE`、`SOLID`、`TRACE`、`3DFACE`、`POLYLINE`、`MESH`、`3DSOLID`、`REGION`、`HATCH`、`WIPEOUT`、`IMAGE`、`INSERT`、`TEXT`、`MTEXT` 和 `DIMENSION`。
 - AutoCAD 命令帮助：搜索 `FILLMODE`、`SHADEMODE`、`VSCURRENT`、`VSEDGES`、`VSFACESTYLE`、`VSMATERIALMODE` 和 `VSINTERSECTIONEDGES`。
+- [FILLMODE (System Variable)](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-Core/files/GUID-FC385D70-45AA-4B9A-848A-CA3906C36124.htm)：说明该变量控制 Hatch/填充、二维 `SOLID` 和宽多段线；没有单独说明 `WIPEOUT` 遮罩填充。
+- [About Using Wipeout Objects to Mask Areas of Your Drawing](https://help.autodesk.com/cloudhelp/2022/ENU/AutoCAD-Core/files/GUID-A0A5D592-B961-4FCC-8237-BACA83E72542.htm)：说明 `WIPEOUT` 是以当前背景色遮住底层对象的多边形区域，边框可为编辑显示或为打印隐藏。
+- [Autodesk Support：Objects masked with wipeout do not display in model and paper space but get printed in AutoCAD files](https://www.autodesk.com/fr/support/technical/article/caas/sfdcarticles/sfdcarticles/FRA/Objects-masked-with-wipeout-do-not-display-in-model-and-paper-space-but-get-printed-in-AutoCAD-files.html)：这里的 “masked objects” 指被遮罩的底层图形。案例将 `FILLMODE=0` 列为这些图形屏幕隐藏但打印出现的原因之一，并建议设为 `1`；也列出 WIPEOUT 所在图层不可打印且 `WIPEOUTFRAME=1` 的情况。它讨论的是底层图形的显示/打印差异，不证明 WIPEOUT 遮罩填充本身会随 `FILLMODE=0` 从屏幕消失。
 
 ## 视觉样式的共同规则
 
@@ -77,7 +80,7 @@ AutoCAD 的视觉样式改变的是绘制方式，不会改变 DXF 中的实体�
 | 二维文字：`TEXT`、`MTEXT`、属性、字段 | A | A | A | A | A | 文字保持注释语义和朝向；视觉样式通常不把字形当作模型面进行材质着色。 |
 | 标注和引线：`DIMENSION`、`LEADER`、`MLEADER`、公差 | A | A | A | A | A | 尺寸线、箭头、文字和引线按注释规则绘制；关联的几何对象仍按其自身类别绘制。 |
 | 图案填充：`HATCH`、渐变填充 | A | A | A | A/F（取决于平面、材质和显示设置） | A/F | Hatch 是二维填充对象，不等同于 3D 实体表面；边界与填充可能分别受显示设置影响。 |
-| 遮罩：`WIPEOUT` | A（遮盖其后的二维内容） | A | A | A | A | Wipeout 的主要作用是遮挡后方图形；它不是可用于 3D 光照的实体面。边框是否显示由对象设置控制。 |
+| 遮罩：`WIPEOUT` | A（遮盖其后的二维内容） | A | A | A | A | Wipeout 遮挡后方二维内容，不是可光照实体面。官方支持案例涉及被遮罩的底层图形，而非遮罩填充自身；`FILLMODE` 是否控制屏幕上的 WIPEOUT 填充仍未证实（见下文）。边框显隐读图纸 `ACAD_WIPEOUT_VARS`（`WIPEOUTVARIABLES` 组码 70 / AutoCAD `WIPEOUTFRAME`）；缺省按 `WIPEOUTFRAME=1` 显示边框。本 viewer 无打印路径，故不区分 `WIPEOUTFRAME` 1 与 2。尚未实现：`FRAME` 总开关覆盖；`WIPEOUTFRAME=0` 时选中临时闪框（现用选中 AABB 代替）。边框及当前填充实现有单元与语料覆盖；与 AutoCAD 的屏幕对照尚未完成，不得仅凭测试通过宣称像素级一致。 |
 | 平面面实体：`3DFACE` | L/E；默认不显示 3D 面填充 | E | H | F | F + E | `3DFACE` 是有序顶点定义的平面面；在纯线框样式中应保留边界语义，在着色样式中可作为面参与深度和光照。 |
 | 二维填充实体：`SOLID`、`TRACE` | L/E；`FILLMODE=1` 时显示二维填充 | E；二维填充仍受 `FILLMODE` 控制 | H；二维填充仍受 `FILLMODE` 控制 | F；二维填充仍受 `FILLMODE` 控制 | F + E；二维填充仍受 `FILLMODE` 控制 | 这里的 `SOLID` 是由角点定义的二维填充实体，不等于 `3DSOLID`。`FILLMODE=0` 时不显示二维填充，但保留边界语义；着色样式是否对该面做额外光照取决于视觉样式。 |
 | 网格：`MESH`、Polyface Mesh、Polygon Mesh | E | E | H | F | F + E | 网格的拓扑边和面分别存在；Wireframe/2D Wireframe 显示网格线，着色样式显示面。三角化产生的内部对角线不应被臆造为原始拓扑边。 |
@@ -122,7 +125,7 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 - `TEXT`、`MTEXT`、Dimension、Hatch 和 Wipeout：保持二维/注释语义；是否可见还受其自身几何、图层、透明度和绘制顺序影响。
 - `3DSOLID`、`REGION` 和 `BODY`：如果没有 ACIS 求值能力，只能使用 ACadSharp 提供的代理 shell、mesh 或 wire 数据；这种情况下应记录降级，而不能把代理结果当作完整实体求值结果。
 
-当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE` 和宽多段线；块模板沿用同一图形级设置。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
+当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE` 和宽多段线；块模板沿用同一图形级设置。`WIPEOUT` 遮罩填充也在加载时按该值决定是否生成填充三角形；边框则独立读取 `ACAD_WIPEOUT_VARS` 中 `WIPEOUTVARIABLES` 组码 `70`（缺失时默认显示）。本 viewer 没有打印路径，因此不能覆盖 `WIPEOUTFRAME=1` 与 `2` 的打印差异。Autodesk 的 `FILLMODE` 定义未单独列出 `WIPEOUT`；支持案例中的 “masked objects” 指被遮罩的底层图形，不能据此推断遮罩填充自身受该变量控制。因此，本程序在 `FILLMODE=0` 时隐藏 WIPEOUT 填充是当前实现行为，尚未证实与 AutoCAD 屏幕行为一致；需要 AutoCAD 对照才能定论。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
 
 程序实现与 AutoCAD 仍可能存在差异的区域包括：材质模型、透明物体排序、交叉边、轮廓边、对象启用器代理、自定义对象、外部图像/底图、注释比例和复杂 Hatch 规则。这些区域应通过 AutoCAD 基准文件逐项比对，不能只凭单个截图调整几何或阈值。
 

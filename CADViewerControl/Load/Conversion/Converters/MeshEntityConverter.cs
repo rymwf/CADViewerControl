@@ -346,22 +346,53 @@ namespace CadViewer3D.Load
                 return false;
 
             var layer = GeometryWriter.GetLayer(scene, wipeout.Layer?.Name);
-            var triangulated = TriangulatePolygon(points, new XYZ(0, 0, 1), 0);
             var imageOrigin = wipeout.InsertPoint +
                 wipeout.UVector * 0.5 -
                 wipeout.VVector * 0.5;
             var imageHeight = wipeout.Size.Y;
-            var triangles = triangulated.Select(point =>
+            Vec3 MapBoundaryPoint(XY point)
             {
                 var wcs = imageOrigin +
                     wipeout.UVector * point.X +
                     wipeout.VVector * (imageHeight - point.Y);
                 return DxfCoordinateMap.Map(wcs);
-            }).ToList();
-            var loaded = GeometryWriter.AddTriangles(scene, layer, triangles, wipeout, ViewportBackground.DefaultPackedColor);
-            if (loaded)
-                GeometryWriter.AddIssue(context, wipeout, wipeout, DxfLoadIssueKind.StyleDegraded,
-                    "WIPEOUT is rendered as an opaque viewport-background mask; its DXF frame is not drawn.");
+            }
+
+            var loaded = false;
+            // AutoCAD: FILLMODE=0 suppresses wipeout fill; frames still follow WIPEOUTFRAME.
+            if (scene.FillMode)
+            {
+                // TriangulatePolygon returns clip-space XY in Vec3.X/Y; remap with wipeout U/V.
+                var triangles = TriangulatePolygon(points, new XYZ(0, 0, 1), 0)
+                    .Select(point => MapBoundaryPoint(new XY(point.X, point.Y)))
+                    .ToList();
+                loaded |= GeometryWriter.AddTriangles(
+                    scene,
+                    layer,
+                    triangles,
+                    wipeout,
+                    ViewportBackground.DefaultPackedColor,
+                    generateMeshEdges: false);
+            }
+
+            // AutoCAD WIPEOUTFRAME 1/2: display frame. Role must stay Standard (not Wipeout)
+            // so the outline stays on the native-line path instead of WipeoutPass.
+            if (context.DisplayWipeoutFrames)
+            {
+                var frameSegments = new List<Vec3>(points.Count * 2);
+                for (var index = 0; index < points.Count; index++)
+                {
+                    frameSegments.Add(MapBoundaryPoint(points[index]));
+                    frameSegments.Add(MapBoundaryPoint(points[(index + 1) % points.Count]));
+                }
+                loaded |= GeometryWriter.AddLineSegments(
+                    scene,
+                    layer,
+                    frameSegments,
+                    wipeout,
+                    GeometryRenderRole.Standard);
+            }
+
             return loaded;
         }
 
