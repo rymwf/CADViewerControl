@@ -83,7 +83,7 @@ namespace CadViewer3D.Load
                 if (dxfVersion < ACadVersion.AC1015)
                     return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.");
                 if (dxfVersion > ACadVersion.AC1032)
-                    return Failed(scene, $"DXF version {dxfVersion} is newer than AutoCAD 2018.");
+                    return Failed(scene, $"DXF version {dxfVersion} is newer than the supported AC1032 format.");
 
                 // POINT display is a drawing-wide AutoCAD setting. Keep the raw header
                 // values on the scene so the renderer can resolve the marker in screen space.

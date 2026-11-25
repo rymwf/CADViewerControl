@@ -1,6 +1,8 @@
 # CADViewerControl
 
-可嵌入的 WPF DXF 浏览控件：解析 AutoCAD 2000–2018 图纸，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
+可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为 `AC1015`–`AC1032` 的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
+
+`AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF，导出文件的版本已在上述范围内。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
 目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；详细 API 备忘见 [docs/CADViewer.md](docs/CADViewer.md)。
 
