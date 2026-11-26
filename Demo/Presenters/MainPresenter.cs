@@ -37,6 +37,9 @@ namespace Demo.Presenters
         private string _fileNameText = "未打开文件";
         private string _projectionText = "正交";
         private string _loadStatusText = "就绪";
+        private Visibility _loadProgressVisibility = Visibility.Collapsed;
+        private bool _loadProgressIsIndeterminate = true;
+        private double _loadProgressValue;
         private string _entityStatsText = "图层 — · 实体 —";
         private string _fpsText = "FPS: 0";
         private string _gridSpacingText = string.Empty;
@@ -78,6 +81,8 @@ namespace Demo.Presenters
             EntityTree = new ObservableCollection<EntityLayerNode>();
             _viewer.SelectionChanged += OnViewerSelectionChanged;
             _viewer.ActiveLayoutChanged += OnViewerLayoutChanged;
+            _viewer.LoadProgressChanged += OnViewerLoadProgressChanged;
+            _viewer.LoadCompleted += OnViewerLoadCompleted;
             UpdateProjectionText();
             UpdateGridSpacingText();
         }
@@ -171,6 +176,24 @@ namespace Demo.Presenters
         {
             get => _loadStatusText;
             private set => SetField(ref _loadStatusText, value);
+        }
+
+        public Visibility LoadProgressVisibility
+        {
+            get => _loadProgressVisibility;
+            private set => SetField(ref _loadProgressVisibility, value);
+        }
+
+        public bool LoadProgressIsIndeterminate
+        {
+            get => _loadProgressIsIndeterminate;
+            private set => SetField(ref _loadProgressIsIndeterminate, value);
+        }
+
+        public double LoadProgressValue
+        {
+            get => _loadProgressValue;
+            private set => SetField(ref _loadProgressValue, value);
         }
 
         public string EntityStatsText
@@ -404,16 +427,46 @@ namespace Demo.Presenters
         {
             FileNameText = Path.GetFileName(path);
             WindowTitle = $"DXF 三维查看器 — {FileNameText}";
-            LoadStatusText = "加载中…";
-
-            var result = await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
-            SyncLayoutOptions();
-            _lastSeenLoadResult = result;
-            ApplyLoadResult(result);
+            await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
             _viewer.Focus();
         }
 
         private void OnViewerLayoutChanged(object? sender, EventArgs e) => SyncLayoutOptions();
+
+        private void OnViewerLoadProgressChanged(object? sender, DxfLoadProgressEventArgs e)
+        {
+            FileNameText = Path.GetFileName(e.FilePath);
+            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            LoadProgressVisibility = Visibility.Visible;
+            LoadProgressIsIndeterminate = e.IsIndeterminate;
+            LoadProgressValue = e.Percentage;
+            LoadStatusText = e.Stage switch
+            {
+                DxfLoadProgressStage.ReadingFile => "正在读取 DXF…",
+                DxfLoadProgressStage.ConvertingEntities => e.TotalEntities > 0
+                    ? $"正在转换{GetLoadContextLabel(e.Context)} {e.CurrentEntity:N0}/{e.TotalEntities:N0}"
+                    : $"正在转换{GetLoadContextLabel(e.Context)}…",
+                DxfLoadProgressStage.FinalizingScene => $"正在整理{GetLoadContextLabel(e.Context)}…",
+                DxfLoadProgressStage.UploadingToGpu => "正在上传场景至 GPU…",
+                _ => "正在加载…"
+            };
+        }
+
+        private static string GetLoadContextLabel(string context) =>
+            string.Equals(context, "Model", StringComparison.Ordinal)
+                ? "模型空间"
+                : $"布局 {context}";
+
+        private void OnViewerLoadCompleted(object? sender, DxfLoadCompletedEventArgs e)
+        {
+            _lastSeenLoadResult = e.Result;
+            FileNameText = Path.GetFileName(e.FilePath);
+            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            LoadProgressVisibility = Visibility.Collapsed;
+            LoadProgressIsIndeterminate = false;
+            SyncLayoutOptions();
+            ApplyLoadResult(e.Result);
+        }
 
         private void SyncLayoutOptions()
         {

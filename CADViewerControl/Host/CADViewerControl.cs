@@ -9,6 +9,7 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Threading;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 
@@ -60,6 +61,12 @@ namespace CadViewer3D
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
+
+        /// <summary>Raised on the viewer Dispatcher as the current asynchronous DXF load advances.</summary>
+        public event EventHandler<DxfLoadProgressEventArgs>? LoadProgressChanged;
+
+        /// <summary>Raised on the viewer Dispatcher when an asynchronous DXF load attempt completes.</summary>
+        public event EventHandler<DxfLoadCompletedEventArgs>? LoadCompleted;
 
         /// <summary>Names of the loaded model and paper-space layouts.</summary>
         public IReadOnlyList<string> LayoutNames
@@ -358,9 +365,22 @@ namespace CadViewer3D
 
             LastLoadedPath = path;
             if (!glReady)
-                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
+            {
+                var notInitialized = SetLoadResult(new DxfLoadResult(
+                    DxfLoadStatus.Failed,
+                    errorMessage: "Initialize the control with Init() before loading a DXF file."));
+                LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, notInitialized));
+                return notInitialized;
+            }
 
             var request = loadCoordinator.Begin(cancellationToken);
+            PublishLoadProgress(request, new DxfLoadProgressEventArgs(
+                path,
+                DxfLoadProgressStage.ReadingFile,
+                string.Empty,
+                0,
+                0));
+
             var patternFiles = hatchPatternFiles;
             var shiftOptions = gradientShiftOptions;
 
@@ -368,15 +388,20 @@ namespace CadViewer3D
             try
             {
                 outcome = await Task.Run(
-                    () => DXFLoader.Load(path, request.Token, patternFiles, shiftOptions),
+                    () => DXFLoader.Load(
+                        path,
+                        request.Token,
+                        patternFiles,
+                        shiftOptions,
+                        progress => PublishLoadProgress(request, progress)),
                     request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)
             {
                 if (!loadCoordinator.IsCurrent(request))
                     return LastDxfLoadResult ?? new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
-                loadCoordinator.Complete(request);
-                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+                return CompleteLoadRequest(request, path, cancelled);
             }
 
             if (!loadCoordinator.CanCommit(request))
@@ -386,12 +411,62 @@ namespace CadViewer3D
                     return LastDxfLoadResult
                         ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
 
-                loadCoordinator.Complete(request);
-                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+                return CompleteLoadRequest(request, path, cancelled);
             }
 
+            if (outcome.Scene != null)
+            {
+                PublishLoadProgress(request, new DxfLoadProgressEventArgs(
+                    path,
+                    DxfLoadProgressStage.UploadingToGpu,
+                    string.Empty,
+                    0,
+                    0));
+                if (!loadCoordinator.CanCommit(request))
+                {
+                    DisposeOutcomeScenes(outcome);
+                    if (!loadCoordinator.IsCurrent(request))
+                        return LastDxfLoadResult ?? new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+
+                    var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
+                    return CompleteLoadRequest(request, path, cancelled);
+                }
+            }
+
+            var result = ApplyLoadOutcome(outcome);
+            return CompleteLoadRequest(request, path, result);
+        }
+
+        private void PublishLoadProgress(DxfLoadRequest request, DxfLoadProgressEventArgs progress)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                    return;
+
+                try
+                {
+                    Dispatcher.Invoke(
+                        () => PublishLoadProgress(request, progress),
+                        DispatcherPriority.Background);
+                }
+                catch (InvalidOperationException) when (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                {
+                }
+                return;
+            }
+
+            if (loadCoordinator.CanCommit(request))
+                LoadProgressChanged?.Invoke(this, progress);
+        }
+
+        private DxfLoadResult CompleteLoadRequest(DxfLoadRequest request, string path, DxfLoadResult result)
+        {
             loadCoordinator.Complete(request);
-            return ApplyLoadOutcome(outcome);
+            if (loadCoordinator.IsCurrent(request))
+                LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, result));
+            return result;
         }
 
         private DxfLoadResult ApplyLoadOutcome(DxfLoadOutcome outcome)

@@ -28,6 +28,7 @@ namespace CadViewer3D.Load
         private const int Precision = DxfLoadTessellation.Precision;
         private const double Epsilon = 1e-8;
         private const string BinaryDxfSignature = "AutoCAD Binary DXF\r\n\x1A\0";
+        private const long ProgressIntervalMilliseconds = 100;
 
         internal static bool ConvertNestedEntity(
             SceneGraph scene,
@@ -47,7 +48,8 @@ namespace CadViewer3D.Load
             string file,
             CancellationToken cancellationToken = default,
             IReadOnlyList<string>? hatchPatternFiles = null,
-            HatchGradientShiftOptions? gradientShiftOptions = null)
+            HatchGradientShiftOptions? gradientShiftOptions = null,
+            Action<DxfLoadProgressEventArgs>? progress = null)
         {
             var scene = new SceneGraph();
             var layoutScenes = new List<DxfLayoutSceneData>();
@@ -134,6 +136,8 @@ namespace CadViewer3D.Load
 
                 cancellationToken.ThrowIfCancellationRequested();
 
+                ReportProgress(progress, file, DxfLoadProgressStage.ConvertingEntities, "Model", 0, modelSpaceEntities.Length);
+
                 stageWatch.Restart();
                 foreach (var dxfLayer in document.Layers)
                 {
@@ -161,6 +165,7 @@ namespace CadViewer3D.Load
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
+                var entityProgressWatch = progress == null ? null : Stopwatch.StartNew();
                 for (var drawOrderIndex = 0; drawOrderIndex < modelSpaceEntities.Length; drawOrderIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -189,6 +194,21 @@ namespace CadViewer3D.Load
                     var rootHasFiniteGeometry = scene.Vertices.Count > firstVertex || scene.ImageTextures.Count > firstTexture;
                     for (var i = firstPendingLine; i < context.PendingInfiniteLines.Count; i++)
                         context.PendingInfiniteLines[i].RootHasFiniteGeometry = rootHasFiniteGeometry;
+
+                    var completedEntities = drawOrderIndex + 1;
+                    if (progress != null &&
+                        (completedEntities == modelSpaceEntities.Length ||
+                         entityProgressWatch!.ElapsedMilliseconds >= ProgressIntervalMilliseconds))
+                    {
+                        ReportProgress(
+                            progress,
+                            file,
+                            DxfLoadProgressStage.ConvertingEntities,
+                            "Model",
+                            completedEntities,
+                            modelSpaceEntities.Length);
+                        entityProgressWatch!.Restart();
+                    }
                 }
 
                 // ACadSharp exposes model-space ATTDEF objects through both ModelSpace.Entities and
@@ -201,6 +221,7 @@ namespace CadViewer3D.Load
 
                 // Infinite entities are seeded after finite geometry establishes the initial drawing extent;
                 // their final endpoints are recomputed from the camera frustum during rendering.
+                ReportProgress(progress, file, DxfLoadProgressStage.FinalizingScene, "Model", 0, 0);
                 stageWatch.Restart();
                 scene.UpdateAABB();
                 var unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
@@ -229,7 +250,9 @@ namespace CadViewer3D.Load
                     hatchPatternFiles ?? [],
                     cancellationToken,
                     xclipFilters,
-                    gradientShiftOptions));
+                    gradientShiftOptions,
+                    file,
+                    progress));
 
                 totalWatch.Stop();
                 var meshCount = 0;
@@ -282,7 +305,9 @@ namespace CadViewer3D.Load
             IReadOnlyList<string> hatchPatternFiles,
             CancellationToken cancellationToken,
             Dictionary<string, XClipFilter> xclipFilters,
-            HatchGradientShiftOptions? gradientShiftOptions)
+            HatchGradientShiftOptions? gradientShiftOptions,
+            string file,
+            Action<DxfLoadProgressEventArgs>? progress)
         {
             var result = new List<DxfLayoutSceneData>();
             SceneGraph? pendingPaperScene = null;
@@ -394,6 +419,9 @@ namespace CadViewer3D.Load
                     .Where(entity => entity is not AttributeEntity and not Seqend and not Viewport)
                     .ToArray();
 
+                var layoutName = layout.Name;
+                ReportProgress(progress, file, DxfLoadProgressStage.ConvertingEntities, layoutName, 0, entities.Length);
+                var entityProgressWatch = progress == null ? null : Stopwatch.StartNew();
                 for (var drawOrderIndex = 0; drawOrderIndex < entities.Length; drawOrderIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -410,11 +438,27 @@ namespace CadViewer3D.Load
                     var rootHasFiniteGeometry = paperScene.Vertices.Count > firstVertex || paperScene.ImageTextures.Count > firstTexture;
                     for (var pendingIndex = firstPendingLine; pendingIndex < context.PendingInfiniteLines.Count; pendingIndex++)
                         context.PendingInfiniteLines[pendingIndex].RootHasFiniteGeometry = rootHasFiniteGeometry;
+
+                    var completedEntities = drawOrderIndex + 1;
+                    if (progress != null &&
+                        (completedEntities == entities.Length ||
+                         entityProgressWatch!.ElapsedMilliseconds >= ProgressIntervalMilliseconds))
+                    {
+                        ReportProgress(
+                            progress,
+                            file,
+                            DxfLoadProgressStage.ConvertingEntities,
+                            layoutName,
+                            completedEntities,
+                            entities.Length);
+                        entityProgressWatch!.Restart();
+                    }
                 }
 
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;
                 context.CurrentDrawOrderPath = null;
+                ReportProgress(progress, file, DxfLoadProgressStage.FinalizingScene, layoutName, 0, 0);
                 paperScene.UpdateAABB();
                 ResolvePendingInfiniteLines(paperScene, context);
                 MeshCoalescer.Coalesce(paperScene, cancellationToken: cancellationToken);
@@ -1168,6 +1212,22 @@ namespace CadViewer3D.Load
             low = Math.Max(low, first);
             high = Math.Min(high, second);
             return low <= high;
+        }
+
+        private static void ReportProgress(
+            Action<DxfLoadProgressEventArgs>? progress,
+            string file,
+            DxfLoadProgressStage stage,
+            string detail,
+            int currentEntity,
+            int totalEntities)
+        {
+            progress?.Invoke(new DxfLoadProgressEventArgs(
+                file,
+                stage,
+                detail,
+                currentEntity,
+                totalEntities));
         }
 
         internal static string? ResolvePath(string baseDirectory, string? path)
