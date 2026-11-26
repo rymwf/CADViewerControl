@@ -73,34 +73,22 @@ if (result.Status != DxfLoadStatus.Success)
 
 ## 支持的实体
 
-| 实体 | 状态 |
+以下是当前有几何转换实现的主要实体类型；这表示加载器覆盖了相应实体分支，不代表该实体的所有 DXF 特性都完整呈现，也不代表已逐项与 AutoCAD 完成一致性验证。
+
+| 类别 | 实体 |
 | --- | --- |
-| 3dFace | |
-| Arc | ✅ |
-| Circle | ✅ |
-| Dimensions（对齐、线性、径向、直径、三点角、两边角、弧长、坐标） | ✅ |
-| Ellipse | ✅ |
-| Hatch（实体填充、线型图案、半球/倒半球渐变） | ✅ |
-| Image | |
-| Insert（块参照与属性；不支持动态块） | ✅ |
-| Leader / Multileader（路径、dogleg、默认箭头、内嵌 MTEXT） | ✅ |
-| Line | ✅ |
-| LwPolyline | |
-| Mesh | |
-| MLine | |
-| MText | 划掉 / 未完成 |
-| Point（`$PDMODE` / `$PDSIZE`） | ✅ |
-| Polyline（2D/3D、多面网格、多边形网格） | |
-| Ray | |
-| Shape | |
-| Solid | |
-| Spline | 划掉 / 未完成 |
-| Text | ✅ |
-| Tolerance | |
-| Trace | |
-| Underlay（DGN / DWF / PDF） | |
-| Wipeout（遮罩 + `WIPEOUTVARIABLES` 边框；`$FILLMODE` 控制填充） | ✅ |
-| XLine | |
+| 基础几何 | `3DFACE`、`ARC`、`CIRCLE`、`ELLIPSE`、`LINE`、`LWPOLYLINE`、`MLINE`、`MESH`、`POINT`、`POLYLINE`（2D/3D、多面网格、多边形网格）、`RAY`、`SOLID`、`SPLINE`、`XLINE` |
+| ACIS/曲面模型 | `3DSOLID`、`REGION`、`BODY` 等（仅显示可用代理面/边；不计算精确 ACIS 曲面和材质） |
+| 文字与标注 | `TEXT`、`MTEXT`、`DIMENSION`（对齐、线性、径向、直径、三点角、两边角、弧长、坐标）、`LEADER`、`MULTILEADER`、`TOLERANCE` |
+| 块与填充 | `INSERT`、`HATCH`、`WIPEOUT` |
+| 外部资源 | `IMAGE`；`PDF UNDERLAY`（仅显示裁剪边界，不渲染 PDF 内容） |
+
+支持边界：
+
+- `INSERT` 支持普通块参照，不支持动态块；`IMAGE` 需要可读取的外部图像文件，资源缺失时只显示位置轮廓。
+- `MTEXT` 的部分内嵌格式和分栏排版会近似处理；`MULTILEADER` 的自定义箭头块不渲染。
+- `HATCH` 图案与渐变的具体覆盖范围见下节；`DIMENSION` 缺少尺寸块时会降级为仅显示文字。
+- 未覆盖或未能转换的实体会写入 `DxfLoadResult.Issues`；请区分 `UnsupportedEntity`、`StyleDegraded` 和 `MissingExternalResource`，不要仅凭实体类型判断单张图纸的最终显示结果。
 
 ## Hatch 图案与渐变
 
