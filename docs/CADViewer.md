@@ -31,6 +31,9 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 | 方法名 | 参数 | 描述 |
 | --- | --- | --- |
 | LoadDxf / LoadDxfAsync | `string path[, CancellationToken]` | 加载 DXF 并返回加载诊断 |
+| LayoutNames / ActiveLayoutName | 只读属性 | 查询可用布局与当前布局；始终包含 `Model` |
+| SetActiveLayout | `string name` | 切换到模型空间或已加载的纸空间布局；未知名称返回 `false` |
+| ActiveLayoutChanged | 事件 | 加载图纸或切换布局后触发 |
 | ShowAllLayers / HideAllLayers | `无` | 显示或隐藏所有图层 |
 | GetLayerCount / GetLayerName | `int index`（仅 GetLayerName） | 查询图层列表 |
 | SetLayerVisibility / GetLayerVisibility | `string layerName[, bool isVisible]` | 设置或查询图层可见性 |
@@ -45,6 +48,12 @@ WPF 宿主引用示例：`clr-namespace:CadViewer3D;assembly=CADViewerControl`
 | RemoveLayer | `string layerName` | 从当前场景移除图层 |
 
 不存在的旧备忘方法 `GetLayerContent` 与 `SetLayerContent` 不属于当前公开 API。
+
+### 纸空间布局与 VIEWPORT
+
+加载时保留模型空间为默认显示；`LayoutNames` 提供 `Model` 与已加载的纸空间布局，宿主可通过 `SetActiveLayout` 切换。纸空间实体按纸空间坐标绘制，活动矩形模型视口使用其目标点、DCS 视图中心、视向、扭转角、视高、渲染模式和冻结图层绘制模型空间。Demo 提供布局选择框；双击矩形视口进入临时模型导航，按 `Esc` 返回纸空间布局。
+
+当前为基础支持，尚未与 AutoCAD 运行时对照验证。非矩形视口边界按矩形范围显示；透视视口以视高近似推导视场角，未映射镜头长度；前/后裁剪面未应用。若模型包含 `RAY` / `XLINE`，布局视口会通过 `DxfLoadResult.Issues` 报告当前共享裁剪几何尚未按视口重算。此功能的显示一致性不代表与 AutoCAD 完全一致。
 
 视口中的左键按下并释放位移不超过 4 DIP 时按拾取处理；中键拖动平移视图。透视模式下，左键拖动旋转，右键拖动也可平移。拾取按相机射线选择最近的可见实体，选中实体会显示边界框描边并触发 `SelectionChanged`；点击空白清除选择。`SelectedEntity` 与 `GetEntityDetails` 返回当前加载场景的不可变快照。属性快照包含句柄、实体类型、图层、有效几何边界框和常见类型专属属性；未转换的实体仍可显示来源属性，但不可被视口拾取。控件 API 更新选择只改变选择状态，宿主可自行决定是否移动相机。
 

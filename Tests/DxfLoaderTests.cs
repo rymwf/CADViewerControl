@@ -893,10 +893,199 @@ public sealed class DxfLoaderTests
             Assert.Equal(0, outcome.Result.SkippedEntityCount);
             Assert.Equal(new Vec3(0, 0, 0), outcome.Scene!.AABB.Min);
             Assert.Equal(new Vec3(10, 0, 0), outcome.Scene.AABB.Max);
+            var layout = Assert.Single(outcome.Layouts!);
+            Assert.Single(layout.PaperScene.EntityMappings);
             outcome.Scene.Dispose();
+            foreach (var paperLayout in outcome.Layouts!)
+            {
+                paperLayout.PaperScene.Dispose();
+                paperLayout.ViewportBorderScene.Dispose();
+            }
         }
         finally
         {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PaperLayoutLoadsPaperEntitiesAndActiveModelViewportsSeparately()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+            document.PaperSpace.Entities.Add(new Line(new XYZ(100, 100, 0), new XYZ(120, 100, 0)));
+            var activeViewport = new Viewport
+            {
+                Center = new XYZ(50, 40, 0),
+                Width = 80,
+                Height = 60,
+                ViewCenter = new XY(2, 3),
+                ViewHeight = 120,
+                ViewTarget = new XYZ(10, 20, 30),
+                ViewDirection = XYZ.AxisZ
+            };
+            activeViewport.FrozenLayers.Add(document.Layers["0"]);
+            document.PaperSpace.Layout.AddViewport(activeViewport);
+            document.PaperSpace.Layout.AddViewport(new Viewport
+            {
+                Status = ViewportStatusFlags.ViewportOff,
+                Center = new XYZ(250, 40, 0),
+                Width = 80,
+                Height = 60,
+                ViewHeight = 120
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var layout = Assert.Single(outcome.Layouts!);
+            var viewport = Assert.Single(layout.Viewports);
+
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Single(outcome.Scene!.EntityMappings);
+            Assert.Single(layout.PaperScene.EntityMappings);
+            Assert.Equal(50, viewport.CenterX);
+            Assert.Equal(120, viewport.ViewHeight);
+            Assert.Equal(10, viewport.TargetX);
+            Assert.Equal(30, viewport.TargetZ);
+            Assert.Contains("0", viewport.FrozenLayers);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PaperViewportActiveStatusIsReadAndInactiveViewportsAreSkipped()
+    {
+        var path = Save(document =>
+        {
+            document.PaperSpace.Layout.AddViewport(new Viewport
+            {
+                ActiveStatus = 0,
+                Center = new XYZ(50, 40, 0),
+                Width = 80,
+                Height = 60,
+                ViewHeight = 120,
+                ViewTarget = XYZ.Zero,
+                ViewDirection = XYZ.AxisZ
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var parsedDocument = DxfReader.Read(path);
+            var parsedViewport = Assert.Single(parsedDocument.PaperSpace.Viewports, viewport => !viewport.RepresentsPaper);
+            Assert.Equal(0, parsedViewport.ActiveStatus);
+
+            outcome = DXFLoader.Load(path);
+            Assert.Empty(outcome.Layouts!);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PaperLayoutsAreReturnedInTabOrder()
+    {
+        var path = Save(document =>
+        {
+            document.PaperSpace.Layout.TabOrder = 10;
+            document.PaperSpace.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+
+            var earlierLayout = new ACadSharp.Objects.Layout("Earlier") { TabOrder = 2 };
+            document.Layouts.Add(earlierLayout);
+            earlierLayout.AssociatedBlock.Entities.Add(new Line(new XYZ(20, 0, 0), new XYZ(30, 0, 0)));
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.Equal(new[] { "Earlier", "Layout1" }, outcome.Layouts!.Select(layout => layout.Name));
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PaperSpaceNestedBlockGeometryLoadsIntoItsOwnScene()
+    {
+        var innerBlock = new DxfTestBlock("PaperInnerBlock");
+        innerBlock.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+        var outerBlock = new DxfTestBlock("PaperOuterBlock");
+        outerBlock.Entities.Add(new DxfTestInsert(innerBlock, new XYZ(5, 0, 0)));
+        var path = Save(document =>
+        {
+            document.BlockRecords.Add(innerBlock);
+            document.BlockRecords.Add(outerBlock);
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(20, 0, 0)));
+            document.PaperSpace.Entities.Add(new DxfTestInsert(outerBlock, new XYZ(100, 100, 0)));
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var layout = Assert.Single(outcome.Layouts!);
+
+            Assert.Single(outcome.Scene!.EntityMappings);
+            Assert.Single(layout.PaperScene.EntityMappings);
+            Assert.NotEmpty(layout.PaperScene.Layers.SelectMany(layer => layer.Drawables));
+            Assert.NotEmpty(outcome.Scene.Layers.SelectMany(layer => layer.Drawables));
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void NonRectangularViewportClippingProducesADegradationIssue()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+            document.PaperSpace.Layout.AddViewport(new Viewport
+            {
+                Center = new XYZ(50, 40, 0),
+                Width = 80,
+                Height = 60,
+                ViewHeight = 120,
+                ViewTarget = XYZ.Zero,
+                ViewDirection = XYZ.AxisZ,
+                Status = ViewportStatusFlags.NonRectangularClipping
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.EntityType == "VIEWPORT" && issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("non-rectangular", StringComparison.OrdinalIgnoreCase));
+            Assert.Single(Assert.Single(outcome.Layouts!).Viewports);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
             File.Delete(path);
         }
     }
@@ -7674,6 +7863,16 @@ public sealed class DxfLoaderTests
         };
         lines.InsertRange(entityEnd, shapeLines);
         File.WriteAllLines(path, lines);
+    }
+
+    private static void DisposeDxfLoadOutcome(DxfLoadOutcome? outcome)
+    {
+        outcome?.Scene?.Dispose();
+        foreach (var layout in outcome?.Layouts ?? [])
+        {
+            layout.PaperScene.Dispose();
+            layout.ViewportBorderScene.Dispose();
+        }
     }
 
     private static string Save(Action<CadDocument> configure)

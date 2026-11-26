@@ -108,5 +108,6 @@ namespace CadViewer3D.Load
     internal sealed record DxfLoadOutcome(
         CadViewer3D.Scene.Scene? Scene,
         DxfLoadResult Result,
-        DxfLoadProfile? Profile = null);
+        DxfLoadProfile? Profile = null,
+        IReadOnlyList<DxfLayoutSceneData>? Layouts = null);
 }

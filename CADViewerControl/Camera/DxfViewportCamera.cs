@@ -1,0 +1,126 @@
+using System.Drawing;
+using OpenTK.Mathematics;
+using CadViewer3D.Load;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
+using CadViewer3D.Scene;
+
+namespace CadViewer3D.Camera
+{
+    internal static class DxfViewportCamera
+    {
+        internal static void Configure(
+            Camera camera,
+            DxfViewportData viewport,
+            int width,
+            int height)
+        {
+            var view = CreateView(viewport);
+            var direction = Vector3.Normalize(view.Eye - view.Target);
+            var right = Vector3.Normalize(Vector3.Cross(view.Up, direction));
+            var up = Vector3.Normalize(Vector3.Cross(direction, right));
+            var rotation = Quaternion.FromMatrix(new Matrix3(
+                right.X, up.X, direction.X,
+                right.Y, up.Y, direction.Y,
+                right.Z, up.Z, direction.Z));
+
+            camera.ParentTransform = new Transform
+            {
+                Scale = Vector3.One,
+                Rotation = rotation,
+                Translation = view.Target
+            };
+            camera.LocalTransform = Transform.Identity;
+            camera.LocalTransform.Translation = (0f, 0f, (view.Eye - view.Target).Length);
+            camera.Width = Math.Max(width, 1);
+            camera.Height = Math.Max(height, 1);
+            camera.IsOrtho = !viewport.IsPerspective;
+            camera.OrthoScale = Math.Max(viewport.ViewHeight / camera.Height, 1e-6f);
+            camera.Fovy = view.FieldOfViewDegrees;
+            camera.ZNear = 0.01f;
+            camera.ZFar = 1_000_000f;
+        }
+
+        internal static DxfView CreateView(DxfViewportData viewport)
+        {
+            var direction = new Vector3(viewport.DirectionX, viewport.DirectionY, viewport.DirectionZ);
+            if (!IsFinite(direction) || direction.LengthSquared < 1e-12f)
+                direction = Vector3.UnitZ;
+            direction = Vector3.Normalize(direction);
+
+            var referenceUp = Math.Abs(Vector3.Dot(direction, Vector3.UnitZ)) > 0.999f
+                ? Vector3.UnitY
+                : Vector3.UnitZ;
+            var right = Vector3.Normalize(Vector3.Cross(referenceUp, direction));
+            var up = Vector3.Normalize(Vector3.Cross(direction, right));
+            var twist = Quaternion.FromAxisAngle(direction, viewport.TwistAngle);
+            right = Vector3.Transform(right, twist);
+            up = Vector3.Transform(up, twist);
+
+            var target = new Vector3(viewport.TargetX, viewport.TargetY, viewport.TargetZ) +
+                         right * viewport.ViewCenterX + up * viewport.ViewCenterY;
+            var eyeDistance = viewport.IsPerspective
+                ? Math.Max(viewport.ViewHeight, 1f)
+                : Math.Max(viewport.ViewHeight * 10f, 1000f);
+            var eye = target + direction * eyeDistance;
+            var fieldOfView = viewport.IsPerspective
+                ? 2f * MathF.Atan(viewport.ViewHeight / (2f * eyeDistance)) * 180f / MathF.PI
+                : 60f;
+
+            return new DxfView(eye, target, up, fieldOfView);
+        }
+
+        internal static void ConfigurePaper(Camera camera, AABB bounds, int width, int height)
+        {
+            var safeWidth = Math.Max(width, 1);
+            var safeHeight = Math.Max(height, 1);
+            var sceneCenter = bounds.IsValid ? bounds.Center() : Vec3.Zero;
+            var sceneSize = bounds.IsValid ? bounds.Size() : new Vec3(297f, 210f, 0f);
+            var center = new Vector3(sceneCenter.X, sceneCenter.Y, sceneCenter.Z);
+            var size = new Vector3(sceneSize.X, sceneSize.Y, sceneSize.Z);
+            var worldHeight = Math.Max(size.Y, size.X * safeHeight / safeWidth);
+            camera.ParentTransform = Transform.Identity;
+            camera.LocalTransform = Transform.Identity;
+            camera.LocalTransform.Translation = (center.X, center.Y, 1000f);
+            camera.Width = safeWidth;
+            camera.Height = safeHeight;
+            camera.IsOrtho = true;
+            camera.OrthoScale = Math.Max(worldHeight * 1.05f / safeHeight, 1e-6f);
+            camera.ZNear = 0.01f;
+            camera.ZFar = 1_000_000f;
+        }
+
+        internal static VisualStyle ToVisualStyle(ACadSharp.RenderMode mode) => mode switch
+        {
+            ACadSharp.RenderMode.HiddenLine => VisualStyle.Hidden,
+            ACadSharp.RenderMode.FlatShaded or ACadSharp.RenderMode.GouraudShaded => VisualStyle.Shaded,
+            ACadSharp.RenderMode.FlatShadedWithWireframe or ACadSharp.RenderMode.GouraudShadedWithWireframe => VisualStyle.ShadedWithEdges,
+            _ => VisualStyle.TwoDWireframe
+        };
+
+        internal static bool TryMapScreenPixelToViewport(
+            Rectangle viewport,
+            int framebufferHeight,
+            float screenX,
+            float screenY,
+            out Vector2 viewportPixel)
+        {
+            var screenTop = framebufferHeight - viewport.Bottom;
+            var screenBottom = framebufferHeight - viewport.Top;
+            if (screenX < viewport.Left || screenX >= viewport.Right ||
+                screenY < screenTop || screenY >= screenBottom)
+            {
+                viewportPixel = default;
+                return false;
+            }
+
+            viewportPixel = new Vector2(screenX - viewport.Left, screenY - screenTop);
+            return true;
+        }
+
+        private static bool IsFinite(Vector3 value) =>
+            float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+        internal readonly record struct DxfView(Vector3 Eye, Vector3 Target, Vector3 Up, float FieldOfViewDegrees);
+    }
+}

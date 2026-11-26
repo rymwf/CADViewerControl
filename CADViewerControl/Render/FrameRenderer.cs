@@ -1,4 +1,5 @@
 using OpenTK.Graphics.OpenGL;
+using System.Drawing;
 using CadViewer3D.Camera;
 using CadViewer3D.Render.Passes;
 using CadViewer3D.Render.VisualStyles;
@@ -21,15 +22,32 @@ namespace CadViewer3D.Render
             RenderScene? selectionScene = null,
             CameraType? compassCamera = null,
             float dpiScaleX = 1f,
-            float dpiScaleY = 1f)
+            float dpiScaleY = 1f,
+            Rectangle? targetViewport = null,
+            Rectangle? scissorRectangle = null,
+            bool clear = true,
+            bool updateInfiniteLines = true)
         {
+            if (targetViewport is Rectangle viewport)
+            {
+                GL.Enable(EnableCap.ScissorTest);
+                var scissor = scissorRectangle ?? viewport;
+                GL.Scissor(scissor.X, scissor.Y, scissor.Width, scissor.Height);
+                GL.Viewport(viewport.X, viewport.Y, viewport.Width, viewport.Height);
+            }
+            else
+            {
+                GL.Disable(EnableCap.ScissorTest);
+                GL.Viewport(0, 0, camera.Width, camera.Height);
+            }
+
             GL.ClearColor(
                 backgroundColor.R / 255f,
                 backgroundColor.G / 255f,
                 backgroundColor.B / 255f,
                 1f);
-            GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-            GL.Viewport(0, 0, camera.Width, camera.Height);
+            if (clear)
+                GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
             // Camera input only changes CPU state. Upload once here while this control's
             // OpenGL context is current, before using its frustum and uniform buffer.
@@ -44,7 +62,8 @@ namespace CadViewer3D.Render
             renderer.Pipelines.ApplyDescriptor(descriptor);
 
             var frustum = camera.Frustum;
-            scene.UpdateInfiniteLineGeometry(frustum);
+            if (updateInfiniteLines)
+                scene.UpdateInfiniteLineGeometry(frustum);
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
             if (descriptor.EdgeMode == EdgeMode.HiddenLines)
@@ -83,6 +102,9 @@ namespace CadViewer3D.Render
                 dpiScaleX,
                 dpiScaleY,
                 selectionScene);
+
+            if (targetViewport.HasValue)
+                GL.Disable(EnableCap.ScissorTest);
         }
     }
 }

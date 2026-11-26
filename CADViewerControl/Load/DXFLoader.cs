@@ -50,6 +50,7 @@ namespace CadViewer3D.Load
             HatchGradientShiftOptions? gradientShiftOptions = null)
         {
             var scene = new SceneGraph();
+            var layoutScenes = new List<DxfLayoutSceneData>();
             var issues = new List<DxfLoadIssue>();
             var loadedEntityCount = 0;
             var skippedEntityCount = 0;
@@ -220,6 +221,16 @@ namespace CadViewer3D.Load
                 scene.BuildSpatialIndex();
                 var spatialIndexMilliseconds = stageWatch.ElapsedMilliseconds;
 
+                layoutScenes.AddRange(LoadPaperLayouts(
+                    document,
+                    scene,
+                    issues,
+                    baseDirectory,
+                    hatchPatternFiles ?? [],
+                    cancellationToken,
+                    xclipFilters,
+                    gradientShiftOptions));
+
                 totalWatch.Stop();
                 var meshCount = 0;
                 foreach (var layer in scene.Layers)
@@ -246,19 +257,311 @@ namespace CadViewer3D.Load
                 return new DxfLoadOutcome(
                     scene,
                     new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues),
-                    profile);
+                    profile,
+                    layoutScenes.AsReadOnly());
             }
             catch (OperationCanceledException)
             {
                 scene.Dispose();
+                DisposeLayouts(layoutScenes);
                 throw;
             }
             catch (Exception exception)
             {
                 System.Diagnostics.Trace.WriteLine($"DXF load failed: {exception.Message}");
+                DisposeLayouts(layoutScenes);
                 return Failed(scene, exception.Message, loadedEntityCount, skippedEntityCount, issues);
             }
         }
+
+        private static IReadOnlyList<DxfLayoutSceneData> LoadPaperLayouts(
+            CadDocument document,
+            SceneGraph modelScene,
+            List<DxfLoadIssue> issues,
+            string baseDirectory,
+            IReadOnlyList<string> hatchPatternFiles,
+            CancellationToken cancellationToken,
+            Dictionary<string, XClipFilter> xclipFilters,
+            HatchGradientShiftOptions? gradientShiftOptions)
+        {
+            var result = new List<DxfLayoutSceneData>();
+            SceneGraph? pendingPaperScene = null;
+            SceneGraph? pendingBorderScene = null;
+            try
+            {
+            foreach (var layout in document.Layouts.Where(layout => layout.IsPaperSpace).OrderBy(layout => layout.TabOrder))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (layout.AssociatedBlock == null)
+                    continue;
+
+                var viewportData = new List<DxfViewportData>();
+                foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
+                {
+                    if (viewport.RepresentsPaper || viewport.ActiveStatus <= 0 ||
+                        viewport.Status.HasFlag(ViewportStatusFlags.ViewportOff))
+                        continue;
+                    if (!IsDrawableViewport(viewport))
+                    {
+                        issues.Add(new DxfLoadIssue(
+                            "VIEWPORT",
+                            GeometryWriter.HandleOf(viewport),
+                            DxfLoadIssueKind.StyleDegraded,
+                            $"Layout '{layout.Name}' contains a viewport with invalid paper bounds or view parameters; it was skipped."));
+                        continue;
+                    }
+
+                    var isClipped = viewport.Boundary != null ||
+                                    viewport.Status.HasFlag(ViewportStatusFlags.NonRectangularClipping);
+                    var isPerspective = viewport.Status.HasFlag(ViewportStatusFlags.PerspectiveMode);
+                    viewportData.Add(new DxfViewportData(
+                        (float)viewport.Center.X,
+                        (float)viewport.Center.Y,
+                        (float)viewport.Width,
+                        (float)viewport.Height,
+                        (float)viewport.ViewCenter.X,
+                        (float)viewport.ViewCenter.Y,
+                        (float)viewport.ViewHeight,
+                        (float)viewport.ViewTarget.X,
+                        (float)viewport.ViewTarget.Y,
+                        (float)viewport.ViewTarget.Z,
+                        (float)viewport.ViewDirection.X,
+                        (float)viewport.ViewDirection.Y,
+                        (float)viewport.ViewDirection.Z,
+                        (float)viewport.TwistAngle,
+                        (float)viewport.LensLength,
+                        isPerspective,
+                        isClipped,
+                        viewport.RenderMode,
+                        new HashSet<string>(viewport.FrozenLayers.Select(layer => layer.Name), StringComparer.OrdinalIgnoreCase)));
+
+                    if (isClipped)
+                    {
+                        issues.Add(new DxfLoadIssue(
+                            "VIEWPORT",
+                            GeometryWriter.HandleOf(viewport),
+                            DxfLoadIssueKind.StyleDegraded,
+                            $"Layout '{layout.Name}' viewport clipping boundary is non-rectangular; its rectangular extents are displayed."));
+                    }
+                    if (isPerspective)
+                    {
+                        issues.Add(new DxfLoadIssue(
+                            "VIEWPORT",
+                            GeometryWriter.HandleOf(viewport),
+                            DxfLoadIssueKind.StyleDegraded,
+                            $"Layout '{layout.Name}' perspective viewport uses a view-height-based field of view; its lens length is not mapped."));
+                    }
+                    if (viewport.Status.HasFlag(ViewportStatusFlags.FrontClipping) ||
+                        viewport.Status.HasFlag(ViewportStatusFlags.BackClipping))
+                    {
+                        issues.Add(new DxfLoadIssue(
+                            "VIEWPORT",
+                            GeometryWriter.HandleOf(viewport),
+                            DxfLoadIssueKind.StyleDegraded,
+                            $"Layout '{layout.Name}' viewport front/back clipping planes are not applied."));
+                    }
+                    if (modelScene.HasInfiniteLines)
+                    {
+                        issues.Add(new DxfLoadIssue(
+                            "VIEWPORT",
+                            GeometryWriter.HandleOf(viewport),
+                            DxfLoadIssueKind.StyleDegraded,
+                            $"Layout '{layout.Name}' viewport does not recompute shared model-space RAY/XLINE geometry per viewport."));
+                    }
+                }
+
+                var paperScene = CreateLayoutScene(document, modelScene);
+                pendingPaperScene = paperScene;
+                var borderScene = new SceneGraph();
+                pendingBorderScene = borderScene;
+                var layoutIssues = new List<DxfLoadIssue>();
+                var context = new LoadContext(
+                    baseDirectory,
+                    layoutIssues,
+                    new HatchPatternCatalog(baseDirectory, hatchPatternFiles, cancellationToken),
+                    cancellationToken,
+                    xclipFilters: xclipFilters,
+                    gradientShiftOptions: gradientShiftOptions)
+                {
+                    FillMode = paperScene.FillMode,
+                    DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),
+                    GlobalLineTypeScale = paperScene.GlobalLineTypeScale
+                };
+
+                var entities = BlockInstancing.GetBlockEntitiesInDrawOrder(
+                        layout.AssociatedBlock,
+                        excludeAttributeDefinitions: false)
+                    .Where(entity => entity is not AttributeEntity and not Seqend and not Viewport)
+                    .ToArray();
+
+                for (var drawOrderIndex = 0; drawOrderIndex < entities.Length; drawOrderIndex++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entity = entities[drawOrderIndex];
+                    var handle = GeometryWriter.HandleOf(entity);
+                    context.CurrentSceneEntityId = paperScene.RegisterSceneEntity(handle, GetEntityTypeName(entity), entity.Layer?.Name);
+                    context.CurrentEntityHandle = handle;
+                    context.CurrentDrawOrderPath = new EntityDrawOrderKey(drawOrderIndex);
+                    paperScene.SetSceneEntityProperties(context.CurrentSceneEntityId, EntityPropertyCapture.Capture(entity));
+                    var firstVertex = paperScene.Vertices.Count;
+                    var firstTexture = paperScene.ImageTextures.Count;
+                    var firstPendingLine = context.PendingInfiniteLines.Count;
+                    AddEntity(paperScene, entity, entity, context);
+                    var rootHasFiniteGeometry = paperScene.Vertices.Count > firstVertex || paperScene.ImageTextures.Count > firstTexture;
+                    for (var pendingIndex = firstPendingLine; pendingIndex < context.PendingInfiniteLines.Count; pendingIndex++)
+                        context.PendingInfiniteLines[pendingIndex].RootHasFiniteGeometry = rootHasFiniteGeometry;
+                }
+
+                context.CurrentSceneEntityId = -1;
+                context.CurrentEntityHandle = null;
+                context.CurrentDrawOrderPath = null;
+                paperScene.UpdateAABB();
+                ResolvePendingInfiniteLines(paperScene, context);
+                MeshCoalescer.Coalesce(paperScene, cancellationToken: cancellationToken);
+                MeshEdgeBuilder.BuildAll(paperScene);
+                paperScene.UpdateAABB();
+                paperScene.BuildSpatialIndex();
+
+                foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
+                {
+                    if (viewport.RepresentsPaper || viewport.ActiveStatus <= 0 ||
+                        viewport.Status.HasFlag(ViewportStatusFlags.ViewportOff) || !IsDrawableViewport(viewport))
+                        continue;
+                    var borderLayer = GeometryWriter.GetLayer(borderScene, viewport.Layer?.Name);
+                    var halfWidth = (float)Math.Max(0, viewport.Width * 0.5);
+                    var halfHeight = (float)Math.Max(0, viewport.Height * 0.5);
+                    var center = new Vec3((float)viewport.Center.X, (float)viewport.Center.Y, (float)viewport.Center.Z);
+                    GeometryWriter.AddLineStrip(
+                        borderScene,
+                        borderLayer,
+                        new[]
+                        {
+                            center + new Vec3(-halfWidth, -halfHeight, 0),
+                            center + new Vec3(halfWidth, -halfHeight, 0),
+                            center + new Vec3(halfWidth, halfHeight, 0),
+                            center + new Vec3(-halfWidth, halfHeight, 0)
+                        },
+                        viewport,
+                        close: true,
+                        color: 0xff808080);
+                }
+
+                MeshCoalescer.Coalesce(borderScene, cancellationToken: cancellationToken);
+                MeshEdgeBuilder.BuildAll(borderScene);
+                borderScene.UpdateAABB();
+                borderScene.BuildSpatialIndex();
+
+                var paperBounds = CreatePaperBounds(layout, paperScene, viewportData);
+                if (entities.Length == 0 && viewportData.Count == 0)
+                {
+                    paperScene.Dispose();
+                    borderScene.Dispose();
+                    pendingPaperScene = null;
+                    pendingBorderScene = null;
+                    continue;
+                }
+
+                issues.AddRange(layoutIssues);
+                result.Add(new DxfLayoutSceneData(
+                    layout.Name,
+                    layout.TabOrder,
+                    paperScene,
+                    borderScene,
+                    paperBounds,
+                    viewportData.AsReadOnly()));
+                pendingPaperScene = null;
+                pendingBorderScene = null;
+            }
+            }
+            catch
+            {
+                pendingPaperScene?.Dispose();
+                pendingBorderScene?.Dispose();
+                DisposeLayouts(result);
+                throw;
+            }
+
+            return result.AsReadOnly();
+        }
+
+        private static SceneGraph CreateLayoutScene(CadDocument document, SceneGraph modelScene)
+        {
+            var scene = new SceneGraph
+            {
+                PointDisplayMode = document.Header.PointDisplayMode,
+                PointDisplaySize = modelScene.PointDisplaySize,
+                FillMode = document.Header.FillMode,
+                GlobalLineTypeScale = modelScene.GlobalLineTypeScale
+            };
+            scene.Lighting.DefaultLightingEnabled = modelScene.Lighting.DefaultLightingEnabled;
+            scene.Lighting.UseTwoDefaultLights = modelScene.Lighting.UseTwoDefaultLights;
+            scene.Lighting.AmbientColor = modelScene.Lighting.AmbientColor;
+            scene.Lighting.LightingUnits = modelScene.Lighting.LightingUnits;
+            scene.Lighting.Lights.AddRange(modelScene.Lighting.Lights);
+            foreach (var dxfLayer in document.Layers)
+            {
+                scene.Layers.Add(new ViewerLayer(dxfLayer.Name)
+                {
+                    LineType = StyleResolver.MapLineType(dxfLayer.LineType),
+                    Enable = dxfLayer.IsOn,
+                    Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen)
+                });
+            }
+            return scene;
+        }
+
+        private static AABB CreatePaperBounds(
+            Layout layout,
+            SceneGraph paperScene,
+            IReadOnlyList<DxfViewportData> viewports)
+        {
+            var bounds = new AABB();
+            bounds.Reset();
+            bounds.Merge(paperScene.AABB);
+            foreach (var viewport in viewports)
+            {
+                var halfWidth = viewport.Width * 0.5f;
+                var halfHeight = viewport.Height * 0.5f;
+                bounds.Merge(new Vec3(viewport.CenterX - halfWidth, viewport.CenterY - halfHeight, 0));
+                bounds.Merge(new Vec3(viewport.CenterX + halfWidth, viewport.CenterY + halfHeight, 0));
+            }
+
+            var minX = Math.Min(layout.MinExtents.X, layout.MaxExtents.X);
+            var minY = Math.Min(layout.MinExtents.Y, layout.MaxExtents.Y);
+            var maxX = Math.Max(layout.MinExtents.X, layout.MaxExtents.X);
+            var maxY = Math.Max(layout.MinExtents.Y, layout.MaxExtents.Y);
+            if (double.IsFinite(minX) && double.IsFinite(minY) && double.IsFinite(maxX) && double.IsFinite(maxY) &&
+                maxX - minX > Epsilon && maxY - minY > Epsilon)
+            {
+                bounds.Merge(new Vec3((float)minX, (float)minY, 0));
+                bounds.Merge(new Vec3((float)maxX, (float)maxY, 0));
+            }
+
+            return bounds;
+        }
+
+        private static void DisposeLayouts(IEnumerable<DxfLayoutSceneData> layouts)
+        {
+            foreach (var layout in layouts)
+            {
+                layout.PaperScene.Dispose();
+                layout.ViewportBorderScene.Dispose();
+            }
+        }
+
+        private static bool IsDrawableViewport(Viewport viewport) =>
+            IsFiniteFloatValue(viewport.Center.X) && IsFiniteFloatValue(viewport.Center.Y) &&
+            IsFiniteFloatValue(viewport.Width) && IsFiniteFloatValue(viewport.Height) &&
+            IsFiniteFloatValue(viewport.ViewCenter.X) && IsFiniteFloatValue(viewport.ViewCenter.Y) &&
+            IsFiniteFloatValue(viewport.ViewHeight) &&
+            IsFiniteFloatValue(viewport.ViewTarget.X) && IsFiniteFloatValue(viewport.ViewTarget.Y) &&
+            IsFiniteFloatValue(viewport.ViewTarget.Z) &&
+            IsFiniteFloatValue(viewport.ViewDirection.X) && IsFiniteFloatValue(viewport.ViewDirection.Y) &&
+            IsFiniteFloatValue(viewport.ViewDirection.Z) && IsFiniteFloatValue(viewport.TwistAngle) &&
+            viewport.Width > 0 && viewport.Height > 0 && viewport.ViewHeight > 0;
+
+        private static bool IsFiniteFloatValue(double value) =>
+            double.IsFinite(value) && Math.Abs(value) <= float.MaxValue;
 
         private static bool HasTextDxfVersionMarker(Stream stream)
         {

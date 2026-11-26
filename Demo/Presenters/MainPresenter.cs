@@ -45,6 +45,7 @@ namespace Demo.Presenters
         private GridSpacingInfo? _lastDisplayedGridSpacing;
         private bool? _lastDisplayedGridVisibility;
         private string _selectedVisualStyleOption = StyleTwoDWireframe;
+        private string _selectedLayoutOption = "Model";
         private ViewerEntityDetails? _selectedEntityDetails;
         private bool _syncingTreeSelection;
         private string _selectedEntityTypeText = string.Empty;
@@ -70,16 +71,31 @@ namespace Demo.Presenters
                 StyleConceptualWithEdges,
                 StyleGrayscaleWithEdges,
             };
+            LayoutOptions = new ObservableCollection<string> { "Model" };
             _showGrid = viewer.ShowGrid;
             _isOrtho = viewer.IsOrtho;
             _selectedVisualStyleOption = ToStyleOption(viewer.VisualStyle);
             EntityTree = new ObservableCollection<EntityLayerNode>();
             _viewer.SelectionChanged += OnViewerSelectionChanged;
+            _viewer.ActiveLayoutChanged += OnViewerLayoutChanged;
             UpdateProjectionText();
             UpdateGridSpacingText();
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
+
+        public ObservableCollection<string> LayoutOptions { get; }
+
+        public string SelectedLayoutOption
+        {
+            get => _selectedLayoutOption;
+            set
+            {
+                if (string.IsNullOrWhiteSpace(value) || !_viewer.SetActiveLayout(value))
+                    return;
+                SetField(ref _selectedLayoutOption, value);
+            }
+        }
 
         public ObservableCollection<EntityLayerNode> EntityTree { get; }
 
@@ -391,9 +407,20 @@ namespace Demo.Presenters
             LoadStatusText = "加载中…";
 
             var result = await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
+            SyncLayoutOptions();
             _lastSeenLoadResult = result;
             ApplyLoadResult(result);
             _viewer.Focus();
+        }
+
+        private void OnViewerLayoutChanged(object? sender, EventArgs e) => SyncLayoutOptions();
+
+        private void SyncLayoutOptions()
+        {
+            LayoutOptions.Clear();
+            foreach (var layoutName in _viewer.LayoutNames)
+                LayoutOptions.Add(layoutName);
+            SetField(ref _selectedLayoutOption, _viewer.ActiveLayoutName, nameof(SelectedLayoutOption));
         }
 
         private static void ShowMissingExternalResourceWarning(DxfLoadResult result)

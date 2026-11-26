@@ -36,6 +36,11 @@ namespace CadViewer3D
         private CameraType mainCamera = new CameraType();
         private CameraType compassCamera = new CameraType();
         private CameraController mainCameraController = null!;
+        private List<LoadedLayout> loadedLayouts = [];
+        private LoadedLayout? activeLayout;
+        private LoadedViewport? enteredViewport;
+        private CameraType? enteredViewportCamera;
+        private CameraController? enteredViewportController;
 
         private DpiScale dpiScale;
         private bool glReady;
@@ -55,6 +60,29 @@ namespace CadViewer3D
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
+
+        /// <summary>Names of the loaded model and paper-space layouts.</summary>
+        public IReadOnlyList<string> LayoutNames
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return new[] { "Model" }.Concat(loadedLayouts.Select(layout => layout.Data.Name)).ToArray();
+            }
+        }
+
+        /// <summary>Name of the currently displayed layout, or <c>Model</c>.</summary>
+        public string ActiveLayoutName
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return activeLayout?.Data.Name ?? "Model";
+            }
+        }
+
+        /// <summary>Raised after the active layout changes or a new drawing is loaded.</summary>
+        public event EventHandler? ActiveLayoutChanged;
 
         /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
         public string? LastLoadedPath { get; private set; }
@@ -118,7 +146,7 @@ namespace CadViewer3D
             get
             {
                 VerifyDispatcherAccess();
-                var scale = GridScale.ForCamera(mainCamera);
+                var scale = GridScale.ForCamera(InteractionCamera);
                 return new GridSpacingInfo(scale.MinorStep, scale.MajorStep);
             }
         }
@@ -155,16 +183,19 @@ namespace CadViewer3D
             get
             {
                 VerifyDispatcherAccess();
-                return mainCamera.IsOrtho;
+                return InteractionCamera.IsOrtho;
             }
             set
             {
                 VerifyDispatcherAccess();
-                if (mainCamera.IsOrtho == value)
+                if (activeLayout != null && enteredViewport == null)
                     return;
-                mainCamera.IsOrtho = value;
+                var camera = InteractionCamera;
+                if (camera.IsOrtho == value)
+                    return;
+                camera.IsOrtho = value;
                 if (value && mainCameraController != null)
-                    mainCameraController.Reset();
+                    InteractionController.Reset();
             }
         }
 
@@ -272,6 +303,29 @@ namespace CadViewer3D
             Render += Draw;
         }
 
+        /// <summary>Switches to the model space or a loaded paper-space layout.</summary>
+        /// <returns><see langword="false"/> if no loaded layout has the requested name.</returns>
+        public bool SetActiveLayout(string name)
+        {
+            VerifyDispatcherAccess();
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            LoadedLayout? next = string.Equals(name, "Model", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : loadedLayouts.FirstOrDefault(layout => string.Equals(layout.Data.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (!string.Equals(name, "Model", StringComparison.OrdinalIgnoreCase) && next == null)
+                return false;
+            if (ReferenceEquals(activeLayout, next))
+                return true;
+
+            ExitViewport();
+            activeLayout = next;
+            if (activeLayout != null)
+                ResizePaperCamera(activeLayout, mainCamera.Width, mainCamera.Height);
+            SetSelectedEntity(null);
+            ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+
         /// <summary>
         /// Loads a DXF file on the control's Dispatcher thread and replaces the current drawing
         /// only after parsing and GPU upload complete successfully.
@@ -327,7 +381,7 @@ namespace CadViewer3D
 
             if (!loadCoordinator.CanCommit(request))
             {
-                outcome.Scene?.Dispose();
+                DisposeOutcomeScenes(outcome);
                 if (!loadCoordinator.IsCurrent(request))
                     return LastDxfLoadResult
                         ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
@@ -347,6 +401,7 @@ namespace CadViewer3D
 
             var candidateData = outcome.Scene;
             RenderScene? candidate = null;
+            List<LoadedLayout> candidateLayouts = [];
             var previousCamera = (CameraType)mainCamera.Clone();
             try
             {
@@ -355,6 +410,7 @@ namespace CadViewer3D
                 MakeControlContextCurrent();
 
                 candidate = rendererContext.UploadScene(candidateData);
+                candidateLayouts = UploadLayouts(outcome.Layouts ?? [], candidateData);
 
                 if (candidateData.AABB.IsValid)
                 {
@@ -388,6 +444,7 @@ namespace CadViewer3D
                 }
                 try
                 {
+                    DisposeLayoutSet(candidateLayouts);
                     if (candidate != null)
                         candidate.Dispose();
                     else
@@ -403,11 +460,20 @@ namespace CadViewer3D
             SetSelectedEntity(null);
             var previousScene = testScene;
             var previousRenderScene = testRenderScene;
+            var previousLayouts = loadedLayouts;
+            ExitViewport();
             testScene = candidateData;
             testRenderScene = candidate;
+            loadedLayouts = candidateLayouts;
+            activeLayout = null;
+            foreach (var layout in loadedLayouts)
+                DxfViewportCamera.ConfigurePaper(layout.PaperCamera, layout.Data.PaperBounds, mainCamera.Width, mainCamera.Height);
+            SyncLayoutLayerVisibility();
+            ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
             var result = SetLoadResult(outcome.Result);
             try
             {
+                DisposeLayoutSet(previousLayouts);
                 if (previousRenderScene != null)
                     previousRenderScene.Dispose();
                 else
@@ -418,6 +484,104 @@ namespace CadViewer3D
                 Trace.WriteLine($"Failed to release previous DXF scene: {e.Message}");
             }
             return result;
+        }
+
+        private List<LoadedLayout> UploadLayouts(IReadOnlyList<DxfLayoutSceneData> layoutData, SceneType modelSceneData)
+        {
+            var result = new List<LoadedLayout>(layoutData.Count);
+            var uploadedPaperScenes = new HashSet<SceneType>();
+            var uploadedBorderScenes = new HashSet<SceneType>();
+            try
+            {
+                foreach (var data in layoutData)
+                {
+                    if (rendererContext == null)
+                        throw new InvalidOperationException("The renderer context is not available.");
+
+                    var paperScene = rendererContext.UploadScene(data.PaperScene);
+                    uploadedPaperScenes.Add(data.PaperScene);
+                    RenderScene? borderScene = null;
+                    try
+                    {
+                        borderScene = rendererContext.UploadScene(data.ViewportBorderScene);
+                        uploadedBorderScenes.Add(data.ViewportBorderScene);
+
+                        var paperCamera = new CameraType();
+                        var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
+                        DxfViewportCamera.ConfigurePaper(paperCamera, data.PaperBounds, mainCamera.Width, mainCamera.Height);
+                        paperController.SetInitCamera((CameraType)paperCamera.Clone());
+                        var loadedViewports = new List<LoadedViewport>(data.Viewports.Count);
+                        foreach (var viewport in data.Viewports)
+                        {
+                            var camera = new CameraType();
+                            DxfViewportCamera.Configure(camera, viewport, 1, 1);
+                            var frozenLayers = viewport.FrozenLayers
+                                .Select(name => modelSceneData.Layers.Find(layer =>
+                                    string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase)))
+                                .Where(layer => layer != null)
+                                .Select(layer => new LoadedFrozenLayer(layer!, layer!.Frozen))
+                                .ToArray();
+                            loadedViewports.Add(new LoadedViewport(viewport, camera, frozenLayers));
+                        }
+
+                        result.Add(new LoadedLayout(
+                            data,
+                            paperScene,
+                            borderScene,
+                            paperCamera,
+                            paperController,
+                            loadedViewports));
+                    }
+                    catch
+                    {
+                        borderScene?.Dispose();
+                        paperScene.Dispose();
+                        throw;
+                    }
+                }
+
+                return result;
+            }
+            catch
+            {
+                DisposeLayoutSet(result);
+                foreach (var data in layoutData)
+                {
+                    if (!uploadedPaperScenes.Contains(data.PaperScene))
+                        data.PaperScene.Dispose();
+                    if (!uploadedBorderScenes.Contains(data.ViewportBorderScene))
+                        data.ViewportBorderScene.Dispose();
+                }
+                throw;
+            }
+        }
+
+        private static void DisposeLayoutSet(IEnumerable<LoadedLayout> layouts)
+        {
+            foreach (var layout in layouts)
+            {
+                layout.PaperRenderScene.Dispose();
+                layout.BorderRenderScene.Dispose();
+                DisposeCamera(layout.PaperCamera);
+                foreach (var viewport in layout.Viewports)
+                    DisposeCamera(viewport.PreviewCamera);
+            }
+        }
+
+        private static void DisposeCamera(CameraType camera)
+        {
+            camera.GPUBuffer?.Dispose();
+            camera.GPUBuffer = null;
+        }
+
+        private static void DisposeOutcomeScenes(DxfLoadOutcome outcome)
+        {
+            outcome.Scene?.Dispose();
+            foreach (var layout in outcome.Layouts ?? [])
+            {
+                layout.PaperScene.Dispose();
+                layout.ViewportBorderScene.Dispose();
+            }
         }
 
         private DxfLoadResult SetLoadResult(DxfLoadResult result)
@@ -485,6 +649,8 @@ namespace CadViewer3D
 
             if (contextCurrent)
             {
+                ExitViewport();
+                DisposeLayoutSet(loadedLayouts);
                 if (selectionRenderScene != null)
                     Release(selectionRenderScene.Dispose, "selection render scene");
                 if (testRenderScene != null)
@@ -500,6 +666,16 @@ namespace CadViewer3D
             else
             {
                 // The base control will destroy the context; release CPU-owned arrays here.
+                if (enteredViewportCamera != null)
+                    enteredViewportCamera.GPUBuffer = null;
+                foreach (var layout in loadedLayouts)
+                {
+                    layout.PaperRenderScene.Data.Dispose();
+                    layout.BorderRenderScene.Data.Dispose();
+                    layout.PaperCamera.GPUBuffer = null;
+                    foreach (var viewport in layout.Viewports)
+                        viewport.PreviewCamera.GPUBuffer = null;
+                }
                 selectionRenderScene?.Data.Dispose();
                 testRenderScene?.Data.Dispose();
                 axisScene?.Data.Dispose();
@@ -513,6 +689,11 @@ namespace CadViewer3D
             axisScene = null;
             compassScene = null;
             testScene = new SceneType();
+            loadedLayouts = [];
+            activeLayout = null;
+            enteredViewport = null;
+            enteredViewportCamera = null;
+            enteredViewportController = null;
             mainCamera.GPUBuffer = null;
             compassCamera.GPUBuffer = null;
             rendererContext = null;
@@ -542,15 +723,22 @@ namespace CadViewer3D
         }
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && enteredViewport != null)
+            {
+                ExitViewport();
+                e.Handled = true;
+            }
         }
         protected override void OnKeyUp(KeyEventArgs e)
         {
-            mainCameraController?.OnKeyUp(e);
+            if (activeLayout == null || enteredViewport != null)
+                InteractionController?.OnKeyUp(e);
 
             if (e.Key == Key.D0)
             {
                 foreach (var layer in testScene.Layers)
                     layer.Enable = true;
+                SyncLayoutLayerVisibility();
                 return;
             }
 
@@ -564,13 +752,22 @@ namespace CadViewer3D
                     break;
                 }
             }
+            SyncLayoutLayerVisibility();
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
-            if (compassScene != null && TryGetCompassBounds(out var compassBounds) &&
+            if (activeLayout != null && enteredViewport == null && e.ClickCount >= 2 &&
+                TryGetViewportAt(pos, out var targetViewport, out _))
+            {
+                EnterViewport(targetViewport);
+                e.Handled = true;
+                return;
+            }
+
+            if (activeLayout == null && enteredViewport == null && compassScene != null && TryGetCompassBounds(out var compassBounds) &&
                 compassBounds.Contains((float)pos.X, (float)pos.Y))
             {
                 compassDragActive = true;
@@ -584,7 +781,7 @@ namespace CadViewer3D
 
             leftClickStart = e.GetPosition(this);
             leftClickMoved = false;
-            mainCameraController.OnMouseLeftButtonDown(pos);
+            InteractionController.OnMouseLeftButtonDown(pos);
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
@@ -601,7 +798,7 @@ namespace CadViewer3D
 
             var position = e.GetPosition(this);
             var pos = Map2Pixel(e.GetPosition(this));
-            mainCameraController.OnMouseLeftButtonUp(pos);
+            InteractionController.OnMouseLeftButtonUp(pos);
             if (leftClickStart is Point start && !leftClickMoved && (position - start).Length <= 4.0)
                 PickEntityAtPixel(pos);
             leftClickStart = null;
@@ -611,13 +808,13 @@ namespace CadViewer3D
         {
             if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
-            mainCameraController.OnMouseRightButtonDown(pos);
+            InteractionController.OnMouseRightButtonDown(pos);
         }
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
-            mainCameraController.OnMouseRightButtonUp(pos);
+            InteractionController.OnMouseRightButtonUp(pos);
         }
 
         protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -625,7 +822,7 @@ namespace CadViewer3D
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
             {
                 var pos = Map2Pixel(e.GetPosition(this));
-                mainCameraController.OnMouseMiddleButtonDown(pos);
+                InteractionController.OnMouseMiddleButtonDown(pos);
             }
             base.OnMouseDown(e);
         }
@@ -634,14 +831,14 @@ namespace CadViewer3D
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
             {
                 var pos = Map2Pixel(e.GetPosition(this));
-                mainCameraController.OnMouseMiddleButtonUp(pos);
+                InteractionController.OnMouseMiddleButtonUp(pos);
             }
             base.OnMouseUp(e);
         }
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             if (resourcesReleased) return;
-            mainCameraController?.OnMouseWheel(e.Delta);
+            InteractionController?.OnMouseWheel(e.Delta);
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
@@ -650,7 +847,7 @@ namespace CadViewer3D
             if (compassDragActive)
             {
                 var delta = pos - lastCompassDragPosition;
-                mainCameraController.RotateFromNavigationCompass((float)delta.X, (float)delta.Y);
+                InteractionController.RotateFromNavigationCompass((float)delta.X, (float)delta.Y);
                 lastCompassDragPosition = pos;
                 e.Handled = true;
                 return;
@@ -658,7 +855,7 @@ namespace CadViewer3D
 
             if (leftClickStart is Point start && (e.GetPosition(this) - start).Length > 4.0)
                 leftClickMoved = true;
-            mainCameraController.OnMouseMove(pos);
+            InteractionController.OnMouseMove(pos);
         }
 
         protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -678,12 +875,48 @@ namespace CadViewer3D
             if (width == 0 || height == 0) return;
             mainCamera.Width = (int)width;
             mainCamera.Height = (int)height;
+            if (activeLayout != null)
+                ResizePaperCamera(activeLayout, (int)width, (int)height);
+            if (enteredViewportCamera != null)
+            {
+                ResizeViewportCamera(enteredViewportCamera, (int)width, (int)height);
+            }
         }
 
         private void Draw(TimeSpan dt)
         {
             if (rendererContext == null || testRenderScene == null)
                 return;
+
+            if (enteredViewport is not null && enteredViewportCamera is not null)
+            {
+                ApplyViewportFrozenLayers(enteredViewport);
+                try
+                {
+                    FrameRenderer.Render(
+                        rendererContext,
+                        enteredViewportCamera,
+                        testRenderScene,
+                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(enteredViewport.Data.RenderMode)),
+                        showGrid: false,
+                        backgroundColor: ViewportBackgroundColor,
+                        selectionScene: selectionRenderScene,
+                        dpiScaleX: (float)dpiScale.DpiScaleX,
+                        dpiScaleY: (float)dpiScale.DpiScaleY);
+                }
+                finally
+                {
+                    RestoreViewportFrozenLayers(enteredViewport);
+                }
+                return;
+            }
+
+            if (activeLayout is not null)
+            {
+                DrawLayout(activeLayout);
+                return;
+            }
+
             var descriptor = VisualStyleCatalog.Get(VisualStyle);
             FrameRenderer.Render(
                 rendererContext,
@@ -713,12 +946,14 @@ namespace CadViewer3D
             VerifyDispatcherAccess();
             foreach (var layer in testScene.Layers)
                 layer.Enable = true;
+            SyncLayoutLayerVisibility();
         }
         public void HideAllLayers()
         {
             VerifyDispatcherAccess();
             foreach (var layer in testScene.Layers)
                 layer.Enable = false;
+            SyncLayoutLayerVisibility();
             ClearSelectionIfHidden();
         }
         public int GetLayerCount()
@@ -748,6 +983,7 @@ namespace CadViewer3D
 
             if (!isVisible)
                 ClearSelectionIfHidden();
+            SyncLayoutLayerVisibility();
         }
 
         /// <summary>Returns whether the named layer is visible, or false if not found.</summary>
@@ -762,17 +998,19 @@ namespace CadViewer3D
         public void ToggleProjection()
         {
             VerifyDispatcherAccess();
-            mainCameraController?.ToggleProjection();
+            if (activeLayout != null && enteredViewport == null)
+                return;
+            InteractionController?.ToggleProjection();
         }
         public void ResetView()
         {
             VerifyDispatcherAccess();
-            mainCameraController?.Reset();
+            InteractionController?.Reset();
         }
         public void CenterAndFitContent()
         {
             VerifyDispatcherAccess();
-            mainCameraController?.Reset();
+            InteractionController?.Reset();
         }
         public void CenterAndFitLayer(string name)
         {
@@ -911,12 +1149,12 @@ namespace CadViewer3D
         public void ZoomIn()
         {
             VerifyDispatcherAccess();
-            mainCameraController?.OnMouseWheel(120);
+            InteractionController?.OnMouseWheel(120);
         }
         public void ZoomOut()
         {
             VerifyDispatcherAccess();
-            mainCameraController?.OnMouseWheel(-120);
+            InteractionController?.OnMouseWheel(-120);
         }
         //public void GetLayerContent(string name)
         //{
@@ -935,12 +1173,15 @@ namespace CadViewer3D
             if (layer != null && string.Equals(selectedEntity?.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
                 SetSelectedEntity(null);
             if (layer != null)
+            {
                 testScene.Layers.Remove(layer);
+                SyncLayoutLayerVisibility();
+            }
         }
         public void MoveToPoint(float x, float y, float z)
         {
             VerifyDispatcherAccess();
-            mainCamera.ParentTransform.Translation = (x, y, z);
+            InteractionCamera.ParentTransform.Translation = (x, y, z);
         }
 
         private void PickEntityAtPixel(Point pixel)
@@ -951,18 +1192,47 @@ namespace CadViewer3D
                 return;
             }
 
-            mainCamera.CreatePickRay((float)pixel.X, (float)pixel.Y, out var origin, out var direction);
-            var pixelTolerance = 6f * (float)Math.Max(dpiScale.DpiScaleX, 1.0);
-            var picked = testScene.TryPickEntity(
-                OpenTkAdapter.FromOpenTk(origin),
-                OpenTkAdapter.FromOpenTk(direction),
-                distance => mainCamera.IsOrtho
-                    ? mainCamera.OrthoScale * pixelTolerance
-                    : Math.Max(1e-6f, 2f * Math.Max(distance, 0f) * MathF.Tan(mainCamera.Fovy * MathF.PI / 360f)
-                        * pixelTolerance / Math.Max(mainCamera.Height, 1)),
-                out var entityId);
+            var camera = mainCamera;
+            var cameraPixel = pixel;
+            LoadedViewport? viewportForPick = null;
+            if (enteredViewportCamera != null)
+            {
+                camera = enteredViewportCamera;
+                viewportForPick = enteredViewport;
+            }
+            else if (activeLayout != null)
+            {
+                if (!TryGetViewportAt(pixel, out var layoutViewport, out cameraPixel))
+                {
+                    SetSelectedEntity(null);
+                    return;
+                }
+                viewportForPick = layoutViewport;
+                camera = layoutViewport.PreviewCamera;
+            }
 
-            SetSelectedEntity(picked ? entityId : null);
+            if (viewportForPick != null)
+                ApplyViewportFrozenLayers(viewportForPick);
+            try
+            {
+                camera.CreatePickRay((float)cameraPixel.X, (float)cameraPixel.Y, out var origin, out var direction);
+                var pixelTolerance = 6f * (float)Math.Max(dpiScale.DpiScaleX, 1.0);
+                var picked = testScene.TryPickEntity(
+                    OpenTkAdapter.FromOpenTk(origin),
+                    OpenTkAdapter.FromOpenTk(direction),
+                    distance => camera.IsOrtho
+                        ? camera.OrthoScale * pixelTolerance
+                        : Math.Max(1e-6f, 2f * Math.Max(distance, 0f) * MathF.Tan(camera.Fovy * MathF.PI / 360f)
+                            * pixelTolerance / Math.Max(camera.Height, 1)),
+                    out var entityId);
+
+                SetSelectedEntity(picked ? entityId : null);
+            }
+            finally
+            {
+                if (viewportForPick != null)
+                    RestoreViewportFrozenLayers(viewportForPick);
+            }
         }
 
         private void SetSelectedEntity(int? entityId)
@@ -1068,6 +1338,246 @@ namespace CadViewer3D
             outline.UpdateAABB();
             return outline;
         }
+
+        private CameraType InteractionCamera => enteredViewportCamera ?? activeLayout?.PaperCamera ?? mainCamera;
+
+        private CameraController InteractionController => enteredViewportController ?? activeLayout?.PaperController ?? mainCameraController;
+
+        private void EnterViewport(LoadedViewport viewport)
+        {
+            if (enteredViewport != null)
+                ExitViewport();
+
+            var camera = (CameraType)viewport.PreviewCamera.Clone();
+            camera.GPUBuffer = null;
+            var controller = new CameraController(camera, adjustOrthographicDistance: false);
+            camera.ParentTransform = viewport.PreviewCamera.ParentTransform;
+            camera.LocalTransform = viewport.PreviewCamera.LocalTransform;
+            camera.IsOrtho = viewport.PreviewCamera.IsOrtho;
+            camera.OrthoScale = viewport.PreviewCamera.OrthoScale;
+            camera.Fovy = viewport.PreviewCamera.Fovy;
+            camera.ZNear = viewport.PreviewCamera.ZNear;
+            camera.ZFar = viewport.PreviewCamera.ZFar;
+            camera.Width = mainCamera.Width;
+            camera.Height = mainCamera.Height;
+            if (camera.IsOrtho)
+                camera.OrthoScale = viewport.Data.ViewHeight / Math.Max(camera.Height, 1);
+            controller.SetInitCamera((CameraType)camera.Clone());
+            enteredViewport = viewport;
+            enteredViewportCamera = camera;
+            enteredViewportController = controller;
+            leftClickStart = null;
+            leftClickMoved = false;
+            SetSelectedEntity(null);
+        }
+
+        private void ExitViewport()
+        {
+            if (enteredViewportCamera != null)
+                DisposeCamera(enteredViewportCamera);
+            enteredViewport = null;
+            enteredViewportCamera = null;
+            enteredViewportController = null;
+        }
+
+        private bool TryGetViewportRectangle(LoadedLayout layout, LoadedViewport viewport, out System.Drawing.Rectangle rectangle)
+        {
+            rectangle = System.Drawing.Rectangle.Empty;
+            var paperCamera = layout.PaperCamera;
+            if (paperCamera.Width <= 0 || paperCamera.Height <= 0 || paperCamera.OrthoScale <= 0)
+                return false;
+
+            var scale = paperCamera.OrthoScale;
+            var paperCameraWorld = paperCamera.LocalTransform.GetMatrix() * paperCamera.ParentTransform.GetMatrix();
+            var cameraPosition = Vector3.TransformPosition(Vector3.Zero, paperCameraWorld);
+            var centerX = cameraPosition.X;
+            var centerY = cameraPosition.Y;
+            var x = (viewport.Data.CenterX - viewport.Data.Width * 0.5f - centerX) / scale + paperCamera.Width * 0.5f;
+            var y = (viewport.Data.CenterY - viewport.Data.Height * 0.5f - centerY) / scale + paperCamera.Height * 0.5f;
+            var width = viewport.Data.Width / scale;
+            var height = viewport.Data.Height / scale;
+            var left = Math.Floor(x);
+            var bottom = Math.Floor(y);
+            var right = Math.Ceiling(x + width);
+            var top = Math.Ceiling(y + height);
+            if (!double.IsFinite(left) || !double.IsFinite(bottom) || !double.IsFinite(right) || !double.IsFinite(top) ||
+                right <= left || top <= bottom || right <= 0 || top <= 0 ||
+                left >= paperCamera.Width || bottom >= paperCamera.Height ||
+                left < int.MinValue || bottom < int.MinValue || right > int.MaxValue || top > int.MaxValue ||
+                right - left > int.MaxValue || top - bottom > int.MaxValue)
+                return false;
+
+            rectangle = new System.Drawing.Rectangle((int)left, (int)bottom, (int)(right - left), (int)(top - bottom));
+            return true;
+        }
+
+        private static void ResizePaperCamera(LoadedLayout layout, int width, int height)
+        {
+            ResizeViewportCamera(layout.PaperCamera, width, height);
+        }
+
+        private static void ResizeViewportCamera(CameraType camera, int width, int height)
+        {
+            var oldHeight = Math.Max(camera.Height, 1);
+            var visibleHeight = camera.OrthoScale * oldHeight;
+            camera.Width = Math.Max(width, 1);
+            camera.Height = Math.Max(height, 1);
+            camera.OrthoScale = visibleHeight / camera.Height;
+        }
+
+        private bool TryGetViewportAt(Point pixel, out LoadedViewport viewport, out Point viewportPixel)
+        {
+            viewport = null!;
+            viewportPixel = default;
+            if (activeLayout == null)
+                return false;
+
+            foreach (var candidate in activeLayout.Viewports)
+            {
+                if (!TryGetViewportRectangle(activeLayout, candidate, out var rectangle))
+                    continue;
+                if (!DxfViewportCamera.TryMapScreenPixelToViewport(
+                        rectangle,
+                        activeLayout.PaperCamera.Height,
+                        (float)pixel.X,
+                        (float)pixel.Y,
+                        out var mappedPixel))
+                    continue;
+
+                candidate.PreviewCamera.Width = rectangle.Width;
+                candidate.PreviewCamera.Height = rectangle.Height;
+                if (candidate.PreviewCamera.IsOrtho)
+                    candidate.PreviewCamera.OrthoScale = candidate.Data.ViewHeight / Math.Max(rectangle.Height, 1);
+                viewport = candidate;
+                viewportPixel = new Point(mappedPixel.X, mappedPixel.Y);
+                return true;
+            }
+
+            return false;
+        }
+
+        private void DrawLayout(LoadedLayout layout)
+        {
+            if (rendererContext == null || testRenderScene == null)
+                return;
+
+            layout.PaperCamera.Width = mainCamera.Width;
+            layout.PaperCamera.Height = mainCamera.Height;
+            FrameRenderer.Render(
+                rendererContext,
+                layout.PaperCamera,
+                layout.PaperRenderScene,
+                VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: false,
+                backgroundColor: Colors.White);
+
+            foreach (var viewport in layout.Viewports)
+            {
+                if (!TryGetViewportRectangle(layout, viewport, out var rectangle))
+                    continue;
+                var scissor = System.Drawing.Rectangle.Intersect(
+                    rectangle,
+                    new System.Drawing.Rectangle(0, 0, layout.PaperCamera.Width, layout.PaperCamera.Height));
+                if (scissor.IsEmpty)
+                    continue;
+
+                var camera = viewport.PreviewCamera;
+                camera.Width = rectangle.Width;
+                camera.Height = rectangle.Height;
+                if (camera.IsOrtho)
+                    camera.OrthoScale = viewport.Data.ViewHeight / Math.Max(camera.Height, 1);
+
+                ApplyViewportFrozenLayers(viewport);
+                try
+                {
+                    FrameRenderer.Render(
+                        rendererContext,
+                        camera,
+                        testRenderScene,
+                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data.RenderMode)),
+                        showGrid: false,
+                        backgroundColor: ViewportBackground.DefaultColor,
+                        selectionScene: selectedEntity != null && IsEntityVisible(selectedEntity.Id)
+                            ? selectionRenderScene
+                            : null,
+                        dpiScaleX: (float)dpiScale.DpiScaleX,
+                        dpiScaleY: (float)dpiScale.DpiScaleY,
+                        targetViewport: rectangle,
+                        scissorRectangle: scissor,
+                        updateInfiniteLines: false);
+                }
+                finally
+                {
+                    RestoreViewportFrozenLayers(viewport);
+                }
+            }
+
+            GL.Disable(EnableCap.ScissorTest);
+            GL.Viewport(0, 0, layout.PaperCamera.Width, layout.PaperCamera.Height);
+            GL.Clear(ClearBufferMask.DepthBufferBit);
+            FrameRenderer.Render(
+                rendererContext,
+                layout.PaperCamera,
+                layout.BorderRenderScene,
+                VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: false,
+                backgroundColor: Colors.White,
+                clear: false);
+        }
+
+        private void SyncLayoutLayerVisibility()
+        {
+            foreach (var layout in loadedLayouts)
+            {
+                SyncLayoutSceneLayerVisibility(layout.PaperRenderScene);
+                SyncLayoutSceneLayerVisibility(layout.BorderRenderScene);
+            }
+        }
+
+        private void SyncLayoutSceneLayerVisibility(RenderScene renderScene)
+        {
+            foreach (var paperLayer in renderScene.Data.Layers)
+            {
+                var modelLayer = testScene.Layers.Find(layer =>
+                    string.Equals(layer.Name, paperLayer.Name, StringComparison.OrdinalIgnoreCase));
+                paperLayer.Enable = modelLayer?.Enable == true;
+            }
+        }
+
+        private void ApplyViewportFrozenLayers(LoadedViewport viewport)
+        {
+            foreach (var frozenLayer in viewport.FrozenLayers)
+                frozenLayer.Layer.Frozen = true;
+        }
+
+        private static void RestoreViewportFrozenLayers(LoadedViewport viewport)
+        {
+            foreach (var frozenLayer in viewport.FrozenLayers)
+                frozenLayer.Layer.Frozen = frozenLayer.OriginallyFrozen;
+        }
+
+        private sealed class LoadedLayout(
+            DxfLayoutSceneData data,
+            RenderScene paperRenderScene,
+            RenderScene borderRenderScene,
+            CameraType paperCamera,
+            CameraController paperController,
+            IReadOnlyList<LoadedViewport> viewports)
+        {
+            internal DxfLayoutSceneData Data { get; } = data;
+            internal RenderScene PaperRenderScene { get; } = paperRenderScene;
+            internal RenderScene BorderRenderScene { get; } = borderRenderScene;
+            internal CameraType PaperCamera { get; } = paperCamera;
+            internal CameraController PaperController { get; } = paperController;
+            internal IReadOnlyList<LoadedViewport> Viewports { get; } = viewports;
+        }
+
+        private sealed record LoadedViewport(
+            DxfViewportData Data,
+            CameraType PreviewCamera,
+            IReadOnlyList<LoadedFrozenLayer> FrozenLayers);
+
+        private sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen);
     }
 }
 

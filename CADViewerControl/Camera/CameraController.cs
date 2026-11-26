@@ -19,15 +19,17 @@ namespace CadViewer3D.Camera
         private bool rightBuffonDown = false;
         private bool middleButtonDown = false;
         private Point preMousePos;
+        private readonly bool adjustOrthographicDistance;
 
         public float MoveSpeed3D { get; set; } = 1.0f;
 
         public Transform InitParentTransform = Transform.Identity;
         public Transform InitLocalTransform = Transform.Identity;
 
-        public CameraController(Camera camera)
+        public CameraController(Camera camera, bool adjustOrthographicDistance = true)
         {
             Camera = camera;
+            this.adjustOrthographicDistance = adjustOrthographicDistance;
 
             camera.IsOrtho = true;
             camera.LocalTransform.Translation = (0f, 0, 300);
@@ -39,7 +41,8 @@ namespace CadViewer3D.Camera
             Camera.ParentTransform = InitCamera.ParentTransform;
             Camera.LocalTransform = InitCamera.LocalTransform;
             Camera.Fovy = InitCamera.Fovy;
-            Camera.ParentTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
+            if (adjustOrthographicDistance)
+                Camera.LocalTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
         }
 
         public void SetInitCamera(Camera cam)
@@ -54,11 +57,11 @@ namespace CadViewer3D.Camera
                 if (rightBuffonDown || middleButtonDown)
                 {
                     var dPos = pos - preMousePos;
-                    //2D
-                    //Camera.ParentTransform.Translation +=
-                    //    (-(float)dPos.X * Camera.OrthoScale * dpiScale, (float)dPos.Y * Camera.OrthoScale * dpiScale, 0f);
+                    var cameraWorld = Camera.LocalTransform.GetMatrix() * Camera.ParentTransform.GetMatrix();
+                    var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, cameraWorld));
+                    var up = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, cameraWorld));
                     Camera.ParentTransform.Translation +=
-                        (-(float)dPos.X * Camera.OrthoScale, (float)dPos.Y * Camera.OrthoScale, 0f);
+                        right * (-(float)dPos.X * Camera.OrthoScale) + up * ((float)dPos.Y * Camera.OrthoScale);
 
                     preMousePos = pos;
                 }
@@ -130,7 +133,8 @@ namespace CadViewer3D.Camera
                 if (Camera.IsOrtho)
                 {
                     Camera.OrthoScale *= (10f - k) / 10f;
-                    Camera.ParentTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
+                    if (adjustOrthographicDistance)
+                        Camera.LocalTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
                 }
                 else
                 {

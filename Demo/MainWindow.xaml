@@ -36,6 +36,14 @@
             <ToolBar Band="0" BandIndex="0">
                 <Button Content="打开" Click="Open_Click" ToolTip="打开 DXF 文件"/>
                 <Separator/>
+                <TextBlock Text="布局" VerticalAlignment="Center" Margin="6,0,4,0"/>
+                <ComboBox Width="140"
+                          Margin="0,2"
+                          VerticalAlignment="Center"
+                          ItemsSource="{Binding LayoutOptions}"
+                          SelectedItem="{Binding SelectedLayoutOption, Mode=TwoWay}"
+                          ToolTip="切换模型空间或纸空间布局"/>
+                <Separator/>
                 <TextBlock Text="样式" VerticalAlignment="Center" Margin="6,0,4,0"/>
                 <ComboBox Width="120"
                           Margin="0,2"
