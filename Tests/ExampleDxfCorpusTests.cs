@@ -70,7 +70,7 @@ public sealed class ExampleDxfCorpusTests
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.PartialSuccess, 24, 0, 7),
-            ["uncommon.dxf"] = new(DxfLoadStatus.PartialSuccess, 80, 2, 19),
+            ["uncommon.dxf"] = new(DxfLoadStatus.PartialSuccess, 80, 2, 3),
             ["valid_lineweights.dxf"] = new(DxfLoadStatus.Success, 50, 0, 0),
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),

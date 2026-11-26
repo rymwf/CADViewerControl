@@ -3,6 +3,7 @@ using System.Text;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
+using ACadSharp.Text;
 using ACadSharp.XData;
 using CSMath;
 using SceneGraph = CadViewer3D.Scene.Scene;
@@ -43,17 +44,37 @@ namespace CadViewer3D.Load
             Justified
         }
 
+        private enum MTextInlineVerticalAlignment
+        {
+            Baseline,
+            Center,
+            Top
+        }
+
         private sealed record MTextInlineStyle(
             uint Color,
             string FontName,
             double HeightScale,
             double WidthFactor,
+            MTextInlineVerticalAlignment VerticalAlignment,
             MTextParagraphAlignment Alignment,
             double FirstLineIndent,
             double LeftIndent,
             double RightIndent);
 
-        private sealed record MTextInlineRun(string Text, uint Color, string FontName, double HeightScale, double WidthFactor);
+        private sealed record MTextInlineRun(
+            string Text,
+            uint Color,
+            string FontName,
+            double HeightScale,
+            double WidthFactor,
+            MTextInlineVerticalAlignment VerticalAlignment);
+
+        private readonly record struct MTextLineMetrics(
+            float Top,
+            float Bottom,
+            float Height,
+            float[]? RunVerticalOffsets);
 
         private sealed class MTextInlineParagraph(MTextInlineStyle style)
         {
@@ -77,7 +98,8 @@ namespace CadViewer3D.Load
         private bool ConvertMText(SceneGraph scene, MText mtext, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, mtext.Layer?.Name);
-            var columnValues = SplitMTextColumns(mtext.Value, out var hasColumnBreaks);
+            var plainTextSource = StripMTextVerticalAlignment(mtext.Value, out var hasMalformedAlignment);
+            var columnValues = SplitMTextColumns(plainTextSource, out var hasColumnBreaks);
             var sourceColumnData = mtext.ColumnData;
             var columnLayout = sourceColumnData.ColumnType != ColumnType.NoColumns
                 ? new MTextColumnLayout(
@@ -92,27 +114,27 @@ namespace CadViewer3D.Load
                 : TryReadLegacyMTextColumnLayout(mtext);
             var hasColumnLayout = columnLayout is not null;
             var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > 1e-8 };
-            var parsedColumnTexts = hasColumnBreaks || hasUsableColumnLayout
+            var usesColumnText = hasColumnBreaks || hasUsableColumnLayout;
+            var isVertical = IsVerticalMText(mtext);
+            var parsedColumnTexts = usesColumnText
                 ? columnValues.Select(value => new MText(value).PlainText).ToList()
                 : [];
-            var plainText = hasColumnBreaks || hasUsableColumnLayout
+            var plainText = usesColumnText
                 ? string.Join("\n", parsedColumnTexts)
-                : mtext.PlainText;
+                : TextProcessor.Parse(plainTextSource, out _);
             var usedRawTextFallback = false;
-            if (string.IsNullOrEmpty(plainText) && !string.IsNullOrEmpty(mtext.Value))
+            if (string.IsNullOrEmpty(plainText) && !string.IsNullOrEmpty(plainTextSource))
             {
-                plainText = DecodeRawMText(TextEncoding.DecodeCaretEncoding(mtext.Value), out var formattingWasReduced);
-                usedRawTextFallback = true;
-                if (formattingWasReduced)
+                plainText = DecodeRawMText(TextEncoding.DecodeCaretEncoding(plainTextSource), out var formattingWasReduced);
+                usedRawTextFallback = !string.IsNullOrEmpty(plainText);
+                if (usedRawTextFallback && formattingWasReduced)
                     GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "MTEXT formatting could not be fully interpreted; raw text was used.");
             }
-            if (string.IsNullOrEmpty(plainText))
-                return false;
             if (!usedRawTextFallback)
                 plainText = TextEncoding.DecodeCaretEncoding(plainText);
             plainText = TextEncoding.RemoveNonPrintableCharacters(plainText, preserveLineBreaks: true);
 
-            if (hasColumnBreaks)
+            if (hasColumnBreaks && plainText.Length > 0)
             {
                 var message = hasColumnLayout
                     ? "MTEXT column positions use the DXF column layout; column wrapping and automatic height flow are approximated."
@@ -121,8 +143,11 @@ namespace CadViewer3D.Load
                     message);
             }
 
-            if (!usedRawTextFallback && HasUnsupportedMTextFormatting(mtext.Value))
+            if (hasMalformedAlignment || (!usedRawTextFallback && plainText.Length > 0 &&
+                HasUnsupportedMTextFormatting(mtext.Value, !isVertical && !usesColumnText)))
                 GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
+            if (plainText.Length == 0)
+                return false;
 
             var fontName = TextPathGeometry.GetFontName(mtext.Style);
             var cjkFontName = TextPathGeometry.GetCjkFontName(mtext.Style);
@@ -140,9 +165,9 @@ namespace CadViewer3D.Load
             if (hasUsableColumnLayout)
                 linesByColumn = DistributeMTextColumnLines(linesByColumn, columnLayout!, mtext.Height, linePitch);
 
-            if (IsVerticalMText(mtext))
+            if (isVertical)
             {
-                if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
+                if (!usesColumnText && HasRichMTextFormatting(mtext.Value))
                     GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Inline formatting in vertical MTEXT uses the base text style.");
 
                 // Top-to-bottom MTEXT stacks characters in each paragraph; \P starts a new column.
@@ -169,7 +194,7 @@ namespace CadViewer3D.Load
                     StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency));
             }
 
-            if (!hasColumnBreaks && !hasUsableColumnLayout && HasRichMTextFormatting(mtext.Value))
+            if (!usesColumnText && HasRichMTextFormatting(mtext.Value))
                 return AddRichMText(scene, layer, mtext);
 
             var widthFactor = mtext.Style?.Width ?? 1.0;
@@ -580,34 +605,16 @@ namespace CadViewer3D.Load
                 return false;
 
             var defaultLinePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacing);
-            var lineAscent = lines.Select(line => line.Runs
-                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
-                .Select(run => FontLoader.GetBaselineAscent(run.Text, run.FontName, cjkFontName,
-                    (float)(mtext.Height * run.HeightScale)))
-                .DefaultIfEmpty(0)
-                .Max()).ToArray();
-            var lineDescent = lines.Select(line => line.Runs
-                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
-                .Select(run => -FontLoader.GetBaselineDescent(run.Text, run.FontName, cjkFontName,
-                    (float)(mtext.Height * run.HeightScale)))
-                .DefaultIfEmpty(0)
-                .Min()).ToArray();
-            var lineHeights = lines.Select(line => line.Runs
-                .Where(run => !string.IsNullOrWhiteSpace(run.Text))
-                .Select(run => FontLoader.MeasureHeight(run.Text, run.FontName, cjkFontName,
-                    (float)(mtext.Height * run.HeightScale)))
-                .DefaultIfEmpty(0)
-                .Max())
-                .ToArray();
+            var lineMetrics = lines.Select(line => MeasureMTextLineMetrics(line, mtext.Height, cjkFontName)).ToArray();
             var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
-                .Select(index => Math.Max(defaultLinePitch, Math.Max(lineHeights[index], lineHeights[index + 1])))
+                .Select(index => Math.Max(defaultLinePitch, Math.Max(lineMetrics[index].Height, lineMetrics[index + 1].Height)))
                 .ToArray();
             var totalPitch = linePitch.Sum();
             var anchor = mtext.AttachmentPoint.ToString();
-            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineAscent[0]
+            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineMetrics[0].Top
                 : anchor.StartsWith("Middle", StringComparison.Ordinal)
-                    ? -(lineAscent[0] + lineDescent[^1] - totalPitch) / 2.0
-                    : totalPitch - lineDescent[^1];
+                    ? -(lineMetrics[0].Top + lineMetrics[^1].Bottom - totalPitch) / 2.0
+                    : totalPitch - lineMetrics[^1].Bottom;
             var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -mtext.RectangleWidth / 2.0
                 : anchor.EndsWith("Right", StringComparison.Ordinal) ? -mtext.RectangleWidth
                 : 0.0;
@@ -636,13 +643,16 @@ namespace CadViewer3D.Load
                 var localX = horizontalAnchorOffset + paragraphOffset;
                 var cursorX = 0.0;
 
-                foreach (var run in line.Runs)
+                var runOffsets = lineMetrics[lineIndex].RunVerticalOffsets;
+                for (var runIndex = 0; runIndex < line.Runs.Count; runIndex++)
                 {
+                    var run = line.Runs[runIndex];
+                    var runY = localY + (runOffsets?[runIndex] ?? 0);
                     foreach (var token in SplitMTextRunIntoWords(run))
                     {
                         var runHeight = mtext.Height * token.HeightScale;
                         var runWidthFactor = baseWidthFactor * token.WidthFactor;
-                        var position = GetMTextWorldPosition(mtext, localX + cursorX, localY, orientation);
+                        var position = GetMTextWorldPosition(mtext, localX + cursorX, runY, orientation);
                         loaded |= TextPathGeometry.AddTextPath(scene, layer, token.Text, position, runHeight, orientation.Rotation, runWidthFactor,
                             token.Color, mtext.Style, token.FontName,
                             mirrorY: orientation.MirrorY,
@@ -655,6 +665,57 @@ namespace CadViewer3D.Load
             }
 
             return loaded;
+        }
+
+        private static MTextLineMetrics MeasureMTextLineMetrics(MTextLayoutLine line, double textHeight, string cjkFontName)
+        {
+            var alignRuns = line.Runs.Count > 1 &&
+                line.Runs.Exists(run => run.VerticalAlignment != MTextInlineVerticalAlignment.Baseline);
+            var runMetrics = alignRuns ? new (float Ascent, float Descent)[line.Runs.Count] : null;
+            var lineTop = 0f;
+            var lineBottom = 0f;
+            var lineHeight = 0f;
+
+            for (var runIndex = 0; runIndex < line.Runs.Count; runIndex++)
+            {
+                var run = line.Runs[runIndex];
+                if (string.IsNullOrWhiteSpace(run.Text))
+                    continue;
+
+                var height = (float)(textHeight * run.HeightScale);
+                var ascent = FontLoader.GetBaselineAscent(run.Text, run.FontName, cjkFontName, height);
+                var descent = FontLoader.GetBaselineDescent(run.Text, run.FontName, cjkFontName, height);
+                lineTop = Math.Max(lineTop, ascent);
+                lineHeight = Math.Max(lineHeight, FontLoader.MeasureHeight(run.Text, run.FontName, cjkFontName, height));
+                if (runMetrics is null)
+                    lineBottom = Math.Min(lineBottom, -descent);
+                else
+                    runMetrics[runIndex] = (ascent, descent);
+            }
+
+            if (runMetrics is null)
+                return new MTextLineMetrics(lineTop, lineBottom, lineHeight, null);
+
+            var offsets = new float[line.Runs.Count];
+            for (var runIndex = 0; runIndex < line.Runs.Count; runIndex++)
+            {
+                var run = line.Runs[runIndex];
+                if (string.IsNullOrWhiteSpace(run.Text))
+                    continue;
+
+                var (ascent, descent) = runMetrics[runIndex];
+                var ascentDifference = lineTop - ascent;
+                var offset = run.VerticalAlignment switch
+                {
+                    MTextInlineVerticalAlignment.Center => ascentDifference * 0.5f,
+                    MTextInlineVerticalAlignment.Top => ascentDifference,
+                    _ => 0f
+                };
+                offsets[runIndex] = offset;
+                lineBottom = Math.Min(lineBottom, offset - descent);
+            }
+
+            return new MTextLineMetrics(lineTop, lineBottom, lineHeight, offsets);
         }
 
         private static List<MTextLayoutLine> WrapMTextParagraph(
@@ -824,7 +885,8 @@ namespace CadViewer3D.Load
             string defaultFontName,
             MText mtext)
         {
-            var style = new MTextInlineStyle(defaultColor, defaultFontName, 1, 1, MTextParagraphAlignment.Left, 0, 0, 0);
+            var style = new MTextInlineStyle(defaultColor, defaultFontName, 1, 1,
+                MTextInlineVerticalAlignment.Baseline, MTextParagraphAlignment.Left, 0, 0, 0);
             var stack = new Stack<MTextInlineStyle>();
             var paragraphs = new List<MTextInlineParagraph> { new(style) };
             var index = 0;
@@ -844,7 +906,8 @@ namespace CadViewer3D.Load
                 paragraph.FirstLineIndent = style.FirstLineIndent;
                 paragraph.LeftIndent = style.LeftIndent;
                 paragraph.RightIndent = style.RightIndent;
-                AppendMTextRun(paragraph.Runs, new MTextInlineRun(text, style.Color, style.FontName, style.HeightScale, style.WidthFactor));
+                AppendMTextRun(paragraph.Runs, new MTextInlineRun(
+                    text, style.Color, style.FontName, style.HeightScale, style.WidthFactor, style.VerticalAlignment));
             }
 
             while (index < value.Length)
@@ -866,6 +929,11 @@ namespace CadViewer3D.Load
                 if (current == '^' && index + 1 < value.Length && value[index + 1] == 'I')
                 {
                     Append(" ");
+                    index += 2;
+                    continue;
+                }
+                if (IsMTextCaretEscapedAlignment(value, index))
+                {
                     index += 2;
                     continue;
                 }
@@ -931,9 +999,8 @@ namespace CadViewer3D.Load
                         ConsumeOptionalMTextTerminator(value, ref index);
                         break;
                     case 'A':
-                        while (index < value.Length && char.IsDigit(value[index]))
-                            index++;
-                        ConsumeOptionalMTextTerminator(value, ref index);
+                        if (TryReadMTextVerticalAlignment(value, ref index, out var alignment))
+                            style = style with { VerticalAlignment = alignment };
                         break;
                     case 'f':
                     case 'F':
@@ -992,7 +1059,8 @@ namespace CadViewer3D.Load
                 var previous = runs[^1];
                 if (previous.Color == run.Color && previous.FontName == run.FontName &&
                     Math.Abs(previous.HeightScale - run.HeightScale) <= 1e-8 &&
-                    Math.Abs(previous.WidthFactor - run.WidthFactor) <= 1e-8)
+                    Math.Abs(previous.WidthFactor - run.WidthFactor) <= 1e-8 &&
+                    previous.VerticalAlignment == run.VerticalAlignment)
                 {
                     runs[^1] = previous with { Text = previous.Text + run.Text };
                     return;
@@ -1304,7 +1372,79 @@ namespace CadViewer3D.Load
             return columns;
         }
 
-        private static bool HasUnsupportedMTextFormatting(string value)
+        private static bool TryReadMTextVerticalAlignment(
+            string value,
+            ref int index,
+            out MTextInlineVerticalAlignment alignment)
+        {
+            var start = index;
+            while (index < value.Length && char.IsAsciiDigit(value[index]))
+                index++;
+
+            var terminated = index < value.Length && value[index] == ';';
+            if (!terminated)
+            {
+                index = start;
+                alignment = MTextInlineVerticalAlignment.Baseline;
+                return false;
+            }
+
+            var valid = index - start == 1 && value[start] is '0' or '1' or '2';
+            index++;
+
+            alignment = valid ? (MTextInlineVerticalAlignment)(value[start] - '0') : MTextInlineVerticalAlignment.Baseline;
+            return valid;
+        }
+
+        private static bool IsMTextCaretEscapedAlignment(string value, int index) =>
+            index + 2 < value.Length && value[index] == '^' && value[index + 1] == '\\' && value[index + 2] == 'A';
+
+        private static string StripMTextVerticalAlignment(string value, out bool hasMalformedAlignment)
+        {
+            hasMalformedAlignment = false;
+            if (!value.Contains(@"\A", StringComparison.Ordinal))
+                return value;
+
+            StringBuilder? result = null;
+            var segmentStart = 0;
+            for (var index = 0; index + 1 < value.Length; index++)
+            {
+                if (IsMTextCaretEscapedAlignment(value, index))
+                {
+                    result ??= new StringBuilder(value.Length);
+                    result.Append(value, segmentStart, index - segmentStart);
+                    segmentStart = index + 2;
+                    index++;
+                    continue;
+                }
+
+                if (value[index] == '^')
+                {
+                    index++;
+                    continue;
+                }
+
+                if (value[index] != '\\')
+                    continue;
+
+                if (value[index + 1] != 'A')
+                {
+                    index++;
+                    continue;
+                }
+
+                var end = index + 2;
+                hasMalformedAlignment |= !TryReadMTextVerticalAlignment(value, ref end, out _);
+                result ??= new StringBuilder(value.Length);
+                result.Append(value, segmentStart, index - segmentStart);
+                segmentStart = end;
+                index = end - 1;
+            }
+
+            return result?.Append(value, segmentStart, value.Length - segmentStart).ToString() ?? value;
+        }
+
+        private static bool HasUnsupportedMTextFormatting(string value, bool allowVerticalAlignment)
         {
             for (var index = 0; index < value.Length; index++)
             {
@@ -1316,16 +1456,30 @@ namespace CadViewer3D.Load
                 }
 
                 if (value[index] is '{' or '}')
-                    return true;
+                {
+                    if (!allowVerticalAlignment)
+                        return true;
+                    continue;
+                }
 
                 if (value[index] != '\\' || index + 1 >= value.Length)
                     continue;
 
                 var next = value[index + 1];
-                if (next is '\\' or 'P' or 'p' or 'N' or ':')
+                if (next is '\\' or 'P' or 'p' or 'N' or ':' or '~' or 'C' or 'c' or 'H' or 'W' or 'f' or 'F')
                 {
                     index++;
                     continue;
+                }
+
+                if (next == 'A' && allowVerticalAlignment)
+                {
+                    var end = index + 2;
+                    if (TryReadMTextVerticalAlignment(value, ref end, out _))
+                    {
+                        index = end - 1;
+                        continue;
+                    }
                 }
 
                 return true;

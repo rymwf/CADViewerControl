@@ -7875,6 +7875,213 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData("simplex.shx")]
+    [InlineData("txt.shx")]
+    [InlineData("arial.ttf")]
+    public void MTextInlineVerticalAlignmentAlignsMixedHeightRuns(string fontFile)
+    {
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("InlineVerticalAlignment", fontFile);
+            document.TextStyles.Add(style);
+            var text = $@"{{\C1;\H2x;A}}{{\C3;\A0;A}}{{\C5;\A1;A}}{{\C4;\A2;A}}{{\C2;A}}{{\C7;{new string('A', 200)}}}";
+            document.Entities.Add(new MText(
+                text, new XY(10, 20), 5, 100) { Style = style });
+        });
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
+            var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) &&
+                               mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles)
+                .ToArray();
+
+            (float MinY, float MaxY) Bounds(short aciIndex)
+            {
+                var color = AciColor.FromCadIndex(aciIndex).ToColor();
+                var packedColor = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
+                var vertices = meshes
+                    .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == packedColor)
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
+                    .ToArray();
+                Assert.NotEmpty(vertices);
+                return (vertices.Min(vertex => vertex.Y), vertices.Max(vertex => vertex.Y));
+            }
+
+            var baseline = Bounds(2);
+            var bottom = Bounds(3);
+            var center = Bounds(5);
+            var top = Bounds(4);
+            var large = Bounds(1);
+            var wrapped = Bounds(7);
+
+            Assert.InRange(Math.Abs(bottom.MinY - baseline.MinY), 0, 0.1f);
+            Assert.InRange(center.MinY - bottom.MinY, 2.4f, 2.6f);
+            Assert.InRange(top.MinY - bottom.MinY, 4.9f, 5.1f);
+            Assert.InRange(large.MaxY - baseline.MaxY, 4.9f, 5.1f);
+            Assert.True(wrapped.MaxY - wrapped.MinY > 10);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextInlineVerticalAlignmentPreservesSingleRunGeometryAndEscapedCodes()
+    {
+        var plainGeometry = LoadTextGeometry(new MText("5.5105", XY.Zero, 5));
+        var alignedGeometry = LoadTextGeometry(new MText(@"\A1;5.5105", XY.Zero, 5));
+        var escapedGeometry = LoadTextGeometry(new MText(@"\\A1;5.5105", XY.Zero, 5));
+        var expectedMalformedGeometry = LoadTextGeometry(new MText("Body1withoutTerminator", XY.Zero, 5));
+
+        Assert.Equal(plainGeometry, alignedGeometry);
+        Assert.True(escapedGeometry.Length > plainGeometry.Length);
+
+        var malformedPath = Save(document => document.Entities.Add(new MText(@"Body\A1withoutTerminator", XY.Zero, 5)));
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(malformedPath);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "MText");
+            var actualMalformedGeometry = GetTextMeshRanges(outcome.Scene, entity).SelectMany(vertices => vertices).ToArray();
+            Assert.Equal(expectedMalformedGeometry, actualMalformedGeometry);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.EntityType == "MTEXT");
+            Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(malformedPath);
+        }
+    }
+
+    [Fact]
+    public void MTextInlineVerticalAlignmentTransformsThroughNestedRotatedBlocks()
+    {
+        var innerBlock = new DxfTestBlock("InlineAlignmentInner");
+        var outerBlock = new DxfTestBlock("InlineAlignmentOuter");
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("InlineAlignmentBlockStyle", "simplex.shx");
+            document.TextStyles.Add(style);
+            innerBlock.Entities.Add(new MText(
+                @"{\C1;\H2x;A}{\C3;\A0;A}{\C5;\A1;A}{\C4;\A2;A}{\C2;A}",
+                XY.Zero, 5, 100) { Style = style });
+            outerBlock.Entities.Add(new DxfTestInsert(innerBlock, XYZ.Zero) { Rotation = Math.PI / 4 });
+            document.BlockRecords.Add(innerBlock);
+            document.BlockRecords.Add(outerBlock);
+            document.Entities.Add(new DxfTestInsert(outerBlock, XYZ.Zero) { Rotation = Math.PI / 4 });
+        });
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles)
+                .ToArray();
+
+            (float MinX, float MaxX) Bounds(short aciIndex)
+            {
+                var color = AciColor.FromCadIndex(aciIndex).ToColor();
+                var packedColor = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
+                var vertices = meshes
+                    .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == packedColor)
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
+                    .ToArray();
+                Assert.NotEmpty(vertices);
+                return (vertices.Min(vertex => vertex.X), vertices.Max(vertex => vertex.X));
+            }
+
+            var baseline = Bounds(2);
+            var bottom = Bounds(3);
+            var center = Bounds(5);
+            var top = Bounds(4);
+
+            Assert.InRange(Math.Abs(bottom.MinX - baseline.MinX), 0, 0.1f);
+            Assert.InRange(Math.Abs(center.MinX - bottom.MinX), 2.4f, 2.6f);
+            Assert.InRange(Math.Abs(top.MinX - bottom.MinX), 4.9f, 5.1f);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData("simplex.shx")]
+    [InlineData("arial.ttf")]
+    public void MTextInlineVerticalAlignmentPersistsAcrossExplicitParagraphs(string fontFile)
+    {
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("InlineAlignmentParagraphStyle", fontFile);
+            document.TextStyles.Add(style);
+            document.Entities.Add(new MText(
+                @"\C1;\H2x;A\H0.5x;\A1;\C2;A\P\C3;\H2x;A\H0.5x;\C4;A",
+                XY.Zero, 5, 100) { Style = style });
+        });
+        DxfLoadOutcome? outcome = null;
+
+        try
+        {
+            outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+            var entity = Assert.Single(scene.Entities, item => item.EntityType == "MText");
+            var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Id == entity.Id) &&
+                               mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.Triangles)
+                .ToArray();
+
+            float MinimumY(short aciIndex)
+            {
+                var color = AciColor.FromCadIndex(aciIndex).ToColor();
+                var packedColor = 0xFF000000u | ((uint)color.B << 16) | ((uint)color.G << 8) | color.R;
+                var vertices = meshes
+                    .Where(mesh => scene.InstanceAttributes[(int)mesh.firstInstance].Color == packedColor)
+                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
+                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
+                    .ToArray();
+                Assert.NotEmpty(vertices);
+                return vertices.Min(vertex => vertex.Y);
+            }
+
+            Assert.InRange(MinimumY(2) - MinimumY(1), 2.4f, 2.6f);
+            Assert.InRange(MinimumY(4) - MinimumY(3), 2.4f, 2.6f);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.StyleDegraded);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
     private static string Save(Action<CadDocument> configure)
     {
         var document = new CadDocument();
