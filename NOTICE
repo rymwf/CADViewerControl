@@ -1,0 +1,112 @@
+CADViewerControl — Third-Party Notices
+======================================
+
+This product includes or depends on third-party software and resources.
+Those components are not licensed under the CADViewerControl dual license;
+they remain under their own terms. Retain this NOTICE and the upstream
+copyright notices when redistributing.
+
+Last reviewed: 2026-11-27
+
+-------------------------------------------------------------------------------
+ACadSharp (Git submodule)
+-------------------------------------------------------------------------------
+Project: https://github.com/DomCR/ACadSharp
+License: MIT
+Copyright (c) 2021 Albert Domenech
+Full license text: ACadSharp/LICENSE
+
+Parent repository pin (gitlink in this repo's last committed tree):
+  a0f7ef7b78c42cb03feddbeb43aa34795d0b2931
+
+Working-tree checkout may differ until the submodule pointer is updated and
+committed. Before any release, confirm the recorded gitlink SHA, that the
+checkout matches it (or intentionally advances it), and that NOTICE still
+describes the shipped revision. CADViewerControl's dual license does not
+relicense ACadSharp.
+
+CSUtilities / CSMath under the ACadSharp tree: see licenses in
+ACadSharp/src/CSUtilities/ (typically MIT; verify the copy you distribute).
+
+-------------------------------------------------------------------------------
+OpenTK
+-------------------------------------------------------------------------------
+Project: https://opentk.net/ / https://github.com/opentk/opentk
+NuGet: OpenTK (see CADViewerControl.csproj for version)
+License: MIT (verify the version you ship)
+Used for: OpenGL bindings and related runtime support.
+
+-------------------------------------------------------------------------------
+OpenTK.GLWpfControl
+-------------------------------------------------------------------------------
+NuGet: OpenTK.GLWpfControl (see CADViewerControl.csproj for version)
+License: MIT (verify the version you ship)
+Used for: WPF hosting of an OpenGL framebuffer.
+
+-------------------------------------------------------------------------------
+LibTessDotNet
+-------------------------------------------------------------------------------
+Project: https://github.com/speps/LibTessDotNet
+NuGet: LibTessDotNet (see CADViewerControl.csproj for version)
+License: SGI Free Software License B / permissive terms as stated by upstream
+         (verify the version you ship; historically derived from libtess2)
+Used for: polygon tessellation.
+
+-------------------------------------------------------------------------------
+System.Drawing.Common
+-------------------------------------------------------------------------------
+Publisher: Microsoft
+NuGet: System.Drawing.Common (see CADViewerControl.csproj for version)
+License: MIT
+Used for: imaging-related helpers as referenced by the project.
+
+-------------------------------------------------------------------------------
+Embedded SHX font / shape resources (shipped with the control)
+-------------------------------------------------------------------------------
+Paths:
+  CADViewerControl/Resources/Fonts/simplex.shx
+  CADViewerControl/Resources/Fonts/ltypeshp.shx
+
+Observed file identity (from embedded headers):
+  simplex.shx  — "AutoCAD-86 unifont 1.0" / "SIMPLEX  Copyright 1996 by Autodesk, Inc."
+  ltypeshp.shx — "AutoCAD-86 shapes 1.1" (shape definitions used with complex linetypes)
+
+Provenance / redistribution status: **NOT CLEARED for unrestricted redistribution.**
+These files appear to be Autodesk AutoCAD support fonts/shapes. Autodesk
+materials are typically proprietary; embedding them in this repository does
+**not** grant CADViewerControl dual-license rights to relicense or freely
+redistribute them. Commercial or public redistribution of builds that include
+these binaries requires a separate rights analysis (replace with fonts you own
+or are licensed to distribute, or obtain permission).
+
+Do not treat SHX resources as MIT/AGPL-covered project code.
+
+-------------------------------------------------------------------------------
+Test fixtures and sample drawings (Tests/Fixtures)
+-------------------------------------------------------------------------------
+Paths currently under Tests/Fixtures include, among others:
+  sample.dxf
+  image.jpg
+  PJ-HD850K1U62-T0LBK9性能测试2D.dxf
+  examples_dxf/ (multiple .dxf files used by automated tests)
+
+Status: **provenance and redistribution rights are incomplete.**
+  - sample.dxf header shows $LASTSAVEDBY = Carvajal; origin license unknown.
+  - PJ-HD850K1U62-T0LBK9性能测试2D.dxf appears to be a large project/customer
+    drawing; treat as non-redistributable unless a written grant exists.
+  - image.jpg and examples_dxf/* need per-file origin/license confirmation
+    before shipping the test tree or samples in a public/commercial package.
+
+These fixtures are for development/CI. Prefer excluding uncleared fixtures from
+public source releases or replace them with self-authored / clearly licensed
+drawings.
+
+ACadSharp/samples/* (DXF, images, shx) belong to the submodule and follow
+ACadSharp's upstream terms and notices; they are not CADViewerControl assets.
+
+-------------------------------------------------------------------------------
+Trademarks
+-------------------------------------------------------------------------------
+AutoCAD and related marks are trademarks of Autodesk, Inc. CADViewerControl
+is an independent viewer/control and is not affiliated with or endorsed by
+Autodesk.

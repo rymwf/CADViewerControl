@@ -1,0 +1,67 @@
+CADViewerControl Licensing
+==========================
+
+Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
+
+Language: English below · 中文见下文
+SPDX-License-Identifier: AGPL-3.0-only
+
+------------------------------------------------------------------------------
+English
+------------------------------------------------------------------------------
+
+CADViewerControl (the source code and accompanying documentation in this
+repository, excluding third-party components) is provided under the GNU
+Affero General Public License v3.0 only (AGPL-3.0-only); see
+LICENSES/AGPL-3.0.txt. The AGPL permits commercial use and selling copies,
+subject to its terms.
+
+Separate commercial agreements
+
+To seek separate permission for closed-source integration or redistribution
+with a product, contact the copyright holder. Commercial rights outside the
+public AGPL license are granted only under a separate written agreement signed
+by both parties. This notice does not grant any additional rights.
+
+Third-party components
+
+Dependencies such as ACadSharp, OpenTK, and LibTessDotNet keep their original
+licenses. See NOTICE. Preserve
+NOTICE and required copyright notices when redistributing.
+
+Disclaimer
+
+To the extent permitted by law, the software is provided "as is" without
+express or implied warranties. The applicable license or signed commercial
+agreement governs warranties and liability.
+
+Contact
+
+Commercial and legal matters: rymwf <yangzs8888@hotmail.com>.
+
+------------------------------------------------------------------------------
+中文
+------------------------------------------------------------------------------
+
+CADViewerControl（本仓库中除第三方组件外的源代码与配套文档）按 GNU Affero
+通用公共许可证第 3 版（仅限第 3 版，AGPL-3.0-only）提供，完整条款见
+LICENSES/AGPL-3.0.txt。AGPL 允许商业使用和收费销售，使用时仍须遵守其条款。
+
+另行商业授权
+
+如需另行取得闭源集成或随产品再分发的授权，请联系版权方。商业授权以双方另行
+签署的书面协议为准，本说明不授予额外权利。
+
+第三方组件
+
+本软件依赖的第三方库与资源（例如 ACadSharp、OpenTK、LibTessDotNet 等）沿用
+各自许可，见 NOTICE。分发时须保留 NOTICE 及相应版权声明。
+
+免责声明
+
+在适用法律允许的最大范围内，按“现状”提供软件，不附带任何明示或默示担保。
+担保与责任限制以适用的许可或已签署的商业协议为准。
+
+联系
+
+商业授权与法务事宜：rymwf <yangzs8888@hotmail.com>。
