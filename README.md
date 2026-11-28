@@ -150,3 +150,7 @@ CADViewerControl 的项目代码按 [AGPL-3.0-only](LICENSES/AGPL-3.0.txt) 提�
 总说明见 [LICENSE](LICENSE)（中英对照）；第三方与随附资源见 [NOTICE](NOTICE)。
 
 第三方组件沿用各自许可；`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
+
+## 反馈
+
+欢迎通过 Issue 报告问题或提出建议。
