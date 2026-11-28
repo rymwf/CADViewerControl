@@ -43,10 +43,11 @@ public sealed class Ordered2DRenderingTests
         EdgeMode = EdgeMode.MeshEdges,
     };
 
-    [Fact]
+    [SkippableFact]
     public void WipeoutDoorInsertHandlesKeepPlanarRangesAndHierarchicalOrder()
     {
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var fixture = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_door.dxf");
         var outcome = DXFLoader.Load(fixture);
         var scene = Assert.IsType<Scene>(outcome.Scene);
 
@@ -384,7 +385,7 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("BDA", 176, 186, 216, 32, 32, 55, 32, false)]
     [InlineData("BD9", 76, 95, 153, 10, 54, 55, 10, true)]
     public void AutoCadHatchGradientTextureChangesTheRenderedPixelAcrossItsRadius(
@@ -398,11 +399,12 @@ public sealed class Ordered2DRenderingTests
         int offCenterY,
         bool inverted)
     {
+        TestAssets.SkipUnlessSampleAvailable();
         const int size = 64;
         const byte backgroundR = 33;
         const byte backgroundG = 40;
         const byte backgroundB = 48;
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+        var fixture = TestAssets.SampleDxfPath ?? string.Empty;
         var hatch = Assert.Single(DxfReader.Read(fixture).Entities.OfType<DxfHatch>(),
             item => item.Handle.ToString("X") == handle);
         var drawing = Path.Combine(Path.GetTempPath(), $"hatch-gradient-{Guid.NewGuid():N}.dxf");
@@ -669,12 +671,13 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void TextDxfRendersPlanarShxTextWithoutWipeouts()
     {
+        TestAssets.SkipUnlessAvailable();
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(64, 64);
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var fixture = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var outcome = DXFLoader.Load(fixture);
         var scene = Assert.IsType<Scene>(outcome.Scene);
 
@@ -748,7 +751,7 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData(VisualStyle.TwoDWireframe, 0f, 0.125f, 40)]
     [InlineData(VisualStyle.Wireframe, 0f, 0.125f, 40)]
     [InlineData(VisualStyle.TwoDWireframe, 0f, 0.25f, 40)]
@@ -758,9 +761,10 @@ public sealed class Ordered2DRenderingTests
     public void SamplePointMarkersKeepCadFrameProportionsAndSize(
         VisualStyle style, float size, float scale, int expectedHeight)
     {
+        TestAssets.SkipUnlessSampleAvailable();
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(400, 800);
-        var outcome = DXFLoader.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf"));
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath ?? string.Empty);
         var scene = Assert.IsType<Scene>(outcome.Scene);
         Assert.Equal(66, scene.PointDisplayMode);
         Assert.Equal(0f, scene.PointDisplaySize);
@@ -834,12 +838,13 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void UncommonPoint4AARendersCircleAndDiagonalCross()
     {
+        TestAssets.SkipUnlessAvailable();
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(400, 800);
-        var outcome = DXFLoader.Load(Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf"));
+        var outcome = DXFLoader.Load(Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf"));
         var scene = Assert.IsType<Scene>(outcome.Scene);
 
         try

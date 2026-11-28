@@ -31,7 +31,8 @@ public sealed class OrderedCollectPerformanceTests
         var path = ResolvePerformanceDrawingPath();
         if (path == null)
         {
-            _output.WriteLine("Skipped: performance DXF not found under models/ or Tests/Fixtures/.");
+            _output.WriteLine(
+                "Skipped: performance DXF not found under models/, CADVIEWER_TEST_ASSETS, or sibling test-assets.");
             return;
         }
 
@@ -91,13 +92,15 @@ public sealed class OrderedCollectPerformanceTests
     {
         const string fileName = "PJ-HD850K1U62-T0LBK9性能测试2D.dxf";
         var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-        foreach (var relative in new[]
-                 {
-                     Path.Combine("models", fileName),
-                     Path.Combine("Tests", "Fixtures", fileName),
-                 })
+        var candidates = new List<string>
         {
-            var candidate = Path.Combine(repoRoot, relative);
+            Path.Combine(repoRoot, "models", fileName),
+        };
+        if (TestAssets.ExternalRoot is not null)
+            candidates.Add(Path.Combine(TestAssets.ExternalRoot, fileName));
+
+        foreach (var candidate in candidates)
+        {
             if (File.Exists(candidate))
                 return candidate;
         }

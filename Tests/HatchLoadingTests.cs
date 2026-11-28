@@ -163,9 +163,10 @@ public sealed class HatchLoadingTests : IDisposable
             s.Color == Common.PackUnorm4x8(24, 156, 180, 255));
     }
 
-    [Fact]
+    [SkippableFact]
     public void SampleLineHatchRetainsItsDirectionAndSpacing()
     {
+        TestAssets.SkipUnlessSampleAvailable();
         var result = DXFLoader.Load(SamplePath);
         using var scene = Assert.IsType<Scene>(result.Scene);
         var segments = HatchSegments(scene, "240");
@@ -213,12 +214,13 @@ public sealed class HatchLoadingTests : IDisposable
         Assert.Equal(expected, HatchSegments(scene, hatchHandle).ToArray());
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("BD9", "INVSPHERICAL", 0xF4D143, 0.0, 1.0, false)]
     [InlineData("BDA", "HEMISPHERICAL", 0xB0BAD8, Math.PI / 4, 0.0, true)]
     public void SampleHatchGradientPreservesExplicitStopsAndReportsSolidDisplay(
         string handle, string name, int secondColor, double angle, double shift, bool singleColor)
     {
+        TestAssets.SkipUnlessSampleAvailable();
         var original = Assert.Single(DxfReader.Read(SamplePath).Entities.OfType<DxfHatch>(),
             h => h.Handle.ToString("X") == handle);
         var clone = Assert.IsType<DxfHatch>(original.Clone());
@@ -479,7 +481,7 @@ public sealed class HatchLoadingTests : IDisposable
         Assert.Equal(rgb, stop.Color.R << 16 | stop.Color.G << 8 | stop.Color.B);
     }
 
-    private static string SamplePath => Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+    private static string SamplePath => TestAssets.SampleDxfPath!;
 
     private string Save(params Entity[] entities)
         => Save(document =>

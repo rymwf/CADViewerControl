@@ -17,7 +17,7 @@ namespace CADViewerControl.Tests;
 
 public sealed class DxfLightImportTests
 {
-    [Fact]
+    [SkippableFact]
     public void LoaderUsesActiveViewportAndImportsStandardSceneLights()
     {
         var path = WriteDrawing(
@@ -70,7 +70,7 @@ public sealed class DxfLightImportTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void UnsupportedLightTypeProducesDiagnosticWithoutDroppingDrawing()
     {
         var path = WriteDrawing(
@@ -97,7 +97,7 @@ public sealed class DxfLightImportTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void BlockLightUsesNestedInsertTransformAndArraySpacing()
     {
         var path = WriteDrawing(
@@ -130,7 +130,8 @@ public sealed class DxfLightImportTests
         short ambientColorIndex,
         params Light[] lights)
     {
-        var samplePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+        TestAssets.SkipUnlessSampleAvailable();
+        var samplePath = TestAssets.SampleDxfPath!;
         var lines = File.ReadAllLines(samplePath).ToList();
 
         var acadVersionIndex = lines.FindIndex(line => line.Trim().Equals("$ACADVER", StringComparison.OrdinalIgnoreCase));

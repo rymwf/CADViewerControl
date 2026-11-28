@@ -440,10 +440,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void ThreeDFaceFixtureKeepsFillClassificationInSpatialBatches()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "3dface.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "3dface.dxf");
         var outcome = DXFLoader.Load(path);
         var scene = Assert.IsType<SceneGraph>(outcome.Scene);
 
@@ -553,10 +554,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void CirclesWithNonPositiveRadiusAreSkipped()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "circle_radius_le_0.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "circle_radius_le_0.dxf");
         var source = DxfReader.Read(path);
         Assert.NotNull(source);
         var sourceCircles = source!.Entities.OfType<Circle>().ToArray();
@@ -1187,14 +1189,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MultiInsertWithAttributesLoadsEveryCellAndRoundTripsItsArrayData()
     {
-        var fixturePath = Path.Combine(
-            AppContext.BaseDirectory,
-            "Fixtures",
-            "examples_dxf",
-            "multi_insert_with_attribs.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var fixturePath = Path.Combine(TestAssets.ExamplesDxfDirectory!, "multi_insert_with_attribs.dxf");
         var document = DxfReader.Read(fixturePath)!;
         var insert = Assert.Single(document.Entities.OfType<Insert>());
 
@@ -1811,10 +1810,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void UncommonPoint4AAUsesTheDrawingPointStyle()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var outcome = DXFLoader.Load(path);
         var scene = Assert.IsType<SceneGraph>(outcome.Scene);
 
@@ -3116,10 +3116,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void ComplexMTextFixtureRendersInlineAciColors()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "mtext_complex_inline_codes.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "mtext_complex_inline_codes.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -3163,10 +3164,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void ComplexMTextNegativeNormalMirrorsGlyphsAcrossItsBaseline()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "mtext_complex_inline_codes.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "mtext_complex_inline_codes.dxf");
         var document = DxfReader.Read(path)!;
         var upright = Assert.Single(document.Entities.OfType<ACadSharp.Entities.MText>(), item => Handle(item.Handle) == "9A");
         var mirrored = Assert.Single(document.Entities.OfType<ACadSharp.Entities.MText>(), item => Handle(item.Handle) == "E1");
@@ -4034,10 +4036,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void WipeoutDoorCorpusKeepsMaskAndNoLongerReportsFrameDegradation()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_door.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -4106,7 +4109,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("25A")]
     [InlineData("266")]
     [InlineData("277")]
@@ -4114,7 +4117,8 @@ public sealed class DxfLoaderTests
     [InlineData("293")]
     public void SolidOuterHatchFillsOnlyTheOutermostAreaInHatches1(string hatchHandle)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatches_1.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "hatches_1.dxf");
         var document = DxfReader.Read(path);
         var hatch = Assert.Single(document.Entities.OfType<ACadSharp.Entities.Hatch>(), entity => Handle(entity.Handle) == hatchHandle);
         var contours = hatch.Paths
@@ -5206,15 +5210,14 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void SampleRay44FDotStationsFollowSegmentLengthsAndDirection()
     {
-        // Tests/Fixtures/sample.dxf entity 44F: RAY on ConstructionLines (DOT),
+        TestAssets.SkipUnlessSampleAvailable();
+        // External sample.dxf entity 44F: RAY on ConstructionLines (DOT),
         // LTYPE segments 0 / -6.35, $LTSCALE=1, direction (√2/2, √2/2, 0), origin (0,100,0).
         // Each period advances X and Y by 6.35/√2.
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
-        if (!File.Exists(fixture))
-            fixture = Path.GetFullPath(Path.Combine("Tests", "Fixtures", "sample.dxf"));
+        var fixture = TestAssets.SampleDxfPath!;
 
         var outcome = DXFLoader.Load(fixture);
         var scene = Assert.IsType<SceneGraph>(outcome.Scene);
@@ -6397,7 +6400,7 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Theory]
+    [SkippableTheory]
     [InlineData("mtext_columns_R2000.dxf", 1, 3, 20.0, 1.0)]
     [InlineData("mtext_columns_R2007.dxf", 2, 3, 20.0, 1.0)]
     [InlineData("mtext_columns_R2018.dxf", 2, 3, 20.0, 1.0)]
@@ -6408,7 +6411,8 @@ public sealed class DxfLoaderTests
         double expectedWidth,
         double expectedGutter)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, fileName);
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -6600,10 +6604,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void VisibilityExamplePlacesLayerZeroTextOnTheInsertLayer()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "visibility.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "visibility.dxf");
         var outcome = DXFLoader.Load(path);
         var scene = outcome.Scene;
         Assert.NotNull(scene);
@@ -6705,10 +6710,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void SampleDrawingLoadsExtendedEntitiesAndRasterTexture()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+        TestAssets.SkipUnlessSampleAvailable();
+        var path = TestAssets.SampleDxfPath ?? string.Empty;
         Assert.True(File.Exists(path), $"Sample DXF was not found at {path}.");
 
         var outcome = DXFLoader.Load(path);
@@ -6892,10 +6898,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void ValidLineweightsSampleKeepsTheStandardTable()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "valid_lineweights.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "valid_lineweights.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -7673,10 +7680,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void Vp4WidePolylinesDcAndDeMatchDrawingExtents()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "VP4.dxf");
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "VP4.dxf");
         var outcome = DXFLoader.Load(path);
 
         try

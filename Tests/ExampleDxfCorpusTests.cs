@@ -19,6 +19,7 @@ using CadViewer3D.Render;
 
 namespace CADViewerControl.Tests;
 
+[Collection(nameof(ExternalAssetsCollection))]
 public sealed class ExampleDxfCorpusTests
 {
     private static bool HasAlignmentPoint(TextEntity text) => !text.AlignmentPoint.Equals(XYZ.Zero);
@@ -93,8 +94,11 @@ public sealed class ExampleDxfCorpusTests
     {
         get
         {
-            var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
             var data = new TheoryData<string>();
+            if (!TestAssets.Available)
+                return data;
+
+            var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
             foreach (var file in Directory.GetFiles(examplesDirectory, "*.dxf", SearchOption.AllDirectories)
                          .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
             {
@@ -108,7 +112,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void ExpectedOutcomesCoverTheCompleteExampleCorpus()
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var actualPaths = Directory.GetFiles(examplesDirectory, "*.dxf", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(examplesDirectory, path))
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
@@ -123,7 +127,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void WipeoutRandomLoadsTwoCornerRectangularBoundary()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_random.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_random.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -155,7 +159,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void WipeoutDoorBlockInstancesRetainMaskClassification()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_door.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -172,7 +176,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void WipeoutDoorMaskCoordinatesCoverTheWallOpening()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_door.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -224,7 +228,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void WipeoutDoorModelSpaceByBlockLineUsesItsLayerColor()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "wipeout_door.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "wipeout_door.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -246,7 +250,7 @@ public sealed class ExampleDxfCorpusTests
     [MemberData(nameof(ExampleDxfPaths))]
     public void ExampleDxfMatchesItsExpectedLoadOutcome(string relativePath)
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var path = Path.Combine(examplesDirectory, relativePath);
         var outcome = DXFLoader.Load(path);
 
@@ -416,7 +420,7 @@ public sealed class ExampleDxfCorpusTests
         string secondBoxHandle,
         double expectedLineSpacingFactor)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64(mtextHandle, 16));
         Assert.Equal((DrawingDirectionType)MTextDrawingDirection.TopToBottom, source.DrawingDirection);
@@ -551,7 +555,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void MTextEntity534PlacesSecondWordInSecondColumnBox()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("534", 16));
         var firstBox = GetPolyline(document, "536");
@@ -587,7 +591,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void MTextEntity53AWrapsLongSpaceRunsWithoutShiftingWordsOutOfTheReferenceBox()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("53A", 16));
         var box = GetPolyline(document, "53C");
@@ -611,7 +615,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void MTextEntity567PlacesParagraphsInsideReferenceBoxes()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path)!;
 
         var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("567", 16));
@@ -667,7 +671,7 @@ public sealed class ExampleDxfCorpusTests
     [InlineData("text_negative_extrusion.dxf")]
     public void TextExamplesRenderRawModelSpaceAttributeDefinitions(string fileName)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, fileName);
         var outcome = DXFLoader.Load(path);
 
         try
@@ -693,7 +697,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void TextExampleAlignmentGridsUseTheirLeftCenterAndRightAnchors()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -850,7 +854,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void Text4C0MiddleBaselineSitsOnTheReferenceBottomEdge()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -885,7 +889,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void Text61BMiddleBaselineIsHalfATextHeightBelowTheAlignmentPoint()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -939,7 +943,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void Text61EBottomBaselineSitsOneShapeDescentAboveTheAlignmentPoint()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -983,7 +987,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void MText506DefaultFontBaselineUsesResolvedMetricsAndFitsItsTextRectangle()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
         var source = Assert.Single(document!.Entities.OfType<MText>(), entity => entity.Handle == Convert.ToUInt64("506", 16));
@@ -1015,7 +1019,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void TextExampleFirstXxpMTextBaselineMatchesReferenceLine()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -1051,7 +1055,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void ClockwiseHatchArcsStayOnTheirDeclaredBoundary()
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var path = Path.Combine(examplesDirectory, "clockwise_arcs_hatch.dxf");
         var outcome = DXFLoader.Load(path);
 
@@ -1074,7 +1078,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void ColorsExampleKeepsBlueAndRedByLayerEntitiesOpaque()
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var path = Path.Combine(examplesDirectory, "colors.dxf");
         var outcome = DXFLoader.Load(path);
 
@@ -1097,7 +1101,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void MTextWrappingUsesBaselineAnchorAndFontWidthInHatchTextBoxHole()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "hatch_text_box_in_hole.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "hatch_text_box_in_hole.dxf");
         var source = DxfReader.Read(path)!.Entities.OfType<MText>()
             .Single(entity => entity.Handle == Convert.ToUInt64("A1", 16));
         var outcome = DXFLoader.Load(path);
@@ -1128,7 +1132,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void AlignedAndFittedTextFollowTheirAlignmentPoints()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_alignments.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text_alignments.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1192,7 +1196,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void NestedDimensionKeepsRedArrowheadsAndDimensionLine()
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var path = Path.Combine(examplesDirectory, "dimension_in_nested_blocks.dxf");
         var outcome = DXFLoader.Load(path);
 
@@ -1223,7 +1227,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonLinearDimensionKeepsItsRotatedDimensionGeometry()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1248,7 +1252,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonSplineUsesDenseAdaptiveCurveTessellation()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1273,7 +1277,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonLargeRadialDimensionDisplaysItsRadiusAnnotation()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var document = DxfReader.Read(path);
         Assert.NotNull(document);
 
@@ -1296,7 +1300,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonRadialDimensionBlockAnnotationsInheritDimensionColor()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1325,7 +1329,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonMultiLeadersKeepTheirLeaderLineGeometry()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1454,7 +1458,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void UncommonMultiLeadersPreserveTheirGeometryAfterRoundTrip()
     {
-        var sourcePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "uncommon.dxf");
+        var sourcePath = Path.Combine(TestAssets.ExamplesDxfDirectory!, "uncommon.dxf");
         var roundTripPath = Path.Combine(Path.GetTempPath(), $"cadviewer-mleader-{Guid.NewGuid():N}.dxf");
         var source = DxfReader.Read(sourcePath);
         Assert.NotNull(source);
@@ -1512,7 +1516,7 @@ public sealed class ExampleDxfCorpusTests
     [InlineData("mtext_columns_R2007.dxf")]
     public void LegacyMTextColumnXDataDistributesTextAcrossColumns(string fileName)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", fileName);
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, fileName);
         var outcome = DXFLoader.Load(path);
 
         try
@@ -1535,7 +1539,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void ColumnsR2018MTextColumnFlowPreservesTextFromR2007LinkedColumns()
     {
-        var examplesDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf");
+        var examplesDirectory = TestAssets.ExamplesDxfDirectory!;
         var r2007 = DXFLoader.Load(Path.Combine(examplesDirectory, "columns_R2007.dxf"));
         var r2018 = DXFLoader.Load(Path.Combine(examplesDirectory, "columns_R2018.dxf"));
 
@@ -1599,7 +1603,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void StackedShxTextFlowsDownFromItsInsertionPoint()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text_stacked_shx_font.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C12", 16));
         Assert.True(source.Style?.Flags.HasFlag(StyleFlags.VerticalText));
@@ -1649,7 +1653,7 @@ public sealed class ExampleDxfCorpusTests
     [Fact]
     public void StackedAlignedTextFollowsTheColumnBetweenItsAlignmentPoints()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text_stacked_shx_font.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64("C09", 16));
         Assert.Equal("Aligned alignment", source.Value);
@@ -1692,7 +1696,7 @@ public sealed class ExampleDxfCorpusTests
     [InlineData("1014", "1015", false)]
     public void StackedMirroredAlignedTextStaysBetweenItsAlignmentPoints(string textHandle, string lineHandle, bool walksBackward)
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "text_stacked_shx_font.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text_stacked_shx_font.dxf");
         var document = DxfReader.Read(path)!;
         var source = document.Entities.OfType<Text>().Single(entity => entity.Handle == Convert.ToUInt64(textHandle, 16));
         var line = document.Entities.OfType<Line>().Single(entity => entity.Handle == Convert.ToUInt64(lineHandle, 16));

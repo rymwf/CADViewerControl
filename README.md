@@ -112,10 +112,12 @@ await viewer.LoadDxfAsync(drawingPath);
 ```
 CADViewerControl/     # WPF 控件库（解析、场景、渲染、宿主 API）
 Demo/                 # 示例宿主应用
-Tests/                # 单元 / 集成测试
+Tests/                # 单元 / 集成测试（图纸夹具见 Tests/Fixtures/README.md）
 ACadSharp/            # submodule：DXF/DWG 解析
 docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
+
+`Tests/Fixtures/examples_dxf`（ezdxf MIT 样例）在仓库内。`sample.dxf` 等未授权/大图放在同级 `CADViewerControl-test-assets/`（或 `CADVIEWER_TEST_ASSETS`）；缺失时相关测试会跳过。详见 `Tests/Fixtures/README.md`。
 
 ## 文档
 

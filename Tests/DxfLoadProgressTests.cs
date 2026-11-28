@@ -10,12 +10,11 @@ namespace CADViewerControl.Tests;
 
 public sealed class DxfLoadProgressTests
 {
-    [Fact]
+    [SkippableFact]
     public void LoaderReportsDeterminateEntityConversionAndIndeterminateFinalization()
     {
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
-        if (!File.Exists(fixture))
-            fixture = Path.GetFullPath(Path.Combine("Tests", "Fixtures", "sample.dxf"));
+        TestAssets.SkipUnlessSampleAvailable();
+        var fixture = TestAssets.SampleDxfPath!;
 
         var reports = new List<DxfLoadProgressEventArgs>();
         var outcome = DXFLoader.Load(fixture, progress: reports.Add);

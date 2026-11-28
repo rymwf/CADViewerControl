@@ -16,12 +16,13 @@ using Xunit;
 
 namespace CADViewerControl.Tests;
 
+[Collection(nameof(ExternalAssetsCollection))]
 public sealed class XClipTests
 {
     [Fact]
     public void SpatialFiltersClipInsertGeometryAndRespectDisabledFilters()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var outcome = DXFLoader.Load(path);
 
         try
@@ -85,7 +86,7 @@ public sealed class XClipTests
     [Fact]
     public void ConcaveSpatialFilterDoesNotEmitPointsOutsideItsBoundary()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var outcome = DXFLoader.Load(path);
         Vector2[] boundary =
         [
@@ -115,7 +116,7 @@ public sealed class XClipTests
     [Fact]
     public void RotatedSpatialFilterIsTransformedWithItsInsert()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var source = DxfReader.Read(path);
         Assert.NotNull(source);
         var insert = Assert.Single(source.Entities.OfType<Insert>(), entity => entity.Handle == ulong.Parse("F0", NumberStyles.HexNumber));
@@ -149,7 +150,7 @@ public sealed class XClipTests
     [Fact]
     public void InvertedConcaveSpatialFilterExcludesItsOriginalClipPath()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var outcome = DXFLoader.Load(path);
         const float insertOffsetY = -9.458689f;
         Vector2[] originalClip =
@@ -185,7 +186,7 @@ public sealed class XClipTests
     [Fact]
     public void InvertedRectangularSpatialFilterExcludesItsOriginalClipPath()
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var outcome = DXFLoader.Load(path);
         Vector2[] originalClip =
         [
@@ -351,7 +352,7 @@ public sealed class XClipTests
         float thirdX,
         float thirdY)
     {
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var fixture = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var lines = File.ReadAllLines(fixture).ToList();
         var endBlock = -1;
         for (var i = 0; i + 3 < lines.Count; i++)
@@ -381,7 +382,7 @@ public sealed class XClipTests
 
     private static string CreateFixtureWithWideInheritedLinetypeUnderXClip()
     {
-        var fixture = Path.Combine(AppContext.BaseDirectory, "Fixtures", "examples_dxf", "xclip.dxf");
+        var fixture = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var lines = File.ReadAllLines(fixture).ToList();
 
         var lineTypeTable = -1;

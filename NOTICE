@@ -82,27 +82,27 @@ or are licensed to distribute, or obtain permission).
 Do not treat SHX resources as MIT/AGPL-covered project code.
 
 -------------------------------------------------------------------------------
-Test fixtures and sample drawings (Tests/Fixtures)
+Test fixtures
 -------------------------------------------------------------------------------
-Paths currently under Tests/Fixtures include, among others:
-  sample.dxf
-  image.jpg
-  PJ-HD850K1U62-T0LBK9性能测试2D.dxf
-  examples_dxf/ (multiple .dxf files used by automated tests)
+In-repo (redistributable with attribution):
 
-Status: **provenance and redistribution rights are incomplete.**
-  - sample.dxf header shows $LASTSAVEDBY = Carvajal; origin license unknown.
-  - PJ-HD850K1U62-T0LBK9性能测试2D.dxf appears to be a large project/customer
-    drawing; treat as non-redistributable unless a written grant exists.
-  - image.jpg and examples_dxf/* need per-file origin/license confirmation
-    before shipping the test tree or samples in a public/commercial package.
+  Tests/Fixtures/examples_dxf/
+    Largely from mozman/ezdxf examples_dxf (MIT License, Copyright Manfred Moitzi).
+    Retain the MIT copyright notice and license text when redistributing.
+    Upstream: https://github.com/mozman/ezdxf
 
-These fixtures are for development/CI. Prefer excluding uncleared fixtures from
-public source releases or replace them with self-authored / clearly licensed
-drawings.
+External only (not in this git tree; see Tests/Fixtures/README.md):
 
-ACadSharp/samples/* (DXF, images, shx) belong to the submodule and follow
-ACadSharp's upstream terms and notices; they are not CADViewerControl assets.
+  ../CADViewerControl-test-assets/   (or %CADVIEWER_TEST_ASSETS%)
+    sample.dxf, image.jpg, optional large/customer performance drawings
+
+Tests that need external files skip when those assets are absent.
+
+Do not add Autodesk SHX fonts or uncleared customer drawings to the public
+git tree (see Embedded SHX section above).
+
+ACadSharp/samples/* belong to the submodule and follow ACadSharp's upstream
+terms; they are not CADViewerControl assets.
 
 -------------------------------------------------------------------------------
 Trademarks
