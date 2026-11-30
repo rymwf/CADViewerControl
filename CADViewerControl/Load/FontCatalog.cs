@@ -3,7 +3,9 @@
 using System.Drawing;
 using System.Drawing.Text;
 using System.IO;
+using System.Runtime.InteropServices;
 using ACadSharp.Tables;
+using WpfFonts = System.Windows.Media.Fonts;
 
 namespace CadViewer3D.Load
 {
@@ -17,23 +19,26 @@ namespace CadViewer3D.Load
         private readonly string baseDirectory;
         private readonly FontOptions options;
         private readonly List<DxfLoadIssue> issues;
-        private readonly Dictionary<string, EmbeddedShxFont.Unifont> unifonts = new(StringComparer.OrdinalIgnoreCase);
-        // Only stores families that were actually found (installed or loaded from disk) — never a use-specific fallback.
-        private readonly Dictionary<string, string> resolvedOutlineFamilies = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ShxResolution> unifonts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, OutlineFontResolution> outlineResolutions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, (string? FaceKey, string ActualName)> outlineFallbacks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, PrivateFontCollection> privateFontsByPath = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FontFamily> privateFontFamiliesByIdentity = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> privateFontCapHeightFractions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string?> searchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> reportedMissing = new(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new();
+        private Dictionary<string, HashSet<string>>? installedOutlineFiles;
         private bool disposed;
+
+        private readonly record struct OutlineFontResolution(string? FaceKey, string? Problem = null);
+        private readonly record struct ShxResolution(StrokeFont? Font, string? Path, string? Error);
 
         internal FontCatalog(string baseDirectory, FontOptions? options, List<DxfLoadIssue> issues)
         {
             this.baseDirectory = baseDirectory;
             this.options = options ?? FontOptions.Default;
             this.issues = issues;
-            unifonts[EmbeddedShxFont.FontName] = EmbeddedShxFont.Embedded;
         }
 
         internal FontOptions Options => options;
@@ -52,62 +57,68 @@ namespace CadViewer3D.Load
                 var substituted = ApplySubstitution(bigFont);
                 if (IsShxFileName(substituted))
                 {
-                    // Bigfont SHX pair composition is not implemented; map via substitution or CJK fallback.
+                    var fallback = ResolveStrokeCjkFallback();
                     ReportOnce(
                         $"bigfont:{substituted}",
                         DxfLoadIssueKind.StyleDegraded,
-                        $"Bigfont SHX '{substituted}' is not composed with the primary SHX; using outline fallback '{FallbackCjk}'.");
-                    return ResolveOutlineFamilyName(FallbackCjk, FallbackCjk);
+                        $"Bigfont SHX '{substituted}' is not composed with the primary SHX; using CJK fallback '{fallback}'.");
+                    return fallback;
                 }
 
-                return ResolveOutlineFamilyName(substituted, FallbackCjk);
+                if (BundledStrokeFonts.Contains(substituted))
+                    return substituted;
+
+                return ResolveOutlineFamilyName(substituted, FallbackCjk, bigFont);
             }
 
-            var primary = GetSubstitutedPrimaryFontName(style?.Filename);
-            if (!IsShxFileName(primary))
-                return ResolveOutlineFamilyName(primary, FallbackCjk);
-
-            return ResolveOutlineFamilyName(FallbackCjk, FallbackCjk);
+            var primary = GetSubstitutedPrimaryFontName(style?.Filename, out var requested);
+            return IsShxFileName(primary) || BundledStrokeFonts.Contains(primary)
+                ? ResolveStrokeCjkFallback()
+                : ResolveOutlineFamilyName(primary, FallbackCjk, requested);
         }
+
+        private string ResolveStrokeCjkFallback() => options.UseBundledCjkStrokeFallback
+            ? BundledStrokeFonts.Cjk
+            : ResolveOutlineFamilyName(FallbackCjk, FallbackCjk);
 
         /// <summary>Resolves an MTEXT <c>\f</c> font expression or STYLE primary file name.</summary>
         internal string ResolvePrimaryFontName(string? fontName)
         {
-            var substituted = GetSubstitutedPrimaryFontName(fontName);
+            var substituted = GetSubstitutedPrimaryFontName(fontName, out var requested);
 
             if (IsShxFileName(substituted))
-                return ResolveShxKey(substituted);
+                return ResolveShxKey(substituted, reportMissing: !string.IsNullOrWhiteSpace(fontName) ||
+                    !string.Equals(substituted, requested, StringComparison.OrdinalIgnoreCase));
 
-            return ResolveOutlineFamilyName(substituted, FallbackLatin);
+            if (BundledStrokeFonts.Contains(substituted))
+                return substituted;
+
+            return ResolveOutlineFamilyName(substituted, FallbackLatin, requested);
         }
 
-        private string GetSubstitutedPrimaryFontName(string? fontName) =>
-            ApplySubstitution(string.IsNullOrWhiteSpace(fontName) ? "simplex.shx" : fontName.Trim());
+        private string GetSubstitutedPrimaryFontName(string? fontName, out string requested)
+        {
+            requested = string.IsNullOrWhiteSpace(fontName) ? "simplex.shx" : fontName.Trim();
+            return ApplySubstitution(requested);
+        }
 
         internal bool IsShapeFont(string? fontName) =>
-            !string.IsNullOrEmpty(fontName) && TryGetUnifont(fontName, out _);
+            !string.IsNullOrEmpty(fontName) && FindStrokeFont(fontName) != null;
 
-        internal bool TryGetUnifont(string fontName, out EmbeddedShxFont.Unifont font)
+        internal StrokeFont? FindStrokeFont(string fontName)
         {
             EnsureNotDisposed();
             lock (gate)
             {
-                if (unifonts.TryGetValue(fontName, out font!))
-                    return true;
+                if (unifonts.TryGetValue(fontName, out var resolved))
+                    return resolved.Font;
             }
 
-            if (EmbeddedShxFont.CanRender(fontName))
-            {
-                font = EmbeddedShxFont.Embedded;
-                return true;
-            }
-
-            font = null!;
-            return false;
+            return BundledStrokeFonts.Find(fontName);
         }
 
         internal bool HasGlyph(string fontName, int codePoint) =>
-            TryGetUnifont(fontName, out var font) && font.HasGlyph(codePoint);
+            FindStrokeFont(fontName)?.HasGlyph(codePoint) == true;
 
         internal FontFamily? FindOutlineFamily(string fontName)
         {
@@ -152,118 +163,168 @@ namespace CadViewer3D.Load
                 privateFontCapHeightFractions.TryAdd(fontName, fraction);
         }
 
-        private string ResolveShxKey(string fileName)
+        private string ResolveShxKey(string fileName, bool reportMissing)
         {
             var key = Path.GetFileName(fileName);
+            ShxResolution resolved;
             lock (gate)
             {
-                if (unifonts.ContainsKey(key))
-                    return key;
+                if (!unifonts.TryGetValue(key, out resolved))
+                {
+                    var path = FindFile(key);
+                    string? error = null;
+                    EmbeddedShxFont.Unifont? font = null;
+                    if (path != null)
+                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error);
+                    resolved = new(font, path, error);
+                    unifonts.Add(key, resolved);
+                }
             }
 
-            // Drawing directory and FontOptions.SearchPaths win over the bundled font.
-            var path = FindFile(key);
-            string? error = null;
-            if (path != null && EmbeddedShxFont.TryLoadFromFile(path, out var loaded, out error) && loaded != null)
-            {
-                lock (gate)
-                    unifonts[key] = loaded;
+            if (resolved.Font != null)
                 return key;
-            }
 
-            if (path != null && error != null)
+            if (resolved.Error != null)
             {
                 ReportOnce(
                     $"shx-invalid:{key}",
                     DxfLoadIssueKind.StyleDegraded,
-                    $"SHX font '{key}' at '{path}' could not be loaded as a unifont ({error}); using embedded simplex.");
-                return UseEmbeddedUnifont(key);
+                    $"SHX font '{key}' at '{resolved.Path}' could not be loaded as a unifont ({resolved.Error}); using '{BundledStrokeFonts.Latin}' as the primary fallback.");
             }
-
-            // Bundled simplex.shx is an intentional built-in hit when no same-named file is on disk.
-            if (IsBundledSimplexFileName(key))
-                return UseEmbeddedUnifont(key);
-
-            ReportOnce(
-                $"shx-missing:{key}",
-                DxfLoadIssueKind.MissingExternalResource,
-                $"SHX font '{key}' was not found in the drawing directory or FontOptions.SearchPaths; using embedded simplex.");
-            return UseEmbeddedUnifont(key);
+            else if (reportMissing)
+            {
+                ReportOnce(
+                    $"shx-missing:{key}",
+                    DxfLoadIssueKind.MissingExternalResource,
+                    $"SHX font '{key}' was not found in the drawing directory or FontOptions.SearchPaths; using '{BundledStrokeFonts.Latin}' as the primary fallback.");
+            }
+            return BundledStrokeFonts.Latin;
         }
 
-        private string UseEmbeddedUnifont(string key)
+        private string ResolveOutlineFamilyName(string fontNameOrFile, string fallback, string? requested = null)
         {
             lock (gate)
-                unifonts[key] = EmbeddedShxFont.Embedded;
-            // Keep the STYLE file name as the catalog key so callers resolve the same logical font;
-            // the value is the bundled unifont instance.
-            return key;
-        }
-
-        private static bool IsBundledSimplexFileName(string fileName) =>
-            string.Equals(fileName, "simplex.shx", StringComparison.OrdinalIgnoreCase);
-
-        private string ResolveOutlineFamilyName(string fontNameOrFile, string fallback)
-        {
-            var substituted = fontNameOrFile;
-            var familyHint = Path.GetFileNameWithoutExtension(substituted);
-            if (string.IsNullOrWhiteSpace(familyHint))
-                familyHint = fallback;
-
-            lock (gate)
             {
-                if (resolvedOutlineFamilies.TryGetValue(substituted, out var cached))
-                    return cached;
-            }
-
-            // Prefer an on-disk TTF/OTF from search paths when the STYLE names a file.
-            var extension = Path.GetExtension(substituted);
-            if (extension.Length > 0 &&
-                (extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) ||
-                 extension.Equals(".otf", StringComparison.OrdinalIgnoreCase) ||
-                 extension.Equals(".ttc", StringComparison.OrdinalIgnoreCase)))
-            {
-                var path = FindFile(Path.GetFileName(substituted));
-                if (path != null)
+                if (!outlineResolutions.TryGetValue(fontNameOrFile, out var resolved))
                 {
-                    var family = TryAddPrivateFont(path);
-                    if (family != null)
-                    {
-                        CacheResolvedOutlineFamily(substituted, family);
-                        return family;
-                    }
+                    resolved = FindOutlineResolution(fontNameOrFile);
+                    outlineResolutions.Add(fontNameOrFile, resolved);
                 }
-            }
 
-            lock (gate)
+                if (resolved.FaceKey != null && (resolved.Problem == null || requested == null))
+                    return resolved.FaceKey;
+
+                var (fallbackKey, actualName) = resolved.FaceKey == null
+                    ? ResolveOutlineFallback(fallback)
+                    : (null, privateFontFamiliesByIdentity[resolved.FaceKey].Name);
+                var substituted = !string.Equals(requested, fontNameOrFile, StringComparison.OrdinalIgnoreCase);
+                if (requested != null && (resolved.Problem != null || substituted || IsOutlineFileName(fontNameOrFile)))
+                {
+                    var request = substituted
+                        ? $"'{requested}' (substituted with '{fontNameOrFile}')"
+                        : $"'{requested}'";
+                    var problem = resolved.Problem ?? "was not found";
+                    ReportOnce(
+                        $"outline:{requested}\0{fontNameOrFile}\0{resolved.FaceKey ?? actualName}",
+                        resolved.Problem == null ? DxfLoadIssueKind.MissingExternalResource : DxfLoadIssueKind.StyleDegraded,
+                        $"Outline font {request} {problem}; using '{actualName}'.");
+                }
+
+                return resolved.FaceKey ?? fallbackKey ?? fontNameOrFile;
+            }
+        }
+
+        private OutlineFontResolution FindOutlineResolution(string fontNameOrFile)
+        {
+            if (!IsOutlineFileName(fontNameOrFile))
             {
                 using var installed = new InstalledFontCollection();
-                if (FindFamily(familyHint, installed) != null)
+                return new(FindFamily(fontNameOrFile, installed) != null ? fontNameOrFile : null);
+            }
+
+            var fileName = Path.GetFileName(fontNameOrFile);
+            var localPath = FindFile(fileName);
+            string? localProblem = null;
+            if (localPath != null)
+            {
+                var local = TryAddPrivateFont(localPath, out localProblem);
+                if (local != null)
+                    return new(local);
+            }
+
+            installedOutlineFiles ??= IndexInstalledOutlineFiles();
+            if (!installedOutlineFiles.TryGetValue(fileName, out var paths))
+                return new(null, localProblem);
+
+            if (paths.Count != 1)
+            {
+                var candidates = string.Join("', '", paths.Order(StringComparer.OrdinalIgnoreCase));
+                var ambiguity = $"matches multiple installed files ('{candidates}')";
+                return new(null, localProblem == null ? ambiguity : $"{localProblem} and {ambiguity}");
+            }
+
+            var installedPath = paths.Single();
+            if (string.Equals(installedPath, localPath, StringComparison.OrdinalIgnoreCase))
+                return new(null, localProblem);
+
+            var resolved = TryAddPrivateFont(installedPath, out var problem);
+            return new(resolved, localProblem == null ? problem : problem == null ? localProblem : $"{localProblem}; {problem}");
+        }
+
+        private (string? FaceKey, string ActualName) ResolveOutlineFallback(string fallback)
+        {
+            if (outlineFallbacks.TryGetValue(fallback, out var cached))
+                return cached;
+
+            using var installed = new InstalledFontCollection();
+            var primary = FindFamily(fallback, installed);
+            var actual = primary ?? FindFamily(FallbackCjk, installed) ?? FontFamily.GenericSansSerif;
+            var resolved = (primary == null ? null : fallback, actual.Name);
+            outlineFallbacks.Add(fallback, resolved);
+            return resolved;
+        }
+
+        private static Dictionary<string, HashSet<string>> IndexInstalledOutlineFiles()
+        {
+            var files = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var typeface in WpfFonts.SystemTypefaces)
+            {
+                try
                 {
-                    // Cache only a real hit for this request name — never a caller-specific fallback.
-                    resolvedOutlineFamilies[substituted] = familyHint;
-                    return familyHint;
+                    if (!typeface.TryGetGlyphTypeface(out var glyph))
+                        continue;
+
+                    var uri = glyph.FontUri;
+                    if (!uri.IsAbsoluteUri || !uri.IsFile || !IsOutlineFileName(uri.LocalPath))
+                        continue;
+
+                    var path = Path.GetFullPath(uri.LocalPath);
+                    var fileName = Path.GetFileName(path);
+                    if (!files.TryGetValue(fileName, out var paths))
+                    {
+                        paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        files.Add(fileName, paths);
+                    }
+                    paths.Add(path);
+                }
+                catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException or FileFormatException)
+                {
                 }
             }
-
-            // Fallbacks are Latin vs CJK specific; do not cache them under the missing name.
-            using (var installed = new InstalledFontCollection())
-            {
-                if (FindFamily(fallback, installed) != null)
-                    return fallback;
-            }
-
-            return familyHint;
+            return files;
         }
 
-        private void CacheResolvedOutlineFamily(string key, string family)
+        private static bool IsOutlineFileName(string fontName)
         {
-            lock (gate)
-                resolvedOutlineFamilies[key] = family;
+            var extension = Path.GetExtension(fontName);
+            return extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) ||
+                   extension.Equals(".otf", StringComparison.OrdinalIgnoreCase) ||
+                   extension.Equals(".ttc", StringComparison.OrdinalIgnoreCase);
         }
 
-        private string? TryAddPrivateFont(string path)
+        private string? TryAddPrivateFont(string path, out string? problem)
         {
+            problem = null;
             PrivateFontCollection? privateFont = null;
             try
             {
@@ -278,7 +339,10 @@ namespace CadViewer3D.Load
                     privateFont.AddFontFile(fullPath);
                     var families = privateFont.Families;
                     if (families.Length == 0)
+                    {
+                        problem = $"at '{path}' contains no usable font families";
                         return null;
+                    }
 
                     privateFontsByPath[fullPath] = privateFont;
                     privateFontFamiliesByIdentity[identity] = families[0];
@@ -286,12 +350,9 @@ namespace CadViewer3D.Load
                     return identity;
                 }
             }
-            catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException)
+            catch (Exception exception) when (exception is IOException or ArgumentException or UnauthorizedAccessException or ExternalException)
             {
-                ReportOnce(
-                    $"ttf-invalid:{path}",
-                    DxfLoadIssueKind.StyleDegraded,
-                    $"Outline font '{path}' could not be loaded ({exception.Message}).");
+                problem = $"at '{path}' could not be loaded ({exception.Message})";
                 return null;
             }
             finally

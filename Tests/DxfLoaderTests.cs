@@ -1762,11 +1762,11 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == GeometryPrimitive.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
+            var geometry = FontLoader.GetFontGeometry("X", BundledStrokeFonts.Latin, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2])
                 .ToArray();
-            var textWidth = FontLoader.MeasureWidth("X", EmbeddedShxFont.FontName, "FangSong", 10);
+            var textWidth = FontLoader.MeasureWidth("X", BundledStrokeFonts.Latin, "FangSong", 10);
             var centerX = (vertices.Min(vertex => vertex.X) + vertices.Max(vertex => vertex.X)) / 2.0;
             var expectedCenterX = 100 - textWidth / 2 + (localXs.Min() + localXs.Max()) / 2;
             Assert.InRange(Math.Abs(centerX - expectedCenterX), 0, 0.01);
@@ -1779,7 +1779,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void TextStyleWithoutFontUsesSimplexShxByDefault()
+    public void TextStyleWithoutFontUsesBundledStrokeFontByDefault()
     {
         var style = new DxfTestTextStyle("NoFont", string.Empty);
         var text = new Text("ABC", XY.Zero, 10) { Style = style };
@@ -1883,9 +1883,9 @@ public sealed class DxfLoaderTests
                     var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == Handle(definition.Handle));
                     var bounds = entity.AABB;
                     Assert.True(bounds.IsValid);
-                    var geometry = FontLoader.GetFontGeometry(tag, EmbeddedShxFont.FontName, "FangSong", (float)definition.Height);
+                    var geometry = FontLoader.GetFontGeometry(tag, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
                     var localXs = geometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
-                    var textWidth = FontLoader.MeasureWidth(tag, EmbeddedShxFont.FontName, "FangSong", (float)definition.Height);
+                    var textWidth = FontLoader.MeasureWidth(tag, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
                     var baselineStart = alignment switch
                     {
                         TextAlignment.BaselineLeft => anchorX,
@@ -2058,7 +2058,7 @@ public sealed class DxfLoaderTests
         const double expectedWidth = 80;
         var expectedWidthFactor = expectedWidth / FontLoader.MeasureAdvanceWidth(
             value,
-            EmbeddedShxFont.FontName,
+            BundledStrokeFonts.Latin,
             string.Empty,
             10);
         var path = Save(document =>
@@ -2236,14 +2236,14 @@ public sealed class DxfLoaderTests
             Assert.NotNull(outcome.Scene);
             var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), item => item.primitiveType == GeometryPrimitive.Lines);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).Select(vertex => vertex.Position).ToArray();
-            var geometry = FontLoader.GetFontGeometry("X", EmbeddedShxFont.FontName, "FangSong", 10);
+            var geometry = FontLoader.GetFontGeometry("X", BundledStrokeFonts.Latin, "FangSong", 10);
             var localXs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2])
                 .ToArray();
             var localYs = Enumerable.Range(0, geometry.ShapeLineSegments.Length / 2)
                 .Select(index => geometry.ShapeLineSegments[index * 2 + 1])
                 .ToArray();
-            var textWidth = FontLoader.MeasureWidth("X", EmbeddedShxFont.FontName, "FangSong", 10);
+            var textWidth = FontLoader.MeasureWidth("X", BundledStrokeFonts.Latin, "FangSong", 10);
             var shear = Math.Tan(obliqueAngle * Math.PI / 180.0);
             var expectedRightEdge = 100 - textWidth + Enumerable.Range(0, localXs.Length)
                 .Max(index => localXs[index] + localYs[index] * shear);
@@ -2264,8 +2264,8 @@ public sealed class DxfLoaderTests
         var style = new DxfTestTextStyle("LegacyMiddleSimplex", "simplex.shx");
         var withDescender = LoadMiddleBaseline("Xxp middle", height, style);
         var capitals = LoadMiddleBaseline("XXX", height, style);
-        var withDescenderBounds = FontLoader.MeasureBounds("Xxp middle", EmbeddedShxFont.FontName, "FangSong", height);
-        var capitalBounds = FontLoader.MeasureBounds("XXX", EmbeddedShxFont.FontName, "FangSong", height);
+        var withDescenderBounds = FontLoader.MeasureBounds("Xxp middle", BundledStrokeFonts.Latin, "FangSong", height);
+        var capitalBounds = FontLoader.MeasureBounds("XXX", BundledStrokeFonts.Latin, "FangSong", height);
         var expectedWithDescender = -(withDescenderBounds.Top + withDescenderBounds.Bottom) / 2.0 + withDescenderBounds.Bottom - height;
         var expectedCapitals = -(capitalBounds.Top + capitalBounds.Bottom) / 2.0 + capitalBounds.Bottom - height;
 
@@ -2296,7 +2296,7 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        var glyphBounds = FontLoader.MeasureBounds("Xpba text", EmbeddedShxFont.FontName, "FangSong", height);
+        var glyphBounds = FontLoader.MeasureBounds("Xpba text", BundledStrokeFonts.Latin, "FangSong", height);
         var expectedTop = -height / 2.0 + glyphBounds.Bottom - height;
 
         Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
@@ -2314,8 +2314,8 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        var glyphBounds = FontLoader.MeasureBounds("Xpba text", EmbeddedShxFont.FontName, "FangSong", height);
-        var expectedTop = -FontLoader.GetBaselineAscent("Xpba text", EmbeddedShxFont.FontName, "FangSong", height)
+        var glyphBounds = FontLoader.MeasureBounds("Xpba text", BundledStrokeFonts.Latin, "FangSong", height);
+        var expectedTop = -FontLoader.GetBaselineAscent("Xpba text", BundledStrokeFonts.Latin, "FangSong", height)
                           + glyphBounds.Bottom - height;
 
         Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
@@ -2333,12 +2333,12 @@ public sealed class DxfLoaderTests
         };
         var vertices = LoadTextGeometry(text);
         var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        var headerDescent = FontLoader.GetBaselineDescent(text.Value, EmbeddedShxFont.FontName, "FangSong", height);
-        var glyphBounds = FontLoader.MeasureBounds(text.Value, EmbeddedShxFont.FontName, "FangSong", height);
+        var headerDescent = FontLoader.GetBaselineDescent(text.Value, BundledStrokeFonts.Latin, "FangSong", height);
+        var glyphBounds = FontLoader.MeasureBounds(text.Value, BundledStrokeFonts.Latin, "FangSong", height);
         var expectedTop = headerDescent + glyphBounds.Bottom - height;
 
         Assert.InRange(
-            Math.Abs(FontLoader.GetBaselineDescent(text.Value, EmbeddedShxFont.FontName, "FangSong", height) - headerDescent),
+            Math.Abs(FontLoader.GetBaselineDescent(text.Value, BundledStrokeFonts.Latin, "FangSong", height) - headerDescent),
             0,
             0.01);
         Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
@@ -2427,7 +2427,7 @@ public sealed class DxfLoaderTests
         Assert.True(ordered[0].CenterY > ordered[1].CenterY + height * 0.5);
         Assert.True(ordered[1].CenterY > ordered[2].CenterY + height * 0.5);
         var stroke = Math.Max(height * 0.05f, 0.5f);
-        var firstGlyph = FontLoader.MeasureVerticalGlyph("A", EmbeddedShxFont.FontName, "FangSong", height);
+        var firstGlyph = FontLoader.MeasureVerticalGlyph("A", BundledStrokeFonts.Latin, "FangSong", height);
         // SHX code 14 may place the ink below the cell origin; round caps extend it by half a pen width.
         Assert.InRange(ordered[0].MaxY, firstGlyph.MaxY - 0.05, firstGlyph.MaxY + stroke + 0.05);
         Assert.InRange(ordered.Average(glyph => (glyph.MinX + glyph.MaxX) / 2.0), -stroke, stroke);
@@ -2464,8 +2464,8 @@ public sealed class DxfLoaderTests
         });
         var travel = 0.0;
         foreach (var character in "ABC")
-            travel -= FontLoader.MeasureVerticalGlyph(character.ToString(), EmbeddedShxFont.FontName, "FangSong", height).AdvanceY;
-        var firstGlyphTop = FontLoader.MeasureVerticalGlyph("A", EmbeddedShxFont.FontName, "FangSong", height).MaxY;
+            travel -= FontLoader.MeasureVerticalGlyph(character.ToString(), BundledStrokeFonts.Latin, "FangSong", height).AdvanceY;
+        var firstGlyphTop = FontLoader.MeasureVerticalGlyph("A", BundledStrokeFonts.Latin, "FangSong", height).MaxY;
 
         var highest = meshes.Max(mesh => mesh.Max(point => point.Y));
         var stroke = Math.Max(height * 0.05, 0.5);
@@ -2540,10 +2540,9 @@ public sealed class DxfLoaderTests
         string? fontFamilyName,
         string expectedFontFamily)
     {
-        if (!FontLoader.HasFont(expectedFontFamily))
-            return;
-
-        static Vec3[] LoadGeometry(string fontFile, string? bigFont, string? fontFamilyName)
+        static Vec3[] LoadGeometry(
+            string fontFile, string? bigFont, string? fontFamilyName,
+            FontOptions? options = null, GeometryPrimitive primitive = GeometryPrimitive.Triangles)
         {
             var path = Save(document =>
             {
@@ -2558,11 +2557,14 @@ public sealed class DxfLoaderTests
 
             try
             {
-                var outcome = DXFLoader.Load(path);
+                var outcome = DXFLoader.Load(path, fontOptions: options);
                 try
                 {
-                    Assert.NotNull(outcome.Scene);
-                    return outcome.Scene!.Vertices.Select(vertex => vertex.Position).ToArray();
+                    var scene = Assert.IsType<Scene>(outcome.Scene);
+                    var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+                    Assert.NotEmpty(drawables);
+                    Assert.All(drawables, drawable => Assert.Equal(primitive, drawable.primitiveType));
+                    return scene.Vertices.Select(vertex => vertex.Position).ToArray();
                 }
                 finally
                 {
@@ -2575,18 +2577,27 @@ public sealed class DxfLoaderTests
             }
         }
 
+        var isShx = fontFile.EndsWith(".shx", StringComparison.OrdinalIgnoreCase);
+        if (isShx)
+        {
+            var expectedStroke = LoadGeometry(BundledStrokeFonts.Cjk, null, null, primitive: GeometryPrimitive.Lines);
+            var actualStroke = LoadGeometry(fontFile, bigFont, fontFamilyName, primitive: GeometryPrimitive.Lines);
+            Assert.Equal(expectedStroke, actualStroke);
+        }
+
+        if (!FontLoader.HasFont(expectedFontFamily))
+            return;
+
         var expected = LoadGeometry(string.Empty, null, expectedFontFamily);
-        var actual = LoadGeometry(fontFile, bigFont, fontFamilyName);
+        var options = isShx ? new FontOptions(fallbackCjkFontFamily: expectedFontFamily) : null;
+        var actual = LoadGeometry(fontFile, bigFont, fontFamilyName, options);
 
         Assert.Equal(expected, actual);
     }
 
     [Fact]
-    public void FontOptionsDefaultKeepsEmbeddedShxAndFangSongFallback()
+    public void FontOptionsDefaultMatchesImplicitStrokeFallbacks()
     {
-        if (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋"))
-            return;
-
         var style = new DxfTestTextStyle("DefaultFontOptions", "missing-custom.shx");
         var path = Save(document =>
         {
@@ -2631,7 +2642,7 @@ public sealed class DxfLoaderTests
         try
         {
             var missing = DXFLoader.Load(path, fontOptions: FontOptions.Default);
-            var embeddedStyle = new DxfTestTextStyle("EmbeddedSimplex", "simplex.shx");
+            var embeddedStyle = new DxfTestTextStyle("BundledStroke", BundledStrokeFonts.Latin);
             var embeddedPath = Save(document =>
             {
                 document.TextStyles.Add(embeddedStyle);
@@ -2644,7 +2655,6 @@ public sealed class DxfLoaderTests
                 {
                     Assert.NotNull(missing.Scene);
                     Assert.NotNull(embedded.Scene);
-                    // Bundled simplex.shx is an intentional hit — no missing-font issue.
                     Assert.Equal(DxfLoadStatus.Success, embedded.Result.Status);
                     Assert.DoesNotContain(
                         embedded.Result.Issues,
@@ -2729,28 +2739,12 @@ public sealed class DxfLoaderTests
     [Fact]
     public void UnicodeShxUsesShapeGlyphsForCjkWhenPresent()
     {
-        // Find a CJK-classified code point that the embedded unifont actually defines.
-        var cjkCodePoint = -1;
-        for (var codePoint = 0x2E80; codePoint <= 0x9FFF && cjkCodePoint < 0; codePoint++)
-        {
-            if (EmbeddedShxFont.HasGlyph(codePoint))
-                cjkCodePoint = codePoint;
-        }
-
-        for (var codePoint = 0xFF01; codePoint <= 0xFF60 && cjkCodePoint < 0; codePoint++)
-        {
-            if (EmbeddedShxFont.HasGlyph(codePoint))
-                cjkCodePoint = codePoint;
-        }
-
-        if (cjkCodePoint < 0)
-            return;
-
+        const int cjkCodePoint = 0x4E2D;
         var text = char.ConvertFromUtf32(cjkCodePoint);
         var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerShxCjk_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fontDir);
         var shxPath = Path.Combine(fontDir, "cjk-capable.shx");
-        File.WriteAllBytes(shxPath, EmbeddedShxFont.GetEmbeddedBytes()!);
+        File.WriteAllBytes(shxPath, StrokeFontTests.MakeUnifont(cjkCodePoint));
 
         var options = new FontOptions(searchPaths: [fontDir]);
         var style = new DxfTestTextStyle("CjkShx", "cjk-capable.shx");
@@ -2766,10 +2760,9 @@ public sealed class DxfLoaderTests
             Assert.Equal("cjk-capable.shx", catalog.GetFontName(style));
             Assert.True(catalog.HasGlyph("cjk-capable.shx", cjkCodePoint));
 
-            var fromShx = FontLoader.GetFontGeometry(text, "cjk-capable.shx", "FangSong", 10, fonts: catalog);
-            // With the glyph present, shape strokes must be produced (CJK must not be forced onto FangSong outlines).
-            Assert.True(fromShx.ShapeLineSegments.Length >= 4);
-            Assert.True(fromShx.OutlineTriangles.Length < 6);
+            var fromShx = FontLoader.GetFontGeometry(text, "cjk-capable.shx", catalog.GetCjkFontName(style), 10, fonts: catalog);
+            Assert.Equal(new float[] { 0, 0, 8, 10, 0, 10, 8, 0 }, fromShx.ShapeLineSegments);
+            Assert.Empty(fromShx.OutlineTriangles);
         }
         finally
         {
@@ -3097,7 +3090,10 @@ public sealed class DxfLoaderTests
             {
                 Assert.NotNull(withArialFallback.Scene);
                 Assert.NotNull(withDefault.Scene);
-                // Bigfont SHX falls back to FallbackCjkFontFamily; changing it must change outline geometry.
+                Assert.Contains(withDefault.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                    drawable => drawable.primitiveType == GeometryPrimitive.Lines);
+                Assert.Contains(withArialFallback.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                    drawable => drawable.primitiveType == GeometryPrimitive.Triangles);
                 Assert.NotEqual(
                     withDefault.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
                     withArialFallback.Scene!.Vertices.Select(vertex => vertex.Position).ToArray());
@@ -3120,13 +3116,10 @@ public sealed class DxfLoaderTests
     [Fact]
     public void FontOptionsSearchPathsLoadUnifontShxFromDisk()
     {
-        var embeddedBytes = EmbeddedShxFont.GetEmbeddedBytes();
-        Assert.NotNull(embeddedBytes);
-
         var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerFontSearch_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fontDir);
         var shxPath = Path.Combine(fontDir, "searchpath.shx");
-        File.WriteAllBytes(shxPath, embeddedBytes!);
+        File.WriteAllBytes(shxPath, StrokeFontTests.MakeUnifont('X'));
 
         var style = new DxfTestTextStyle("SearchPathShx", "searchpath.shx");
         var drawingPath = Save(document =>
@@ -3141,26 +3134,15 @@ public sealed class DxfLoaderTests
             using var catalog = new FontCatalog(Path.GetDirectoryName(drawingPath)!, options, []);
             Assert.Equal("searchpath.shx", catalog.GetFontName(style));
             Assert.True(catalog.IsShapeFont("searchpath.shx"));
-            Assert.True(catalog.TryGetUnifont("searchpath.shx", out var font));
-            Assert.Equal("searchpath.shx", font.Key);
+            Assert.IsType<EmbeddedShxFont.Unifont>(catalog.FindStrokeFont("searchpath.shx"));
 
             var outcome = DXFLoader.Load(drawingPath, fontOptions: options);
             try
             {
                 Assert.NotNull(outcome.Scene);
-                Assert.NotEmpty(outcome.Scene!.Vertices);
-                // Same bytes as embedded simplex → same shape strokes as the built-in fallback.
-                var embedded = DXFLoader.Load(drawingPath, fontOptions: FontOptions.Default);
-                try
-                {
-                    Assert.Equal(
-                        embedded.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
-                        outcome.Scene.Vertices.Select(vertex => vertex.Position).ToArray());
-                }
-                finally
-                {
-                    embedded.Scene?.Dispose();
-                }
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                Assert.Equal(new Vec3[] { new(0, 0, 0), new(8, 10, 0), new(0, 10, 0), new(8, 0, 0) },
+                    outcome.Scene!.Vertices.Select(vertex => vertex.Position));
             }
             finally
             {
@@ -3174,22 +3156,15 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Theory]
-    [InlineData("HZTXT.SHX", null, EmbeddedShxFont.FontName, "FangSong")]
-    [InlineData("txt.shx", "GBCBIG.SHX", EmbeddedShxFont.FontName, "FangSong")]
-    [InlineData("Arial.ttf", null, "Arial", "Arial")]
-    public void MixedTextUsesThePrimaryAndAsianFontRuns(
-        string fontFile,
-        string? bigFont,
-        string latinFont,
-        string cjkFont)
+    [Fact]
+    public void MixedOutlineTextUsesThePrimaryAndAsianFontRuns()
     {
+        const string latinFont = "Arial";
+        const string cjkFont = "Arial";
         if (!FontLoader.HasFont(latinFont) || !FontLoader.HasFont(cjkFont))
             return;
 
-        var style = new DxfTestTextStyle("MixedFontRuns", fontFile);
-        if (bigFont != null)
-            style.BigFont = bigFont;
+        var style = new DxfTestTextStyle("MixedFontRuns", "Arial.ttf");
         var value = "CAD骑";
         var path = Save(document =>
         {
@@ -3276,8 +3251,8 @@ public sealed class DxfLoaderTests
     [Theory]
     [InlineData("AVATAR", "Arial")]
     [InlineData("A骑字", "Arial")]
-    [InlineData(EmbeddedShxFont.FontName, EmbeddedShxFont.FontName)]
-    [InlineData("abc   ", EmbeddedShxFont.FontName)]
+    [InlineData(BundledStrokeFonts.Latin, BundledStrokeFonts.Latin)]
+    [InlineData("abc   ", BundledStrokeFonts.Latin)]
     [InlineData("😀A", "Arial")]
     public void TextWidthReplacesTheLastVisibleGlyphAdvanceAndKeepsFollowingSpaces(string text, string fontName)
     {
@@ -3294,7 +3269,7 @@ public sealed class DxfLoaderTests
 
     [Theory]
     [InlineData("Arial")]
-    [InlineData(EmbeddedShxFont.FontName)]
+    [InlineData(BundledStrokeFonts.Latin)]
     public void TextWidthIncludesTrailingAndSpaceOnlyAdvances(string fontName)
     {
         var oneSpace = FontLoader.MeasureWidth(" ", fontName, "FangSong", 10);
@@ -3452,11 +3427,12 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void EmbeddedShxFontProducesMeasuredCenterlineSegments()
+    public void BundledStrokeFontProducesMeasuredCenterlineSegments()
     {
-        const string fontName = EmbeddedShxFont.FontName;
-        Assert.True(EmbeddedShxFont.HasGlyph(' '));
-        Assert.True(EmbeddedShxFont.HasGlyph('O'));
+        const string fontName = BundledStrokeFonts.Latin;
+        var face = Assert.IsAssignableFrom<StrokeFont>(BundledStrokeFonts.Find(fontName));
+        Assert.True(face.HasGlyph(' '));
+        Assert.True(face.HasGlyph('O'));
 
         const string text = "abc     def            b";
         var geometry = FontLoader.GetFontGeometry(text, fontName, "FangSong", 100);
@@ -3478,18 +3454,6 @@ public sealed class DxfLoaderTests
         var width = FontLoader.MeasureWidth(" ", "Arial", "FangSong", 10);
 
         Assert.True(width > 0);
-    }
-
-    [Fact]
-    public void SimplexPBowlStaysOnTheStemAndDoesNotReachTheStemEnds()
-    {
-        var geometry = FontLoader.GetFontGeometry("pxX", EmbeddedShxFont.FontName, "FangSong", 58.397495f).ShapeLineSegments;
-        for (var i = 0; i + 3 < geometry.Length; i += 4)
-        {
-            var reachesDescender = geometry[i + 1] < -8f || geometry[i + 3] < -8f;
-            var reachesBowl = geometry[i] > 6f || geometry[i + 2] > 6f;
-            Assert.False(reachesDescender && reachesBowl, "The p bowl must not be tied to the descender end of the stem.");
-        }
     }
 
     [Fact]
@@ -6398,7 +6362,7 @@ public sealed class DxfLoaderTests
                 .ToArray();
             Assert.NotEmpty(textMeshes);
 
-            var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
+            var geometry = FontLoader.GetFontGeometry("T", BundledStrokeFonts.Latin, "FangSong", 1);
             var glyphCount = geometry.ShapeLineSegments.Length / 2;
             var expectedVertices = new Vec3[glyphCount];
             for (var index = 0; index < glyphCount; index++)
@@ -6790,7 +6754,7 @@ public sealed class DxfLoaderTests
             // Period = 10 on path length 20 → placements at cumulative distances 4 and 14.
             // d=4 on leg1: point (4,0), tangent (+X), side = Z×tangent = +Y → anchor (5,2).
             // d=14 on leg2: point (10,4), tangent (+Y), side = Z×tangent = -X → anchor (8,5).
-            var geometry = FontLoader.GetFontGeometry("T", EmbeddedShxFont.FontName, "FangSong", 1);
+            var geometry = FontLoader.GetFontGeometry("T", BundledStrokeFonts.Latin, "FangSong", 1);
             var glyphCount = geometry.ShapeLineSegments.Length / 2;
             var expectedVertices = new Vec3[glyphCount * 2];
             for (var index = 0; index < glyphCount; index++)
@@ -6872,7 +6836,7 @@ public sealed class DxfLoaderTests
                 CadViewer3D.Mathematics.LineType.Continuous,
                 mesh.RenderState.AssignedLineType));
             var textVertices = textMeshes.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
-            var geometry = FontLoader.GetFontGeometry("GAS", EmbeddedShxFont.FontName, "FangSong", 3);
+            var geometry = FontLoader.GetFontGeometry("GAS", BundledStrokeFonts.Latin, "FangSong", 3);
             var direction = Math.Sqrt(0.5);
             var anchorX = direction * 7.5 - direction * 3;
             var anchorY = direction * 7.5 + direction * 3;

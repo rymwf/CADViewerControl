@@ -63,12 +63,31 @@ namespace CadViewer3D.Load
             return null;
         }
 
-        private static EmbeddedShxFont.Unifont? GetShapeFont(string latinFontName, FontCatalog? catalog)
+        private static StrokeFont? GetShapeFont(string fontName, FontCatalog? catalog) =>
+            catalog != null ? catalog.FindStrokeFont(fontName) : BundledStrokeFonts.Find(fontName);
+
+        private readonly record struct StrokeFonts(StrokeFont? Primary, StrokeFont? Cjk)
         {
-            if (catalog != null && catalog.TryGetUnifont(latinFontName, out var font))
-                return font;
-            return EmbeddedShxFont.CanRender(latinFontName) ? EmbeddedShxFont.Embedded : null;
+            internal StrokeFont? Select(Rune rune) => Primary?.HasGlyph(rune.Value) == true ? Primary
+                : Cjk?.HasGlyph(rune.Value) == true && IsCjkRune(rune) ? Cjk
+                : null;
+
+            internal StrokeFont? SingleFace(string text)
+            {
+                StrokeFont? face = null;
+                foreach (var rune in text.EnumerateRunes())
+                {
+                    var next = Select(rune);
+                    if (next == null || (face != null && !ReferenceEquals(face, next)))
+                        return null;
+                    face = next;
+                }
+                return face;
+            }
         }
+
+        private static StrokeFonts GetStrokeFonts(string primary, string cjk, FontCatalog? catalog) =>
+            new(GetShapeFont(primary, catalog), GetShapeFont(cjk, catalog));
 
         private static string LatinFallback(FontCatalog? catalog) => catalog?.FallbackLatin ?? "Arial";
 
@@ -203,14 +222,26 @@ namespace CadViewer3D.Load
             return MeasureWidth(text, fontName, "FangSong", size);
         }
 
-        public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
+        public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null) =>
+            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: true, catalog);
+
+        internal static float MeasureAdvanceWidth(string text, string fontName, float size) =>
+            MeasureAdvanceWidth(text, fontName, "FangSong", size);
+
+        internal static float MeasureAdvanceWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null) =>
+            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: false, catalog);
+
+        private static float MeasureHorizontalWidth(string text, string latinFontName, string cjkFontName, float size, bool includeInkEdge, FontCatalog? catalog)
         {
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return 0;
 
-            var shapeFont = GetShapeFont(latinFontName, catalog);
+            var strokeFonts = GetStrokeFonts(latinFontName, cjkFontName, catalog);
+            if (!includeInkEdge && strokeFonts.SingleFace(text) is { } face)
+                return face.MeasureAdvance(text, size);
+
             using var fonts = new InstalledFontCollection();
-            var effectiveLatinFontName = shapeFont != null ? LatinFallback(catalog) : latinFontName;
+            var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
             using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
             using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
             using var bitmap = new Bitmap(1, 1);
@@ -222,24 +253,24 @@ namespace CadViewer3D.Load
             var run = new StringBuilder();
             Font? runFont = null;
             string? runFontName = null;
-            var runUsesShx = false;
+            StrokeFont? runStrokeFont = null;
             foreach (var rune in text.EnumerateRunes())
             {
                 var isCjk = IsCjkRune(rune);
-                // Unicode SHX may include CJK glyphs; prefer the shape font whenever it has the code point.
-                var usesShx = shapeFont != null && shapeFont.HasGlyph(rune.Value);
-                var font = usesShx ? latinFont : (isCjk ? cjkFont : latinFont);
-                var selectedFontName = usesShx ? effectiveLatinFontName : isCjk ? cjkFontName : effectiveLatinFontName;
-                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font, runFontName!, selectedFontName)))
+                var strokeFont = strokeFonts.Select(rune);
+                var font = isCjk ? cjkFont : latinFont;
+                var selectedFontName = isCjk ? cjkFontName : effectiveLatinFontName;
+                if (run.Length > 0 && (!ReferenceEquals(runStrokeFont, strokeFont) ||
+                    (strokeFont == null && !SameFont(runFont!, font, runFontName!, selectedFontName))))
                     FlushRun();
                 runFont ??= font;
                 runFontName ??= selectedFontName;
-                runUsesShx = usesShx;
+                runStrokeFont = strokeFont;
                 run.Append(rune.ToString());
             }
             FlushRun();
 
-            if (!TryMeasureLastVisibleGlyph(text.AsSpan(), latinFont, cjkFont, shapeFont, size, graphics, format,
+            if (!includeInkEdge || !TryMeasureLastVisibleGlyph(text.AsSpan(), latinFont, cjkFont, strokeFonts, size, graphics, format,
                     out var lastGlyphAdvance, out var lastGlyphInkRight))
                 return advanceWidth;
 
@@ -252,79 +283,8 @@ namespace CadViewer3D.Load
                     return;
 
                 var value = run.ToString();
-                if (runUsesShx && shapeFont != null)
-                {
-                    using var shxPath = shapeFont.CreatePath(value, size, out var shxAdvance);
-                    advanceWidth += shxAdvance;
-                }
-                else
-                {
-                    // Use the typographic pen advance, including trailing spaces, rather than constructing outline paths.
-                    advanceWidth += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
-                }
-
-                run.Clear();
-                runFont = null;
-                runFontName = null;
-            }
-        }
-
-        internal static float MeasureAdvanceWidth(string text, string fontName, float size) =>
-            MeasureAdvanceWidth(text, fontName, "FangSong", size);
-
-        internal static float MeasureAdvanceWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
-        {
-            if (string.IsNullOrEmpty(text) || size <= 0)
-                return 0;
-
-            var shapeFont = GetShapeFont(latinFontName, catalog);
-            if (shapeFont != null && UsesShapeGlyph(latinFontName, text, catalog))
-            {
-                using var shxPath = shapeFont.CreatePath(text, size, out var shxAdvance);
-                return shxAdvance;
-            }
-
-            using var fonts = new InstalledFontCollection();
-            var effectiveLatinFontName = shapeFont != null ? LatinFallback(catalog) : latinFontName;
-            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
-            using var bitmap = new Bitmap(1, 1);
-            using var graphics = Graphics.FromImage(bitmap);
-            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-
-            var advanceWidth = 0f;
-            var run = new StringBuilder();
-            Font? runFont = null;
-            string? runFontName = null;
-            var runUsesShx = false;
-            foreach (var rune in text.EnumerateRunes())
-            {
-                var isCjk = IsCjkRune(rune);
-                var usesShx = shapeFont != null && shapeFont.HasGlyph(rune.Value);
-                var font = usesShx ? latinFont : (isCjk ? cjkFont : latinFont);
-                var selectedFontName = usesShx ? effectiveLatinFontName : isCjk ? cjkFontName : effectiveLatinFontName;
-                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font, runFontName!, selectedFontName)))
-                    FlushRun();
-                runFont ??= font;
-                runFontName ??= selectedFontName;
-                runUsesShx = usesShx;
-                run.Append(rune.ToString());
-            }
-            FlushRun();
-            return advanceWidth;
-
-            void FlushRun()
-            {
-                if (run.Length == 0 || runFont == null)
-                    return;
-
-                var value = run.ToString();
-                if (runUsesShx && shapeFont != null)
-                {
-                    using var shxPath = shapeFont.CreatePath(value, size, out var shxAdvance);
-                    advanceWidth += shxAdvance;
-                }
+                if (runStrokeFont != null)
+                    advanceWidth += runStrokeFont.MeasureAdvance(value, size);
                 else
                 {
                     // Use the typographic pen advance, including trailing spaces, rather than constructing outline paths.
@@ -341,7 +301,7 @@ namespace CadViewer3D.Load
             ReadOnlySpan<char> remainingText,
             Font latinFont,
             Font cjkFont,
-            EmbeddedShxFont.Unifont? shapeFont,
+            StrokeFonts strokeFonts,
             float size,
             Graphics graphics,
             StringFormat format,
@@ -358,11 +318,9 @@ namespace CadViewer3D.Load
                 if (Rune.IsWhiteSpace(rune))
                     continue;
 
-                var isCjk = IsCjkRune(rune);
-                var usesShx = shapeFont != null && shapeFont.HasGlyph(rune.Value);
-                if (usesShx && shapeFont != null)
+                if (strokeFonts.Select(rune) is { } strokeFont)
                 {
-                    using var path = shapeFont.CreatePath(rune.ToString(), size, out glyphAdvance);
+                    using var path = strokeFont.CreatePath(rune.ToString(), size, out glyphAdvance);
                     if (path.PointCount == 0)
                         continue;
 
@@ -370,7 +328,7 @@ namespace CadViewer3D.Load
                     return true;
                 }
 
-                var font = isCjk ? cjkFont : latinFont;
+                var font = IsCjkRune(rune) ? cjkFont : latinFont;
                 using (var path = new GraphicsPath())
                 {
                     path.AddString(
@@ -398,31 +356,40 @@ namespace CadViewer3D.Load
 
         internal static float MeasureHeight(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
         {
+            var (ascent, descent) = MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog);
+            return ascent + descent;
+        }
+
+        private static (float Ascent, float Descent) MeasureLineMetrics(
+            string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog)
+        {
             if (string.IsNullOrEmpty(text) || size <= 0)
-                return 0;
+                return default;
 
             // Font cell metrics define line height; glyph bounds vary with the actual letters on a line.
-            var usesShapeGlyphs = false;
+            var ascent = 0f;
+            var descent = 0f;
             var usesLatinFont = false;
             var usesCjkFont = false;
-            var shapeFont = GetShapeFont(latinFontName, catalog);
-            var effectiveLatinFontName = shapeFont != null ? LatinFallback(catalog) : latinFontName;
+            var strokeFonts = GetStrokeFonts(latinFontName, cjkFontName, catalog);
             foreach (var rune in text.EnumerateRunes())
             {
-                if (shapeFont != null && shapeFont.HasGlyph(rune.Value))
-                    usesShapeGlyphs = true;
+                if (strokeFonts.Select(rune) is { } strokeFont)
+                {
+                    ascent = Math.Max(ascent, strokeFont.GetBaselineAscent(size));
+                    descent = Math.Max(descent, strokeFont.GetBaselineDescent(size));
+                }
                 else if (IsCjkRune(rune))
                     usesCjkFont = true;
                 else
                     usesLatinFont = true;
             }
 
-            var ascent = usesShapeGlyphs && shapeFont != null ? shapeFont.GetBaselineAscent(size) : 0;
-            var descent = usesShapeGlyphs && shapeFont != null ? shapeFont.GetBaselineDescent(size) : 0;
             if (usesLatinFont)
             {
                 ascent = Math.Max(ascent, size);
                 using var fonts = new InstalledFontCollection();
+                var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
                 using var font = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
                 descent = Math.Max(descent, CellDescent(font));
             }
@@ -435,7 +402,7 @@ namespace CadViewer3D.Load
                 descent = Math.Max(descent, CellDescent(font));
             }
 
-            return ascent + descent;
+            return (ascent, descent);
         }
 
         public static RectangleF MeasureBounds(string text, string fontName, float size)
@@ -465,48 +432,12 @@ namespace CadViewer3D.Load
             return path.GetBounds();
         }
 
-        public static float GetBaselineAscent(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
-        {
-            if (string.IsNullOrEmpty(text) || size <= 0)
-                return 0;
-
-            var shapeFont = GetShapeFont(latinFontName, catalog);
-            var usesShapeGlyphs = false;
-            var usesLatinFont = false;
-            var usesCjkFont = false;
-            foreach (var rune in text.EnumerateRunes())
-            {
-                if (shapeFont != null && shapeFont.HasGlyph(rune.Value))
-                    usesShapeGlyphs = true;
-                else if (IsCjkRune(rune))
-                    usesCjkFont = true;
-                else
-                    usesLatinFont = true;
-            }
-
-            var ascent = usesShapeGlyphs && shapeFont != null ? shapeFont.GetBaselineAscent(size) : 0;
-            if (!usesLatinFont && !usesCjkFont)
-                return ascent;
-
-            // TrueType text height is the capital height. Top attachment sits on that
-            // cap line, so the baseline is one text height below the insertion point.
-            if (usesLatinFont)
-                ascent = Math.Max(ascent, size);
-
-            using var fonts = new InstalledFontCollection();
-
-            if (usesCjkFont)
-            {
-                using var font = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
-                ascent = Math.Max(ascent, GetFontBaselineAscent(font));
-            }
-
-            return ascent;
-        }
+        public static float GetBaselineAscent(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null) =>
+            MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog).Ascent;
 
         public readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
 
-        // True when this font is drawn by an SHX shape engine. Outline fonts stay on their own metrics.
+        // True when the primary face uses strokes rather than filled outlines.
         public static bool UsesShapeFont(string fontName, FontCatalog? catalog = null) =>
             GetShapeFont(fontName, catalog) != null;
 
@@ -517,6 +448,9 @@ namespace CadViewer3D.Load
         {
             if (size <= 0)
                 return 0;
+
+            if (GetShapeFont(cjkFontName, catalog) != null)
+                return MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog).Descent;
 
             var shapeFont = GetShapeFont(latinFontName, catalog);
             if (shapeFont != null)
@@ -558,10 +492,9 @@ namespace CadViewer3D.Load
         // that stack them one em at a time do not use this method.
         public static VerticalGlyphMetrics MeasureVerticalGlyph(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
         {
-            if (UsesShapeGlyph(latinFontName, text, catalog))
+            if (GetStrokeFonts(latinFontName, cjkFontName, catalog).SingleFace(text) is { } strokeFont)
             {
-                var shapeFont = GetShapeFont(latinFontName, catalog)!;
-                var shape = shapeFont.MeasureVerticalGlyph(text, size);
+                var shape = strokeFont.MeasureVerticalGlyph(text, size);
                 return new VerticalGlyphMetrics(shape.AdvanceY, shape.MinX, shape.MaxX, shape.MinY, shape.MaxY);
             }
 
@@ -571,21 +504,6 @@ namespace CadViewer3D.Load
 
             var bounds = path.GetBounds();
             return new VerticalGlyphMetrics(-size, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
-        }
-
-        private static bool UsesShapeGlyph(string fontName, string text, FontCatalog? catalog = null)
-        {
-            var shapeFont = GetShapeFont(fontName, catalog);
-            if (shapeFont == null || string.IsNullOrEmpty(text))
-                return false;
-
-            foreach (var rune in text.EnumerateRunes())
-            {
-                if (!shapeFont.HasGlyph(rune.Value))
-                    return false;
-            }
-
-            return true;
         }
 
         private static float GetFontBaselineAscent(Font font)
@@ -619,9 +537,17 @@ namespace CadViewer3D.Load
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return path;
 
+            var strokeFonts = GetStrokeFonts(latinFontName, cjkFontName, catalog);
+            if (strokeFonts.SingleFace(text) is { } strokeFace)
+            {
+                using var stroke = strokeFace.CreatePath(text, size, out advanceWidth, vertical);
+                if (stroke.PointCount > 0)
+                    (shapePath ?? path).AddPath(stroke, false);
+                return path;
+            }
+
             using var fonts = new InstalledFontCollection();
-            var shapeFont = GetShapeFont(latinFontName, catalog);
-            var effectiveLatinFontName = shapeFont != null ? LatinFallback(catalog) : latinFontName;
+            var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
             using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
             using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
             using var bitmap = new Bitmap(1, 1);
@@ -632,19 +558,20 @@ namespace CadViewer3D.Load
             var run = new StringBuilder();
             Font? runFont = null;
             string? runFontName = null;
-            var runUsesShx = false;
+            StrokeFont? runStrokeFont = null;
             var offsetX = 0f;
             foreach (var rune in text.EnumerateRunes())
             {
                 var isCjk = IsCjkRune(rune);
-                var usesShx = shapeFont != null && shapeFont.HasGlyph(rune.Value);
-                var font = usesShx ? latinFont : (isCjk ? cjkFont : latinFont);
-                var selectedFontName = usesShx ? effectiveLatinFontName : isCjk ? cjkFontName : effectiveLatinFontName;
-                if (run.Length > 0 && (runUsesShx != usesShx || !SameFont(runFont!, font, runFontName!, selectedFontName)))
+                var strokeFont = strokeFonts.Select(rune);
+                var font = isCjk ? cjkFont : latinFont;
+                var selectedFontName = isCjk ? cjkFontName : effectiveLatinFontName;
+                if (run.Length > 0 && (!ReferenceEquals(runStrokeFont, strokeFont) ||
+                    (strokeFont == null && !SameFont(runFont!, font, runFontName!, selectedFontName))))
                     FlushRun();
                 runFont ??= font;
                 runFontName ??= selectedFontName;
-                runUsesShx = usesShx;
+                runStrokeFont = strokeFont;
                 run.Append(rune.ToString());
             }
             FlushRun();
@@ -657,21 +584,21 @@ namespace CadViewer3D.Load
                     return;
 
                 var value = run.ToString();
-                if (runUsesShx && shapeFont != null)
+                if (runStrokeFont != null)
                 {
-                    using var shxSegment = shapeFont.CreatePath(value, size, out var shxAdvance, vertical);
-                    if (shxSegment.PointCount > 0)
+                    using var strokeSegment = runStrokeFont.CreatePath(value, size, out var strokeAdvance, vertical);
+                    if (strokeSegment.PointCount > 0)
                     {
                         using var transform = new Matrix();
                         transform.Translate(offsetX, 0);
-                        shxSegment.Transform(transform);
-                        (shapePath ?? path).AddPath(shxSegment, false);
+                        strokeSegment.Transform(transform);
+                        (shapePath ?? path).AddPath(strokeSegment, false);
                     }
-                    offsetX += shxAdvance;
+                    offsetX += strokeAdvance;
                     run.Clear();
                     runFont = null;
                     runFontName = null;
-                    runUsesShx = false;
+                    runStrokeFont = null;
                     return;
                 }
 

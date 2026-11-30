@@ -20,8 +20,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Resources\Fonts\simplex.shx" LogicalName="CadViewer3D.Load.simplex.shx" />
     <EmbeddedResource Include="Resources\Fonts\ltypeshp.shx" LogicalName="CadViewer3D.Load.ltypeshp.shx" />
+    <EmbeddedResource Include="Resources\Fonts\ReliefSingleLineSVG-Regular.svg;Resources\Fonts\open-hei-stroke.psf"
+                      LogicalName="CadViewer3D.Fonts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
+                      LogicalName="CadViewer3D.Fonts.Licenses.%(Filename)%(Extension)" />
+    <None Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
+          Link="LICENSES\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="LICENSES/" />
   </ItemGroup>
 
 </Project>

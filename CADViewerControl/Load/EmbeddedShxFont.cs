@@ -3,52 +3,12 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
-using System.Reflection;
 using System.Text;
 
 namespace CadViewer3D.Load;
 
 internal static class EmbeddedShxFont
 {
-    internal const string FontName = "Embedded SHX";
-
-    private const string ResourceName = "CadViewer3D.Load.simplex.shx";
-    private static readonly Lazy<Unifont> EmbeddedFont = new(
-        () => LoadFromResource() ?? throw new InvalidDataException($"Embedded SHX font resource '{ResourceName}' was not found."),
-        LazyThreadSafetyMode.ExecutionAndPublication);
-
-    /// <summary>The bundled simplex unifont used when a STYLE SHX file is unavailable.</summary>
-    internal static Unifont Embedded => EmbeddedFont.Value;
-
-    // The bundled SHX resource is a generic fallback for drawing styles whose fonts are unavailable.
-    internal static bool CanRender(string? fontName) =>
-        !string.IsNullOrEmpty(fontName) &&
-        string.Equals(fontName, FontName, StringComparison.OrdinalIgnoreCase);
-
-    internal static bool HasGlyph(int codePoint) => Embedded.HasGlyph(codePoint);
-
-    internal static float GetBaselineAscent(float height) => Embedded.GetBaselineAscent(height);
-
-    // MTEXT single spacing for an SHX font is the header body (above + below), scaled so
-    // Above equals the text height. The caller multiplies by LineSpacingFactor. This is
-    // the side-by-side column pitch for top-to-bottom MTEXT. The shape file's line-feed
-    // character is a TEXT cursor move and is not this distance.
-    internal static float GetLineSpacing(float height) => Embedded.GetLineSpacing(height);
-
-    // Distance from the baseline down to the SHX header's below line, in text-height units.
-    // TEXT Bottom alignment sits on that line, so the baseline is this far above the alignment point.
-    internal static float GetBaselineDescent(float height) => Embedded.GetBaselineDescent(height);
-
-    internal readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
-
-    // Vertical orientation executes code 14. The origin is the top center; AdvanceY is the
-    // pen-up move to the next character's top center (negative, in text-height units).
-    internal static VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height) =>
-        Embedded.MeasureVerticalGlyph(text, height);
-
-    internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false) =>
-        Embedded.CreatePath(text, height, out advanceWidth, vertical);
-
     internal static bool TryLoadFromFile(string path, out Unifont? font, out string? error)
     {
         try
@@ -64,22 +24,6 @@ internal static class EmbeddedShxFont
             error = exception.Message;
             return false;
         }
-    }
-
-    internal static byte[]? GetEmbeddedBytes()
-    {
-        using var stream = typeof(EmbeddedShxFont).Assembly.GetManifestResourceStream(ResourceName);
-        if (stream == null)
-            return null;
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
-    }
-
-    private static Unifont? LoadFromResource()
-    {
-        var data = GetEmbeddedBytes();
-        return data == null ? null : ParseUnifont(data, FontName);
     }
 
     private static Unifont ParseUnifont(byte[] data, string key)
@@ -120,40 +64,39 @@ internal static class EmbeddedShxFont
         return new Unifont(key, new FontData(above, below, shapes));
     }
 
-    /// <summary>A loaded AutoCAD-86 unifont (embedded or from a search-path file).</summary>
-    internal sealed class Unifont(string key, FontData data)
+    internal sealed class Unifont(string key, FontData data) : StrokeFont
     {
         internal string Key { get; } = key;
 
-        internal bool HasGlyph(int codePoint) => data.Shapes.ContainsKey(codePoint);
+        internal override bool HasGlyph(int codePoint) => data.Shapes.ContainsKey(codePoint);
 
-        internal float GetBaselineAscent(float height) => height <= 0 ? 0 : height;
+        internal override float GetBaselineAscent(float height) => height <= 0 ? 0 : height;
 
-        internal float GetLineSpacing(float height)
+        internal override float GetLineSpacing(float height)
         {
             if (height <= 0)
                 return 0;
             return data.Above == 0 ? height : height * (data.Above + data.Below) / data.Above;
         }
 
-        internal float GetBaselineDescent(float height)
+        internal override float GetBaselineDescent(float height)
         {
             if (height <= 0)
                 return 0;
             return data.Above == 0 ? 0 : height * data.Below / data.Above;
         }
 
-        internal VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height)
+        internal override VerticalMetrics MeasureVerticalGlyph(string text, float height)
         {
             using var path = BuildCenterline(data, text, height, vertical: true, out _, out var advanceY);
             if (path.PointCount == 0)
-                return new VerticalGlyphMetrics(advanceY, 0, 0, 0, 0);
+                return new VerticalMetrics(advanceY, 0, 0, 0, 0);
 
             var bounds = path.GetBounds();
-            return new VerticalGlyphMetrics(advanceY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+            return new VerticalMetrics(advanceY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
         }
 
-        internal GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false) =>
+        internal override GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false) =>
             BuildCenterline(data, text, height, vertical, out advanceWidth, out _);
     }
 

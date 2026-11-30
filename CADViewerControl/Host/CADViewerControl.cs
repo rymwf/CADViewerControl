@@ -391,6 +391,17 @@ namespace CadViewer3D
                 return notInitialized;
             }
 
+            return await LoadDxfAsyncCore(path, cancellationToken, ApplyLoadOutcome).ConfigureAwait(true);
+        }
+
+        internal async Task<DxfLoadResult> LoadDxfAsyncCore(
+            string path, CancellationToken cancellationToken, Func<DxfLoadOutcome, DxfLoadResult> applyOutcome)
+        {
+            VerifyDispatcherAccess();
+            var patternFiles = hatchPatternFiles;
+            var shiftOptions = gradientShiftOptions;
+            var fonts = fontOptions;
+
             var request = loadCoordinator.Begin(cancellationToken);
             PublishLoadProgress(request, new DxfLoadProgressEventArgs(
                 path,
@@ -398,10 +409,6 @@ namespace CadViewer3D
                 string.Empty,
                 0,
                 0));
-
-            var patternFiles = hatchPatternFiles;
-            var shiftOptions = gradientShiftOptions;
-            var fonts = fontOptions;
 
             DxfLoadOutcome outcome;
             try
@@ -454,7 +461,7 @@ namespace CadViewer3D
                 }
             }
 
-            var result = ApplyLoadOutcome(outcome);
+            var result = applyOutcome(outcome);
             return CompleteLoadRequest(request, path, result);
         }
 

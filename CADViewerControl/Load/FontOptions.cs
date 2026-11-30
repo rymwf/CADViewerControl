@@ -16,7 +16,7 @@ namespace CadViewer3D.Load
     /// </remarks>
     public sealed class FontOptions
     {
-        /// <summary>Empty search paths, no substitutions, Arial / FangSong fallbacks.</summary>
+        /// <summary>Empty search paths, no substitutions, bundled stroke fallback for SHX text.</summary>
         public static FontOptions Default { get; } = new();
 
         /// <summary>
@@ -34,17 +34,20 @@ namespace CadViewer3D.Load
         /// <summary>Outline font family used when a Latin / primary font cannot be resolved.</summary>
         public string FallbackLatinFontFamily { get; }
 
-        /// <summary>Outline font family used when a CJK / bigfont cannot be resolved.</summary>
+        /// <summary>Outline font family used for CJK text when no stroke glyph is available.</summary>
         public string FallbackCjkFontFamily { get; }
+
+        internal bool UseBundledCjkStrokeFallback { get; }
 
         public FontOptions(
             IEnumerable<string>? searchPaths = null,
             IReadOnlyDictionary<string, string>? substitutions = null,
             string fallbackLatinFontFamily = "Arial",
-            string fallbackCjkFontFamily = "FangSong")
+            string? fallbackCjkFontFamily = null)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(fallbackLatinFontFamily);
-            ArgumentException.ThrowIfNullOrWhiteSpace(fallbackCjkFontFamily);
+            if (fallbackCjkFontFamily != null)
+                ArgumentException.ThrowIfNullOrWhiteSpace(fallbackCjkFontFamily);
 
             SearchPaths = Array.AsReadOnly(
                 (searchPaths ?? []).Select(path =>
@@ -66,7 +69,8 @@ namespace CadViewer3D.Load
 
             Substitutions = new ReadOnlyDictionary<string, string>(map);
             FallbackLatinFontFamily = fallbackLatinFontFamily.Trim();
-            FallbackCjkFontFamily = fallbackCjkFontFamily.Trim();
+            FallbackCjkFontFamily = fallbackCjkFontFamily?.Trim() ?? "FangSong";
+            UseBundledCjkStrokeFallback = fallbackCjkFontFamily == null;
         }
     }
 }

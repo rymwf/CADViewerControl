@@ -61,23 +61,36 @@ License: MIT
 Used for: imaging-related helpers as referenced by the project.
 
 -------------------------------------------------------------------------------
-Embedded SHX font / shape resources (shipped with the control)
+Bundled single-line text fallback fonts (shipped with the control)
 -------------------------------------------------------------------------------
-Paths:
-  CADViewerControl/Resources/Fonts/simplex.shx
-  CADViewerControl/Resources/Fonts/ltypeshp.shx
+Relief SingleLine SVG Regular
+  Asset: CADViewerControl/Resources/Fonts/ReliefSingleLineSVG-Regular.svg
+  Upstream: https://github.com/isdat-type/Relief-SingleLine/tree/01dfc5779ec1e9e4b288d96c6c96c23bfccbaf9d
+  License: SIL Open Font License 1.1 (LICENSES/Relief-SingleLine-OFL.txt)
+
+Hei Stroke (penplot's derivative of Noto Sans CJK SC 2.004)
+  Asset: CADViewerControl/Resources/Fonts/open-hei-stroke.psf
+  Upstream: https://github.com/jiangmuran/penplot/tree/4a031218cf52af8f9ae871fe74797146a19f1bf2/fonts
+  License: SIL Open Font License 1.1 (LICENSES/Hei-Stroke-OFL.txt)
+
+The font files are unchanged from upstream. Only font data is included;
+no penplot code is bundled. Retain the corresponding copyright notices
+and OFL texts when redistributing the fonts with the control.
+
+-------------------------------------------------------------------------------
+Embedded SHX shape resource (shipped with the control)
+-------------------------------------------------------------------------------
+Path: CADViewerControl/Resources/Fonts/ltypeshp.shx
 
 Observed file identity (from embedded headers):
-  simplex.shx  — "AutoCAD-86 unifont 1.0" / "SIMPLEX  Copyright 1996 by Autodesk, Inc."
   ltypeshp.shx — "AutoCAD-86 shapes 1.1" (shape definitions used with complex linetypes)
 
 Provenance / redistribution status: **NOT CLEARED for unrestricted redistribution.**
-These files appear to be Autodesk AutoCAD support fonts/shapes. Autodesk
-materials are typically proprietary; embedding them in this repository does
-**not** grant CADViewerControl dual-license rights to relicense or freely
-redistribute them. Commercial or public redistribution of builds that include
-these binaries requires a separate rights analysis (replace with fonts you own
-or are licensed to distribute, or obtain permission).
+This file appears to be an Autodesk AutoCAD support shape resource. Embedding
+it in this repository does **not** grant CADViewerControl dual-license rights
+to relicense or freely redistribute it. Commercial or public redistribution of
+builds that include this binary requires a separate rights analysis or a cleared
+replacement.
 
 Do not treat SHX resources as MIT/AGPL-covered project code.
 

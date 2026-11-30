@@ -116,18 +116,20 @@ viewer.FontOptions = new FontOptions(
     searchPaths: [@"C:\CadFonts", "fonts"],
     substitutions: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
-        ["txt.shx"] = "simplex.shx",
+        ["txt.shx"] = "replacement.shx",
         ["gbcbig.shx"] = "SimSun",
-    },
-    fallbackLatinFontFamily: "Arial",
-    fallbackCjkFontFamily: "Microsoft YaHei");
+    });
 await viewer.LoadDxfAsync(drawingPath);
 ```
 
-- 解析顺序：Substitutions → 图纸目录与 `SearchPaths` 中的同名 `.shx`/`.ttf`/`.otf` → 系统已安装字体 → Fallback → GenericSansSerif
-- 替换键按完整名称、文件名、去扩展名名称依次匹配，命中后不继续串联替换；`FontOptions` 会复制并只读保存替换表，便于后台加载时使用稳定配置
-- 文本 SHX 需为 AutoCAD-86 **unifont**。STYLE 名为 `simplex.shx` 且磁盘未找到同名文件时，直接使用内嵌 unifont（不报警）；其它缺失的 SHX 回落到内嵌 `simplex.shx`，并写入 `DxfLoadResult.Issues`（`MissingExternalResource`）。图纸目录与 `SearchPaths` 中的同名文件始终优先于内嵌
-- Bigfont SHX 组合字形本轮未实现；可通过 Substitutions 映射到轮廓字体族，或使用 `FallbackCjkFontFamily`
+- 先应用 `Substitutions`，再按图纸目录、`SearchPaths` 查找文件。轮廓字体还可从系统字体查找；`.ttf`、`.otf`、`.ttc` 按完整文件名匹配，字族名按字族查找。回退仅影响显示，不改写 DXF `STYLE`。
+- 替换键按完整名称、文件名、去扩展名名称依次匹配，命中后不继续串联替换。异步加载在首次进度通知前捕获 `FontOptions`；在回调中替换配置只影响后续加载。
+- 明确指定的轮廓字体文件或替换目标未找到时报告 `MissingExternalResource`；文件无法加载或系统中存在多个同名文件时报告 `StyleDegraded`。诊断会注明采用的字体。无法识别的无扩展名旧式名称仍保留原回退行为，不视为缺失的轮廓文件。
+- 文本 SHX 支持 AutoCAD-86 **unifont**。找到可读取的原 SHX 时优先使用其字形。显式声明的 SHX（含 `simplex.shx`）缺失时报告 `MissingExternalResource`；文件存在但不可读取或格式不支持时报告 `StyleDegraded`。未声明字体时可静默回退。
+- 原 SHX 缺失或无法读取时，以 **Relief SingleLine**（拉丁）作为主字体。主字体未覆盖的中文默认回退到 **Hei Stroke**；没有可用的单线字形时使用轮廓字体。可显式指定 `fallbackCjkFontFamily`，让中文走轮廓回退。Bigfont SHX 组合仍不支持，可通过 `Substitutions` 映射到轮廓字体族。
+- 替代字体的字宽、字形和换行可能与原 SHX 不同，竖排依据替代字体度量近似，未做 AutoCAD 显示对照。
+
+Relief SingleLine 的 SVG 和 Hei Stroke 的 PSF 字形数据均按 **SIL OFL 1.1** 随控件分发，版权声明及许可证见 [`LICENSES/`](LICENSES/)；固定上游版本见 [`NOTICE`](NOTICE)。Hei Stroke 来自 penplot 的独立 OFL 字体资源，不引入 penplot 代码。复杂线型仍使用原 `ltypeshp.shx` 形定义，其分发权需另行确认，不属于上述 OFL 字体。
 
 ## 仓库结构
 
