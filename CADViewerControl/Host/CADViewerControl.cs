@@ -50,6 +50,7 @@ namespace CadViewer3D
         private readonly DxfLoadCoordinator loadCoordinator = new();
         private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
         private HatchGradientShiftOptions gradientShiftOptions = HatchGradientShiftOptions.Default;
+        private FontOptions fontOptions = FontOptions.Default;
         private bool initStarted;
         private bool resourcesReleased;
         private bool showGrid = true;
@@ -123,6 +124,21 @@ namespace CadViewer3D
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
                 gradientShiftOptions = value;
+            }
+        }
+
+        /// <summary>
+        /// Font search paths, substitutions, and fallback families used when resolving DXF text styles.
+        /// Relative search paths resolve from the drawing directory. Changes apply to subsequent loads.
+        /// </summary>
+        public FontOptions FontOptions
+        {
+            get => fontOptions;
+            set
+            {
+                VerifyDispatcherAccess();
+                ArgumentNullException.ThrowIfNull(value);
+                fontOptions = value;
             }
         }
 
@@ -349,7 +365,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions);
+            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -385,6 +401,7 @@ namespace CadViewer3D
 
             var patternFiles = hatchPatternFiles;
             var shiftOptions = gradientShiftOptions;
+            var fonts = fontOptions;
 
             DxfLoadOutcome outcome;
             try
@@ -395,7 +412,8 @@ namespace CadViewer3D
                         request.Token,
                         patternFiles,
                         shiftOptions,
-                        progress => PublishLoadProgress(request, progress)),
+                        progress => PublishLoadProgress(request, progress),
+                        fonts),
                     request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)

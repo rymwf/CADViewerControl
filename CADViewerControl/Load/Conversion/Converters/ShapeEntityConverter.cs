@@ -36,6 +36,7 @@ namespace CadViewer3D.Load
                 1.0,
                 StyleResolver.GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency),
                 tolerance.Style?.Style ?? TextStyle.Default,
+                context.Fonts,
                 normal: tolerance.Normal,
                 styleEntity: tolerance);
         }

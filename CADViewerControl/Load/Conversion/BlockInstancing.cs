@@ -237,6 +237,7 @@ namespace CadViewer3D.Load
                 context.BaseDirectory,
                 bakeIssues,
                 context.HatchPatterns,
+                context.Fonts,
                 context.Cancellation,
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,

@@ -51,7 +51,8 @@ namespace CadViewer3D.Load
             CancellationToken cancellationToken = default,
             IReadOnlyList<string>? hatchPatternFiles = null,
             HatchGradientShiftOptions? gradientShiftOptions = null,
-            Action<DxfLoadProgressEventArgs>? progress = null)
+            Action<DxfLoadProgressEventArgs>? progress = null,
+            FontOptions? fontOptions = null)
         {
             var scene = new SceneGraph();
             var layoutScenes = new List<DxfLayoutSceneData>();
@@ -60,6 +61,7 @@ namespace CadViewer3D.Load
             var skippedEntityCount = 0;
             var totalWatch = Stopwatch.StartNew();
             var stageWatch = new Stopwatch();
+            FontCatalog? fonts = null;
 
             try
             {
@@ -154,10 +156,12 @@ namespace CadViewer3D.Load
                 var layerSetupMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
+                fonts = new FontCatalog(baseDirectory, fontOptions, issues);
                 var context = new LoadContext(
                     baseDirectory,
                     issues,
                     new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken),
+                    fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions);
@@ -253,6 +257,7 @@ namespace CadViewer3D.Load
                     cancellationToken,
                     xclipFilters,
                     gradientShiftOptions,
+                    fonts,
                     file,
                     progress));
 
@@ -297,6 +302,10 @@ namespace CadViewer3D.Load
                 DisposeLayouts(layoutScenes);
                 return Failed(scene, exception.Message, loadedEntityCount, skippedEntityCount, issues);
             }
+            finally
+            {
+                fonts?.Dispose();
+            }
         }
 
         private static IReadOnlyList<DxfLayoutSceneData> LoadPaperLayouts(
@@ -308,6 +317,7 @@ namespace CadViewer3D.Load
             CancellationToken cancellationToken,
             Dictionary<string, XClipFilter> xclipFilters,
             HatchGradientShiftOptions? gradientShiftOptions,
+            FontCatalog fonts,
             string file,
             Action<DxfLoadProgressEventArgs>? progress)
         {
@@ -406,6 +416,7 @@ namespace CadViewer3D.Load
                     baseDirectory,
                     layoutIssues,
                     new HatchPatternCatalog(baseDirectory, hatchPatternFiles, cancellationToken),
+                    fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions)

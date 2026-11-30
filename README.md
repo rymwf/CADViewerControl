@@ -107,6 +107,28 @@ await viewer.LoadDxfAsync(drawingPath);
 
 公式与推导见 [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md)。
 
+## 字体搜索与回退
+
+DXF `STYLE` 会声明字体文件名；控件按图纸语义解析，并可用 `FontOptions` 补充搜索路径、备选映射与回退族（仅影响后续加载）：
+
+```csharp
+viewer.FontOptions = new FontOptions(
+    searchPaths: [@"C:\CadFonts", "fonts"],
+    substitutions: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["txt.shx"] = "simplex.shx",
+        ["gbcbig.shx"] = "SimSun",
+    },
+    fallbackLatinFontFamily: "Arial",
+    fallbackCjkFontFamily: "Microsoft YaHei");
+await viewer.LoadDxfAsync(drawingPath);
+```
+
+- 解析顺序：Substitutions → 图纸目录与 `SearchPaths` 中的同名 `.shx`/`.ttf`/`.otf` → 系统已安装字体 → Fallback → GenericSansSerif
+- 替换键按完整名称、文件名、去扩展名名称依次匹配，命中后不继续串联替换；`FontOptions` 会复制并只读保存替换表，便于后台加载时使用稳定配置
+- 文本 SHX 需为 AutoCAD-86 **unifont**。STYLE 名为 `simplex.shx` 且磁盘未找到同名文件时，直接使用内嵌 unifont（不报警）；其它缺失的 SHX 回落到内嵌 `simplex.shx`，并写入 `DxfLoadResult.Issues`（`MissingExternalResource`）。图纸目录与 `SearchPaths` 中的同名文件始终优先于内嵌
+- Bigfont SHX 组合字形本轮未实现；可通过 Substitutions 映射到轮廓字体族，或使用 `FallbackCjkFontFamily`
+
 ## 仓库结构
 
 ```

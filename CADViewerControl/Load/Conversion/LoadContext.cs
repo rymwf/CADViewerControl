@@ -17,15 +17,18 @@ namespace CadViewer3D.Load
             string baseDirectory,
             List<DxfLoadIssue> issues,
             HatchPatternCatalog hatchPatterns,
+            FontCatalog fonts,
             CancellationToken cancellationToken = default,
             Dictionary<string, BlockTemplate>? blockTemplates = null,
             HashSet<string>? blockTemplatesInProgress = null,
             Dictionary<string, XClipFilter>? xclipFilters = null,
             HatchGradientShiftOptions? gradientShiftOptions = null)
         {
+            ArgumentNullException.ThrowIfNull(fonts);
             BaseDirectory = baseDirectory;
             Issues = issues;
             HatchPatterns = hatchPatterns;
+            Fonts = fonts;
             Cancellation = cancellationToken;
             BlockTemplates = blockTemplates ?? new Dictionary<string, BlockTemplate>(StringComparer.OrdinalIgnoreCase);
             BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -36,6 +39,7 @@ namespace CadViewer3D.Load
         internal string BaseDirectory { get; }
         internal List<DxfLoadIssue> Issues { get; }
         internal HatchPatternCatalog HatchPatterns { get; }
+        internal FontCatalog Fonts { get; }
         internal CancellationToken Cancellation { get; }
         internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
         internal Dictionary<string, BlockTemplate> BlockTemplates { get; }

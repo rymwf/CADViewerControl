@@ -173,6 +173,7 @@ namespace CadViewer3D.Load
                             segment.Style?.Width ?? 1.0,
                             color,
                             segment.Style,
+                            context.Fonts,
                             styleEntity: entity,
                             normal: lineNormal,
                             forceContinuousLineType: true,

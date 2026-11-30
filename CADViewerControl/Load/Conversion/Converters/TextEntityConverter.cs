@@ -98,8 +98,9 @@ namespace CadViewer3D.Load
         private bool ConvertTextEntity(SceneGraph scene, TextEntity text, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, text.Layer?.Name);
-            var fontName = TextPathGeometry.GetFontName(text.Style);
-            var cjkFontName = TextPathGeometry.GetCjkFontName(text.Style);
+            var fonts = context.Fonts;
+            var fontName = fonts.GetFontName(text.Style);
+            var cjkFontName = fonts.GetCjkFontName(text.Style);
             var value = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
             // STYLE flag 4 stacks characters down the column. Horizontal TEXT keeps the baseline path below.
             if (text.Style?.Flags.HasFlag(StyleFlags.VerticalText) == true)
@@ -142,7 +143,7 @@ namespace CadViewer3D.Load
             // ACadSharp exposes the DXF alignment points directly; their distance is the authoritative pen span.
             if (alignment is TextAlignment.Fit or TextAlignment.Aligned)
             {
-                width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height) * widthFactor;
+                width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height, fonts) * widthFactor;
                 if (alignmentWidth > 0 && width > 1e-8)
                 {
                     var scale = alignmentWidth / width;
@@ -157,7 +158,7 @@ namespace CadViewer3D.Load
             var justificationWidth = alignment is TextAlignment.TopCenter or TextAlignment.MiddleCenter or
                 TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle or
                 TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight
-                ? FontLoader.MeasureWidth(value, fontName, cjkFontName, height) * widthFactor
+                ? FontLoader.MeasureWidth(value, fontName, cjkFontName, height, fonts) * widthFactor
                 : width;
 
             var horizontalOffset = alignment switch
@@ -167,10 +168,10 @@ namespace CadViewer3D.Load
                 _ => 0.0
             };
             // Horizontal alignment uses the text span; font cell metrics keep glyph shape from shifting the vertical baseline anchor.
-            var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height);
-            var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height);
+            var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height, fonts);
+            var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height, fonts);
             var middleGlyphBounds = alignment == TextAlignment.Middle
-                ? FontLoader.MeasureBounds(value, fontName, cjkFontName, height)
+                ? FontLoader.MeasureBounds(value, fontName, cjkFontName, height, fonts)
                 : default;
             var verticalOffset = alignment switch
             {
@@ -184,7 +185,7 @@ namespace CadViewer3D.Load
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
             var position = DxfCoordinateMap.AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
             return TextPathGeometry.AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
-                StyleResolver.GetColor(text.Color, text.Layer, text.Transparency), text.Style,
+                StyleResolver.GetColor(text.Color, text.Layer, text.Transparency), text.Style, fonts,
                 mirrorX: mirrorX,
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
@@ -248,14 +249,15 @@ namespace CadViewer3D.Load
             if (characters.Length == 0)
                 return false;
 
-            var glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
+            var fonts = context.Fonts;
+            var glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height, fonts);
             var travel = StackedTravel(glyphs);
             if (alignment == TextAlignment.Aligned && alignmentWidth > 0 && travel > 1e-8)
             {
                 height *= (float)(alignmentWidth / travel);
                 if (height <= 0)
                     return false;
-                glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height);
+                glyphs = MeasureStackedGlyphs(characters, fontName, cjkFontName, height, fonts);
                 travel = StackedTravel(glyphs);
             }
             else if (alignment == TextAlignment.Fit && alignmentWidth > 0)
@@ -312,6 +314,7 @@ namespace CadViewer3D.Load
                         widthFactor,
                         color,
                         text.Style,
+                        fonts,
                         mirrorX: mirrorX,
                         mirrorY: mirrorY,
                         vertical: true,
@@ -330,7 +333,8 @@ namespace CadViewer3D.Load
             string[] characters,
             string fontName,
             string cjkFontName,
-            float height)
+            float height,
+            FontCatalog fonts)
         {
             var glyphs = new FontLoader.VerticalGlyphMetrics[characters.Length];
             for (var index = 0; index < characters.Length; index++)
@@ -339,16 +343,16 @@ namespace CadViewer3D.Load
                 // A space still occupies one em. A shape font keeps its own vertical space advance.
                 if (string.IsNullOrWhiteSpace(characters[index]))
                 {
-                    var shapeSpace = FontLoader.UsesShapeFont(fontName) &&
+                    var shapeSpace = FontLoader.UsesShapeFont(fontName, fonts) &&
                                      characters[index].Length == 1 &&
-                                     EmbeddedShxFont.HasGlyph(characters[index][0]);
+                                     fonts.HasGlyph(fontName, characters[index][0]);
                     glyphs[index] = shapeSpace
-                        ? FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height)
+                        ? FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height, fonts)
                         : new FontLoader.VerticalGlyphMetrics(-height, 0, 0, -height, 0);
                     continue;
                 }
 
-                glyphs[index] = FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height);
+                glyphs[index] = FontLoader.MeasureVerticalGlyph(characters[index], fontName, cjkFontName, height, fonts);
             }
             return glyphs;
         }

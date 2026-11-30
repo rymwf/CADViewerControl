@@ -12,68 +12,153 @@ internal static class EmbeddedShxFont
 {
     internal const string FontName = "Embedded SHX";
 
+    private const string ResourceName = "CadViewer3D.Load.simplex.shx";
+    private static readonly Lazy<Unifont> EmbeddedFont = new(
+        () => LoadFromResource() ?? throw new InvalidDataException($"Embedded SHX font resource '{ResourceName}' was not found."),
+        LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>The bundled simplex unifont used when a STYLE SHX file is unavailable.</summary>
+    internal static Unifont Embedded => EmbeddedFont.Value;
+
     // The bundled SHX resource is a generic fallback for drawing styles whose fonts are unavailable.
     internal static bool CanRender(string? fontName) =>
         !string.IsNullOrEmpty(fontName) &&
         string.Equals(fontName, FontName, StringComparison.OrdinalIgnoreCase);
-    private const string ResourceName = "CadViewer3D.Load.simplex.shx";
-    private static readonly Lazy<FontData> Font = new(Load, LazyThreadSafetyMode.ExecutionAndPublication);
 
-    internal static bool HasGlyph(int codePoint) => Font.Value.Shapes.ContainsKey(codePoint);
+    internal static bool HasGlyph(int codePoint) => Embedded.HasGlyph(codePoint);
 
-    internal static float GetBaselineAscent(float height)
-    {
-        if (height <= 0)
-            return 0;
-
-        // CreatePath scales the SHX Above metric to the DXF height; the glyph origin at Y=0 is the baseline.
-        return height;
-    }
+    internal static float GetBaselineAscent(float height) => Embedded.GetBaselineAscent(height);
 
     // MTEXT single spacing for an SHX font is the header body (above + below), scaled so
     // Above equals the text height. The caller multiplies by LineSpacingFactor. This is
     // the side-by-side column pitch for top-to-bottom MTEXT. The shape file's line-feed
     // character is a TEXT cursor move and is not this distance.
-    internal static float GetLineSpacing(float height)
-    {
-        if (height <= 0)
-            return 0;
-
-        var font = Font.Value;
-        return font.Above == 0 ? height : height * (font.Above + font.Below) / font.Above;
-    }
+    internal static float GetLineSpacing(float height) => Embedded.GetLineSpacing(height);
 
     // Distance from the baseline down to the SHX header's below line, in text-height units.
     // TEXT Bottom alignment sits on that line, so the baseline is this far above the alignment point.
-    internal static float GetBaselineDescent(float height)
-    {
-        if (height <= 0)
-            return 0;
-
-        var font = Font.Value;
-        return font.Above == 0 ? 0 : height * font.Below / font.Above;
-    }
+    internal static float GetBaselineDescent(float height) => Embedded.GetBaselineDescent(height);
 
     internal readonly record struct VerticalGlyphMetrics(float AdvanceY, float MinX, float MaxX, float MinY, float MaxY);
 
     // Vertical orientation executes code 14. The origin is the top center; AdvanceY is the
     // pen-up move to the next character's top center (negative, in text-height units).
-    internal static VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height)
-    {
-        using var path = BuildCenterline(text, height, vertical: true, out _, out var advanceY);
-        if (path.PointCount == 0)
-            return new VerticalGlyphMetrics(advanceY, 0, 0, 0, 0);
+    internal static VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height) =>
+        Embedded.MeasureVerticalGlyph(text, height);
 
-        var bounds = path.GetBounds();
-        return new VerticalGlyphMetrics(advanceY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+    internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false) =>
+        Embedded.CreatePath(text, height, out advanceWidth, vertical);
+
+    internal static bool TryLoadFromFile(string path, out Unifont? font, out string? error)
+    {
+        try
+        {
+            var data = File.ReadAllBytes(path);
+            font = ParseUnifont(data, Path.GetFileName(path));
+            error = null;
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            font = null;
+            error = exception.Message;
+            return false;
+        }
     }
 
-    internal static GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false)
+    internal static byte[]? GetEmbeddedBytes()
     {
-        return BuildCenterline(text, height, vertical, out advanceWidth, out _);
+        using var stream = typeof(EmbeddedShxFont).Assembly.GetManifestResourceStream(ResourceName);
+        if (stream == null)
+            return null;
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static Unifont? LoadFromResource()
+    {
+        var data = GetEmbeddedBytes();
+        return data == null ? null : ParseUnifont(data, FontName);
+    }
+
+    private static Unifont ParseUnifont(byte[] data, string key)
+    {
+        var signature = Encoding.ASCII.GetBytes("AutoCAD-86 unifont 1.0");
+        if (data.Length < 0x18 || !data.AsSpan(0, signature.Length).SequenceEqual(signature))
+            throw new InvalidDataException($"'{key}' is not a supported AutoCAD-86 unifont file.");
+
+        var reader = new ByteReader(data, 0x18);
+        if (reader.ReadByte() != 0x1A)
+            throw new InvalidDataException($"'{key}' has an invalid unifont signature byte.");
+
+        reader.Skip(6);
+        _ = reader.ReadNullTerminatedBytes();
+        var above = reader.ReadByte();
+        var below = reader.ReadByte();
+        _ = reader.ReadByte(); // Font mode.
+        _ = reader.ReadByte(); // Character encoding.
+        _ = reader.ReadByte(); // Embedding flag.
+        reader.Skip(1);
+        if (above == 0)
+            throw new InvalidDataException($"'{key}' has an invalid cap height.");
+
+        var shapes = new Dictionary<int, int[]>();
+        while (reader.HasData)
+        {
+            var codePoint = reader.ReadUInt16();
+            var byteCount = reader.ReadUInt16();
+            var name = reader.ReadNullTerminatedBytes();
+            var dataLength = byteCount - name.Length - 1;
+            if (dataLength < 0)
+                throw new InvalidDataException($"SHX glyph {codePoint} in '{key}' has an invalid record length.");
+            shapes[codePoint] = ReadShapeCodes(reader.ReadBytes(dataLength));
+        }
+
+        if (shapes.Count == 0)
+            throw new InvalidDataException($"'{key}' contains no glyphs.");
+        return new Unifont(key, new FontData(above, below, shapes));
+    }
+
+    /// <summary>A loaded AutoCAD-86 unifont (embedded or from a search-path file).</summary>
+    internal sealed class Unifont(string key, FontData data)
+    {
+        internal string Key { get; } = key;
+
+        internal bool HasGlyph(int codePoint) => data.Shapes.ContainsKey(codePoint);
+
+        internal float GetBaselineAscent(float height) => height <= 0 ? 0 : height;
+
+        internal float GetLineSpacing(float height)
+        {
+            if (height <= 0)
+                return 0;
+            return data.Above == 0 ? height : height * (data.Above + data.Below) / data.Above;
+        }
+
+        internal float GetBaselineDescent(float height)
+        {
+            if (height <= 0)
+                return 0;
+            return data.Above == 0 ? 0 : height * data.Below / data.Above;
+        }
+
+        internal VerticalGlyphMetrics MeasureVerticalGlyph(string text, float height)
+        {
+            using var path = BuildCenterline(data, text, height, vertical: true, out _, out var advanceY);
+            if (path.PointCount == 0)
+                return new VerticalGlyphMetrics(advanceY, 0, 0, 0, 0);
+
+            var bounds = path.GetBounds();
+            return new VerticalGlyphMetrics(advanceY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+        }
+
+        internal GraphicsPath CreatePath(string text, float height, out float advanceWidth, bool vertical = false) =>
+            BuildCenterline(data, text, height, vertical, out advanceWidth, out _);
     }
 
     private static GraphicsPath BuildCenterline(
+        FontData font,
         string text,
         float height,
         bool vertical,
@@ -86,7 +171,6 @@ internal static class EmbeddedShxFont
         if (string.IsNullOrEmpty(text) || height <= 0)
             return path;
 
-        var font = Font.Value;
         var renderer = new ShapeRenderer(path, font.Shapes, vertical);
         foreach (var rune in text.EnumerateRunes())
         {
@@ -104,49 +188,6 @@ internal static class EmbeddedShxFont
         advanceX = renderer.CursorX * scale;
         advanceY = renderer.CursorY * scale;
         return path;
-    }
-
-    private static FontData Load()
-    {
-        using var stream = typeof(EmbeddedShxFont).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidDataException($"Embedded SHX font resource '{ResourceName}' was not found.");
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        var data = buffer.ToArray();
-        var signature = Encoding.ASCII.GetBytes("AutoCAD-86 unifont 1.0");
-        if (data.Length < 0x18 || !data.AsSpan(0, signature.Length).SequenceEqual(signature))
-            throw new InvalidDataException("The embedded SHX font is not a supported unifont file.");
-
-        var reader = new ByteReader(data, 0x18);
-        if (reader.ReadByte() != 0x1A)
-            throw new InvalidDataException("The embedded SHX font has an invalid signature byte.");
-
-        reader.Skip(6);
-        _ = reader.ReadNullTerminatedBytes();
-        var above = reader.ReadByte();
-        var below = reader.ReadByte();
-        _ = reader.ReadByte(); // Font mode.
-        _ = reader.ReadByte(); // Character encoding.
-        _ = reader.ReadByte(); // Embedding flag.
-        reader.Skip(1);
-        if (above == 0)
-            throw new InvalidDataException("The embedded SHX font has an invalid cap height.");
-
-        var shapes = new Dictionary<int, int[]>();
-        while (reader.HasData)
-        {
-            var codePoint = reader.ReadUInt16();
-            var byteCount = reader.ReadUInt16();
-            var name = reader.ReadNullTerminatedBytes();
-            var dataLength = byteCount - name.Length - 1;
-            if (dataLength < 0)
-                throw new InvalidDataException($"SHX glyph {codePoint} has an invalid record length.");
-            shapes[codePoint] = ReadShapeCodes(reader.ReadBytes(dataLength));
-        }
-
-        if (shapes.Count == 0)
-            throw new InvalidDataException("The embedded SHX font contains no glyphs.");
-        return new FontData(above, below, shapes);
     }
 
     private static int[] ReadShapeCodes(byte[] data)
@@ -229,7 +270,7 @@ internal static class EmbeddedShxFont
         }
     }
 
-    private sealed record FontData(int Above, int Below, Dictionary<int, int[]> Shapes);
+    internal sealed record FontData(int Above, int Below, Dictionary<int, int[]> Shapes);
 
     private sealed class ByteReader(byte[] data, int offset = 0)
     {

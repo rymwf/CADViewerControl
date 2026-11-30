@@ -1,6 +1,5 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.IO;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
@@ -28,6 +27,7 @@ namespace CadViewer3D.Load
             double widthFactor,
             uint color,
             TextStyle? style,
+            FontCatalog fonts,
             string? fontNameOverride = null,
             bool mirrorX = false,
             bool mirrorY = false,
@@ -43,15 +43,17 @@ namespace CadViewer3D.Load
             bool isPlanar2D = false,
             float? lineWidthOverride = null)
         {
+            ArgumentNullException.ThrowIfNull(fonts);
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
                 return false;
 
             var geometry = FontLoader.GetFontGeometry(
                 value,
-                fontNameOverride ?? GetFontName(style),
-                GetCjkFontName(style),
+                fontNameOverride ?? fonts.GetFontName(style),
+                fonts.GetCjkFontName(style),
                 (float)height,
-                vertical);
+                vertical,
+                fonts);
             if (geometry.OutlineTriangles.Length < 6 && geometry.ShapeLineSegments.Length < 4)
                 return false;
 
@@ -140,38 +142,6 @@ namespace CadViewer3D.Load
                 scene.Vertices.Add(new ViewerVertex(point));
             mesh.vertexCount = (uint)points.Count;
             return true;
-        }
-
-        internal static string GetFontName(TextStyle? style)
-        {
-            const string defaultFontFileName = "simplex.shx";
-            var font = string.IsNullOrWhiteSpace(style?.Filename) ? defaultFontFileName : style.Filename;
-            if (string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-                return EmbeddedShxFont.FontName;
-
-            var fontFamily = Path.GetFileNameWithoutExtension(font);
-            return string.IsNullOrWhiteSpace(fontFamily) ? "Arial" : fontFamily;
-        }
-
-        internal static string GetCjkFontName(TextStyle? style)
-        {
-            var bigFont = style?.BigFontFilename;
-            if (!string.IsNullOrWhiteSpace(bigFont))
-            {
-                if (string.Equals(Path.GetExtension(bigFont), ".shx", StringComparison.OrdinalIgnoreCase))
-                    return "FangSong";
-
-                var bigFontFamily = Path.GetFileNameWithoutExtension(bigFont);
-                if (!string.IsNullOrWhiteSpace(bigFontFamily))
-                    return bigFontFamily;
-            }
-
-            var font = style?.Filename;
-            if (!string.IsNullOrWhiteSpace(font) &&
-                !string.Equals(Path.GetExtension(font), ".shx", StringComparison.OrdinalIgnoreCase))
-                return Path.GetFileNameWithoutExtension(font);
-
-            return "FangSong";
         }
     }
 }

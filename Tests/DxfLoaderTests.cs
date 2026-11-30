@@ -2581,6 +2581,599 @@ public sealed class DxfLoaderTests
         Assert.Equal(expected, actual);
     }
 
+    [Fact]
+    public void FontOptionsDefaultKeepsEmbeddedShxAndFangSongFallback()
+    {
+        if (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋"))
+            return;
+
+        var style = new DxfTestTextStyle("DefaultFontOptions", "missing-custom.shx");
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("A骑", new XY(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            var withDefault = DXFLoader.Load(path, fontOptions: FontOptions.Default);
+            var withoutOptions = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(withDefault.Scene);
+                Assert.NotNull(withoutOptions.Scene);
+                Assert.Equal(
+                    withoutOptions.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
+                    withDefault.Scene!.Vertices.Select(vertex => vertex.Position).ToArray());
+            }
+            finally
+            {
+                withDefault.Scene?.Dispose();
+                withoutOptions.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MissingShxWithoutSearchPathsFallsBackToEmbeddedAndReportsIssue()
+    {
+        var style = new DxfTestTextStyle("MissingShxIssue", "foo.shx");
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("X", new XY(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            var missing = DXFLoader.Load(path, fontOptions: FontOptions.Default);
+            var embeddedStyle = new DxfTestTextStyle("EmbeddedSimplex", "simplex.shx");
+            var embeddedPath = Save(document =>
+            {
+                document.TextStyles.Add(embeddedStyle);
+                document.Entities.Add(new Text("X", new XY(0, 0), 10) { Style = embeddedStyle });
+            });
+            try
+            {
+                var embedded = DXFLoader.Load(embeddedPath);
+                try
+                {
+                    Assert.NotNull(missing.Scene);
+                    Assert.NotNull(embedded.Scene);
+                    // Bundled simplex.shx is an intentional hit — no missing-font issue.
+                    Assert.Equal(DxfLoadStatus.Success, embedded.Result.Status);
+                    Assert.DoesNotContain(
+                        embedded.Result.Issues,
+                        issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource);
+                    Assert.Equal(DxfLoadStatus.PartialSuccess, missing.Result.Status);
+                    Assert.Equal(
+                        embedded.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
+                        missing.Scene!.Vertices.Select(vertex => vertex.Position).ToArray());
+                    Assert.Contains(
+                        missing.Result.Issues,
+                        issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                                 issue.Message.Contains("foo.shx", StringComparison.OrdinalIgnoreCase));
+                }
+                finally
+                {
+                    embedded.Scene?.Dispose();
+                }
+            }
+            finally
+            {
+                missing.Scene?.Dispose();
+                File.Delete(embeddedPath);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MissingOutlineFontFallbacksAreNotSharedAcrossLatinAndCjk()
+    {
+        if (!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")))
+            return;
+
+        var issues = new List<DxfLoadIssue>();
+        using var catalog = new FontCatalog(Path.GetTempPath(), FontOptions.Default, issues);
+        var style = new DxfTestTextStyle("MissingTtf", "CADViewer-missing-outline.ttf");
+
+        // Latin resolution first must not pin CJK to Arial.
+        Assert.Equal("Arial", catalog.GetFontName(style));
+        Assert.Equal("FangSong", catalog.GetCjkFontName(style));
+
+        var issuesReverse = new List<DxfLoadIssue>();
+        using var catalogReverse = new FontCatalog(Path.GetTempPath(), FontOptions.Default, issuesReverse);
+        Assert.Equal("FangSong", catalogReverse.GetCjkFontName(style));
+        Assert.Equal("Arial", catalogReverse.GetFontName(style));
+    }
+
+    [Fact]
+    public void PrivateOutlineFontFamilyComesFromTheFileNotTheSharedCollectionTail()
+    {
+        var windowsFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        var arialPath = Path.Combine(windowsFonts, "arial.ttf");
+        var timesPath = Path.Combine(windowsFonts, "times.ttf");
+        if (!File.Exists(arialPath) || !File.Exists(timesPath))
+            return;
+
+        var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerPrivateFont_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fontDir);
+        var aliasArial = Path.Combine(fontDir, "alias-arial.ttf");
+        var decoyTimes = Path.Combine(fontDir, "decoy-times.ttf");
+        File.Copy(arialPath, aliasArial, overwrite: true);
+        File.Copy(timesPath, decoyTimes, overwrite: true);
+
+        var options = new FontOptions(searchPaths: [fontDir]);
+        var issues = new List<DxfLoadIssue>();
+        try
+        {
+            using var catalog = new FontCatalog(fontDir, options, issues);
+            // Poison the shared PrivateFontCollection order the way the old [^1] fallback did.
+            Assert.Equal("Times New Roman", catalog.FindOutlineFamily(catalog.GetFontName(new DxfTestTextStyle("TimesFirst", "decoy-times.ttf")))?.Name);
+            Assert.Equal("Arial", catalog.FindOutlineFamily(catalog.GetFontName(new DxfTestTextStyle("AliasArial", "alias-arial.ttf")))?.Name);
+        }
+        finally
+        {
+            Directory.Delete(fontDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnicodeShxUsesShapeGlyphsForCjkWhenPresent()
+    {
+        // Find a CJK-classified code point that the embedded unifont actually defines.
+        var cjkCodePoint = -1;
+        for (var codePoint = 0x2E80; codePoint <= 0x9FFF && cjkCodePoint < 0; codePoint++)
+        {
+            if (EmbeddedShxFont.HasGlyph(codePoint))
+                cjkCodePoint = codePoint;
+        }
+
+        for (var codePoint = 0xFF01; codePoint <= 0xFF60 && cjkCodePoint < 0; codePoint++)
+        {
+            if (EmbeddedShxFont.HasGlyph(codePoint))
+                cjkCodePoint = codePoint;
+        }
+
+        if (cjkCodePoint < 0)
+            return;
+
+        var text = char.ConvertFromUtf32(cjkCodePoint);
+        var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerShxCjk_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fontDir);
+        var shxPath = Path.Combine(fontDir, "cjk-capable.shx");
+        File.WriteAllBytes(shxPath, EmbeddedShxFont.GetEmbeddedBytes()!);
+
+        var options = new FontOptions(searchPaths: [fontDir]);
+        var style = new DxfTestTextStyle("CjkShx", "cjk-capable.shx");
+        var drawingPath = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text(text, new XY(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            using var catalog = new FontCatalog(Path.GetDirectoryName(drawingPath)!, options, []);
+            Assert.Equal("cjk-capable.shx", catalog.GetFontName(style));
+            Assert.True(catalog.HasGlyph("cjk-capable.shx", cjkCodePoint));
+
+            var fromShx = FontLoader.GetFontGeometry(text, "cjk-capable.shx", "FangSong", 10, fonts: catalog);
+            // With the glyph present, shape strokes must be produced (CJK must not be forced onto FangSong outlines).
+            Assert.True(fromShx.ShapeLineSegments.Length >= 4);
+            Assert.True(fromShx.OutlineTriangles.Length < 6);
+        }
+        finally
+        {
+            File.Delete(drawingPath);
+            Directory.Delete(fontDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void FontOptionsSubstitutionMapsMissingFamilyToInstalledFont()
+    {
+        if (!FontLoader.HasFont("Arial"))
+            return;
+
+        var style = new DxfTestTextStyle("SubstFont", "CADViewerMissingSubst.ttf");
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("AB", new XY(0, 0), 10) { Style = style });
+        });
+
+        var options = new FontOptions(
+            substitutions: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CADViewerMissingSubst.ttf"] = "Arial.ttf"
+            });
+
+        try
+        {
+            var substituted = DXFLoader.Load(path, fontOptions: options);
+            var arialStyle = new DxfTestTextStyle("ArialStyle", "Arial.ttf");
+            var arialPath = Save(document =>
+            {
+                document.TextStyles.Add(arialStyle);
+                document.Entities.Add(new Text("AB", new XY(0, 0), 10) { Style = arialStyle });
+            });
+            try
+            {
+                var expected = DXFLoader.Load(arialPath);
+                try
+                {
+                    Assert.NotNull(substituted.Scene);
+                    Assert.NotNull(expected.Scene);
+                    Assert.Equal(
+                        expected.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
+                        substituted.Scene!.Vertices.Select(vertex => vertex.Position).ToArray());
+                }
+                finally
+                {
+                    expected.Scene?.Dispose();
+                }
+            }
+            finally
+            {
+                substituted.Scene?.Dispose();
+                File.Delete(arialPath);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PrivateOutlineStylesKeepTheirFileIdentityInEitherEntityOrder(bool richMText)
+    {
+        const string regularFile = "arial.ttf";
+        const string boldFile = "arialbd.ttf";
+        const float boldInsertionX = 128;
+        var windowsFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+        Skip.If(!File.Exists(Path.Combine(windowsFonts, regularFile)) || !File.Exists(Path.Combine(windowsFonts, boldFile)),
+            "This test requires both Windows Arial faces.");
+        var options = new FontOptions(searchPaths: [windowsFonts]);
+
+        var regular = LoadFaces(false).Regular;
+        var bold = LoadFaces(true).Bold;
+        Assert.NotEmpty(regular);
+        Assert.NotEmpty(bold);
+        Assert.False(regular.SequenceEqual(bold));
+
+        foreach (var pair in new[] { LoadFaces(false, true), LoadFaces(true, false) })
+        {
+            AssertVertices(regular, pair.Regular);
+            AssertVertices(bold, pair.Bold);
+        }
+
+        (Vec3[] Regular, Vec3[] Bold) LoadFaces(params bool[] boldFaces)
+        {
+            var regularStyle = new DxfTestTextStyle("RegularFile", regularFile);
+            var boldStyle = new DxfTestTextStyle("BoldFile", boldFile);
+            var path = Save(document =>
+            {
+                document.TextStyles.Add(regularStyle);
+                document.TextStyles.Add(boldStyle);
+                var anchorLayer = new DxfLayer("FontIdentityAnchor");
+                document.Layers.Add(anchorLayer);
+                document.Entities.Add(new Line(new XYZ(-32, 0, 0), new XYZ(-31, 0, 0)) { Layer = anchorLayer });
+                foreach (var isBold in boldFaces)
+                {
+                    var style = isBold ? boldStyle : regularStyle;
+                    var insertion = new XY(isBold ? boldInsertionX : 0, 0);
+                    document.Entities.Add(richMText
+                        ? new MText(@"{\C1;Wedge}\P{\H0.75x;Quill}", insertion, 10) { Style = style }
+                        : new Text("Wedge Quill", insertion, 10) { Style = style });
+                }
+            });
+
+            try
+            {
+                var roundTripped = DxfReader.Read(path);
+                Assert.Equal(regularFile, roundTripped.TextStyles["RegularFile"].Filename);
+                Assert.Equal(boldFile, roundTripped.TextStyles["BoldFile"].Filename);
+
+                var serialized = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal)
+                    .Split('\n', StringSplitOptions.TrimEntries);
+                var styleRecords = new List<(string Name, string PrimaryFont)>();
+                for (var index = 0; index + 1 < serialized.Length; index++)
+                {
+                    if (serialized[index] != "0" || serialized[index + 1] != "STYLE")
+                        continue;
+
+                    var name = string.Empty;
+                    var primaryFont = string.Empty;
+                    for (var recordIndex = index + 2;
+                         recordIndex + 1 < serialized.Length && serialized[recordIndex] != "0";
+                         recordIndex += 2)
+                    {
+                        if (serialized[recordIndex] == "2")
+                            name = serialized[recordIndex + 1];
+                        else if (serialized[recordIndex] == "3")
+                            primaryFont = serialized[recordIndex + 1];
+                    }
+                    styleRecords.Add((name, primaryFont));
+                }
+
+                foreach (var boldFace in boldFaces)
+                {
+                    var styleName = boldFace ? "BoldFile" : "RegularFile";
+                    var primaryFile = boldFace ? boldFile : regularFile;
+                    Assert.Contains(styleRecords, record => record.Name == styleName &&
+                        string.Equals(record.PrimaryFont, primaryFile, StringComparison.OrdinalIgnoreCase));
+                }
+
+                var outcome = DXFLoader.Load(path, fontOptions: options);
+                using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                Assert.Empty(outcome.Result.Issues);
+                var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToDictionary(mesh => mesh.Id);
+                var anchor = Assert.Single(scene.Entities, entity => entity.LayerName == "FontIdentityAnchor");
+                var anchorPoints = EntityPoints(anchor).ToArray();
+                Assert.Equal(2, anchorPoints.Length);
+                var translation = new Vec3(anchorPoints.Min(point => point.X) + 32, anchorPoints.Min(point => point.Y), 0);
+                var textEntities = scene.Entities.Where(entity => entity.EntityType is "Text" or "MText")
+                    .OrderBy(entity => entity.Id).ToArray();
+                Assert.Equal(boldFaces.Length, textEntities.Length);
+                var textOutlines = textEntities.Select((entity, index) => EntityPoints(entity, GeometryPrimitive.Triangles)
+                    .Select(point => point - translation - new Vec3(boldFaces[index] ? boldInsertionX : 0, 0, 0))
+                    .ToArray()).ToArray();
+                var regularIndex = Array.IndexOf(boldFaces, false);
+                var boldIndex = Array.IndexOf(boldFaces, true);
+                return (regularIndex < 0 ? Array.Empty<Vec3>() : textOutlines[regularIndex],
+                    boldIndex < 0 ? Array.Empty<Vec3>() : textOutlines[boldIndex]);
+
+                IEnumerable<Vec3> EntityPoints(SceneEntity entity, GeometryPrimitive? primitive = null)
+                {
+                    foreach (var range in entity.GeometryRanges)
+                    {
+                        if (!geometries.TryGetValue(range.GeometryId, out var geometry) ||
+                            primitive.HasValue && geometry.primitiveType != primitive.Value)
+                            continue;
+
+                        for (var index = 0; index < range.VertexCount; index++)
+                        {
+                            var vertexIndex = geometry.vertexOffset + (int)range.FirstVertex + (int)index;
+                            yield return scene.Vertices[vertexIndex].Position;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        static void AssertVertices(Vec3[] expected, Vec3[] actual)
+        {
+            Assert.Equal(expected.Length, actual.Length);
+            for (var index = 0; index < expected.Length; index++)
+                Assert.InRange((expected[index] - actual[index]).Length, 0, 1e-4f);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"styles\legacy.shx", "Arial")]
+    [InlineData(@"other\legacy.shx", "Tahoma")]
+    [InlineData(@"other\legacy.ttf", "Verdana")]
+    public void FontSubstitutionUsesFirstMatchingKeyWithoutFollowingAnOutlineChain(string source, string expected)
+    {
+        var options = new FontOptions(substitutions: new Dictionary<string, string>
+        {
+            [@"STYLES\LEGACY.SHX"] = "Arial",
+            ["legacy.shx"] = "Tahoma",
+            ["legacy"] = "Verdana",
+            ["Arial"] = "Times New Roman",
+            ["Tahoma"] = "Times New Roman",
+            ["Verdana"] = "Times New Roman"
+        });
+        var issues = new List<DxfLoadIssue>();
+        using var catalog = new FontCatalog(Path.GetTempPath(), options, issues);
+        var style = new DxfTestTextStyle("Primary", source);
+        Assert.Equal(expected, catalog.GetFontName(style));
+        Assert.Equal(expected, catalog.GetCjkFontName(style));
+        Assert.Equal(expected, catalog.GetCjkFontName(new DxfTestTextStyle("WithBigFont", "times.ttf") { BigFont = source }));
+        Assert.Empty(issues);
+    }
+
+    [Fact]
+    public async Task FontOptionsSnapshotKeepsBackgroundSubstitutionsIsolated()
+    {
+        const string source = "example.shx";
+        const string firstFace = "Arial";
+        const string secondFace = "Times New Roman";
+        var substitutions = new Dictionary<string, string> { ["EXAMPLE.SHX"] = firstFace };
+        var captured = new FontOptions(substitutions: substitutions);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Task.Run(async () =>
+        {
+            await release.Task;
+            using var catalog = new FontCatalog(Path.GetTempPath(), captured, []);
+            return catalog.ResolvePrimaryFontName(source);
+        });
+
+        substitutions["EXAMPLE.SHX"] = secondFace;
+        var writeError = captured.Substitutions is IDictionary<string, string> exposed
+            ? Record.Exception(() => exposed[source] = secondFace)
+            : new NotSupportedException();
+        var next = new FontOptions(substitutions: substitutions);
+        release.SetResult();
+        using var nextCatalog = new FontCatalog(Path.GetTempPath(), next, []);
+        Assert.IsType<NotSupportedException>(writeError);
+        Assert.Equal(firstFace, await pending);
+        Assert.Equal(secondFace, nextCatalog.ResolvePrimaryFontName(source));
+    }
+
+    [SkippableTheory]
+    [InlineData(false, "review-legacy.shx", null)]
+    [InlineData(true, "review-legacy.shx", null)]
+    [InlineData(true, "review-legacy.shx", "review-bigfont.shx")]
+    [InlineData(false, "", null)]
+    public void ShxSubstitutionUsesTheReplacementCjkOutlineUnlessBigfontOverridesIt(
+        bool richMText, string primaryFile, string? bigFontFile)
+    {
+        const string primaryFamily = "SimSun";
+        const string otherFamily = "FangSong";
+        Skip.If(!FontLoader.HasFont(primaryFamily) || !FontLoader.HasFont(otherFamily),
+            "This test requires the SimSun and FangSong outline families.");
+
+        var options = new FontOptions(
+            substitutions: new Dictionary<string, string>
+            {
+                ["review-legacy.shx"] = primaryFamily,
+                ["simplex.shx"] = primaryFamily,
+                ["review-bigfont.shx"] = otherFamily
+            },
+            fallbackCjkFontFamily: bigFontFile == null ? otherFamily : primaryFamily);
+
+        var expected = LoadGeometry(primaryFamily, bigFontFile == null ? null : otherFamily);
+        var wrongFamily = LoadGeometry(primaryFamily, bigFontFile == null ? otherFamily : null);
+        Assert.False(expected.SequenceEqual(wrongFamily));
+        Assert.Equal(expected, LoadGeometry(primaryFile, bigFontFile, options));
+
+        Vec3[] LoadGeometry(string font, string? bigFont, FontOptions? fontOptions = null)
+        {
+            var style = new DxfTestTextStyle("ShxSubstitution", font);
+            if (bigFont != null)
+                style.BigFont = bigFont;
+
+            var path = Save(document =>
+            {
+                document.TextStyles.Add(style);
+                document.Entities.Add(richMText
+                    ? new MText(@"A{\H1.25x;中}", new XY(0, 0), 10) { Style = style }
+                    : new Text("A中", new XY(0, 0), 10) { Style = style });
+            });
+
+            try
+            {
+                var outcome = DXFLoader.Load(path, fontOptions: fontOptions);
+                using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                Assert.Empty(outcome.Result.Issues);
+                Assert.NotEmpty(scene.Vertices);
+                return scene.Vertices.Select(vertex => vertex.Position).ToArray();
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public void FontOptionsFallbackCjkOverridesHardcodedFangSong()
+    {
+        if (!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")))
+            return;
+
+        var style = new DxfTestTextStyle("CjkFallbackStyle", "txt.shx") { BigFont = "GBCBIG.SHX" };
+        var path = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("骑", new XY(0, 0), 10) { Style = style });
+        });
+
+        var options = new FontOptions(fallbackCjkFontFamily: "Arial");
+        try
+        {
+            var withArialFallback = DXFLoader.Load(path, fontOptions: options);
+            var withDefault = DXFLoader.Load(path, fontOptions: FontOptions.Default);
+            try
+            {
+                Assert.NotNull(withArialFallback.Scene);
+                Assert.NotNull(withDefault.Scene);
+                // Bigfont SHX falls back to FallbackCjkFontFamily; changing it must change outline geometry.
+                Assert.NotEqual(
+                    withDefault.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
+                    withArialFallback.Scene!.Vertices.Select(vertex => vertex.Position).ToArray());
+                Assert.Contains(
+                    withArialFallback.Result.Issues,
+                    issue => issue.Message.Contains("Bigfont SHX", StringComparison.Ordinal));
+            }
+            finally
+            {
+                withArialFallback.Scene?.Dispose();
+                withDefault.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void FontOptionsSearchPathsLoadUnifontShxFromDisk()
+    {
+        var embeddedBytes = EmbeddedShxFont.GetEmbeddedBytes();
+        Assert.NotNull(embeddedBytes);
+
+        var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerFontSearch_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fontDir);
+        var shxPath = Path.Combine(fontDir, "searchpath.shx");
+        File.WriteAllBytes(shxPath, embeddedBytes!);
+
+        var style = new DxfTestTextStyle("SearchPathShx", "searchpath.shx");
+        var drawingPath = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("X", new XY(0, 0), 10) { Style = style });
+        });
+
+        var options = new FontOptions(searchPaths: [fontDir]);
+        try
+        {
+            using var catalog = new FontCatalog(Path.GetDirectoryName(drawingPath)!, options, []);
+            Assert.Equal("searchpath.shx", catalog.GetFontName(style));
+            Assert.True(catalog.IsShapeFont("searchpath.shx"));
+            Assert.True(catalog.TryGetUnifont("searchpath.shx", out var font));
+            Assert.Equal("searchpath.shx", font.Key);
+
+            var outcome = DXFLoader.Load(drawingPath, fontOptions: options);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.NotEmpty(outcome.Scene!.Vertices);
+                // Same bytes as embedded simplex → same shape strokes as the built-in fallback.
+                var embedded = DXFLoader.Load(drawingPath, fontOptions: FontOptions.Default);
+                try
+                {
+                    Assert.Equal(
+                        embedded.Scene!.Vertices.Select(vertex => vertex.Position).ToArray(),
+                        outcome.Scene.Vertices.Select(vertex => vertex.Position).ToArray());
+                }
+                finally
+                {
+                    embedded.Scene?.Dispose();
+                }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(drawingPath);
+            Directory.Delete(fontDir, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("HZTXT.SHX", null, EmbeddedShxFont.FontName, "FangSong")]
     [InlineData("txt.shx", "GBCBIG.SHX", EmbeddedShxFont.FontName, "FangSong")]
