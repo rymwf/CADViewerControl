@@ -692,10 +692,10 @@ namespace CadViewer3D.Load
                     continue;
 
                 var height = (float)(textHeight * run.HeightScale);
-                var ascent = FontLoader.GetBaselineAscent(run.Text, run.FontName, cjkFontName, height, fonts);
+                var (ascent, measuredDescent) = FontLoader.MeasureLineMetrics(run.Text, run.FontName, cjkFontName, height, fonts);
                 var descent = FontLoader.GetBaselineDescent(run.Text, run.FontName, cjkFontName, height, fonts);
                 lineTop = Math.Max(lineTop, ascent);
-                lineHeight = Math.Max(lineHeight, FontLoader.MeasureHeight(run.Text, run.FontName, cjkFontName, height, fonts));
+                lineHeight = Math.Max(lineHeight, ascent + measuredDescent);
                 if (runMetrics is null)
                     lineBottom = Math.Min(lineBottom, -descent);
                 else

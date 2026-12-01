@@ -360,7 +360,7 @@ namespace CadViewer3D.Load
             return ascent + descent;
         }
 
-        private static (float Ascent, float Descent) MeasureLineMetrics(
+        internal static (float Ascent, float Descent) MeasureLineMetrics(
             string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog)
         {
             if (string.IsNullOrEmpty(text) || size <= 0)
