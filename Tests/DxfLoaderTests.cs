@@ -2321,45 +2321,57 @@ public sealed class DxfLoaderTests
         Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
     }
 
-    [Fact]
-    public void BottomAlignedShapeTextRaisesTheBaselineByTheFontHeaderDescent()
+    [Theory]
+    [InlineData(TextAlignment.BaselineLeft, "simplex.shx", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.BaselineCenter, "Arial", "Xpba text", 25.0)]
+    [InlineData(TextAlignment.BaselineRight, "simplex.shx", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.BottomLeft, "Arial", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.BottomCenter, "simplex.shx", "XXX", 0.0)]
+    [InlineData(TextAlignment.BottomRight, "simplex.shx", "X\u4E2Dp", 25.0)]
+    [InlineData(TextAlignment.MiddleLeft, "simplex.shx", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.MiddleCenter, "Arial", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.MiddleRight, "simplex.shx", "Xpba text", -30.0)]
+    [InlineData(TextAlignment.TopLeft, "simplex.shx", "Xpba text", 0.0)]
+    [InlineData(TextAlignment.TopCenter, "Arial", "X\u4E2Dp", 25.0)]
+    [InlineData(TextAlignment.TopRight, "simplex.shx", "Xpba text", 0.0)]
+    public void HorizontalTextPlacesTheFontMetricLineAtTheDxfAnchor(
+        TextAlignment alignment, string fontFile, string value, double rotation)
     {
         const float height = 25f;
-        var style = new DxfTestTextStyle("BottomSimplex", "simplex.shx");
-        var text = new Text("Xpba text", XY.Zero, height)
+        var text = new Text(value, new XY(12, 30), height)
         {
-            Alignment = TextAlignment.BottomLeft,
-            Style = style
+            Alignment = alignment,
+            AlignmentPoint = new XYZ(80, 90, 0),
+            Rotation = rotation,
+            Style = new DxfTestTextStyle("MetricAlignment", fontFile)
         };
-        var vertices = LoadTextGeometry(text);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        var headerDescent = FontLoader.GetBaselineDescent(text.Value, BundledStrokeFonts.Latin, "FangSong", height);
-        var glyphBounds = FontLoader.MeasureBounds(text.Value, BundledStrokeFonts.Latin, "FangSong", height);
-        var expectedTop = headerDescent + glyphBounds.Bottom - height;
 
-        Assert.InRange(
-            Math.Abs(FontLoader.GetBaselineDescent(text.Value, BundledStrokeFonts.Latin, "FangSong", height) - headerDescent),
-            0,
-            0.01);
-        Assert.InRange(Math.Abs(renderedBaseline - expectedTop), 0, 0.5);
-    }
-
-    [Fact]
-    public void BottomAlignedOutlineTextRaisesTheBaselineByTheCellDescent()
-    {
-        const float height = 25f;
-        var style = new DxfTestTextStyle("BottomArial", "Arial", FontStyle.Regular);
-        var text = new Text("Xpba text", XY.Zero, height)
+        using var fonts = new FontCatalog(Path.GetTempPath(), FontOptions.Default, []);
+        var fontName = fonts.GetFontName(text.Style);
+        var cjkFont = fonts.GetCjkFontName(text.Style);
+        var (ascent, descent) = FontLoader.MeasureLineMetrics(value, fontName, cjkFont, height, fonts);
+        var lineY = text.VerticalAlignment switch
         {
-            Alignment = TextAlignment.BottomLeft,
-            Style = style
+            TextVerticalAlignmentType.Bottom => -descent,
+            TextVerticalAlignmentType.Middle => ascent / 2.0,
+            TextVerticalAlignmentType.Top => ascent,
+            _ => 0.0
         };
-        var vertices = LoadTextGeometry(text);
-        var renderedBaseline = vertices.Max(vertex => vertex.Y) - height;
-        var cellDescent = FontLoader.GetBaselineDescent(text.Value, "Arial", "FangSong", height);
+        if (text.VerticalAlignment == TextVerticalAlignmentType.Bottom)
+            Assert.True(descent > 1, $"The descent {descent} must distinguish Bottom from Baseline.");
 
-        Assert.True(cellDescent > 1f, $"Arial cell descent {cellDescent} should sit below the baseline.");
-        Assert.InRange(Math.Abs(renderedBaseline - cellDescent), 0, 0.5);
+        var geometry = FontLoader.GetFontGeometry(value, fontName, cjkFont, height, vertical: false, fonts);
+        var glyphYs = geometry.OutlineTriangles.Concat(geometry.ShapeLineSegments)
+            .Where((_, index) => index % 2 == 1).ToArray();
+        var anchor = alignment == TextAlignment.BaselineLeft ? text.InsertPoint : text.AlignmentPoint;
+        var angle = rotation * Math.PI / 180.0;
+        var sin = Math.Sin(angle);
+        var cos = Math.Cos(angle);
+        var vertices = LoadTextGeometry(text);
+        var localYs = vertices.Select(vertex => -(vertex.X - anchor.X) * sin + (vertex.Y - anchor.Y) * cos).ToArray();
+
+        Assert.InRange(Math.Abs(localYs.Min() - glyphYs.Min() + lineY), 0, 0.02);
+        Assert.InRange(Math.Abs(localYs.Max() - glyphYs.Max() + lineY), 0, 0.02);
     }
 
     [Theory]

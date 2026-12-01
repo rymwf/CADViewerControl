@@ -812,6 +812,26 @@ public sealed class ExampleDxfCorpusTests
                 Math.Abs(points.Max(point => point.X) - expectedMaxX) <= 0.02,
                 $"{source.Handle} ({alignment}) rendered bounds {points.Min(point => point.X)}..{points.Max(point => point.X)}; expected {expectedMinX}..{expectedMaxX} from the text span. Box edge/center {boxAnchor}.");
 
+            if (alignment.StartsWith("Bottom", StringComparison.Ordinal))
+            {
+                var (_, descent) = FontLoader.MeasureLineMetrics(source.Value, fontName, "FangSong", (float)source.Height, catalog: null);
+                var glyphBounds = FontLoader.MeasureBounds(source.Value, fontName, "FangSong", (float)source.Height);
+                var angle = source.Rotation;
+                var cos = Math.Cos(angle);
+                var sin = Math.Sin(angle);
+                double LocalY(double x, double y)
+                {
+                    var dx = x - anchor.X;
+                    var dy = y - anchor.Y;
+                    return -dx * sin + dy * cos;
+                }
+
+                var renderedBaseline = points.Max(point => LocalY(point.X, point.Y)) - glyphBounds.Bottom;
+                Assert.True(
+                    Math.Abs(renderedBaseline - descent) <= 0.5,
+                    $"{source.Handle} ({alignment}) baseline offset {renderedBaseline} should equal its font descent {descent}.");
+            }
+
             void AddProjectedXs(float[] coordinates)
             {
                 for (var index = 0; index + 1 < coordinates.Length; index += 2)

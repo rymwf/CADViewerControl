@@ -167,19 +167,19 @@ namespace CadViewer3D.Load
                 TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight => -justificationWidth,
                 _ => 0.0
             };
-            // Horizontal alignment uses the text span; font cell metrics keep glyph shape from shifting the vertical baseline anchor.
-            var baselineAscent = FontLoader.GetBaselineAscent(value, fontName, cjkFontName, height, fonts);
-            var baselineDescent = FontLoader.GetBaselineDescent(value, fontName, cjkFontName, height, fonts);
+            var verticalOffsets = text.VerticalAlignment == TextVerticalAlignmentType.Baseline
+                ? default
+                : CalculateVerticalAlignmentOffsets(value, fontName, cjkFontName, height, fonts);
             var middleGlyphBounds = alignment == TextAlignment.Middle
                 ? FontLoader.MeasureBounds(value, fontName, cjkFontName, height, fonts)
                 : default;
             var verticalOffset = alignment switch
             {
-                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => -baselineAscent,
-                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => -baselineAscent / 2.0,
+                TextAlignment.TopLeft or TextAlignment.TopCenter or TextAlignment.TopRight => verticalOffsets.Top,
+                TextAlignment.MiddleLeft or TextAlignment.MiddleCenter or TextAlignment.MiddleRight => verticalOffsets.Middle,
                 TextAlignment.Middle => -(middleGlyphBounds.Top + middleGlyphBounds.Bottom) / 2.0,
-                TextAlignment.BottomLeft or TextAlignment.BottomCenter or TextAlignment.BottomRight => baselineDescent,
-                _ => 0.0
+                TextAlignment.BottomLeft or TextAlignment.BottomCenter or TextAlignment.BottomRight => verticalOffsets.Bottom,
+                _ => verticalOffsets.Baseline
             };
 
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
@@ -193,6 +193,13 @@ namespace CadViewer3D.Load
                 obliqueAngle: Common.Rad2Deg(text.ObliqueAngle),
                 normal: text.Normal,
                 styleEntity: text);
+        }
+
+        private static (double Baseline, double Bottom, double Middle, double Top) CalculateVerticalAlignmentOffsets(
+            string value, string fontName, string cjkFontName, float height, FontCatalog fonts)
+        {
+            var (ascent, descent) = FontLoader.MeasureLineMetrics(value, fontName, cjkFontName, height, fonts);
+            return (0.0, descent, -ascent / 2.0, -ascent);
         }
 
         private static bool AddStackedText(
