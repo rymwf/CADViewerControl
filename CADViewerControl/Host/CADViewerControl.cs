@@ -224,6 +224,7 @@ namespace CadViewer3D
             }
         }
 
+#if DEBUG
         private static void OnDebugMessage(
     DebugSource source,     // Source of the debugging message.
     DebugType type,         // Type of the debugging message.
@@ -252,6 +253,7 @@ namespace CadViewer3D
                 throw new Exception(message);
             }
         }
+#endif
 
         private float Map2Pixel(float x)
         {
@@ -288,12 +290,15 @@ namespace CadViewer3D
 
             dpiScale = VisualTreeHelper.GetDpi(this);
 
-            //
+#if DEBUG
             Trace.WriteLine(GL.GetString(StringName.Vendor));
             Trace.WriteLine(GL.GetString(StringName.Version));
             Trace.WriteLine(GL.GetString(StringName.Renderer));
             Trace.WriteLine(GL.GetString(StringName.ShadingLanguageVersion));
             Trace.WriteLine($"MSAA Samples={settings.Samples}, SupportsMSAA={SupportsMSAA}");
+            GL.Enable(EnableCap.DebugOutput);
+            GL.DebugMessageCallback(OnDebugMessage, 0);
+#endif
 
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.Multisample);
@@ -301,10 +306,6 @@ namespace CadViewer3D
             GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha, BlendingFactorDest.OneMinusSrcAlpha, BlendingFactorSrc.One, BlendingFactorDest.OneMinusSrcAlpha);
             // GLWpfControl's DXGI interop target is not sRGB-capable; FramebufferSrgb is a no-op
             // and CAD/ACI colors are already display-space, so leave it disabled.
-            GL.Enable(EnableCap.PolygonOffsetFill);
-
-            GL.Enable(EnableCap.DebugOutput);
-            GL.DebugMessageCallback(OnDebugMessage, 0);
 
             rendererContext = new RendererContext();
             mainCameraController = new CameraController(mainCamera);
@@ -316,13 +317,6 @@ namespace CadViewer3D
             SceneType.BuildCompass(compassData);
             compassScene = rendererContext.UploadScene(compassData);
             testRenderScene = rendererContext.UploadScene(testScene);
-
-            AABB aabb = new AABB();
-            aabb.Reset();
-            aabb.Merge(new Vec3(1, 1, 1));
-            aabb.Merge(new Vec3(2, 2, 2));
-
-            Trace.WriteLine($"{aabb.Center()}");
 
             glReady = true;
             Render += Draw;
