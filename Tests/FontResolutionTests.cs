@@ -18,6 +18,73 @@ public sealed class FontResolutionTests : IDisposable
     private readonly DirectoryInfo directory = Directory.CreateTempSubdirectory("CADViewer_FontResolution_");
     private int nextDrawingId;
 
+    [Fact]
+    public void RuntimeFontsProvideShxAfterDrawingAndConfiguredPaths()
+    {
+        var fileName = $"cadviewer-runtime-{Guid.NewGuid():N}.shx";
+        var drawing = WriteDrawing(fileName, "X");
+        var searchDirectory = directory.CreateSubdirectory("configured-fonts");
+        var options = new FontOptions(searchPaths: [searchDirectory.Name]);
+        var drawingFont = Path.Combine(directory.FullName, fileName);
+        var configuredFont = Path.Combine(searchDirectory.FullName, fileName);
+
+        WithRuntimeFont(fileName, runtimeFont =>
+        {
+            File.WriteAllBytes(runtimeFont, StrokeFontTests.MakeUnifont('X'));
+            var runtime = Load(drawing);
+            Assert.Equal(DxfLoadStatus.Success, runtime.Result.Status);
+            Assert.Empty(runtime.Result.Issues);
+            Assert.Equal(new Vec3[]
+            {
+                new(0, 0, 0), new(8, 10, 0), new(0, 10, 0), new(8, 0, 0),
+                new(0, 20, 0), new(8, 30, 0), new(0, 30, 0), new(8, 20, 0),
+            }, runtime.Positions);
+
+            File.WriteAllText(drawingFont, "not a font");
+            File.WriteAllText(configuredFont, "not a font");
+            AssertUnreadableFont(drawingFont);
+
+            File.Delete(drawingFont);
+            AssertUnreadableFont(configuredFont);
+
+            File.Delete(configuredFont);
+            File.WriteAllText(runtimeFont, "not a font");
+            AssertUnreadableFont(runtimeFont);
+
+            File.Delete(runtimeFont);
+            var missing = Assert.Single(Load(drawing, options).Result.Issues);
+            Assert.Equal(DxfLoadIssueKind.MissingExternalResource, missing.Kind);
+            Assert.Contains("application's Fonts directory", missing.Message);
+        });
+
+        void AssertUnreadableFont(string path)
+        {
+            var issue = Assert.Single(Load(drawing, options).Result.Issues);
+            Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+            Assert.Contains(path, issue.Message);
+        }
+    }
+
+    [SkippableFact]
+    public void RuntimeFontsResolveOutlineFilesByName()
+    {
+        const string installedName = "times.ttf";
+        var installedPath = RequireInstalledFile(installedName);
+        var expected = Load(WriteDrawing(installedName));
+        Assert.Equal(DxfLoadStatus.Success, expected.Result.Status);
+
+        var fileName = $"cadviewer-runtime-{Guid.NewGuid():N}.ttf";
+        var drawing = WriteDrawing(fileName);
+        WithRuntimeFont(fileName, runtimeFont =>
+        {
+            File.Copy(installedPath, runtimeFont);
+            var runtime = Load(drawing);
+            Assert.Equal(DxfLoadStatus.Success, runtime.Result.Status);
+            Assert.Empty(runtime.Result.Issues);
+            Assert.Equal(expected.Positions, runtime.Positions);
+        });
+    }
+
     [SkippableTheory]
     [InlineData("TIMES.TTF", "HingW")]
     [InlineData("timesbd.ttf", "HingW")]
@@ -182,6 +249,24 @@ public sealed class FontResolutionTests : IDisposable
         using var writer = new DxfWriter(path, document);
         writer.Write();
         return path;
+    }
+
+    private static void WithRuntimeFont(string fileName, Action<string> useFont)
+    {
+        var fontDirectory = Path.Combine(AppContext.BaseDirectory, "Fonts");
+        var createdDirectory = !Directory.Exists(fontDirectory);
+        Directory.CreateDirectory(fontDirectory);
+        var fontPath = Path.Combine(fontDirectory, fileName);
+        try
+        {
+            useFont(fontPath);
+        }
+        finally
+        {
+            File.Delete(fontPath);
+            if (createdDirectory && !Directory.EnumerateFileSystemEntries(fontDirectory).Any())
+                Directory.Delete(fontDirectory);
+        }
     }
 
     private static string RequireInstalledFile(string fileName)

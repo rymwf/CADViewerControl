@@ -196,7 +196,7 @@ namespace CadViewer3D.Load
                 ReportOnce(
                     $"shx-missing:{key}",
                     DxfLoadIssueKind.MissingExternalResource,
-                    $"SHX font '{key}' was not found in the drawing directory or FontOptions.SearchPaths; using '{BundledStrokeFonts.Latin}' as the primary fallback.");
+                    $"SHX font '{key}' was not found in the drawing directory, FontOptions.SearchPaths, or the application's Fonts directory; using '{BundledStrokeFonts.Latin}' as the primary fallback.");
             }
             return BundledStrokeFonts.Latin;
         }
@@ -386,6 +386,7 @@ namespace CadViewer3D.Load
                 }
             }
 
+            candidates.Add(Path.Combine(AppContext.BaseDirectory, "Fonts"));
             foreach (var directory in candidates)
             {
                 try
