@@ -6,7 +6,7 @@ Those components are not licensed under the CADViewerControl dual license;
 they remain under their own terms. Retain this NOTICE and the upstream
 copyright notices when redistributing.
 
-Last reviewed: 2026-11-27
+Last reviewed: 2026-12-02
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
@@ -78,21 +78,17 @@ no penplot code is bundled. Retain the corresponding copyright notices
 and OFL texts when redistributing the fonts with the control.
 
 -------------------------------------------------------------------------------
-Embedded SHX shape resource (shipped with the control)
+Bundled complex-linetype shape fallback (shipped with the control)
 -------------------------------------------------------------------------------
-Path: CADViewerControl/Resources/Fonts/ltypeshp.shx
+Asset: CADViewerControl/Resources/Fonts/ltypeshp.cxf (Andrew Mustun)
+Upstream: https://github.com/qcad/qcad/blob/af1d1fa6c70fc41cf981da0f2114814c2d2c1310/fonts/ltypeshp.cxf
+License: Public domain, per the CXF provision in QCAD's LICENSE.txt at that revision.
+License source: https://github.com/qcad/qcad/blob/af1d1fa6c70fc41cf981da0f2114814c2d2c1310/LICENSE.txt
+SHA-256 (upstream bytes): a30b28a1a56db5f947593a5c170f2eb5adc71b624f5f125834d2ad7380929d38
 
-Observed file identity (from embedded headers):
-  ltypeshp.shx — "AutoCAD-86 shapes 1.1" (shape definitions used with complex linetypes)
-
-Provenance / redistribution status: **NOT CLEARED for unrestricted redistribution.**
-This file appears to be an Autodesk AutoCAD support shape resource. Embedding
-it in this repository does **not** grant CADViewerControl dual-license rights
-to relicense or freely redistribute it. Commercial or public redistribution of
-builds that include this binary requires a separate rights analysis or a cleared
-replacement.
-
-Do not treat SHX resources as MIT/AGPL-covered project code.
+Only the CXF shape data is included, not QCAD code. It is an approximate
+fallback for legacy SHX complex-linetype symbols. The Autodesk ltypeshp.shx
+binary is not bundled; separately supplied SHX files retain their own terms.
 
 -------------------------------------------------------------------------------
 Test fixtures
@@ -111,8 +107,8 @@ External only (not in this git tree; see Tests/Fixtures/README.md):
 
 Tests that need external files skip when those assets are absent.
 
-Do not add Autodesk SHX fonts or uncleared customer drawings to the public
-git tree (see Embedded SHX section above).
+Do not add Autodesk SHX resources or uncleared customer drawings to the public
+git tree.
 
 ACadSharp/samples/* belong to the submodule and follow ACadSharp's upstream
 terms; they are not CADViewerControl assets.

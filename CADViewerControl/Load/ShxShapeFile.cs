@@ -3,7 +3,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using CadViewer3D.Mathematics;
 
 namespace CadViewer3D.Load;
@@ -14,7 +13,6 @@ internal sealed class ShxShapeFile
 
     private static readonly float[] VectorX = [1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f, 0, 0.5f, 1, 1];
     private static readonly float[] VectorY = [0, 0.5f, 1, 1, 1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f];
-    private static readonly Lazy<ShxShapeFile> EmbeddedLineTypeFont = new(LoadEmbeddedLineTypeFont);
 
     private readonly IReadOnlyDictionary<short, byte[]> shapes;
 
@@ -22,8 +20,6 @@ internal sealed class ShxShapeFile
     {
         this.shapes = shapes;
     }
-
-    internal static ShxShapeFile GetEmbeddedLineTypeFont() => EmbeddedLineTypeFont.Value;
 
     internal bool Contains(short shapeNumber) => shapes.ContainsKey(shapeNumber);
 
@@ -77,14 +73,6 @@ internal sealed class ShxShapeFile
             strokes = [];
             return false;
         }
-    }
-
-    private static ShxShapeFile LoadEmbeddedLineTypeFont()
-    {
-        using var stream = Assembly.GetExecutingAssembly()
-            .GetManifestResourceStream("CadViewer3D.Load.ltypeshp.shx") ??
-            throw new InvalidDataException("The embedded ltypeshp.shx resource is unavailable.");
-        return Load(stream);
     }
 
     private static ShxShapeFile Load(Stream stream)

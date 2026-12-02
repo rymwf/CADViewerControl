@@ -4209,18 +4209,199 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void EmbeddedLinetypeShxRendersBatShape134()
+    public void BundledCxfLinetypeReplacesShxResourceAndPreservesShapeGeometry()
     {
-        var shapeFile = ShxShapeFile.GetEmbeddedLineTypeFont();
+        var resources = typeof(DXFLoader).Assembly.GetManifestResourceNames();
+        Assert.Contains("CadViewer3D.Load.ltypeshp.cxf", resources);
+        Assert.DoesNotContain("CadViewer3D.Load.ltypeshp.shx", resources);
+        Assert.False(CxfLinetypeShapes.TryGet(0x42, out _));
 
-        Assert.True(shapeFile.TryRender(134, out var strokes));
-        var stroke = Assert.Single(strokes);
-        Assert.True(stroke.Points.Count >= 20);
-        Assert.Equal(new Vec2(0, 0), stroke.Points[0]);
-        Assert.InRange(stroke.Points.Min(point => point.X), -1.01f, -0.99f);
-        Assert.InRange(stroke.Points.Max(point => point.X), 2.99f, 3.01f);
-        Assert.InRange(stroke.Points.Max(point => point.Y), 3.99f, 4.01f);
-        Assert.Equal(new Vec2(2, 0), stroke.Points[^1]);
+        Assert.Equal(new[] { new Vec2(0, -1), new Vec2(0, 1) }, Points(130));
+        Assert.Equal(new[] { new Vec2(0, 0), new Vec2(1, 1), new Vec2(2, 0) }, Points(131));
+        Assert.Equal(new[] { new Vec2(2, 1), new Vec2(2, -1), new Vec2(0, -1), new Vec2(0, 1), new Vec2(2, 1) }, Points(132));
+
+        var circle = Points(133);
+        Assert.Equal(new Vec2(1, 1), circle[0]);
+        Assert.Equal(circle[0], circle[^1]);
+        Assert.InRange(circle.Min(point => point.X), -1e-5f, 1e-5f);
+        Assert.InRange(circle.Max(point => point.X), 2 - 1e-5f, 2 + 1e-5f);
+        Assert.All(circle, point => Assert.InRange((point - new Vec2(1, 0)).Length, 1 - 1e-5f, 1 + 1e-5f));
+
+        var bat = Points(134);
+        Assert.Equal(new Vec2(0, 0), bat[0]);
+        Assert.Equal(new Vec2(-1, 2), bat[1]);
+        Assert.Equal(new Vec2(3, 2), bat[^2]);
+        Assert.Equal(new Vec2(2, 0), bat[^1]);
+        Assert.InRange(bat.Max(point => point.Y), 4 - 1e-5f, 4 + 1e-5f);
+        Assert.All(bat.Skip(1).SkipLast(1), point => Assert.InRange((point - new Vec2(1, 2)).Length, 2 - 1e-5f, 2 + 1e-5f));
+
+        static IReadOnlyList<Vec2> Points(short shapeNumber)
+        {
+            Assert.True(CxfLinetypeShapes.TryGet(shapeNumber, out var strokes));
+            return Assert.Single(strokes).Points;
+        }
+    }
+
+    [Theory]
+    [InlineData("ltypeshp.shx", "valid", true, false)]
+    [InlineData("custom.shx", "valid", true, false)]
+    [InlineData("ltypeshp.shx", "invalid", true, true)]
+    [InlineData("custom.shx", "invalid", false, false)]
+    [InlineData("ltypeshp.shx", "missing", true, true)]
+    [InlineData("custom.shx", "missing", false, false)]
+    public void ComplexLinetypeShapeResolverPrefersExternalShxAndLimitsCxfFallback(
+        string styleFilename,
+        string shapeSource,
+        bool expectedFound,
+        bool expectedFallback)
+    {
+        var resourceDirectory = Directory.CreateTempSubdirectory("cadviewer-shapes-");
+        var filename = Path.Combine(resourceDirectory.FullName, styleFilename);
+        try
+        {
+            if (shapeSource == "invalid")
+                File.WriteAllText(filename, "Not a shape file");
+            else if (shapeSource == "valid")
+            {
+                using var writer = new BinaryWriter(File.Create(filename), Encoding.ASCII);
+                writer.Write(Encoding.ASCII.GetBytes("AutoCAD-86 shapes 1.1\r\n\x1A"));
+                writer.Write((ushort)130);
+                writer.Write((ushort)130);
+                writer.Write((ushort)1);
+                writer.Write((ushort)130);
+                byte[] record = [(byte)'T', 0, 0x30, 0];
+                writer.Write((ushort)record.Length);
+                writer.Write(record);
+            }
+
+            var issues = new List<DxfLoadIssue>();
+            using var fonts = new FontCatalog(resourceDirectory.FullName, FontOptions.Default, issues);
+            var context = new LoadContext(
+                resourceDirectory.FullName,
+                issues,
+                new HatchPatternCatalog(resourceDirectory.FullName, [], CancellationToken.None),
+                fonts);
+            var segment = new LineType.Segment
+            {
+                Flags = LineTypeShapeFlags.Shape,
+                ShapeNumber = 130,
+                Style = new TextStyle("TEST_TRACK_SHAPE") { Filename = styleFilename }
+            };
+
+            var found = ComplexLinetypeGeometry.TryGetShapeStrokes(
+                segment,
+                context,
+                "TEST_TRACKS_CXF",
+                out var strokes,
+                out var usedFallback);
+
+            Assert.Equal(expectedFound, found);
+            Assert.Equal(expectedFallback, usedFallback);
+            if (found)
+                Assert.NotEmpty(strokes);
+        }
+        finally
+        {
+            resourceDirectory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("line", "130")]
+    [InlineData("wide-by-layer", "130")]
+    [InlineData("nested-by-block", "130")]
+    [InlineData("line", "999")]
+    public void ComplexLinetypeShapeSourcePreservesStationsAndReportsFallback(string entityPath, string shapeSource)
+    {
+        var resourceDirectory = Directory.CreateTempSubdirectory("cadviewer-shapes-");
+        string? path = null;
+        string? generatedPath = null;
+        try
+        {
+            generatedPath = Save(document =>
+            {
+                var lineType = new DxfLineType("TEST_TRACKS_CXF", Array.Empty<DxfTestLineTypeSegment>());
+                document.LineTypes.Add(lineType);
+                lineType.AddSegment(new LineType.Segment { Length = 2 });
+                lineType.AddSegment(new LineType.Segment
+                {
+                    Flags = LineTypeShapeFlags.Shape,
+                    Length = 4,
+                    ShapeNumber = short.Parse(shapeSource, System.Globalization.CultureInfo.InvariantCulture),
+                    Offset = new XY(-1, 2),
+                    Rotation = Math.PI / 2,
+                    Scale = 2
+                });
+                lineType.AddSegment(new LineType.Segment { Length = -2 });
+
+                if (entityPath == "wide-by-layer")
+                {
+                    var layer = new DxfLayer("TracksLayer") { LineType = lineType };
+                    document.Layers.Add(layer);
+                    var polyline = new LwPolyline { Layer = layer, LineType = document.LineTypes[LineType.ByLayerName] };
+                    polyline.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)) { StartWidth = 2, EndWidth = 2 });
+                    polyline.Vertices.Add(new LwPolyline.Vertex(new XY(16, 0)) { StartWidth = 2, EndWidth = 2 });
+                    document.Entities.Add(polyline);
+                }
+                else if (entityPath == "nested-by-block")
+                {
+                    var byBlock = document.LineTypes[LineType.ByBlockName];
+                    var inner = new DxfTestBlock("TrackInner");
+                    inner.Entities.Add(new Line(XYZ.Zero, new XYZ(16, 0, 0)) { LineType = byBlock });
+                    document.BlockRecords.Add(inner);
+                    var outer = new DxfTestBlock("TrackOuter");
+                    outer.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { LineType = byBlock });
+                    document.BlockRecords.Add(outer);
+                    document.Entities.Add(new DxfTestInsert(outer, XYZ.Zero) { LineType = lineType });
+                }
+                else
+                {
+                    document.Entities.Add(new Line(XYZ.Zero, new XYZ(16, 0, 0)) { LineType = lineType });
+                }
+            });
+            path = Path.Combine(resourceDirectory.FullName, Path.GetFileName(generatedPath));
+            File.Move(generatedPath, path);
+            generatedPath = null;
+
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var usedFallback = shapeSource == "130";
+            var omitted = shapeSource == "999";
+            var issueSummary = string.Join(" | ", outcome.Result.Issues.Select(issue => $"{issue.Kind}: {issue.Message}"));
+            var expectedStatus = usedFallback || omitted ? DxfLoadStatus.PartialSuccess : DxfLoadStatus.Success;
+            Assert.True(outcome.Result.Status == expectedStatus,
+                $"Expected {expectedStatus}, got {outcome.Result.Status}. Issues: {issueSummary}");
+            var fallbackIssue = outcome.Result.Issues.Any(issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded && issue.Message.Contains("ltypeshp.cxf", StringComparison.Ordinal));
+            Assert.True(fallbackIssue == usedFallback,
+                $"Expected fallback issue {usedFallback}, got {fallbackIssue}. Issues: {issueSummary}");
+            var missingResourceIssue = outcome.Result.Issues.Any(issue =>
+                issue.Kind == DxfLoadIssueKind.MissingExternalResource && issue.Message.Contains("shape symbols were omitted", StringComparison.Ordinal));
+            Assert.True(missingResourceIssue == omitted,
+                $"Expected missing-resource issue {omitted}, got {missingResourceIssue}. Issues: {issueSummary}");
+
+            var points = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                .SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+            if (entityPath != "wide-by-layer")
+                Assert.Equal(new[] { 0f, 2f, 8f, 10f }, points.Where(point => point.Y == 0).Select(point => point.X));
+
+            var placed = points.Where(point => point.Y > 1.5f).ToArray();
+            Vec3[] expected = omitted ? [] : usedFallback
+                ? [new(7, 2, 0), new(3, 2, 0), new(15, 2, 0), new(11, 2, 0)]
+                : [new(5, 2, 0), new(5, 8, 0), new(13, 2, 0), new(13, 8, 0)];
+            Assert.Equal(expected.Length, placed.Length);
+            for (var index = 0; index < expected.Length; index++)
+                Assert.InRange((placed[index] - expected[index]).Length, 0, 1e-4f);
+        }
+        finally
+        {
+            if (path != null)
+                File.Delete(path);
+            if (generatedPath != null)
+                File.Delete(generatedPath);
+            resourceDirectory.Delete();
+        }
     }
 
     [Fact]

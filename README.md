@@ -129,7 +129,9 @@ await viewer.LoadDxfAsync(drawingPath);
 - 原 SHX 缺失或无法读取时，以 **Relief SingleLine**（拉丁）作为主字体。主字体未覆盖的中文默认回退到 **Hei Stroke**；没有可用的单线字形时使用轮廓字体。可显式指定 `fallbackCjkFontFamily`，让中文走轮廓回退。Bigfont SHX 组合仍不支持，可通过 `Substitutions` 映射到轮廓字体族。
 - 替代字体的字宽、字形和换行可能与原 SHX 不同，竖排依据替代字体度量近似，未做 AutoCAD 显示对照。
 
-Relief SingleLine 的 SVG 和 Hei Stroke 的 PSF 字形数据均按 **SIL OFL 1.1** 随控件分发，版权声明及许可证见 [`LICENSES/`](LICENSES/)；固定上游版本见 [`NOTICE`](NOTICE)。Hei Stroke 来自 penplot 的独立 OFL 字体资源，不引入 penplot 代码。复杂线型仍使用原 `ltypeshp.shx` 形定义，其分发权需另行确认，不属于上述 OFL 字体。
+Relief SingleLine 的 SVG 和 Hei Stroke 的 PSF 字形数据均按 **SIL OFL 1.1** 随控件分发，版权声明及许可证见 [`LICENSES/`](LICENSES/)；固定上游版本见 [`NOTICE`](NOTICE)。Hei Stroke 来自 penplot 的独立 OFL 字体资源，不引入 penplot 代码。
+
+复杂线型优先使用 DXF 引用的外部 SHX 形状文件；对于原 `ltypeshp.shx` 支持的五种形状，原资源不可用时使用随控件分发的 QCAD 公有领域 [`ltypeshp.cxf`](CADViewerControl/Resources/Fonts/ltypeshp.cxf) 近似回退，并报告 `StyleDegraded`。DXF `LTYPE` 组码 75 的形状编号 `130–134` 对应 `TRACK1`、`ZIG`、`BOX`、`CIRC1`、`BAT`；回退保留 CXF 原始坐标及其起点 bulge、闭合规则，不调整 DXF 定义的站位、比例、旋转或偏移。回退外观未与 AutoCAD 做显示对照。原 `ltypeshp.shx` 不入库、不随 DLL 发布；如需原形状，可将有权使用的文件放在 DXF 引用的位置。
 
 ## 仓库结构
 

@@ -47,11 +47,13 @@ namespace CadViewer3D.Load
             var segmentStrokes = new Dictionary<ACadSharp.Tables.LineType.Segment, IReadOnlyList<ShxShapeFile.Stroke>>();
             var missingShapeStyle = "<unspecified>";
             var omittedShapes = false;
+            var usedShapeFallback = false;
             foreach (var segment in shapeSegments)
             {
-                if (TryGetShapeStrokes(segment, context, lineType.Name, out var strokes))
+                if (TryGetShapeStrokes(segment, context, lineType.Name, out var strokes, out var usedFallback))
                 {
                     segmentStrokes[segment] = strokes;
+                    usedShapeFallback |= usedFallback;
                     continue;
                 }
 
@@ -224,6 +226,12 @@ namespace CadViewer3D.Load
                     $"Complex linetype '{lineType.Name}' contains text segments that could not be rendered; those segments were omitted.");
             }
 
+            if (usedShapeFallback)
+            {
+                GeometryWriter.AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
+                    $"Complex linetype '{lineType.Name}' uses approximate shapes from the bundled ltypeshp.cxf fallback.");
+            }
+
             var loaded = false;
             if (dashPoints.Count >= 2)
             {
@@ -325,8 +333,10 @@ namespace CadViewer3D.Load
             ACadSharp.Tables.LineType.Segment segment,
             LoadContext context,
             string lineTypeName,
-            out IReadOnlyList<ShxShapeFile.Stroke> strokes)
+            out IReadOnlyList<ShxShapeFile.Stroke> strokes,
+            out bool usedFallback)
         {
+            usedFallback = false;
             var styleFilename = segment.Style?.Filename;
             if (!string.IsNullOrWhiteSpace(styleFilename))
             {
@@ -334,18 +344,18 @@ namespace CadViewer3D.Load
                 if (File.Exists(resolvedPath) && ShxShapeFile.TryLoad(resolvedPath, out var externalShapeFile) &&
                     externalShapeFile!.TryRender(segment.ShapeNumber, out strokes))
                     return true;
-
-                if (Path.GetFileName(styleFilename).Equals("ltypeshp.shx", StringComparison.OrdinalIgnoreCase) &&
-                    ShxShapeFile.GetEmbeddedLineTypeFont().TryRender(segment.ShapeNumber, out strokes))
-                    return true;
             }
 
             if ((string.IsNullOrWhiteSpace(styleFilename) ||
+                 string.Equals(Path.GetFileName(styleFilename), "ltypeshp.shx", StringComparison.OrdinalIgnoreCase) ||
                  lineTypeName.Equals("BATTING", StringComparison.OrdinalIgnoreCase) ||
                  lineTypeName.Equals("BATTMAN", StringComparison.OrdinalIgnoreCase) ||
                  lineTypeName.Equals("BATTING_LINE", StringComparison.OrdinalIgnoreCase)) &&
-                ShxShapeFile.GetEmbeddedLineTypeFont().TryRender(segment.ShapeNumber, out strokes))
+                CxfLinetypeShapes.TryGet(segment.ShapeNumber, out strokes))
+            {
+                usedFallback = true;
                 return true;
+            }
 
             strokes = [];
             return false;
