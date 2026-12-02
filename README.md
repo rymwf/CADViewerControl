@@ -4,7 +4,7 @@
 
 `AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF，导出文件的版本已在上述范围内。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
-目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；详细 API 备忘见 [docs/CADViewer.md](docs/CADViewer.md)。
+目标平台为 **.NET 8 / Windows / WPF**。仓库内 `Demo` 为完整用法示例；公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 
 ## 特性
 
@@ -65,11 +65,11 @@ Viewer.Init();
 var result = await Viewer.LoadDxfAsync(@"C:\drawings\sample.dxf");
 if (result.Status != DxfLoadStatus.Success)
 {
-    // 查看 result.Issues 了解降级/失败原因
+    // 部分成功：查看 result.Issues；失败：先查看 result.ErrorMessage。
 }
 ```
 
-常用 API：`ShowAllLayers` / `SetLayerVisibility`、`SelectEntity` / `SelectionChanged`、`CenterAndFitContent`、`ResetView`、`ZoomIn` / `ZoomOut`、`ToggleProjection`。完整列表见 [docs/CADViewer.md](docs/CADViewer.md)。
+完整的方法、属性、事件和线程约束见 [Host API Reference](docs/CADViewer.md#host-api-reference)；`DxfLoadResult` 的状态和问题类型见[加载诊断](docs/CADViewer.md#加载诊断)。
 
 ## 支持的实体
 
@@ -150,7 +150,7 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/CADViewer.md](docs/CADViewer.md) | 公开 API、线程模型、加载流程 |
+| [docs/CADViewer.md](docs/CADViewer.md) | Host API Reference、加载诊断、内部加载与渲染流程 |
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
