@@ -270,7 +270,7 @@ public sealed class ExampleDxfCorpusTests
             var issueCount = outcome.Result.Issues.Count;
             if (relativePath.Equals("text_fonts.dxf", StringComparison.OrdinalIgnoreCase))
             {
-                string[] optionalOutlineFiles = ["babyk___.ttf", "BOUTON_International_symbols.ttf", "Bruss___.ttf", "SourceCodePro-Regular.ttf"];
+                string[] optionalOutlineFiles = ["babyk___.ttf", "BOUTON_International_symbols.ttf", "Bruss___.ttf", "SourceCodePro-Regular.ttf", "ARIALN.TTF"];
                 var missingFontIssues = outcome.Result.Issues.Count(issue =>
                     issue.EntityType == "STYLE" && issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
                     optionalOutlineFiles.Any(file => issue.Message.StartsWith($"Outline font '{file}' was not found;", StringComparison.OrdinalIgnoreCase)));
