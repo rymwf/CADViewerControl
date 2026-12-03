@@ -40,7 +40,7 @@ public sealed class DxfLoadPerformanceTests
         _output = output;
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Performance")]
     public void Performance2DDrawingReportsLoadTimeAndStaysWithinRegressionBudget()
     {
@@ -48,11 +48,7 @@ public sealed class DxfLoadPerformanceTests
         var path = Path.GetFullPath(Path.Combine(
             AppContext.BaseDirectory,
             "..", "..", "..", "..", "models", "PJ-HD850K1U62-T0LBK9性能测试2D.dxf"));
-        if (!File.Exists(path))
-        {
-            _output.WriteLine($"Skipped: performance DXF not found at {path}");
-            return;
-        }
+        Skip.IfNot(File.Exists(path), $"Performance DXF not found at {path}.");
 
         var fileSizeMb = new FileInfo(path).Length / (1024.0 * 1024.0);
         _output.WriteLine($"File: {path}");

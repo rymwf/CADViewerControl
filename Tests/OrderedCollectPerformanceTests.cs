@@ -24,17 +24,13 @@ public sealed class OrderedCollectPerformanceTests
 
     public OrderedCollectPerformanceTests(ITestOutputHelper output) => _output = output;
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "Performance")]
     public void LargeDrawingOrderedCollectStaysWithinBudgetAndCachesFrustum()
     {
         var path = ResolvePerformanceDrawingPath();
-        if (path == null)
-        {
-            _output.WriteLine(
-                "Skipped: performance DXF not found under models/, CADVIEWER_TEST_ASSETS, or sibling test-assets.");
-            return;
-        }
+        Skip.If(path is null,
+            $"Performance DXF not found under models/, {TestAssets.EnvVar}, sibling {TestAssets.SiblingFolderName}/, or .test-assets/.");
 
         var outcome = DXFLoader.Load(path);
         Assert.NotNull(outcome.Scene);
