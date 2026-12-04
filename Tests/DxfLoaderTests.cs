@@ -2514,11 +2514,10 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void DxfSimSunAliasResolvesToTheInstalledLocalizedCjkFont()
     {
-        if (!FontLoader.HasFont("宋体"))
-            return;
+        Skip.If(!FontLoader.HasFont("宋体"), "Requires the installed SimSun (宋体) font.");
 
         using var dxfFont = FontLoader.GetFont("SimSun", 10);
         using var installedFont = FontLoader.GetFont("宋体", 10);
@@ -2527,11 +2526,11 @@ public sealed class DxfLoaderTests
         Assert.Equal(FontLoader.GetFontPath("骑", "宋体", 10), FontLoader.GetFontPath("骑", "SimSun", 10));
     }
 
-    [Fact]
+    [SkippableFact]
     public void UnspecifiedAndUnavailableFontsFallBackToFangSong()
     {
-        if (!FontLoader.HasFont("仿宋") && !FontLoader.HasFont("FangSong"))
-            return;
+        Skip.If(!FontLoader.HasFont("仿宋") && !FontLoader.HasFont("FangSong"),
+            "Requires the installed FangSong font.");
 
         using var expected = FontLoader.GetFont("FangSong", 10);
         using var unspecified = FontLoader.GetFont(string.Empty, 10);
@@ -2542,6 +2541,17 @@ public sealed class DxfLoaderTests
     }
 
     [Theory]
+    [InlineData("HZTXT.SHX", null)]
+    [InlineData("txt.shx", "GBCBIG.SHX")]
+    public void DxfShxTextStylesUseTheBundledCjkStrokeFallback(string fontFile, string? bigFont)
+    {
+        var expected = LoadTextStyleGeometry(BundledStrokeFonts.Cjk, null, null, primitive: GeometryPrimitive.Lines);
+        var actual = LoadTextStyleGeometry(fontFile, bigFont, null, primitive: GeometryPrimitive.Lines);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [SkippableTheory]
     [InlineData("HZTXT.SHX", null, null, "FangSong")]
     [InlineData("txt.shx", "GBCBIG.SHX", null, "FangSong")]
     [InlineData("Arial.ttf", null, null, "Arial")]
@@ -2552,59 +2562,52 @@ public sealed class DxfLoaderTests
         string? fontFamilyName,
         string expectedFontFamily)
     {
-        static Vec3[] LoadGeometry(
-            string fontFile, string? bigFont, string? fontFamilyName,
-            FontOptions? options = null, GeometryPrimitive primitive = GeometryPrimitive.Triangles)
-        {
-            var path = Save(document =>
-            {
-                var style = fontFamilyName == null
-                    ? new DxfTestTextStyle("FontFallback", fontFile)
-                    : new DxfTestTextStyle("FontFallback", fontFamilyName, FontStyle.Regular);
-                if (bigFont != null)
-                    style.BigFont = bigFont;
-                document.TextStyles.Add(style);
-                document.Entities.Add(new Text("骑", new XY(0, 0), 10) { Style = style });
-            });
+        Skip.If(!FontLoader.HasFont(expectedFontFamily), $"Requires the installed {expectedFontFamily} font.");
 
+        var expected = LoadTextStyleGeometry(string.Empty, null, expectedFontFamily);
+        var options = fontFile.EndsWith(".shx", StringComparison.OrdinalIgnoreCase)
+            ? new FontOptions(fallbackCjkFontFamily: expectedFontFamily)
+            : null;
+        var actual = LoadTextStyleGeometry(fontFile, bigFont, fontFamilyName, options);
+
+        Assert.Equal(expected, actual);
+    }
+
+    private static Vec3[] LoadTextStyleGeometry(
+        string fontFile, string? bigFont, string? fontFamilyName,
+        FontOptions? options = null, GeometryPrimitive primitive = GeometryPrimitive.Triangles)
+    {
+        var path = Save(document =>
+        {
+            var style = fontFamilyName == null
+                ? new DxfTestTextStyle("FontFallback", fontFile)
+                : new DxfTestTextStyle("FontFallback", fontFamilyName, FontStyle.Regular);
+            if (bigFont != null)
+                style.BigFont = bigFont;
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("骑", new XY(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path, fontOptions: options);
             try
             {
-                var outcome = DXFLoader.Load(path, fontOptions: options);
-                try
-                {
-                    var scene = Assert.IsType<Scene>(outcome.Scene);
-                    var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
-                    Assert.NotEmpty(drawables);
-                    Assert.All(drawables, drawable => Assert.Equal(primitive, drawable.primitiveType));
-                    return scene.Vertices.Select(vertex => vertex.Position).ToArray();
-                }
-                finally
-                {
-                    outcome.Scene?.Dispose();
-                }
+                var scene = Assert.IsType<Scene>(outcome.Scene);
+                var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+                Assert.NotEmpty(drawables);
+                Assert.All(drawables, drawable => Assert.Equal(primitive, drawable.primitiveType));
+                return scene.Vertices.Select(vertex => vertex.Position).ToArray();
             }
             finally
             {
-                File.Delete(path);
+                outcome.Scene?.Dispose();
             }
         }
-
-        var isShx = fontFile.EndsWith(".shx", StringComparison.OrdinalIgnoreCase);
-        if (isShx)
+        finally
         {
-            var expectedStroke = LoadGeometry(BundledStrokeFonts.Cjk, null, null, primitive: GeometryPrimitive.Lines);
-            var actualStroke = LoadGeometry(fontFile, bigFont, fontFamilyName, primitive: GeometryPrimitive.Lines);
-            Assert.Equal(expectedStroke, actualStroke);
+            File.Delete(path);
         }
-
-        if (!FontLoader.HasFont(expectedFontFamily))
-            return;
-
-        var expected = LoadGeometry(string.Empty, null, expectedFontFamily);
-        var options = isShx ? new FontOptions(fallbackCjkFontFamily: expectedFontFamily) : null;
-        var actual = LoadGeometry(fontFile, bigFont, fontFamilyName, options);
-
-        Assert.Equal(expected, actual);
     }
 
     [Fact]
@@ -2697,11 +2700,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MissingOutlineFontFallbacksAreNotSharedAcrossLatinAndCjk()
     {
-        if (!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")))
-            return;
+        Skip.If(!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")),
+            "Requires the installed Arial and FangSong fonts.");
 
         var issues = new List<DxfLoadIssue>();
         using var catalog = new FontCatalog(Path.GetTempPath(), FontOptions.Default, issues);
@@ -2717,14 +2720,13 @@ public sealed class DxfLoaderTests
         Assert.Equal("Arial", catalogReverse.GetFontName(style));
     }
 
-    [Fact]
+    [SkippableFact]
     public void PrivateOutlineFontFamilyComesFromTheFileNotTheSharedCollectionTail()
     {
         var windowsFonts = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
         var arialPath = Path.Combine(windowsFonts, "arial.ttf");
         var timesPath = Path.Combine(windowsFonts, "times.ttf");
-        if (!File.Exists(arialPath) || !File.Exists(timesPath))
-            return;
+        Skip.If(!File.Exists(arialPath) || !File.Exists(timesPath), "Requires Windows arial.ttf and times.ttf.");
 
         var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerPrivateFont_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(fontDir);
@@ -2783,11 +2785,10 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void FontOptionsSubstitutionMapsMissingFamilyToInstalledFont()
     {
-        if (!FontLoader.HasFont("Arial"))
-            return;
+        Skip.If(!FontLoader.HasFont("Arial"), "Requires the installed Arial font.");
 
         var style = new DxfTestTextStyle("SubstFont", "CADViewerMissingSubst.ttf");
         var path = Save(document =>
@@ -3080,11 +3081,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void FontOptionsFallbackCjkOverridesHardcodedFangSong()
     {
-        if (!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")))
-            return;
+        Skip.If(!FontLoader.HasFont("Arial") || (!FontLoader.HasFont("FangSong") && !FontLoader.HasFont("仿宋")),
+            "Requires the installed Arial and FangSong fonts.");
 
         var style = new DxfTestTextStyle("CjkFallbackStyle", "txt.shx") { BigFont = "GBCBIG.SHX" };
         var path = Save(document =>
@@ -3168,13 +3169,13 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MixedOutlineTextUsesThePrimaryAndAsianFontRuns()
     {
         const string latinFont = "Arial";
         const string cjkFont = "Arial";
-        if (!FontLoader.HasFont(latinFont) || !FontLoader.HasFont(cjkFont))
-            return;
+        Skip.If(!FontLoader.HasFont(latinFont) || !FontLoader.HasFont(cjkFont),
+            $"Requires the installed outline fonts '{latinFont}' and '{cjkFont}'.");
 
         var style = new DxfTestTextStyle("MixedFontRuns", "Arial.ttf");
         var value = "CAD骑";
@@ -3232,11 +3233,11 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
+    [SkippableFact]
     public void MixedFontMetricsIncludeBothLatinAndCjkRuns()
     {
-        if (!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"))
-            return;
+        Skip.If(!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"),
+            "Requires the installed Arial and FangSong fonts.");
 
         var mixedWidth = FontLoader.MeasureAdvanceWidth("A骑", "Arial", "FangSong", 10);
         var latinWidth = FontLoader.MeasureAdvanceWidth("A", "Arial", "FangSong", 10);
@@ -3245,11 +3246,11 @@ public sealed class DxfLoaderTests
         Assert.InRange(Math.Abs(mixedWidth - (latinWidth + cjkWidth)), 0, 1.0f);
     }
 
-    [Fact]
+    [SkippableFact]
     public void TextWidthUsesTheLastVisibleGlyphInkEdge()
     {
-        if (!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"))
-            return;
+        Skip.If(!FontLoader.HasFont("Arial") || !FontLoader.HasFont("FangSong"),
+            "Requires the installed Arial and FangSong fonts.");
 
         var text = "A骑";
         var lastVisibleCharacter = "骑";
@@ -5585,11 +5586,12 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
-    public void PolylineLinetypePatternAccumulatesAcrossSegments()
+    [Theory]
+    [InlineData(false, 7)]
+    [InlineData(true, 12)]
+    public void ContinuousPolylineLinetypePreservesDashStationsAtCorners(bool lightweight, int cornerDistance)
     {
-        // Path (0,0)-(10,0)-(10,10) length 20 with [5,-5]:
-        // dash along first edge [0,5], gap to 10 (corner), dash along second edge from (10,0) to (10,5).
+        var secondEdgeLength = 25 - cornerDistance;
         var path = Save(document =>
         {
             var dash = new DxfLineType(
@@ -5600,33 +5602,49 @@ public sealed class DxfLoaderTests
                     new DxfTestLineTypeSegment(-5)
                 });
             document.LineTypes.Add(dash);
-            var polyline = new DxfTestPolyline2D(
+            if (lightweight)
+            {
+                var layer = new DxfLayer("DashedPolylineLayer") { LineType = dash };
+                document.Layers.Add(layer);
+                var polyline = new LwPolyline
+                {
+                    Flags = LwPolylineFlags.Plinegen,
+                    Layer = layer,
+                    LineType = document.LineTypes[LineType.ByLayerName]
+                };
+                polyline.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)));
+                polyline.Vertices.Add(new LwPolyline.Vertex(new XY(cornerDistance, 0)));
+                polyline.Vertices.Add(new LwPolyline.Vertex(new XY(cornerDistance, secondEdgeLength)));
+                document.Entities.Add(polyline);
+                return;
+            }
+
+            document.Entities.Add(new DxfTestPolyline2D(
                 [
                     new DxfTestPolyline2DVertex(0, 0),
-                    new DxfTestPolyline2DVertex(10, 0),
-                    new DxfTestPolyline2DVertex(10, 10)
+                    new DxfTestPolyline2DVertex(cornerDistance, 0),
+                    new DxfTestPolyline2DVertex(cornerDistance, secondEdgeLength)
                 ],
                 isClosed: false)
             {
+                Flags = PolylineFlags.ContinuousLinetypePattern,
                 LineType = dash
-            };
-            document.Entities.Add(polyline);
+            });
         });
 
         try
         {
             var outcome = DXFLoader.Load(path);
-            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
-            var points = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
-                .Select(vertex => vertex.Position).ToArray();
-            Assert.Equal(4, points.Length);
-            Assert.Equal(new Vec3(0, 0, 0), points[0]);
-            Assert.Equal(new Vec3(5, 0, 0), points[1]);
-            Assert.Equal(new Vec3(10, 0, 0), points[2]);
-            Assert.Equal(new Vec3(10, 5, 0), points[3]);
-
-            scene.Dispose();
+            Assert.Equal(GeometryPrimitive.Lines, mesh.primitiveType);
+            Vec3[] expected = lightweight
+                ? [new(0, 0, 0), new(5, 0, 0), new(10, 0, 0), new(12, 0, 0),
+                    new(12, 0, 0), new(12, 3, 0), new(12, 8, 0), new(12, 13, 0)]
+                : [new(0, 0, 0), new(5, 0, 0), new(7, 3, 0), new(7, 8, 0),
+                    new(7, 13, 0), new(7, 18, 0)];
+            Assert.Equal(expected, MeshPoints(scene, mesh));
         }
         finally
         {

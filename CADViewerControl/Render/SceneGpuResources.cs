@@ -54,6 +54,8 @@ namespace CadViewer3D.Render
         internal int LightingBuffer => lightingBuffer;
         internal int LightingBufferUpdateCount { get; private set; }
         internal int OrderedDrawCommandBuffer => orderedDrawCommandBuffer.Handle;
+        internal int DrawCommandUploadCount { get; private set; }
+        internal int VertexUploadCount { get; private set; }
 
         internal int GetTextureHandle(int textureIndex) =>
             textureIndex >= 0 && textureIndex < textureHandles.Length ? textureHandles[textureIndex] : 0;
@@ -130,6 +132,7 @@ namespace CadViewer3D.Render
                 buffer.Allocate(totalSize);
                 buffer.Update(chunk.ArrayCommands);
                 buffer.Update(chunk.ElementCommands, elementOffset);
+                DrawCommandUploadCount++;
             }
         }
 
@@ -147,6 +150,7 @@ namespace CadViewer3D.Render
             orderedDrawCommandBuffer.Allocate(totalSize);
             orderedDrawCommandBuffer.Update(arrayCommands);
             orderedDrawCommandBuffer.Update(elementCommands, elementOffset);
+            DrawCommandUploadCount++;
         }
 
         internal void UpdateVertices(SceneData scene, IReadOnlyList<SceneGeometry> geometryRanges)
@@ -172,6 +176,7 @@ namespace CadViewer3D.Render
                         geometry.vertexOffset * vertexSize,
                         count * vertexSize,
                         vertexUploadScratch);
+                    VertexUploadCount++;
                 }
             }
             finally
@@ -193,6 +198,7 @@ namespace CadViewer3D.Render
                 vertexBuffer = GL.GenBuffer();
 
             UploadArrayBuffer(vertexBuffer, scene.Vertices);
+            VertexUploadCount++;
         }
 
         private void EnsureVertexUploadScratch(int count)
@@ -223,6 +229,7 @@ namespace CadViewer3D.Render
             {
                 vertexBuffer = GL.GenBuffer();
                 UploadArrayBuffer(vertexBuffer, scene.Vertices);
+                VertexUploadCount++;
             }
 
             if (scene.InstanceAttributes.Count > 0)

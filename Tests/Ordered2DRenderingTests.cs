@@ -23,6 +23,7 @@ using Xunit;
 using OpenTkQuaternion = OpenTK.Mathematics.Quaternion;
 using ViewerLayer = CadViewer3D.Scene.Layer;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
+using ViewerControl = CadViewer3D.CADViewerControl;
 using DxfHatch = ACadSharp.Entities.Hatch;
 
 namespace CADViewerControl.Tests;
@@ -328,6 +329,180 @@ public sealed class Ordered2DRenderingTests
         }
 
         throw new Xunit.Sdk.XunitException("DXF HEADER section was not present.");
+    }
+
+    [Fact]
+    public void PaperLayoutClipsTwoViewportsAndKeepsFrozenLayersLocal()
+    {
+        const int width = 128;
+        const int height = 64;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.Header.FillMode = true;
+        var viewportLayer = new ACadSharp.Tables.Layer("ViewportOnlyFreeze");
+        document.Layers.Add(viewportLayer);
+        document.Entities.Add(new Solid(new XYZ(-10, -10, 0), new XYZ(10, -10, 0),
+            new XYZ(-10, 10, 0), new XYZ(10, 10, 0))
+        {
+            Layer = viewportLayer,
+            Color = new ACadSharp.Color(255, 0, 0)
+        });
+        document.Entities.Add(new Solid(new XYZ(-45, -17, 0), new XYZ(45, -17, 0),
+            new XYZ(-45, -13, 0), new XYZ(45, -13, 0)) { Color = new ACadSharp.Color(0, 255, 0) });
+        document.PaperSpace.Entities.Add(new Solid(new XYZ(-6, -6, 0), new XYZ(6, -6, 0),
+            new XYZ(-6, 6, 0), new XYZ(6, 6, 0)) { Color = new ACadSharp.Color(0, 0, 255) });
+
+        var left = CreateViewport(-32);
+        left.FrozenLayers.Add(viewportLayer);
+        document.PaperSpace.Layout.AddViewport(left);
+        document.PaperSpace.Layout.AddViewport(CreateViewport(32));
+
+        var path = Path.Combine(Path.GetTempPath(), $"paper-viewports-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                var layout = Assert.Single(layouts);
+                Assert.Equal(2, layout.Viewports.Count);
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
+                var modelLayer = Assert.Single(modelScene.Data.Layers, layer => layer.Name == viewportLayer.Name);
+                Assert.False(modelLayer.Frozen);
+
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+                GL.DepthFunc(DepthFunction.Lequal);
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+
+                var background = ViewportBackground.DefaultColor;
+                AssertPixel(ReadPixel(32, 32), background.R, background.G, background.B,
+                    "The left viewport must hide its frozen model layer.");
+                AssertPixel(ReadPixel(96, 32), 255, 0, 0, "The same layer must draw in the right viewport.");
+                AssertPixel(ReadPixel(32, 17), 0, 255, 0, "The left viewport must still draw unfrozen layers.");
+                AssertPixel(ReadPixel(96, 17), 0, 255, 0, "The right viewport must still draw unfrozen layers.");
+                AssertPixel(ReadPixel(64, 17), 255, 255, 255, "Viewport drawing must not spill onto the paper.");
+                AssertPixel(ReadPixel(64, 32), 0, 0, 255, "Viewport clears must not erase paper-space entities.");
+                Assert.False(modelLayer.Frozen);
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        static Viewport CreateViewport(double centerX) => new()
+        {
+            Center = new XYZ(centerX, 0, 0),
+            Width = 40,
+            Height = 40,
+            ViewHeight = 40,
+            ViewDirection = XYZ.AxisZ
+        };
+    }
+
+    [Fact]
+    public void RepeatedFramesReuseOrderedCommandsAndClippedGeometry()
+    {
+        const int size = 64;
+        const int warmupFrames = 32;
+        const int measuredFrames = 64;
+        const int frameAllocationBudget = 2 * 1024;
+        var document = new CadDocument(ACadVersion.AC1027);
+        var toggledLayer = new ACadSharp.Tables.Layer("ToggleOrders");
+        document.Layers.Add(toggledLayer);
+        for (var row = 0; row < 64; row++)
+        {
+            var height = -8 + row * 0.25;
+            document.Entities.Add(new Line(new XYZ(-8, height, 0), new XYZ(-1, height, 0)));
+            document.Entities.Add(new Line(new XYZ(1, height, 0), new XYZ(8, height, 0)) { Layer = toggledLayer });
+        }
+
+        var dash = new DxfTestLineType("STEADY_DASH", [new(2), new(-2)]);
+        document.LineTypes.Add(dash);
+        document.Entities.Add(new XLine(new XYZ(0, 9, 0), XYZ.AxisX) { LineType = dash });
+
+        var path = Path.Combine(Path.GetTempPath(), $"steady-frames-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(size, size);
+        using var renderer = new RendererContext();
+        var camera = new Camera { Width = size, Height = size, IsOrtho = true, OrthoScale = 0.5f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 100f);
+        var descriptor = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var renderScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.True(renderScene.Data.HasInfiniteLines);
+            var resources = renderScene.Resources;
+            var cold = ReadCounts();
+
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            for (var frame = 0; frame < warmupFrames; frame++)
+                DrawFrame();
+
+            var warm = ReadCounts();
+            Assert.True(renderScene.LastOrderedCommandCount >= 128);
+            Assert.True(warm.Rebuilds > cold.Rebuilds && warm.ClipPasses > cold.ClipPasses);
+            Assert.True(warm.CommandUploads > cold.CommandUploads && warm.VertexUploads > cold.VertexUploads);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var frame = 0; frame < measuredFrames; frame++)
+                DrawFrame();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.Equal(warm, ReadCounts());
+            Assert.True(allocated <= frameAllocationBudget * measuredFrames,
+                $"Warm frames allocated {allocated / (double)measuredFrames:F1} bytes/frame; budget is {frameAllocationBudget}.");
+
+            camera.LocalTransform.Translation = new Vector3(4f, 0f, 100f);
+            DrawFrame();
+            var panned = ReadCounts();
+            Assert.Equal(warm.Rebuilds + 1, panned.Rebuilds);
+            Assert.Equal(warm.ClipPasses + 1, panned.ClipPasses);
+            Assert.True(panned.CommandUploads > warm.CommandUploads && panned.VertexUploads > warm.VertexUploads);
+            DrawFrame();
+            Assert.Equal(panned, ReadCounts());
+
+            var commandsBeforeHide = renderScene.LastOrderedCommandCount;
+            Assert.Single(renderScene.Data.Layers, layer => layer.Name == toggledLayer.Name).Enable = false;
+            DrawFrame();
+            var hidden = ReadCounts();
+            Assert.Equal(panned.Rebuilds + 1, hidden.Rebuilds);
+            Assert.True(hidden.CommandUploads > panned.CommandUploads);
+            Assert.InRange(renderScene.LastOrderedCommandCount, 1, commandsBeforeHide - 1);
+            Assert.Equal(panned.ClipPasses, hidden.ClipPasses);
+            Assert.Equal(panned.VertexUploads, hidden.VertexUploads);
+            DrawFrame();
+            Assert.Equal(hidden, ReadCounts());
+
+            void DrawFrame() => FrameRenderer.Render(renderer, camera, renderScene, descriptor,
+                showGrid: false, ViewportBackground.DefaultColor);
+
+            (int Rebuilds, int ClipPasses, int CommandUploads, int VertexUploads) ReadCounts() =>
+                (renderScene.Data.SpatialIndex!.OrderedCommandRebuildCount, renderScene.Data.InfiniteLineClipPassCount,
+                    resources.DrawCommandUploadCount, resources.VertexUploadCount);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            File.Delete(path);
+        }
     }
 
     [Fact]

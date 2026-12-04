@@ -46,6 +46,9 @@ namespace CadViewer3D.Scene
 
         internal bool IsFinite => isFinite;
 
+        internal bool HasSameCoefficients(in FrustumPlane other) =>
+            isFinite == other.isFinite && normal.Equals(other.normal) && distance.Equals(other.distance);
+
         internal bool ClipLine(Vec3 origin, Vec3 direction, ref double low, ref double high)
         {
             var value = Vec3.Dot(normal, origin) + distance;
@@ -109,6 +112,11 @@ namespace CadViewer3D.Scene
         }
 
         internal bool IsValid => isValid;
+
+        internal bool HasSamePlanes(in ViewFrustum other) =>
+            isValid == other.isValid && left.HasSameCoefficients(other.left) && right.HasSameCoefficients(other.right) &&
+            bottom.HasSameCoefficients(other.bottom) && top.HasSameCoefficients(other.top) &&
+            near.HasSameCoefficients(other.near) && far.HasSameCoefficients(other.far);
 
         /// <summary>Clips a ray or line to the six finite view planes.</summary>
         internal bool ClipLine(
@@ -348,6 +356,7 @@ namespace CadViewer3D.Scene
         internal IReadOnlyList<SpatialChunk> Chunks => chunks;
         internal bool HasOrderedPlanarEntities => orderedPlanarEntries.Count > 0;
         internal int OrderedPlanarEntryCount => orderedPlanarEntries.Count;
+        internal int OrderedCommandRebuildCount { get; private set; }
 
         internal static SceneSpatialIndex Build(
             IReadOnlyList<Layer> layers,
@@ -469,10 +478,11 @@ namespace CadViewer3D.Scene
             var layerGeneration = LayerVisibilityGeneration(currentLayers);
             if (orderedCacheValid &&
                 cachedOrderedFrustum is { } previousFrustum &&
-                previousFrustum.Equals(frustum) &&
+                previousFrustum.HasSamePlanes(frustum) &&
                 layerGeneration == cachedOrderedLayerGeneration)
                 return false;
 
+            OrderedCommandRebuildCount++;
             output.Clear();
             arrayCommands.Clear();
             elementCommands.Clear();

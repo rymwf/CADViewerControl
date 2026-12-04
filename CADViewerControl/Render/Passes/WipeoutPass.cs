@@ -33,9 +33,6 @@ namespace CadViewer3D.Render.Passes
             GL.GetInteger(GetPName.BlendDstAlpha, out var previousBlendDestinationAlpha);
             GL.GetBoolean(GetPName.DepthWritemask, out var previousDepthWriteMask);
 
-            // Reused across run submissions so dense ordered frames do not allocate per batch.
-            var runBatches = new List<OrderedDrawBatch>(Math.Min(orderedBatches.Count, 64));
-
             try
             {
                 if (scene.WipeoutMaskColor != maskColor)
@@ -74,8 +71,6 @@ namespace CadViewer3D.Render.Passes
                         continue;
                     }
 
-                    runBatches.Clear();
-                    runBatches.Add(lead);
                     var end = start + 1;
                     while (end < orderedBatches.Count)
                     {
@@ -83,7 +78,6 @@ namespace CadViewer3D.Render.Passes
                         if (!TryClassifyBatch(next, descriptor, hasTransparentMaterials, out var nextKind) ||
                             nextKind != leadKind)
                             break;
-                        runBatches.Add(next);
                         end++;
                     }
 
@@ -106,9 +100,9 @@ namespace CadViewer3D.Render.Passes
                         try
                         {
                             if (descriptor.FaceOpacity >= 0.999f)
-                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, runBatches));
+                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end));
                             else
-                                SceneRenderer.DrawOrdered2D(renderer, scene, runBatches);
+                                SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end);
                         }
                         finally
                         {
@@ -117,7 +111,7 @@ namespace CadViewer3D.Render.Passes
                     }
                     else
                     {
-                        SceneRenderer.DrawOrdered2D(renderer, scene, runBatches);
+                        SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end);
                     }
 
                     start = end;

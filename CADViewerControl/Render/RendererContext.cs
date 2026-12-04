@@ -252,7 +252,9 @@ namespace CadViewer3D.Render
         internal static void DrawOrdered2D(
             RendererContext renderer,
             RenderScene renderScene,
-            IReadOnlyList<OrderedDrawBatch> batches)
+            List<OrderedDrawBatch> batches,
+            int start,
+            int end)
         {
             var scene = renderScene.Data;
             var resources = renderScene.Resources;
@@ -262,8 +264,9 @@ namespace CadViewer3D.Render
             var submitted = 0;
             var widenLines = AllowWideLines(pipelines.ActiveDescriptor, renderScene.LastOrderedCommandCount);
 
-            foreach (var batch in batches)
+            for (var batchIndex = start; batchIndex < end; batchIndex++)
             {
+                var batch = batches[batchIndex];
                 var hasMaterial = IsMaterialBatch(batch.Key, pipelines.ActiveDescriptor);
                 var textureIndex = hasMaterial && batch.Key.RenderKey.MaterialTextureIndex >= 0
                     ? batch.Key.RenderKey.MaterialTextureIndex

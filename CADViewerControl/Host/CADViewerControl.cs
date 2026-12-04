@@ -506,7 +506,7 @@ namespace CadViewer3D
                 MakeControlContextCurrent();
 
                 candidate = rendererContext.UploadScene(candidateData);
-                candidateLayouts = UploadLayouts(outcome.Layouts ?? [], candidateData);
+                candidateLayouts = UploadLayouts(rendererContext, outcome.Layouts ?? [], candidateData, mainCamera.Width, mainCamera.Height);
 
                 if (candidateData.AABB.IsValid)
                 {
@@ -582,7 +582,12 @@ namespace CadViewer3D
             return result;
         }
 
-        private List<LoadedLayout> UploadLayouts(IReadOnlyList<DxfLayoutSceneData> layoutData, SceneType modelSceneData)
+        internal static List<LoadedLayout> UploadLayouts(
+            RendererContext renderer,
+            IReadOnlyList<DxfLayoutSceneData> layoutData,
+            SceneType modelSceneData,
+            int viewportWidth,
+            int viewportHeight)
         {
             var result = new List<LoadedLayout>(layoutData.Count);
             var uploadedPaperScenes = new HashSet<SceneType>();
@@ -591,20 +596,17 @@ namespace CadViewer3D
             {
                 foreach (var data in layoutData)
                 {
-                    if (rendererContext == null)
-                        throw new InvalidOperationException("The renderer context is not available.");
-
-                    var paperScene = rendererContext.UploadScene(data.PaperScene);
+                    var paperScene = renderer.UploadScene(data.PaperScene);
                     uploadedPaperScenes.Add(data.PaperScene);
                     RenderScene? borderScene = null;
                     try
                     {
-                        borderScene = rendererContext.UploadScene(data.ViewportBorderScene);
+                        borderScene = renderer.UploadScene(data.ViewportBorderScene);
                         uploadedBorderScenes.Add(data.ViewportBorderScene);
 
                         var paperCamera = new CameraType();
                         var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
-                        DxfViewportCamera.ConfigurePaper(paperCamera, data.PaperBounds, mainCamera.Width, mainCamera.Height);
+                        DxfViewportCamera.ConfigurePaper(paperCamera, data.PaperBounds, viewportWidth, viewportHeight);
                         paperController.SetInitCamera((CameraType)paperCamera.Clone());
                         var loadedViewports = new List<LoadedViewport>(data.Viewports.Count);
                         foreach (var viewport in data.Viewports)
@@ -652,7 +654,7 @@ namespace CadViewer3D
             }
         }
 
-        private static void DisposeLayoutSet(IEnumerable<LoadedLayout> layouts)
+        internal static void DisposeLayoutSet(IEnumerable<LoadedLayout> layouts)
         {
             foreach (var layout in layouts)
             {
@@ -1009,7 +1011,9 @@ namespace CadViewer3D
 
             if (activeLayout is not null)
             {
-                DrawLayout(activeLayout);
+                activeLayout.PaperCamera.Width = mainCamera.Width;
+                activeLayout.PaperCamera.Height = mainCamera.Height;
+                DrawLayout(rendererContext, testRenderScene, activeLayout, dpiScale, selectedEntity?.Id, selectionRenderScene);
                 return;
             }
 
@@ -1389,12 +1393,14 @@ namespace CadViewer3D
             }
         }
 
-        private bool IsEntityVisible(int entityId)
+        private bool IsEntityVisible(int entityId) => IsEntityVisible(testScene, entityId);
+
+        private static bool IsEntityVisible(SceneType scene, int entityId)
         {
-            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null || !entity.Visible)
+            if (!scene.TryGetSceneEntity(entityId, out var entity) || entity == null || !entity.Visible)
                 return false;
 
-            var layer = testScene.Layers.Find(candidate => string.Equals(candidate.Name, entity.LayerName, StringComparison.OrdinalIgnoreCase));
+            var layer = scene.Layers.Find(candidate => string.Equals(candidate.Name, entity.LayerName, StringComparison.OrdinalIgnoreCase));
             return layer == null || (layer.Enable && !layer.Frozen);
         }
 
@@ -1476,7 +1482,7 @@ namespace CadViewer3D
             enteredViewportController = null;
         }
 
-        private bool TryGetViewportRectangle(LoadedLayout layout, LoadedViewport viewport, out System.Drawing.Rectangle rectangle)
+        private static bool TryGetViewportRectangle(LoadedLayout layout, LoadedViewport viewport, out System.Drawing.Rectangle rectangle)
         {
             rectangle = System.Drawing.Rectangle.Empty;
             var paperCamera = layout.PaperCamera;
@@ -1552,15 +1558,16 @@ namespace CadViewer3D
             return false;
         }
 
-        private void DrawLayout(LoadedLayout layout)
+        internal static void DrawLayout(
+            RendererContext renderer,
+            RenderScene modelScene,
+            LoadedLayout layout,
+            DpiScale dpiScale,
+            int? selectedEntityId = null,
+            RenderScene? selectionScene = null)
         {
-            if (rendererContext == null || testRenderScene == null)
-                return;
-
-            layout.PaperCamera.Width = mainCamera.Width;
-            layout.PaperCamera.Height = mainCamera.Height;
             FrameRenderer.Render(
-                rendererContext,
+                renderer,
                 layout.PaperCamera,
                 layout.PaperRenderScene,
                 VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
@@ -1587,14 +1594,14 @@ namespace CadViewer3D
                 try
                 {
                     FrameRenderer.Render(
-                        rendererContext,
+                        renderer,
                         camera,
-                        testRenderScene,
+                        modelScene,
                         VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data.RenderMode)),
                         showGrid: false,
                         backgroundColor: ViewportBackground.DefaultColor,
-                        selectionScene: selectedEntity != null && IsEntityVisible(selectedEntity.Id)
-                            ? selectionRenderScene
+                        selectionScene: selectedEntityId is int entityId && IsEntityVisible(modelScene.Data, entityId)
+                            ? selectionScene
                             : null,
                         dpiScaleX: (float)dpiScale.DpiScaleX,
                         dpiScaleY: (float)dpiScale.DpiScaleY,
@@ -1612,7 +1619,7 @@ namespace CadViewer3D
             GL.Viewport(0, 0, layout.PaperCamera.Width, layout.PaperCamera.Height);
             GL.Clear(ClearBufferMask.DepthBufferBit);
             FrameRenderer.Render(
-                rendererContext,
+                renderer,
                 layout.PaperCamera,
                 layout.BorderRenderScene,
                 VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
@@ -1640,7 +1647,7 @@ namespace CadViewer3D
             }
         }
 
-        private void ApplyViewportFrozenLayers(LoadedViewport viewport)
+        private static void ApplyViewportFrozenLayers(LoadedViewport viewport)
         {
             foreach (var frozenLayer in viewport.FrozenLayers)
                 frozenLayer.Layer.Frozen = true;
@@ -1652,7 +1659,7 @@ namespace CadViewer3D
                 frozenLayer.Layer.Frozen = frozenLayer.OriginallyFrozen;
         }
 
-        private sealed class LoadedLayout(
+        internal sealed class LoadedLayout(
             DxfLayoutSceneData data,
             RenderScene paperRenderScene,
             RenderScene borderRenderScene,
@@ -1668,12 +1675,12 @@ namespace CadViewer3D
             internal IReadOnlyList<LoadedViewport> Viewports { get; } = viewports;
         }
 
-        private sealed record LoadedViewport(
+        internal sealed record LoadedViewport(
             DxfViewportData Data,
             CameraType PreviewCamera,
             IReadOnlyList<LoadedFrozenLayer> FrozenLayers);
 
-        private sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen);
+        internal sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen);
     }
 }
 

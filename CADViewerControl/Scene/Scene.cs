@@ -65,6 +65,7 @@ namespace CadViewer3D.Scene
         internal int LastVisibleMeshCount { get; private set; }
         internal int LastVisitedSpatialNodeCount { get; private set; }
         internal int LastSubmittedBatchCount { get; private set; }
+        internal int InfiniteLineClipPassCount { get; private set; }
 
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
@@ -395,9 +396,10 @@ namespace CadViewer3D.Scene
             if (!frustum.IsValid || infiniteLineGeometries.Count == 0)
                 return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
 
-            if (lastInfiniteLineFrustum is { } previousFrustum && previousFrustum.Equals(frustum))
+            if (lastInfiniteLineFrustum is { } previousFrustum && previousFrustum.HasSamePlanes(frustum))
                 return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
 
+            InfiniteLineClipPassCount++;
             var allGeometryUpdated = true;
             foreach (var geometry in infiniteLineGeometries)
             {
