@@ -27,11 +27,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- In-repo ezdxf examples corpus; sample.dxf etc. stay external (see TestAssets). -->
     <Content Include="Fixtures\examples_dxf\**\*">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Fixtures\README.md">
+    <Content Include="Fixtures\README.md;Fixtures\sample.dxf;Fixtures\image.jpg;Fixtures\netDxf-MIT.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

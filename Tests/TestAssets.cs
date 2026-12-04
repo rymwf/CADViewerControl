@@ -6,8 +6,7 @@ using Xunit;
 namespace CADViewerControl.Tests;
 
 /// <summary>
-/// Resolves test drawings: in-repo <c>examples_dxf</c>, plus optional external assets
-/// (<c>sample.dxf</c>, large performance drawings) via sibling folder or env var.
+/// Resolves bundled test drawings and optional external test assets.
 /// </summary>
 internal static class TestAssets
 {
@@ -18,7 +17,7 @@ internal static class TestAssets
         "examples_dxf corpus not found under Tests/Fixtures (build output) or external test-assets. See Tests/Fixtures/README.md.";
 
     public static string MissingSampleMessage { get; } =
-        $"sample.dxf not found. Place it in sibling '{SiblingFolderName}' or set %{EnvVar}%. See Tests/Fixtures/README.md.";
+        "sample.dxf not found in the bundled Fixtures directory or external test-assets. See Tests/Fixtures/README.md.";
 
     /// <summary>True when the in-repo (or external fallback) examples_dxf corpus is available.</summary>
     public static bool Available => ExamplesDxfDirectory is not null;
@@ -31,6 +30,10 @@ internal static class TestAssets
     {
         get
         {
+            var bundledPath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "sample.dxf");
+            if (File.Exists(bundledPath))
+                return bundledPath;
+
             if (ExternalRoot is null)
                 return null;
             var path = Path.Combine(ExternalRoot, "sample.dxf");

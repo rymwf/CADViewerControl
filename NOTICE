@@ -100,10 +100,16 @@ In-repo (redistributable with attribution):
     Retain the MIT copyright notice and license text when redistributing.
     Upstream: https://github.com/mozman/ezdxf
 
+  Tests/Fixtures/sample.dxf and Tests/Fixtures/image.jpg
+    Drawing and companion raster image from netDxf's TestDxfDocument samples.
+    Upstream: https://github.com/haplokuon/netDxf/tree/6b4f0aeda2f69787b34b18b12b8fcc95efb0358d/TestDxfDocument
+    License: MIT, Copyright (c) 2019-2022 Daniel Carvajal.
+    Full license text: Tests/Fixtures/netDxf-MIT.txt
+
 External only (not in this git tree; see Tests/Fixtures/README.md):
 
   ../CADViewerControl-test-assets/   (or %CADVIEWER_TEST_ASSETS%)
-    sample.dxf, image.jpg, optional large/customer performance drawings
+    optional large/customer performance drawings
 
 Tests that need external files skip when those assets are absent.
 
