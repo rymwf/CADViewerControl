@@ -35,6 +35,13 @@ jobs:
       - name: Build
         run: dotnet build Tests/CADViewerControl.Tests.csproj --configuration Release --no-restore
 
+      - name: Set up software OpenGL
+        uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa
+        with:
+          path: ${{ github.workspace }}/Tests/bin/Release/net8.0-windows
+          version: '26.3.1'
+          implementation: llvmpipe
+
       - name: Test
         run: dotnet test Tests/CADViewerControl.Tests.csproj --configuration Release --no-build --no-restore --logger trx --results-directory TestResults
 
