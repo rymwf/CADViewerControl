@@ -24,10 +24,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up .NET 8
+      - name: Set up .NET 10
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Restore
         run: dotnet restore Tests/CADViewerControl.Tests.csproj
@@ -38,7 +38,7 @@ jobs:
       - name: Set up software OpenGL
         uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa
         with:
-          path: ${{ github.workspace }}/Tests/bin/Release/net8.0-windows
+          path: ${{ github.workspace }}/Tests/bin/Release/net10.0-windows
           version: '26.3.1'
           implementation: llvmpipe
 
