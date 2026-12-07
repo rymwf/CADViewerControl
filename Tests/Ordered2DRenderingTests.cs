@@ -1424,6 +1424,11 @@ public sealed class Ordered2DRenderingTests
         private const int WglContextProfileMask = 0x9126;
         private const int WglContextCoreProfileBit = 0x00000001;
 
+        private static readonly IntPtr OpenGlModule = NativeLibrary.Load("opengl32.dll", typeof(WglOffscreenContext).Assembly, null);
+        private static readonly string OpenGlModulePath = GetModulePath(OpenGlModule);
+        private static readonly bool UseSystemPixelFormats = string.Equals(
+            Path.GetDirectoryName(OpenGlModulePath), Environment.SystemDirectory, StringComparison.OrdinalIgnoreCase);
+
         private readonly string className = $"CADViewerControl-{Guid.NewGuid():N}";
         private readonly WindowProcedure windowProcedure;
         private readonly IntPtr instance;
@@ -1464,13 +1469,23 @@ public sealed class Ordered2DRenderingTests
                 StencilBits = 8,
                 LayerType = MainPlane,
             };
-            var format = ChoosePixelFormat(deviceContext, ref pixelFormat);
-            if (format == 0 || !SetPixelFormat(deviceContext, format, ref pixelFormat))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not select an RGBA8/D24S8 WGL pixel format.");
+            var format = UseSystemPixelFormats
+                ? ChoosePixelFormat(deviceContext, ref pixelFormat)
+                : WglChoosePixelFormat(deviceContext, ref pixelFormat);
+            if (format == 0)
+                throw CreateWglInitializationException(UseSystemPixelFormats ? "ChoosePixelFormat" : "wglChoosePixelFormat", format);
+
+            var formatSet = UseSystemPixelFormats
+                ? SetPixelFormat(deviceContext, format, ref pixelFormat)
+                : WglSetPixelFormat(deviceContext, format, ref pixelFormat);
+            if (!formatSet)
+                throw CreateWglInitializationException(UseSystemPixelFormats ? "SetPixelFormat" : "wglSetPixelFormat", format);
 
             var legacyContext = WglCreateContext(deviceContext);
-            if (legacyContext == IntPtr.Zero || !WglMakeCurrent(deviceContext, legacyContext))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the WGL extension bootstrap context.");
+            if (legacyContext == IntPtr.Zero)
+                throw CreateWglInitializationException("wglCreateContext", format);
+            if (!WglMakeCurrent(deviceContext, legacyContext))
+                throw CreateWglInitializationException("wglMakeCurrent for the WGL extension bootstrap context", format);
 
             var createContextAddress = ResolveWglAddress("wglCreateContextAttribsARB");
             if (createContextAddress == IntPtr.Zero)
@@ -1487,8 +1502,10 @@ public sealed class Ordered2DRenderingTests
             renderContext = createContext(deviceContext, IntPtr.Zero, attributes);
             WglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
             WglDeleteContext(legacyContext);
-            if (renderContext == IntPtr.Zero || !WglMakeCurrent(deviceContext, renderContext))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not create the OpenGL 4.5 core test context.");
+            if (renderContext == IntPtr.Zero)
+                throw CreateWglInitializationException("wglCreateContextAttribsARB for the OpenGL 4.5 core context", format);
+            if (!WglMakeCurrent(deviceContext, renderContext))
+                throw CreateWglInitializationException("wglMakeCurrent for the OpenGL 4.5 core context", format);
 
             GL.LoadBindings(this);
         }
@@ -1502,8 +1519,25 @@ public sealed class Ordered2DRenderingTests
                 address != new IntPtr(3) && address != new IntPtr(-1))
                 return address;
 
-            var module = GetModuleHandle("opengl32.dll");
-            return module == IntPtr.Zero ? IntPtr.Zero : GetProcAddress(module, procName);
+            return GetProcAddress(OpenGlModule, procName);
+        }
+
+        private static Win32Exception CreateWglInitializationException(string operation, int pixelFormat)
+        {
+            var errorCode = Marshal.GetLastWin32Error();
+            var error = new Win32Exception(errorCode);
+            return new Win32Exception(
+                errorCode,
+                $"{operation} failed with Win32 error {errorCode} ({error.Message}); pixel format {pixelFormat}; opengl32.dll: {OpenGlModulePath}.");
+        }
+
+        private static string GetModulePath(IntPtr module)
+        {
+            var path = new System.Text.StringBuilder(512);
+            var length = GetModuleFileName(module, path, (uint)path.Capacity);
+            if (length == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not get the path of the loaded OpenGL library.");
+            return path.ToString();
         }
 
         public void Dispose()
@@ -1591,6 +1625,9 @@ public sealed class Ordered2DRenderingTests
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi, ExactSpelling = true, SetLastError = true)]
         private static extern IntPtr GetProcAddress(IntPtr module, string procName);
 
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetModuleFileName(IntPtr module, System.Text.StringBuilder fileName, uint size);
+
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern ushort RegisterClassEx(ref WindowClassEx windowClass);
 
@@ -1629,6 +1666,12 @@ public sealed class Ordered2DRenderingTests
 
         [DllImport("gdi32.dll", SetLastError = true)]
         private static extern bool SetPixelFormat(IntPtr deviceContext, int format, ref PixelFormatDescriptor pixelFormat);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglChoosePixelFormat", SetLastError = true)]
+        private static extern int WglChoosePixelFormat(IntPtr deviceContext, ref PixelFormatDescriptor pixelFormat);
+
+        [DllImport("opengl32.dll", EntryPoint = "wglSetPixelFormat", SetLastError = true)]
+        private static extern bool WglSetPixelFormat(IntPtr deviceContext, int format, ref PixelFormatDescriptor pixelFormat);
 
         [DllImport("opengl32.dll", EntryPoint = "wglCreateContext", SetLastError = true)]
         private static extern IntPtr WglCreateContext(IntPtr deviceContext);
