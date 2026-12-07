@@ -22,5 +22,6 @@ files to validate DXF viewers, such as the `drawing` add-on supplied.
 The scripts `"create_*.py"` are used to create additional DXF sample files by 
 *ezdxf* in order not to unnecessarily enlarge the repository.
 
-Provenance: largely from mozman/ezdxf examples_dxf (MIT). See repository NOTICE.
+Provenance: largely from mozman/ezdxf examples_dxf (MIT). The full license for
+upstream samples is in `ezdxf-MIT.txt`. See repository NOTICE.
 

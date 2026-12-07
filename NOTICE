@@ -6,7 +6,7 @@ Those components are not licensed under the CADViewerControl dual license;
 they remain under their own terms. Retain this NOTICE and the upstream
 copyright notices when redistributing.
 
-Last reviewed: 2026-12-02
+Last reviewed: 2026-12-08
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
@@ -17,7 +17,11 @@ Copyright (c) 2021 Albert Domenech
 Full license text: ACadSharp/LICENSE
 
 Parent repository pin (gitlink in this repo's last committed tree):
-  a0f7ef7b78c42cb03feddbeb43aa34795d0b2931
+  0c492b4dfd7db52172449c14858b5759c7fd7f26
+
+ACadSharp project version at that pin: 3.8.64
+Nested CSUtilities gitlink at that pin:
+  19ed548e34623a07cc440bb1dae080cd94e6b076
 
 Working-tree checkout may differ until the submodule pointer is updated and
 committed. Before any release, confirm the recorded gitlink SHA, that the
@@ -56,8 +60,10 @@ Used for: polygon tessellation.
 System.Drawing.Common
 -------------------------------------------------------------------------------
 Publisher: Microsoft
-NuGet: System.Drawing.Common (see CADViewerControl.csproj for version)
-License: MIT
+Resolution: Supplied by the Windows Desktop shared framework through the
+            net10.0-windows target; this repository has no direct
+            System.Drawing.Common PackageReference or package version.
+Runtime license and third-party notices accompany the .NET Desktop Runtime.
 Used for: imaging-related helpers as referenced by the project.
 
 -------------------------------------------------------------------------------
@@ -96,7 +102,8 @@ Test fixtures
 In-repo (redistributable with attribution):
 
   Tests/Fixtures/examples_dxf/
-    Largely from mozman/ezdxf examples_dxf (MIT License, Copyright Manfred Moitzi).
+    Largely from mozman/ezdxf examples_dxf (MIT License, Copyright (c) 2020 Manfred Moitzi).
+    Full license text: Tests/Fixtures/examples_dxf/ezdxf-MIT.txt
     Retain the MIT copyright notice and license text when redistributing.
     Upstream: https://github.com/mozman/ezdxf
 

@@ -4,7 +4,7 @@
 
 | Path | Notes |
 | --- | --- |
-| `examples_dxf/` | DXF example corpus, largely from [mozman/ezdxf](https://github.com/mozman/ezdxf) `examples_dxf` (**MIT**). Keep upstream attribution; see root `NOTICE`. |
+| `examples_dxf/` | DXF example corpus, largely from [mozman/ezdxf](https://github.com/mozman/ezdxf) `examples_dxf` (**MIT**). Keep upstream attribution; see root `NOTICE` and [the full license text](examples_dxf/ezdxf-MIT.txt). |
 | `sample.dxf`, `image.jpg` | Drawing and companion raster image from [netDxf's `TestDxfDocument`](https://github.com/haplokuon/netDxf/tree/6b4f0aeda2f69787b34b18b12b8fcc95efb0358d/TestDxfDocument) (**MIT**); retain [the upstream license](netDxf-MIT.txt). |
 
 Copied into the test output directory on build (`CADViewerControl.Tests.csproj`).
