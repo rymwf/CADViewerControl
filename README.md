@@ -155,7 +155,7 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
 | [docs/render-fps-optimizations.md](docs/render-fps-optimizations.md) | 渲染帧率优化 |
-| [LICENSE](LICENSE) | 许可总说明（中英对照） |
+| [LICENSE](LICENSE) | GNU AGPL v3 许可证全文（英文） |
 | [NOTICE](NOTICE) | 第三方版权与许可（英文） |
 
 显示行为以 **AutoCAD** 为对照标准；未经验证的行为会在文档或加载诊断中标明。
@@ -170,13 +170,15 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 
 ## 许可
 
-CADViewerControl 的项目代码按 [AGPL-3.0-only](LICENSES/AGPL-3.0.txt) 提供。AGPL 允许商业使用和收费销售，使用时仍须遵守其条款。
+Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 
-如需另行取得闭源集成或随产品再分发的授权，请联系 [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com)。商业授权以双方另行签署的书面协议为准，本说明不授予额外权利。
+除第三方组件外，本仓库中 CADViewerControl 的源代码与配套文档按 [AGPL-3.0-only](LICENSE) 提供（仅限第 3 版）。AGPL 允许商业使用和收费销售，使用时仍须遵守其条款。
 
-总说明见 [LICENSE](LICENSE)（中英对照）；第三方与随附资源见 [NOTICE](NOTICE)。
+如需在 AGPL 条款之外取得闭源集成或随产品再分发的授权，请联系版权方 [rymwf](mailto:yangzs8888@hotmail.com)。商业授权以双方另行签署的书面协议为准，本说明不授予额外权利。
 
-第三方组件沿用各自许可；`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
+第三方组件与随附资源沿用各自许可，详见 [NOTICE](NOTICE)。分发时须保留 `NOTICE` 及适用的版权声明；`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
+
+在适用法律允许的范围内，软件按“现状”提供。担保与责任限制以适用的许可证或已签署的商业协议为准。
 
 ## 反馈
 
