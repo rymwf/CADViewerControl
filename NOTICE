@@ -29,42 +29,89 @@ checkout matches it (or intentionally advances it), and that NOTICE still
 describes the shipped revision. CADViewerControl's dual license does not
 relicense ACadSharp.
 
-CSUtilities / CSMath under the ACadSharp tree: see licenses in
-ACadSharp/src/CSUtilities/ (typically MIT; verify the copy you distribute).
+CSUtilities and CSMath are compiled from the nested submodule above.
+License: MIT
+Copyright (c) 2020 Albert Domenech
+Full license text: ACadSharp/src/CSUtilities/LICENSE
 
 -------------------------------------------------------------------------------
 OpenTK
 -------------------------------------------------------------------------------
 Project: https://opentk.net/ / https://github.com/opentk/opentk
-NuGet: OpenTK (see CADViewerControl.csproj for version)
-License: MIT (verify the version you ship)
+NuGet: OpenTK 4.9.4
+License: MIT
+Full license text: https://github.com/opentk/opentk/blob/4.9.4/LICENSE.md
 Used for: OpenGL bindings and related runtime support.
+
+The restore also resolves these OpenTK packages at version 4.9.4 under MIT:
+  OpenTK.Audio.OpenAL, OpenTK.Compute, OpenTK.Core, OpenTK.Graphics,
+  OpenTK.Input, OpenTK.Mathematics, OpenTK.Windowing.Common,
+  OpenTK.Windowing.Desktop, OpenTK.Windowing.GraphicsLibraryFramework
 
 -------------------------------------------------------------------------------
 OpenTK.GLWpfControl
 -------------------------------------------------------------------------------
-NuGet: OpenTK.GLWpfControl (see CADViewerControl.csproj for version)
-License: MIT (verify the version you ship)
+NuGet: OpenTK.GLWpfControl 4.3.3
+License: MIT
+Full license text: https://github.com/opentk/GLWpfControl/blob/4.3.3/LICENSE.md
 Used for: WPF hosting of an OpenGL framebuffer.
+
+-------------------------------------------------------------------------------
+GLFW
+-------------------------------------------------------------------------------
+Project: https://www.glfw.org/
+NuGet: OpenTK.redist.glfw 3.4.0.44
+Resolved via OpenTK.Windowing.GraphicsLibraryFramework.
+License: zlib/libpng (Zlib)
+Copyright (c) 2002-2006 Marcus Geelnard
+Copyright (c) 2006-2019 Camilla Löwy
+Full license text: COPYING.md within the NuGet package
+Used for: native windowing and context support, including the win-x86 and
+          win-x64 glfw3.dll runtime assets.
 
 -------------------------------------------------------------------------------
 LibTessDotNet
 -------------------------------------------------------------------------------
 Project: https://github.com/speps/LibTessDotNet
-NuGet: LibTessDotNet (see CADViewerControl.csproj for version)
-License: SGI Free Software License B / permissive terms as stated by upstream
-         (verify the version you ship; historically derived from libtess2)
+NuGet: LibTessDotNet 1.1.15
+NuGet license metadata: MIT
+Upstream v1.1.15 source license: SGI Free Software License B 2.0 (SGI-B-2.0)
+Copyright (c) 2011 Silicon Graphics, Inc.
+Full source license text: https://github.com/speps/LibTessDotNet/blob/v1.1.15/LICENSE.txt
 Used for: polygon tessellation.
 
 -------------------------------------------------------------------------------
 System.Drawing.Common
 -------------------------------------------------------------------------------
 Publisher: Microsoft
-Resolution: Supplied by the Windows Desktop shared framework through the
-            net10.0-windows target; this repository has no direct
-            System.Drawing.Common PackageReference or package version.
+Framework reference: Microsoft.WindowsDesktop.App.WPF (net10.0-windows)
+Resolution: Supplied by the Windows Desktop shared framework.
 Runtime license and third-party notices accompany the .NET Desktop Runtime.
 Used for: imaging-related helpers as referenced by the project.
+
+-------------------------------------------------------------------------------
+Test and CI dependencies
+-------------------------------------------------------------------------------
+The test project resolves these additional packages for net10.0-windows.
+
+  - Microsoft.NET.Test.Sdk, Microsoft.TestPlatform.ObjectModel,
+    Microsoft.TestPlatform.TestHost, Microsoft.CodeCoverage (17.13.0, MIT)
+  - xunit, xunit.assert, xunit.core, xunit.extensibility.core,
+    xunit.extensibility.execution (2.9.3, Apache-2.0)
+  - xunit.runner.visualstudio (2.8.2, Apache-2.0)
+  - xunit.analyzers (1.18.0, Apache-2.0)
+  - xunit.abstractions (2.0.3, Apache-2.0)
+  - Xunit.SkippableFact (1.4.13, MS-PL)
+  - Validation (2.4.18, MS-PL)
+  - Newtonsoft.Json (13.0.1, MIT)
+
+The Windows CI workflow downloads Mesa 26.3.1 (x64 llvmpipe) into the test
+output for software OpenGL tests.
+Binary source: https://github.com/mmozeiko/build-mesa/releases/tag/26.3.1
+Mesa license information: https://docs.mesa3d.org/license.html
+The Mesa core uses MIT. Individual components have their own terms.
+Installer: f3d-app/install-mesa-windows-action (BSD-3-Clause)
+Installer pin: 5ab3db503fa18da3c87b989180ed441f19891daa
 
 -------------------------------------------------------------------------------
 Bundled single-line text fallback fonts (shipped with the control)
