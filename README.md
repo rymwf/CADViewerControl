@@ -6,6 +6,10 @@
 
 目标平台为 **.NET 10 LTS / Windows / WPF**。仓库内 `Demo` 为完整用法示例；公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 
+![CADViewerControl Demo 的图层树、二维线框视图和导航指南针](docs/images/demo.png)
+
+图纸：仓库随附的 netDxf 示例 [`sample.dxf`](Tests/Fixtures/sample.dxf)（[MIT](Tests/Fixtures/netDxf-MIT.txt)）。
+
 ## 特性
 
 - 加载 DXF（同步 `LoadDxf` / 异步 `LoadDxfAsync`，支持拖放）
@@ -19,9 +23,10 @@
 
 ## 要求
 
-- Windows
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)
-- 支持 OpenGL 4.5 的显卡驱动
+- Windows；运行 Demo 需要桌面会话。
+- 从源码构建或用 `dotnet run` 启动：安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- 仅运行已构建的 `Demo.exe`：安装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)。普通的 .NET Runtime 不包含 WPF；已安装 .NET 10 SDK 则不必另装。
+- Demo 使用的显卡驱动须支持 OpenGL 4.5 和 `WGL_NV_DX_interop` 扩展。后者用于将 OpenGL 渲染结果通过 Direct3D 共享给 WPF 显示。
 
 ## 快速开始
 
@@ -46,6 +51,8 @@ git submodule update --init --recursive
 ```bash
 dotnet run --project Demo
 ```
+
+CI 里的 Mesa `llvmpipe` 仅用于离屏渲染测试，不能替代 Demo 所需的显卡驱动。不要将 CI 的 Mesa `opengl32.dll` 拷入 Demo 输出目录。若启动时报缺少 `NV_DX_interop`，请检查是否加载了 Mesa DLL，或当前显卡驱动是否支持该扩展。
 
 在 Demo 中打开 `.dxf`，可切换模型空间/纸空间布局、视觉样式、图层树、实体属性与网格显示；在纸空间中双击矩形模型视口可进入导航，按 `Esc` 返回布局。
 
