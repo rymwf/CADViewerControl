@@ -47,7 +47,7 @@ $$
 
 因此正方形区域通常覆盖 \([0,1]^2\)，矩形区域会在较长方向被裁剪或超出纹理边界。
 
-实现位置：[DXFLoader.cs](../CADViewerControl/Load/DXFLoader.cs) 的 `ProjectHatchGradientUv`。
+实现位置：[GeometryWriter.cs](../CADViewerControl/Load/Conversion/GeometryWriter.cs#L308) 的 `ProjectHatchGradientUv`。
 
 ## 偏移中心
 
@@ -148,7 +148,7 @@ $$
 
 其中 `C0` 表示中心颜色，`C1` 表示边缘颜色。默认 Hermite 曲线会增强中心附近的颜色变化，并平缓边缘过渡。曲线参数可调，但当前默认值尚未通过 AutoCAD 对照确认。
 
-实现位置：[DXFLoader.HatchGradient.cs](../CADViewerControl/Load/DXFLoader.HatchGradient.cs) 的 `GenerateHatchGradientPixels`。
+实现位置：[HatchConversion.cs](../CADViewerControl/Load/Conversion/HatchConversion.cs#L832) 的 `GenerateHatchGradientPixels`。
 
 ## 当前降级和限制
 

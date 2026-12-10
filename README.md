@@ -161,7 +161,6 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
-| [docs/render-fps-optimizations.md](docs/render-fps-optimizations.md) | 渲染帧率优化 |
 | [LICENSE](LICENSE) | GNU AGPL v3 许可证全文（英文） |
 | [NOTICE](NOTICE) | 第三方版权与许可（英文） |
 

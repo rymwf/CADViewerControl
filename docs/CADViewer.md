@@ -1,6 +1,6 @@
 # CADViewer
 
-宿主 API 最后核验：2026-12-02。
+宿主 API 最后核验：2026-12-10。
 
 ## 目录
 
@@ -143,7 +143,7 @@ flowchart TD
   D --> E[校验扩展名与 DXF 版本 ≥ AC2000]
   E --> F[ACadSharp 解析 CadDocument]
   F --> G[建图层表]
-  G --> H[遍历模型空间实体 AddEntity]
+  G --> H[按所属 BlockRecord 取得有序实体]
   H --> I[保留 Ray / XLine 原点与方向]
   I --> J[MeshCoalescer 合并细碎线]
   J --> K[BuildSpatialIndex]
@@ -174,7 +174,7 @@ flowchart TD
 | 校验 | 仅 `.dxf`；`CheckDxfFileVersion` ≥ AutoCAD 2000 |
 | Parse | `DxfReader.Read`；读取 `CadDocument.ModelSpace` |
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
-| Entities | 遍历 `document.Entities.All`，逐个 `AddEntity` |
+| Entities | 按各自 `BlockRecord` 的有效绘制顺序遍历模型空间和纸空间实体，再逐个 `AddEntity` |
 | Infinite | 保存挂起的 Ray/XLine；每帧按相机视锥裁剪可见线段 |
 | Coalesce | `MeshCoalescer` 打包密集短线，降低后续 BVH 成本 |
 | Spatial | 再 `UpdateAABB` + `BuildSpatialIndex` |
@@ -212,36 +212,40 @@ flowchart TD
 
 ### 渲染流程
 
-控件基于 OpenTK / OpenGL 4.5，通过 `GLWpfControl` 嵌入 WPF。每帧由宿主 `Render` 事件驱动，经 `FrameRenderer` 按视觉样式拆成多个 Pass 提交到 GPU。
+控件基于 OpenTK / OpenGL 4.5，通过 `GLWpfControl` 嵌入 WPF。控件自身的 `Render` 事件驱动每帧绘制，经 `FrameRenderer` 按视觉样式执行多个 Pass。
 
 #### 渲染总览
 
 ```mermaid
 flowchart TD
-  A[CADViewerControl.Init] --> B[启用 Depth / Blend / sRGB]
-  B --> C[订阅 Render += Draw]
-  C --> D[每帧 Draw]
-  D --> E[VisualStyleCatalog.Get]
-  E --> F[FrameRenderer.Render]
-  F --> G[清屏 + 绑定 Camera UBO]
-  G --> H{ShowGrid?}
-  H -->|是| I[Grid3D Pass]
-  H -->|否| J[按 EdgeMode 决定 Hidden 深度预填]
+  A[CADViewerControl.Init] --> B[创建 GLWpfControl 与 OpenGL 4.5 上下文]
+  B --> C[启用 Depth / Multisample / Blend，不启用 FramebufferSrgb]
+  C --> D[订阅控件 Render += Draw]
+  D --> E[每帧 Draw]
+  E --> F[绑定 Camera UBO / 应用 VisualStyle]
+  F --> G{HiddenLines?}
+  G -->|是| H[FacePass depth-only]
+  G -->|否| I[跳过深度预填]
+  H --> J[常规 FacePass]
   I --> J
-  J --> K[FacePass]
-  K --> L[EdgePass]
-  L --> M[OverlayPass UCS / Compass]
+  J --> K[EdgePass]
+  K --> L{ShowGrid?}
+  L -->|是| M[Grid3D depth-tested，不写深度]
+  L -->|否| N[WipeoutPass]
+  M --> N
+  N --> O[OverlayPass / WPF Present]
 ```
 
 #### 帧内步骤（`FrameRenderer.Render`）
 
 1. **清屏与视口**：清空颜色/深度缓冲，按相机宽高设置 `Viewport`，绑定相机 UBO（binding 0）。
 2. **应用视觉样式**：控件所属 `RendererContext.Pipelines.ApplyDescriptor`，后续 shader uniform（光照、透明度、草图抖动等）据此写入。
-3. **可选网格**：`ShowGrid` 时用 `GraphicsPipelineGrid3D` 画全屏三角形，在片元里按射线与 XY 平面求交生成无限网格。
-4. **Hidden 深度预填**：`EdgeMode == HiddenLines` 时，`FacePass(depthOnly: true)` 只写深度、不写颜色，用实体面遮挡背面边。
-5. **FacePass**：按 `FaceMode` / 透明度绘制实体面与原生线实体（LINE、ARC 等）。
-6. **EdgePass**：按 `EdgeMode` 绘制由三角网格提取的边界边（`MeshEdges`）；与实体面共存时用 `PolygonOffset` 避免 z-fighting。
-7. **OverlayPass**：关闭深度测试后画 UCS 坐标轴与罗盘（由样式开关控制；2D 线框强制关闭罗盘）。
+3. **Hidden 深度预填**：`EdgeMode == HiddenLines` 时先用 `FacePass(depthOnly: true)` 只写深度，遮挡背面边。
+4. **FacePass**：按 `FaceMode` / 透明度绘制实体面与原生线实体（LINE、ARC 等）。
+5. **EdgePass**：按 `EdgeMode` 绘制由三角网格提取的边界边（`MeshEdges`）；与实体面共存时用 `PolygonOffset` 避免 z-fighting。
+6. **可选网格**：场景几何之后，`ShowGrid` 时绘制全屏三角形；网格参与深度测试但不写入深度，避免遮挡共面二维实体。
+7. **WipeoutPass**：按有序二维批次处理 `WIPEOUT` 遮罩与共面实体。
+8. **OverlayPass**：处理选择框、UCS 图标和罗盘。预设 `TwoDWireframe` 隐藏 UCS 图标，但罗盘仍会显示。
 
 #### 数据准备（加载 → GPU）
 
@@ -301,7 +305,7 @@ Realistic 使用 DXF 实体/图层材质的漫反射颜色、diffuse map、材�
 
 ### 优化线路
 
-帧率相关的已落地手段（线网合并、空间索引、MultiDraw、有序 2D 预计算与缓存、WideLine LOD 等）见 [render-fps-optimizations.md](render-fps-optimizations.md)。
+已实现的帧率优化包括线网合并、空间索引、MultiDraw、有序 2D 预计算与缓存，以及 WideLine LOD。
 
 产品向后续想法（未实现）：
 
