@@ -32,7 +32,7 @@
 
 ### 克隆与构建
 
-本仓库通过 Git submodule 引用 [ACadSharp](https://github.com/DomCR/ACadSharp) 作为 DXF 解析库：
+本仓库通过 Git submodule 引用 [ACadSharp](https://github.com/rymwf/ACadSharp)（基于上游 [DomCR/ACadSharp](https://github.com/DomCR/ACadSharp)）作为 DXF 解析库：
 
 ```bash
 git clone --recurse-submodules https://github.com/rymwf/CADViewerControl.git
@@ -170,7 +170,7 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 
 | 组件 | 用途 |
 | --- | --- |
-| [ACadSharp](https://github.com/DomCR/ACadSharp) | DXF 文档解析 |
+| [ACadSharp](https://github.com/rymwf/ACadSharp)（上游 [DomCR/ACadSharp](https://github.com/DomCR/ACadSharp)） | DXF 文档解析 |
 | [OpenTK](https://opentk.net/) / [OpenTK.GLWpfControl](https://www.nuget.org/packages/OpenTK.GLWpfControl) | OpenGL 与 WPF 集成 |
 | [LibTessDotNet](https://github.com/speps/LibTessDotNet) | 多边形三角化 |
 
