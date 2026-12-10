@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
+# SPDX-License-Identifier: AGPL-3.0-only
 """Render an SHX font as a PNG glyph sheet or text sample.
 
 Install the Python-only dependencies with:
