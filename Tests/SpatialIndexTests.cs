@@ -257,6 +257,105 @@ public sealed class SpatialIndexTests
         Assert.Equal(Unsafe.SizeOf<ChunkDrawArraysCommand>(), elementBatch.CommandOffsetBytes);
     }
 
+    [Fact]
+    public void OrderedPlanarCollectCachesUnchangedFrustumCullsZoomedViewAndTracksLayerVisibility()
+    {
+        const int gridSize = 20;
+        const int totalCount = gridSize * gridSize;
+        var layerA = new Layer("ordered-a");
+        var layerB = new Layer("ordered-b");
+        var expectedZoomedAll = new List<uint>();
+        var expectedZoomedLayerA = new List<uint>();
+
+        var id = 0;
+        for (var y = 0; y < gridSize; y++)
+        {
+            for (var x = 0; x < gridSize; x++)
+            {
+                var layer = (x + y) % 2 == 0 ? layerA : layerB;
+                var drawOrder = totalCount - 1 - id;
+                var cx = x * 10f;
+                var cy = y * 10f;
+                var bounds = new AABB
+                {
+                    Min = new Vec3(cx - 0.1f, cy - 0.1f, 0f),
+                    Max = new Vec3(cx + 0.1f, cy + 0.1f, 0f)
+                };
+                var entity = new SceneEntity(id, id.ToString());
+                var geometry = new SceneGeometry
+                {
+                    Id = id,
+                    vertexCount = 2,
+                    vertexOffset = drawOrder * 2,
+                    AABB = bounds
+                };
+                geometry.EntityRanges.Add(new EntityGeometryRange(
+                    entity,
+                    firstVertex: 0,
+                    vertexCount: 2,
+                    firstIndex: 0,
+                    indexCount: 0,
+                    bounds: bounds,
+                    drawOrderKey: new EntityDrawOrderKey(drawOrder),
+                    isPlanar2D: true));
+                layer.Drawables.Add(geometry);
+
+                if (x <= 4 && y <= 4)
+                {
+                    expectedZoomedAll.Add((uint)(drawOrder * 2));
+                    if (ReferenceEquals(layer, layerA))
+                        expectedZoomedLayerA.Add((uint)(drawOrder * 2));
+                }
+
+                id++;
+            }
+        }
+
+        expectedZoomedAll.Sort();
+        expectedZoomedLayerA.Sort();
+
+        var layers = new[] { layerA, layerB };
+        var index = SceneSpatialIndex.Build(layers, maxGeometryPerChunk: 16);
+        Assert.True(index.HasOrderedPlanarEntities);
+        Assert.Equal(totalCount, index.OrderedPlanarEntryCount);
+        Assert.True(index.Chunks.Count > 1);
+
+        var ordered = new List<OrderedDrawBatch>();
+        var arrays = new List<ChunkDrawArraysCommand>();
+        var elements = new List<ChunkDrawElementsCommand>();
+
+        var fullFrustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(-10, 210, -10, 210, -10, 10)));
+        Assert.True(index.CollectVisibleOrderedBatches(fullFrustum, layers, ordered, arrays, elements));
+        Assert.Equal(1, index.OrderedCommandRebuildCount);
+        Assert.Equal(totalCount, arrays.Count);
+        Assert.Empty(elements);
+        Assert.Equal(
+            Enumerable.Range(0, totalCount).Select(order => (uint)(order * 2)),
+            arrays.Select(cmd => cmd.FirstVertex));
+
+        // Same frustum and layer visibility should reuse cached commands without rebuilding.
+        var sameFullFrustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(-10, 210, -10, 210, -10, 10)));
+        Assert.False(index.CollectVisibleOrderedBatches(sameFullFrustum, layers, ordered, arrays, elements));
+        Assert.Equal(1, index.OrderedCommandRebuildCount);
+        Assert.Equal(totalCount, arrays.Count);
+
+        // Zooming into [0..45] x [0..45] should cull distant chunks/entries while preserving DXF order.
+        var zoomedFrustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(-5, 45, -5, 45, -10, 10)));
+        Assert.True(index.CollectVisibleOrderedBatches(zoomedFrustum, layers, ordered, arrays, elements));
+        Assert.Equal(2, index.OrderedCommandRebuildCount);
+        Assert.Equal(expectedZoomedAll, arrays.Select(cmd => cmd.FirstVertex));
+
+        // Hiding a layer with the same frustum should invalidate the cache and omit that layer's entries.
+        layerB.Enable = false;
+        Assert.True(index.CollectVisibleOrderedBatches(zoomedFrustum, layers, ordered, arrays, elements));
+        Assert.Equal(3, index.OrderedCommandRebuildCount);
+        Assert.Equal(expectedZoomedLayerA, arrays.Select(cmd => cmd.FirstVertex));
+        Assert.All(ordered, batch => Assert.Same(layerA, batch.Layer));
+    }
+
     private static SceneGeometry MeshAt(
         Layer layer,
         int id,
