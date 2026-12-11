@@ -6,31 +6,25 @@ Those components are not licensed under the CADViewerControl dual license;
 they remain under their own terms. Retain this NOTICE and the upstream
 copyright notices when redistributing.
 
-Last reviewed: 2026-12-10
+Last reviewed: 2026-12-11
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
 -------------------------------------------------------------------------------
-Submodule repository: https://github.com/rymwf/ACadSharp
+Submodule repository: https://github.com/rymwf/ACadSharp (branch: cadviewer)
 Upstream project: https://github.com/DomCR/ACadSharp
 License: MIT
 Copyright (c) 2021 Albert Domenech
 Full license text: ACadSharp/LICENSE
 
-Parent repository pin (gitlink in this repo's last committed tree):
-  0c492b4dfd7db52172449c14858b5759c7fd7f26
+The exact shipped revisions of ACadSharp and its nested CSUtilities submodule
+are defined by the Git submodule pointers (gitlinks) recorded in this
+repository and ACadSharp respectively (see .gitmodules and
+ACadSharp/src/ACadSharp/ACadSharp.csproj for the version). CADViewerControl's
+dual license does not relicense ACadSharp.
 
-ACadSharp project version at that pin: 3.8.64
-Nested CSUtilities gitlink at that pin:
-  19ed548e34623a07cc440bb1dae080cd94e6b076
-
-Working-tree checkout may differ until the submodule pointer is updated and
-committed. Before any release, confirm the recorded gitlink SHA, that the
-checkout matches it (or intentionally advances it), and that NOTICE still
-describes the shipped revision. CADViewerControl's dual license does not
-relicense ACadSharp.
-
-CSUtilities and CSMath are compiled from the nested submodule above.
+CSUtilities and CSMath are compiled from ACadSharp's nested submodule
+(ACadSharp/src/CSUtilities).
 License: MIT
 Copyright (c) 2020 Albert Domenech
 Full license text: ACadSharp/src/CSUtilities/LICENSE
@@ -85,9 +79,13 @@ Used for: polygon tessellation.
 System.Drawing.Common
 -------------------------------------------------------------------------------
 Publisher: Microsoft
-Framework reference: Microsoft.WindowsDesktop.App.WPF (net10.0-windows)
-Resolution: Supplied by the Windows Desktop shared framework.
-Runtime license and third-party notices accompany the .NET Desktop Runtime.
+License: MIT
+Resolution:
+  - net10.0-windows: supplied by Microsoft.WindowsDesktop.App.WPF shared
+    framework (runtime license and notices accompany the .NET Desktop Runtime).
+  - net8.0-windows: NuGet System.Drawing.Common 9.0.23 (also resolves
+    Microsoft.Win32.SystemEvents 9.0.23, MIT), since Microsoft.WindowsDesktop.App.WPF
+    on .NET 8 does not expose System.Drawing.Common.
 Used for: imaging-related helpers as referenced by the project.
 
 -------------------------------------------------------------------------------
@@ -111,8 +109,7 @@ output for software OpenGL tests.
 Binary source: https://github.com/mmozeiko/build-mesa/releases/tag/26.3.1
 Mesa license information: https://docs.mesa3d.org/license.html
 The Mesa core uses MIT. Individual components have their own terms.
-Installer: f3d-app/install-mesa-windows-action (BSD-3-Clause)
-Installer pin: 5ab3db503fa18da3c87b989180ed441f19891daa
+Installer: f3d-app/install-mesa-windows-action (BSD-3-Clause; pinned in .github/workflows/)
 
 -------------------------------------------------------------------------------
 Bundled single-line text fallback fonts (shipped with the control)

@@ -4,7 +4,7 @@
 
 `AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF，导出文件的版本已在上述范围内。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
-目标平台为 **.NET 10 LTS / Windows / WPF**。仓库内 `Demo` 为完整用法示例；公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
+目标平台为 **Windows / WPF**（控件库支持 `net8.0-windows`、`net10.0-windows`；仓库内 `Demo` 与测试面向 `.NET 10 LTS`）。公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 
 ![CADViewerControl Demo 的图层树、二维线框视图和导航指南针](docs/images/demo.png)
 
@@ -58,7 +58,7 @@ CI 里的 Mesa `llvmpipe` 仅用于离屏渲染测试，不能替代 Demo 所需
 
 ### 嵌入宿主应用
 
-1. 将 WPF 宿主的目标框架设为 `net10.0-windows`（或兼容的更高版本），并引用 `CADViewerControl` 项目（或程序集）
+1. 将 WPF 宿主的目标框架设为 `net8.0-windows` 及以上（如 `net8.0-windows`、`net9.0-windows`、`net10.0-windows`），并引用 `CADViewerControl` 项目（或程序集）
 2. 在 XAML 中声明控件并初始化
 
 ```xml

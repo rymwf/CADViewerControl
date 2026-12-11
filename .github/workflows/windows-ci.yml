@@ -30,10 +30,14 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore Tests/CADViewerControl.Tests.csproj
+        run: |
+          dotnet restore CADViewerControl/CADViewerControl.csproj
+          dotnet restore Tests/CADViewerControl.Tests.csproj
 
       - name: Build
-        run: dotnet build Tests/CADViewerControl.Tests.csproj --configuration Release --no-restore
+        run: |
+          dotnet build CADViewerControl/CADViewerControl.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
+          dotnet build Tests/CADViewerControl.Tests.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
 
       - name: Set up software OpenGL
         uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa

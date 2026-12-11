@@ -39,6 +39,7 @@ env:
 
 jobs:
   sync:
+    if: ${{ github.repository == 'rymwf/CADViewerControl' }}
     runs-on: windows-latest
 
     steps:
@@ -269,6 +270,12 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
+
+          dotnet restore CADViewerControl/CADViewerControl.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore CADViewerControl failed.' }
+
+          dotnet build CADViewerControl/CADViewerControl.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet build CADViewerControl (net8.0-windows;net10.0-windows) failed.' }
 
           dotnet restore Tests/CADViewerControl.Tests.csproj
           if ($LASTEXITCODE -ne 0) { throw 'dotnet restore CADViewerControl.Tests failed.' }
