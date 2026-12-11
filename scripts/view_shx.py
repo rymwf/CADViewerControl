@@ -7,8 +7,8 @@ Install the Python-only dependencies with:
     py -m pip install ezdxf Pillow
 
 Examples:
-    py scripts/view_shx.py CADViewerControl/Resources/Fonts/simplex.shx
-    py scripts/view_shx.py simplex.shx --text "SHX Preview"
+    py scripts/view_shx.py path/to/font.shx
+    py scripts/view_shx.py path/to/font.shx --text "SHX Preview"
 """
 
 from __future__ import annotations
