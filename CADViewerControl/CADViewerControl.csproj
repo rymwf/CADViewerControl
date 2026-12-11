@@ -5,6 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
+    <Authors>rymwf</Authors>
+    <Copyright>Copyright (c) 2025-2026 rymwf</Copyright>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/rymwf/CADViewerControl</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 
   <ItemGroup>
@@ -25,6 +30,8 @@
                       LogicalName="CadViewer3D.Fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
                       LogicalName="CadViewer3D.Fonts.Licenses.%(Filename)%(Extension)" />
+    <None Include="..\LICENSE;..\NOTICE"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="" />
     <None Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
           Link="LICENSES\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="LICENSES/" />
   </ItemGroup>
