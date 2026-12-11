@@ -1,0 +1,489 @@
+name: Sync ACadSharp Upstream
+
+on:
+  schedule:
+    # Daily at 02:00 UTC (10:00 Asia/Shanghai)
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run rebase and tests without pushing to ACadSharp or opening a PR'
+        required: false
+        type: boolean
+        default: false
+      force_run:
+        description: 'Run verification even if an up-to-date sync PR already exists'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-acadsharp
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+env:
+  UPSTREAM_REPO: https://github.com/DomCR/ACadSharp.git
+  FORK_REPO: https://github.com/rymwf/ACadSharp.git
+  PATCH_BRANCH: cadviewer
+  PR_BRANCH: automation/sync-acadsharp
+  FAILURE_ISSUE_TITLE: 'ACadSharp automatic sync needs manual intervention'
+
+jobs:
+  sync:
+    runs-on: windows-latest
+
+    steps:
+      - name: Validate sync token configuration
+        if: ${{ inputs.dry_run != true }}
+        env:
+          ACADSHARP_SYNC_TOKEN: ${{ secrets.ACADSHARP_SYNC_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:ACADSHARP_SYNC_TOKEN)) {
+            $lines = @(
+              "Missing repository secret 'ACADSHARP_SYNC_TOKEN'.",
+              "Create a Fine-grained Personal Access Token scoped to 'rymwf/ACadSharp' with 'Contents: Read and write',",
+              "and add it under Settings -> Secrets and variables -> Actions -> New repository secret."
+            )
+            Write-Error ($lines -join "`n")
+            exit 1
+          }
+
+      - name: Check out CADViewerControl and ACadSharp submodule
+        uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Fetch upstream and inspect sync state
+        id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_RUN: ${{ inputs.force_run }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C ACadSharp config user.name 'github-actions[bot]'
+          git -C ACadSharp config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          # Ensure full history inside ACadSharp so merge-base and rebase are deterministic.
+          $isShallow = (git -C ACadSharp rev-parse --is-shallow-repository).Trim()
+          if ($isShallow -eq 'true') {
+            git -C ACadSharp fetch --unshallow origin
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to unshallow ACadSharp origin.' }
+          }
+
+          git -C ACadSharp fetch --prune origin '+refs/heads/master:refs/remotes/origin/master' "+refs/heads/$($env:PATCH_BRANCH):refs/remotes/origin/$($env:PATCH_BRANCH)" --tags
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch ACadSharp origin refs.' }
+
+          $remotes = @(git -C ACadSharp remote)
+          if ($remotes -contains 'upstream') {
+            git -C ACadSharp remote set-url upstream $env:UPSTREAM_REPO
+          } else {
+            git -C ACadSharp remote add upstream $env:UPSTREAM_REPO
+          }
+          git -C ACadSharp fetch upstream '+refs/heads/master:refs/remotes/upstream/master'
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch ACadSharp upstream/master.' }
+
+          $upstreamSha = (git -C ACadSharp rev-parse upstream/master).Trim()
+          $upstreamShort = (git -C ACadSharp rev-parse --short upstream/master).Trim()
+          $originMasterSha = (git -C ACadSharp rev-parse origin/master).Trim()
+          $originPatchSha = (git -C ACadSharp rev-parse "origin/$($env:PATCH_BRANCH)").Trim()
+          $currentSubmoduleSha = (git rev-parse HEAD:ACadSharp).Trim()
+          $mergeBase = (git -C ACadSharp merge-base "origin/$($env:PATCH_BRANCH)" upstream/master).Trim()
+          $oldBaseShort = (git -C ACadSharp rev-parse --short $mergeBase).Trim()
+
+          $needsMasterSync = ($originMasterSha -ne $upstreamSha)
+          $needsRebase = ($mergeBase -ne $upstreamSha)
+          $needsPr = $needsRebase -or ($originPatchSha -ne $currentSubmoduleSha)
+
+          # Skip if there is no upstream delta and an open sync PR already points at the exact same cadviewer commit.
+          $existingPrNumber = ''
+          $existingPrJson = gh pr list --head $env:PR_BRANCH --base master --state open --json number
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($existingPrJson)) {
+            $prs = @($existingPrJson | ConvertFrom-Json)
+            if ($prs.Count -gt 0) {
+              $existingPrNumber = "$($prs[0].number)"
+            }
+          }
+
+          if (-not $needsRebase -and $needsPr -and -not [string]::IsNullOrWhiteSpace($existingPrNumber) -and $env:FORCE_RUN -ne 'true') {
+            git fetch origin "+refs/heads/$($env:PR_BRANCH):refs/remotes/origin/$($env:PR_BRANCH)" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $prSubmoduleSha = (git rev-parse "origin/$($env:PR_BRANCH):ACadSharp").Trim()
+              if ($prSubmoduleSha -eq $originPatchSha) {
+                $needsPr = $false
+              }
+            }
+          }
+
+          $shouldRun = $needsMasterSync -or $needsRebase -or $needsPr -or ($env:FORCE_RUN -eq 'true')
+
+          "upstream_sha=$upstreamSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "upstream_short=$upstreamShort" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "origin_master_sha=$originMasterSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "origin_patch_sha=$originPatchSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "current_submodule_sha=$currentSubmoduleSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "merge_base=$mergeBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "old_base_short=$oldBaseShort" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "existing_pr_number=$existingPrNumber" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "needs_master_sync=$($needsMasterSync.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "needs_rebase=$($needsRebase.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "needs_pr=$($needsPr.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "should_run=$($shouldRun.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "upstream/master:      $upstreamSha"
+          Write-Host "origin/master:        $originMasterSha (needs_master_sync=$needsMasterSync)"
+          Write-Host "origin/cadviewer:     $originPatchSha (merge_base=$mergeBase, needs_rebase=$needsRebase)"
+          Write-Host "submodule pinned SHA: $currentSubmoduleSha (needs_pr=$needsPr, existing_pr=$existingPrNumber)"
+          if (-not $shouldRun) {
+            $bt = '`'
+            "ACadSharp is already up to date with upstream/master (${bt}$upstreamShort${bt})." | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+
+      - name: Fast-forward ACadSharp mirror master branch
+        if: ${{ steps.inspect.outputs.needs_master_sync == 'true' && inputs.dry_run != true }}
+        env:
+          ACADSHARP_SYNC_TOKEN: ${{ secrets.ACADSHARP_SYNC_TOKEN }}
+          UPSTREAM_SHORT: ${{ steps.inspect.outputs.upstream_short }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          git -C ACadSharp merge-base --is-ancestor origin/master upstream/master
+          if ($LASTEXITCODE -ne 0) {
+            throw 'origin/master is not a fast-forward ancestor of upstream/master. Manual cleanup required.'
+          }
+
+          $pair = "x-access-token:$($env:ACADSHARP_SYNC_TOKEN)"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+          $gitAuthArgs = @(
+            '-c', 'http.https://github.com/.extraheader=',
+            '-c', "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic"
+          )
+
+          git @gitAuthArgs -C ACadSharp push origin upstream/master:refs/heads/master
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to fast-forward ACadSharp origin/master.' }
+          Write-Host "Fast-forwarded rymwf/ACadSharp master to $($env:UPSTREAM_SHORT)."
+
+      - name: Rebase cadviewer patch stack onto upstream/master
+        id: rebase
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        env:
+          NEEDS_REBASE: ${{ steps.inspect.outputs.needs_rebase }}
+          UPSTREAM_SHORT: ${{ steps.inspect.outputs.upstream_short }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          git -C ACadSharp checkout -B $env:PATCH_BRANCH "origin/$($env:PATCH_BRANCH)"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to check out $($env:PATCH_BRANCH)." }
+
+          if ($env:NEEDS_REBASE -eq 'true') {
+            $rebaseOutput = git -C ACadSharp rebase upstream/master 2>&1
+            $rebaseExit = $LASTEXITCODE
+            $rebaseOutput | ForEach-Object { Write-Host $_ }
+
+            if ($rebaseExit -ne 0) {
+              $conflicts = @(git -C ACadSharp diff --name-only --diff-filter=U)
+              $failedCommit = (git -C ACadSharp show -s --format='%h %s' REBASE_HEAD 2>$null)
+              if ($null -eq $failedCommit) { $failedCommit = '' }
+              $failedCommit = ($failedCommit -join ' ').Trim()
+              git -C ACadSharp rebase --abort 2>$null
+
+              "failure_stage=rebase" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              "conflict_files=$($conflicts -join ', ')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              "failed_commit=$failedCommit" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              Write-Error "Rebase onto upstream/master ($($env:UPSTREAM_SHORT)) failed due to conflicts: $($conflicts -join ', ')"
+              exit 1
+            }
+          }
+
+          git -C ACadSharp submodule sync --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to sync nested ACadSharp submodules.' }
+          git -C ACadSharp submodule update --init --recursive
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to update nested ACadSharp submodules.' }
+
+          $newPatchSha = (git -C ACadSharp rev-parse HEAD).Trim()
+          $newPatchShort = (git -C ACadSharp rev-parse --short HEAD).Trim()
+
+          [xml]$csproj = Get-Content -Path 'ACadSharp/src/ACadSharp/ACadSharp.csproj' -Raw
+          $version = ($csproj.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $version = $env:UPSTREAM_SHORT
+          }
+
+          $tagName = "cadviewer-v$version"
+          $existingTagSha = (git -C ACadSharp rev-parse --verify --quiet "refs/tags/$tagName" 2>$null)
+          if ($LASTEXITCODE -eq 0 -and ($existingTagSha -join '').Trim() -ne $newPatchSha) {
+            $tagName = "cadviewer-v$version-$($env:UPSTREAM_SHORT)"
+          }
+
+          $patchList = @(git -C ACadSharp log --reverse --oneline upstream/master..HEAD)
+          $patchList | Out-File -FilePath "$($env:RUNNER_TEMP)/acadsharp-patches.txt" -Encoding utf8
+
+          "new_patch_sha=$newPatchSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "new_patch_short=$newPatchShort" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "upstream_version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "snapshot_tag=$tagName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "patch_count=$($patchList.Count)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+          Write-Host "Rebased $($patchList.Count) patch(es) -> $newPatchShort (ACadSharp v$version, tag $tagName)"
+
+      - name: Set up .NET 9 and .NET 10
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            9.0.x
+            10.0.x
+
+      - name: Restore and test ACadSharp (net9.0)
+        id: test_acadsharp
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          dotnet restore ACadSharp/src/ACadSharp.Tests/ACadSharp.Tests.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore ACadSharp.Tests failed.' }
+
+          dotnet test ACadSharp/src/ACadSharp.Tests/ACadSharp.Tests.csproj --framework net9.0 --configuration Release --no-restore -p:GeneratePackageOnBuild=false --logger trx --results-directory TestResults/ACadSharp
+          if ($LASTEXITCODE -ne 0) { throw 'ACadSharp.Tests (net9.0) failed.' }
+
+      - name: Restore and build CADViewerControl, Demo, and Tests
+        id: build_viewer
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          dotnet restore Tests/CADViewerControl.Tests.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore CADViewerControl.Tests failed.' }
+
+          dotnet build Tests/CADViewerControl.Tests.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet build CADViewerControl.Tests failed.' }
+
+      - name: Set up software OpenGL
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa
+        with:
+          path: ${{ github.workspace }}/Tests/bin/Release/net10.0-windows
+          version: '26.3.1'
+          implementation: llvmpipe
+
+      - name: Run CADViewerControl tests
+        id: test_viewer
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          dotnet test Tests/CADViewerControl.Tests.csproj --configuration Release --no-build --no-restore --logger trx --results-directory TestResults/CADViewerControl
+          if ($LASTEXITCODE -ne 0) { throw 'CADViewerControl.Tests failed.' }
+
+      - name: Upload test results
+        if: ${{ always() && (steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: sync-acadsharp-test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: ignore
+
+      - name: Push rebased cadviewer branch and snapshot tag to ACadSharp fork
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' && inputs.dry_run != true }}
+        env:
+          ACADSHARP_SYNC_TOKEN: ${{ secrets.ACADSHARP_SYNC_TOKEN }}
+          SNAPSHOT_TAG: ${{ steps.rebase.outputs.snapshot_tag }}
+          EXPECTED_OLD_SHA: ${{ steps.inspect.outputs.origin_patch_sha }}
+          NEW_PATCH_SHORT: ${{ steps.rebase.outputs.new_patch_short }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          $pair = "x-access-token:$($env:ACADSHARP_SYNC_TOKEN)"
+          $basic = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+          $gitAuthArgs = @(
+            '-c', 'http.https://github.com/.extraheader=',
+            '-c', "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic"
+          )
+
+          # Push archive snapshot tag first so historical submodule SHAs remain permanently reachable.
+          git -C ACadSharp tag -f $env:SNAPSHOT_TAG HEAD
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $($env:SNAPSHOT_TAG)." }
+
+          git @gitAuthArgs -C ACadSharp push origin "refs/tags/$($env:SNAPSHOT_TAG)"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push tag $($env:SNAPSHOT_TAG)." }
+
+          git @gitAuthArgs -C ACadSharp push "--force-with-lease=refs/heads/$($env:PATCH_BRANCH):$($env:EXPECTED_OLD_SHA)" origin "HEAD:refs/heads/$($env:PATCH_BRANCH)"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push $($env:PATCH_BRANCH) to rymwf/ACadSharp." }
+
+          Write-Host "Pushed rymwf/ACadSharp $($env:PATCH_BRANCH) ($($env:NEW_PATCH_SHORT)) and tag $($env:SNAPSHOT_TAG)."
+
+      - name: Open or update submodule sync PR
+        if: ${{ (steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true') && inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_VERSION: ${{ steps.rebase.outputs.upstream_version }}
+          UPSTREAM_SHORT: ${{ steps.inspect.outputs.upstream_short }}
+          OLD_BASE_SHORT: ${{ steps.inspect.outputs.old_base_short }}
+          NEW_PATCH_SHORT: ${{ steps.rebase.outputs.new_patch_short }}
+          SNAPSHOT_TAG: ${{ steps.rebase.outputs.snapshot_tag }}
+          EXISTING_PR_NUMBER: ${{ steps.inspect.outputs.existing_pr_number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          $bt = '`'
+          $version = $env:UPSTREAM_VERSION
+          $upstreamShort = $env:UPSTREAM_SHORT
+          $oldBaseShort = $env:OLD_BASE_SHORT
+          $newPatchShort = $env:NEW_PATCH_SHORT
+          $tagName = $env:SNAPSHOT_TAG
+          $existingPrNumber = $env:EXISTING_PR_NUMBER
+          $runUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+
+          $patchLines = @(Get-Content -Path "$($env:RUNNER_TEMP)/acadsharp-patches.txt" | ForEach-Object { "- ${bt}$_${bt}" })
+          $patchesMd = $patchLines -join "`n"
+
+          git checkout -B $env:PR_BRANCH
+          if ($LASTEXITCODE -ne 0) { throw "Failed to create branch $($env:PR_BRANCH)." }
+
+          git add ACadSharp
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'ACadSharp submodule pointer is already unchanged on master; skipping PR.'
+            exit 0
+          }
+
+          $commitTitle = "build(acadsharp): sync cadviewer patches onto v$version ($upstreamShort)"
+          git commit -m $commitTitle -m "Rebased rymwf/ACadSharp $($env:PATCH_BRANCH) onto DomCR/ACadSharp@$upstreamShort (v$version), tagged $tagName."
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to commit submodule update.' }
+
+          git push --force origin "HEAD:refs/heads/$($env:PR_BRANCH)"
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push $($env:PR_BRANCH)." }
+
+          $prLines = @(
+            "Automated sync of the ${bt}ACadSharp${bt} submodule onto upstream **DomCR/ACadSharp v$version** (${bt}$upstreamShort${bt}).",
+            '',
+            '### Summary',
+            "- **Upstream base**: ${bt}$oldBaseShort${bt} -> ${bt}$upstreamShort${bt} (${bt}v$version${bt})",
+            "- **Fork branch**: ${bt}rymwf/ACadSharp@$($env:PATCH_BRANCH)${bt} (${bt}$newPatchShort${bt})",
+            "- **Archive tag**: ${bt}$tagName${bt}",
+            "- **Workflow run**: $runUrl",
+            '',
+            '### Rebased local patches',
+            $patchesMd,
+            '',
+            '### Verification',
+            "- [x] ${bt}ACadSharp.Tests${bt} (${bt}net9.0${bt}, Release) passed",
+            "- [x] ${bt}CADViewerControl.Tests${bt} (${bt}net10.0-windows${bt}, Release + Mesa llvmpipe) passed",
+            "- [x] ${bt}Demo${bt} (Release) built cleanly"
+          )
+
+          $bodyFile = "$($env:RUNNER_TEMP)/pr-body.md"
+          ($prLines -join "`n") | Out-File -FilePath $bodyFile -Encoding utf8
+
+          if (-not [string]::IsNullOrWhiteSpace($existingPrNumber)) {
+            gh pr edit $existingPrNumber --title $commitTitle --body-file $bodyFile
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update PR #$existingPrNumber." }
+            $prUrl = (gh pr view $existingPrNumber --json url --jq '.url').Trim()
+            Write-Host "Updated PR #$existingPrNumber ($prUrl)."
+          } else {
+            $prUrl = (gh pr create --base master --head $env:PR_BRANCH --title $commitTitle --body-file $bodyFile).Trim()
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to create sync PR.' }
+            Write-Host "Created sync PR: $prUrl"
+          }
+
+          # Close any previously opened sync failure issue now that sync succeeded.
+          $issuesJson = gh issue list --state open --limit 50 --json number,title
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($issuesJson)) {
+            $matching = @($issuesJson | ConvertFrom-Json) | Where-Object { $_.title -eq $env:FAILURE_ISSUE_TITLE }
+            foreach ($issue in $matching) {
+              gh issue close "$($issue.number)" --comment "Resolved by automated sync PR: $prUrl (${bt}ACadSharp v$version${bt} / ${bt}$upstreamShort${bt})."
+            }
+          }
+
+          "Synced ${bt}ACadSharp${bt} to **v$version** (${bt}$upstreamShort${bt}), pushed ${bt}$tagName${bt}, and prepared PR: $prUrl" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Open or update failure alert issue
+        if: ${{ failure() && !cancelled() && steps.inspect.outputs.upstream_short != '' && inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_SHORT: ${{ steps.inspect.outputs.upstream_short }}
+          OLD_BASE_SHORT: ${{ steps.inspect.outputs.old_base_short }}
+          REBASE_OUTCOME: ${{ steps.rebase.outcome }}
+          CONFLICT_FILES: ${{ steps.rebase.outputs.conflict_files }}
+          FAILED_COMMIT: ${{ steps.rebase.outputs.failed_commit }}
+          TEST_ACADSHARP_OUTCOME: ${{ steps.test_acadsharp.outcome }}
+          BUILD_VIEWER_OUTCOME: ${{ steps.build_viewer.outcome }}
+          TEST_VIEWER_OUTCOME: ${{ steps.test_viewer.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+
+          $bt = '`'
+          $fence = '```'
+          $runUrl = "$($env:GITHUB_SERVER_URL)/$($env:GITHUB_REPOSITORY)/actions/runs/$($env:GITHUB_RUN_ID)"
+
+          $stage = 'Push / PR step failure'
+          $detailLines = @('- Check the workflow run logs for details.')
+          if ($env:REBASE_OUTCOME -eq 'failure') {
+            $stage = 'Git rebase conflict'
+            $detailLines = @(
+              "- **Failed patch**: ${bt}$($env:FAILED_COMMIT)${bt}",
+              "- **Conflicting files**: ${bt}$($env:CONFLICT_FILES)${bt}"
+            )
+          } elseif ($env:TEST_ACADSHARP_OUTCOME -eq 'failure') {
+            $stage = 'ACadSharp.Tests (net9.0) build/test failure'
+            $detailLines = @("- Rebase succeeded, but ${bt}ACadSharp.Tests${bt} failed.")
+          } elseif ($env:BUILD_VIEWER_OUTCOME -eq 'failure') {
+            $stage = 'CADViewerControl / Demo build failure'
+            $detailLines = @("- Rebase and ${bt}ACadSharp.Tests${bt} succeeded, but ${bt}CADViewerControl${bt} or ${bt}Demo${bt} failed to compile (likely an upstream breaking API change).")
+          } elseif ($env:TEST_VIEWER_OUTCOME -eq 'failure') {
+            $stage = 'CADViewerControl.Tests failure'
+            $detailLines = @("- Build succeeded, but ${bt}CADViewerControl.Tests${bt} failed.")
+          }
+
+          $issueLines = @(
+            "Automatic sync of ${bt}ACadSharp${bt} onto upstream ${bt}DomCR/ACadSharp@$($env:UPSTREAM_SHORT)${bt} (from ${bt}$($env:OLD_BASE_SHORT)${bt}) failed and **did not push** to ${bt}rymwf/ACadSharp@$($env:PATCH_BRANCH)${bt}.",
+            '',
+            "- **Failure stage**: $stage"
+          ) + $detailLines + @(
+            "- **Workflow run**: $runUrl",
+            '',
+            '### Manual recovery',
+            "${fence}powershell",
+            'git -C ACadSharp fetch upstream',
+            "git -C ACadSharp checkout $($env:PATCH_BRANCH)",
+            'git -C ACadSharp rebase upstream/master',
+            '# Resolve conflicts or update CADViewerControl for upstream API changes, then run tests and push.',
+            $fence
+          )
+
+          $bodyFile = "$($env:RUNNER_TEMP)/issue-body.md"
+          ($issueLines -join "`n") | Out-File -FilePath $bodyFile -Encoding utf8
+
+          $issuesJson = gh issue list --state open --limit 50 --json number,title
+          $existingIssue = $null
+          if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($issuesJson)) {
+            $existingIssue = @($issuesJson | ConvertFrom-Json) | Where-Object { $_.title -eq $env:FAILURE_ISSUE_TITLE } | Select-Object -First 1
+          }
+
+          if ($null -ne $existingIssue) {
+            gh issue comment "$($existingIssue.number)" --body-file $bodyFile
+          } else {
+            gh issue create --title $env:FAILURE_ISSUE_TITLE --body-file $bodyFile
+          }
