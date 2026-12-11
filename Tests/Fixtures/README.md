@@ -14,8 +14,8 @@ Copied into the test output directory on build (`CADViewerControl.Tests.csproj`)
 Uncleared or large drawings stay outside the repo:
 
 ```text
-E:\workspace\CADViewerControl\                 ← this repo
-E:\workspace\CADViewerControl-test-assets\     ← optional external assets
+<workspace>/CADViewerControl/                 ← this repo
+<workspace>/CADViewerControl-test-assets/     ← optional external assets
   optional large performance drawings
 ```
 
