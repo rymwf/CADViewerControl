@@ -76,12 +76,7 @@ namespace CadViewer3D.Load
                     return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
 
                 versionStream.Position = 0;
-#pragma warning disable CS0618 // ACadSharp currently exposes no replacement for enabling decoded proxy graphics.
-                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration
-                {
-                    IgnoreProxyGraphics = false
-                });
-#pragma warning restore CS0618
+                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration());
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 

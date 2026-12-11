@@ -1,3 +1,4 @@
 [submodule "ACadSharp"]
 	path = ACadSharp
 	url = https://github.com/rymwf/ACadSharp.git
+	branch = cadviewer
