@@ -6,7 +6,12 @@ Those components are not licensed under the CADViewerControl dual license;
 they remain under their own terms. Retain this NOTICE and the upstream
 copyright notices when redistributing.
 
-Last reviewed: 2026-12-11
+License texts and applicable third-party notices for the control's runtime
+dependencies are included in LICENSES/ in build and publish outputs and in
+the CADViewerControl NuGet package. Keep this directory with redistributed
+binaries. The .NET package notices below also cover the net8.0-windows target.
+
+Last reviewed: 2026-12-14
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
@@ -15,7 +20,8 @@ Submodule repository: https://github.com/rymwf/ACadSharp (branch: cadviewer)
 Upstream project: https://github.com/DomCR/ACadSharp
 License: MIT
 Copyright (c) 2021 Albert Domenech
-Full license text: ACadSharp/LICENSE
+The full license text is LICENSES/ACadSharp/LICENSE in binary distributions
+and ACadSharp/LICENSE in the source tree.
 
 The exact shipped revisions of ACadSharp and its nested CSUtilities submodule
 are defined by the Git submodule pointers (gitlinks) recorded in this
@@ -27,7 +33,8 @@ CSUtilities and CSMath are compiled from ACadSharp's nested submodule
 (ACadSharp/src/CSUtilities).
 License: MIT
 Copyright (c) 2020 Albert Domenech
-Full license text: ACadSharp/src/CSUtilities/LICENSE
+The full license text is LICENSES/CSUtilities/LICENSE in binary distributions
+and ACadSharp/src/CSUtilities/LICENSE in the source tree.
 
 -------------------------------------------------------------------------------
 OpenTK
@@ -35,7 +42,10 @@ OpenTK
 Project: https://opentk.net/ / https://github.com/opentk/opentk
 NuGet: OpenTK 4.9.4
 License: MIT
-Full license text: https://github.com/opentk/opentk/blob/4.9.4/LICENSE.md
+The full license text is LICENSES/OpenTK/LICENSE.md. OpenEXR-derived
+half-precision conversions carry the additional BSD-3-Clause notice in
+LICENSES/OpenTK/THIRD_PARTIES.md.
+Upstream texts are at https://github.com/opentk/opentk/tree/4.9.4
 Used for: OpenGL bindings and related runtime support.
 
 The restore also resolves these OpenTK packages at version 4.9.4 under MIT:
@@ -48,7 +58,8 @@ OpenTK.GLWpfControl
 -------------------------------------------------------------------------------
 NuGet: OpenTK.GLWpfControl 4.3.3
 License: MIT
-Full license text: https://github.com/opentk/GLWpfControl/blob/4.3.3/LICENSE.md
+The full license text is LICENSES/OpenTK.GLWpfControl-MIT.txt.
+Upstream text is at https://github.com/opentk/GLWpfControl/blob/4.3.3/LICENSE.md
 Used for: WPF hosting of an OpenGL framebuffer.
 
 -------------------------------------------------------------------------------
@@ -60,7 +71,8 @@ Resolved via OpenTK.Windowing.GraphicsLibraryFramework.
 License: zlib/libpng (Zlib)
 Copyright (c) 2002-2006 Marcus Geelnard
 Copyright (c) 2006-2019 Camilla Löwy
-Full license text: COPYING.md within the NuGet package
+The full license text is LICENSES/GLFW-Zlib.txt, copied from COPYING.md
+within OpenTK.redist.glfw 3.4.0.44.
 Used for: native windowing and context support, including the win-x86 and
           win-x64 glfw3.dll runtime assets.
 
@@ -72,7 +84,8 @@ NuGet: LibTessDotNet 1.1.15
 NuGet license metadata: MIT
 Upstream v1.1.15 source license: SGI Free Software License B 2.0 (SGI-B-2.0)
 Copyright (c) 2011 Silicon Graphics, Inc.
-Full source license text: https://github.com/speps/LibTessDotNet/blob/v1.1.15/LICENSE.txt
+The full source license text is LICENSES/LibTessDotNet-SGI-B-2.0.txt.
+Upstream text is at https://github.com/speps/LibTessDotNet/blob/v1.1.15/LICENSE.txt
 Used for: polygon tessellation.
 
 -------------------------------------------------------------------------------
@@ -87,6 +100,13 @@ Resolution:
     Microsoft.Win32.SystemEvents 9.0.23, MIT), since Microsoft.WindowsDesktop.App.WPF
     on .NET 8 does not expose System.Drawing.Common.
 Used for: imaging-related helpers as referenced by the project.
+
+The net8.0-windows NuGet package license texts and accompanying third-party
+notices are copied from the exact resolved 9.0.23 packages into
+LICENSES/System.Drawing.Common/LICENSE.TXT,
+LICENSES/System.Drawing.Common/THIRD-PARTY-NOTICES.TXT,
+LICENSES/Microsoft.Win32.SystemEvents/LICENSE.TXT, and
+LICENSES/Microsoft.Win32.SystemEvents/THIRD-PARTY-NOTICES.TXT.
 
 -------------------------------------------------------------------------------
 Test and CI dependencies

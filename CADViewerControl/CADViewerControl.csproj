@@ -34,9 +34,20 @@
     <EmbeddedResource Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
                       LogicalName="CadViewer3D.Fonts.Licenses.%(Filename)%(Extension)" />
     <None Include="..\LICENSE;..\NOTICE"
-          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="" />
-    <None Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
-          Link="LICENSES\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="LICENSES/" />
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="" />
+    <None Include="..\LICENSES\**\*"
+          Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/" />
+    <None Include="..\ACadSharp\LICENSE"
+          Link="LICENSES\ACadSharp\LICENSE"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/ACadSharp/" />
+    <None Include="..\ACadSharp\src\CSUtilities\LICENSE"
+          Link="LICENSES\CSUtilities\LICENSE"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/CSUtilities/" />
   </ItemGroup>
 
 </Project>
