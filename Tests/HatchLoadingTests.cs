@@ -10,7 +10,6 @@ using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
-using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using GeometryEdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy;
 using CSMath;

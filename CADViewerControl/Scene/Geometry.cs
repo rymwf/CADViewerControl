@@ -9,7 +9,9 @@ namespace CadViewer3D.Scene
         public uint Color = 0xffffffff;
         public float LineWidth = 1;
         public int primitiveType = (int)GeometryPrimitive.LineStrip;
+#pragma warning disable CS0169 // Keeps InstanceAttribute 16-byte aligned with shader uvec4.
         private int padding;
+#pragma warning restore CS0169
         public InstanceAttribute() { }
     }
 

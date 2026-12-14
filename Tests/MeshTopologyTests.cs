@@ -17,7 +17,6 @@ using Xunit;
 using Material = ACadSharp.Objects.Material;
 using ColorMethod = ACadSharp.Objects.ColorMethod;
 
-using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
 
 namespace CADViewerControl.Tests;

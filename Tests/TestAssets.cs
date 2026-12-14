@@ -102,18 +102,8 @@ internal static class TestAssets
         if (repoRoot is null)
             return null;
 
-        foreach (var candidate in new[]
-                 {
-                     Path.Combine(repoRoot, "..", SiblingFolderName),
-                     Path.Combine(repoRoot, ".test-assets"),
-                 })
-        {
-            var full = Path.GetFullPath(candidate);
-            if (Directory.Exists(full))
-                return full;
-        }
-
-        return null;
+        var sibling = Path.GetFullPath(Path.Combine(repoRoot, "..", SiblingFolderName));
+        return Directory.Exists(sibling) ? sibling : null;
     }
 
     private static string? FindRepoRoot()

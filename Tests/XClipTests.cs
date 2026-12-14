@@ -8,7 +8,6 @@ using ACadSharp.IO;
 using CSMath;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
-using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;

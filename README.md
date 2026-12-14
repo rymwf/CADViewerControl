@@ -155,7 +155,7 @@ ACadSharp/            # submodule：DXF/DWG 解析
 docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
 
-`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf`、`image.jpg`（均为 MIT 样例）。未确认授权的图纸和大型性能样例仍放在同级 `CADViewerControl-test-assets/`（或 `CADVIEWER_TEST_ASSETS`）；缺失时相关测试会跳过。详见 `Tests/Fixtures/README.md`。
+`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf`、`image.jpg`（均为 MIT 样例）。未确认授权的图纸和额外的大型测试样例应放在仓库外的同级 `CADViewerControl-test-assets/`（或通过 `CADVIEWER_TEST_ASSETS` 指定）。详见 `Tests/Fixtures/README.md`。
 
 ## 文档
 

@@ -28,7 +28,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="Resources\Fonts\ltypeshp.shx" />
     <EmbeddedResource Include="Resources\Fonts\ltypeshp.cxf" LogicalName="CadViewer3D.Load.ltypeshp.cxf" />
     <EmbeddedResource Include="Resources\Fonts\ReliefSingleLineSVG-Regular.svg;Resources\Fonts\open-hei-stroke.psf"
                       LogicalName="CadViewer3D.Fonts.%(Filename)%(Extension)" />

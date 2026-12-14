@@ -8,9 +8,6 @@ using CadViewer3D.Scene;
 using System.Runtime.CompilerServices;
 using Xunit;
 
-using CadViewer3D.Mathematics;
-using CadViewer3D.Render;
-
 namespace CADViewerControl.Tests;
 
 public sealed class SpatialIndexTests
