@@ -4884,7 +4884,7 @@ public sealed class DxfLoaderTests
         var outcome = DXFLoader.Load(path);
         try
         {
-            Assert.NotNull(outcome.Scene);
+            Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage ?? "Expected non-null scene.");
             var mesh = Assert.Single(
                 outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
                 candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == hatchHandle) && candidate.primitiveType == GeometryPrimitive.Triangles);
@@ -4914,6 +4914,53 @@ public sealed class DxfLoaderTests
                 area += current.X * next.Y - next.X * current.Y;
             }
             return area / 2.0;
+        }
+    }
+
+    [SkippableFact]
+    public void ConcurrentDxfLoadsSurviveConcurrentDxfMapCacheClears()
+    {
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "hatches_1.dxf");
+        using var cts = new CancellationTokenSource();
+        var clearer = Task.Run(() =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                DxfMap.ClearCache();
+                Thread.SpinWait(20);
+            }
+        });
+
+        try
+        {
+            var workers = Enumerable.Range(0, 4)
+                .Select(_ => Task.Run(() =>
+                {
+                    for (var iteration = 0; iteration < 15; iteration++)
+                    {
+                        var outcome = DXFLoader.Load(path);
+                        try
+                        {
+                            Assert.True(
+                                outcome.Scene != null,
+                                $"Iteration {iteration} failed: {outcome.Result.ErrorMessage}");
+                            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                        }
+                        finally
+                        {
+                            outcome.Scene?.Dispose();
+                        }
+                    }
+                }))
+                .ToArray();
+
+            Task.WaitAll(workers);
+        }
+        finally
+        {
+            cts.Cancel();
+            clearer.GetAwaiter().GetResult();
         }
     }
 

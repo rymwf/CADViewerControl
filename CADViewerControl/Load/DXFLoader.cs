@@ -76,7 +76,9 @@ namespace CadViewer3D.Load
                     return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
 
                 versionStream.Position = 0;
-                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration());
+                // Keep ACadSharp's global DxfMap reflection cache intact across concurrent loads;
+                // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
+                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration { ClearCache = false });
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
