@@ -1013,6 +1013,116 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, 0)]
+    [InlineData(VisualStyle.TwoDWireframe, 1)]
+    [InlineData(VisualStyle.Wireframe, 34)]
+    [InlineData(VisualStyle.Hidden, 34)]
+    [InlineData(VisualStyle.Shaded, 1)]
+    public void ThreeDFaceBoundaryPointsRenderAcrossStylesAndReuseWarmFrameBuffers(VisualStyle style, int pointMode)
+    {
+        const int size = 1024;
+        const int measuredFrames = 64;
+        // The whole fixture uses up to 12.2 KB/frame in Hidden mode on the test machine.
+        const int frameAllocationBudget = 16 * 1024;
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(size, size);
+        using var renderer = new RendererContext();
+        var outcome = DXFLoader.Load(Path.Combine(TestAssets.ExamplesDxfDirectory!, "3dface.dxf"));
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        using var renderScene = renderer.UploadScene(scene);
+        if (pointMode != 0)
+        {
+            scene.PointDisplayMode = pointMode;
+            scene.PointDisplaySize = 1000;
+        }
+        var camera = new Camera { Width = size, Height = size, IsOrtho = true, OrthoScale = 5f };
+        camera.LocalTransform.Translation = new Vector3(2800, 2200, 1000);
+        var descriptor = VisualStyleCatalog.Get(style);
+        // Original WCS endpoints from the four degenerate faces in the fixture.
+        Vec3[][] endpoints =
+        [
+            [new(1929.8467f, 2094.3804f, 0), new(1929.8467f, 1719.4369f, 0)],
+            [new(4357.1870f, 1806.5616f, 0), new(4013.3215f, 1806.5616f, 0)],
+            [new(1441.8831f, 923.0645f, 0), new(1441.8831f, 595.7421f, 0)],
+            [new(3478.6726f, 788.5933f, 0), new(3805.9951f, 788.5933f, 0)]
+        ];
+
+        try
+        {
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            GL.Disable(EnableCap.Blend);
+            GL.PointSize(1f);
+            for (var frame = 0; frame < 32; frame++)
+                DrawFrame();
+
+            AssertBoundaryPixels(true);
+            var warmCounts = ReadCounts();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var frame = 0; frame < measuredFrames; frame++)
+                DrawFrame();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(allocated <= measuredFrames * frameAllocationBudget,
+                $"{style} allocated {allocated / (double)measuredFrames:F1} bytes/frame.");
+            Assert.Equal(warmCounts, ReadCounts());
+
+            camera.LocalTransform.Translation += new Vector3(20, -10, 0);
+            camera.OrthoScale = 5.5f;
+            DrawFrame();
+            AssertBoundaryPixels(true);
+            scene.GetLayer("0")!.Enable = false;
+            DrawFrame();
+            AssertBoundaryPixels(false);
+            scene.GetLayer("0")!.Enable = true;
+            DrawFrame();
+            AssertBoundaryPixels(true);
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+
+        void DrawFrame() => FrameRenderer.Render(renderer, camera, renderScene, descriptor,
+            showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+
+        (int Rebuilds, int CommandUploads, int VertexUploads) ReadCounts() =>
+            (scene.SpatialIndex!.OrderedCommandRebuildCount,
+                renderScene.Resources.DrawCommandUploadCount, renderScene.Resources.VertexUploadCount);
+
+        void AssertBoundaryPixels(bool visible)
+        {
+            foreach (var pair in endpoints)
+            {
+                foreach (var point in pair)
+                {
+                    AssertPainted(point, visible);
+                    AssertPainted(point + new Vec3(40, 0, 0), false);
+                }
+                AssertPainted((pair[0] + pair[1]) * 0.5f, false);
+            }
+        }
+
+        void AssertPainted(Vec3 point, bool expected)
+        {
+            var x = (int)MathF.Floor(size * 0.5f + (point.X - camera.LocalTransform.Translation.X) / camera.OrthoScale);
+            var y = (int)MathF.Floor(size * 0.5f + (point.Y - camera.LocalTransform.Translation.Y) / camera.OrthoScale);
+            var painted = false;
+            for (var row = y - 1; row <= y + 1; row++)
+                for (var column = x - 1; column <= x + 1; column++)
+                {
+                    var pixel = ReadPixel(column, row);
+                    painted |= pixel[0] > 10 || pixel[1] > 10 || pixel[2] > 10;
+                }
+            Assert.True(painted == expected,
+                $"{style}, PDMODE {pointMode}, WCS {point}, pixel ({x}, {y}), expected painted={expected}.");
+        }
+    }
+
     [SkippableFact]
     public void UncommonPoint4AARendersCircleAndDiagonalCross()
     {

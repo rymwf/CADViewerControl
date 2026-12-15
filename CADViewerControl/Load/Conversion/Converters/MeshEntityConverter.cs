@@ -46,25 +46,45 @@ namespace CadViewer3D.Load
             GeometryWriter.AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
 
             var visibleEdges = new List<Vec3>(8);
+            List<Vec3>? visiblePoints = null;
+            // DXF group 70 masks the four source edges, including repeated corners.
             AddVisibleEdge(InvisibleEdgeFlags.First, vertices[0], vertices[1]);
             AddVisibleEdge(InvisibleEdgeFlags.Second, vertices[1], vertices[2]);
-            if (hasFourthVertex)
-            {
-                AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[3]);
-                AddVisibleEdge(InvisibleEdgeFlags.Fourth, vertices[3], vertices[0]);
-            }
-            else
-            {
-                AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[0]);
-            }
+            AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[3]);
+            AddVisibleEdge(InvisibleEdgeFlags.Fourth, vertices[3], vertices[0]);
             GeometryWriter.AddLineSegments(scene, layer, visibleEdges, face);
+
+            if (visiblePoints != null)
+            {
+                ViewerMesh? pointMesh = null;
+                foreach (var point in visiblePoints)
+                {
+                    // Visible line endpoints already cover these boundary points.
+                    if (ContainsMappedPoint(visibleEdges, point))
+                        continue;
+                    if (pointMesh == null)
+                    {
+                        pointMesh = GeometryWriter.BeginMesh(scene, layer, face, GeometryPrimitive.Points);
+                        pointMesh.RenderState.PointMarkerStyle = PointMarkerStyle.Native;
+                    }
+                    scene.Vertices.Add(new ViewerVertex(point));
+                    pointMesh.vertexCount++;
+                }
+            }
 
             return true;
 
             void AddVisibleEdge(InvisibleEdgeFlags edgeFlag, Vec3 start, Vec3 end)
             {
-                if (face.Flags.HasFlag(edgeFlag) || (end - start).LengthSquared <= 1e-12f)
+                if (face.Flags.HasFlag(edgeFlag))
                     return;
+                if (SameMappedPoint(start, end))
+                {
+                    visiblePoints ??= new List<Vec3>(4);
+                    if (!ContainsMappedPoint(visiblePoints, start))
+                        visiblePoints.Add(start);
+                    return;
+                }
 
                 for (var index = 0; index < visibleEdges.Count; index += 2)
                 {
@@ -79,6 +99,14 @@ namespace CadViewer3D.Load
 
                 visibleEdges.Add(start);
                 visibleEdges.Add(end);
+            }
+
+            static bool ContainsMappedPoint(List<Vec3> points, Vec3 candidate)
+            {
+                foreach (var point in points)
+                    if (SameMappedPoint(point, candidate))
+                        return true;
+                return false;
             }
 
             static bool SameMappedPoint(Vec3 left, Vec3 right) =>
