@@ -39,14 +39,20 @@ namespace CadViewer3D.Load
                 return true;
 
             var contours = new List<List<PointF>>();
-            var hasOutermostLoops = hatch.Paths.Any(path => path.Flags.HasFlag(BoundaryPathFlags.Outermost));
+            var textBoxContours = new List<List<PointF>>();
+            var hasOutermostLoops = hatch.Paths.Any(path =>
+                !path.Flags.HasFlag(BoundaryPathFlags.Textbox) &&
+                path.Flags.HasFlag(BoundaryPathFlags.Outermost));
             foreach (var boundary in hatch.Paths)
             {
-                // Textbox paths describe the associated text extent, not additional hatch fill.
-                if (boundary.Flags.HasFlag(BoundaryPathFlags.Textbox))
+                var isAssociatedTextBox = boundary.Flags.HasFlag(BoundaryPathFlags.Textbox) &&
+                                          boundary.Entities.Any(entity => entity is MText or TextEntity);
+                // A Textbox loop is parity geometry associated with its annotation. It cuts
+                // existing hatch fill, then creates an island when it lies inside a hatch hole.
+                if (boundary.Flags.HasFlag(BoundaryPathFlags.Textbox) && !isAssociatedTextBox)
                     continue;
                 // DXF Outermost loops bound a single filled region; deeper derived loops are not holes in that region.
-                if (hasOutermostLoops &&
+                if (!isAssociatedTextBox && hasOutermostLoops &&
                     !boundary.Flags.HasFlag(BoundaryPathFlags.External) &&
                     !boundary.Flags.HasFlag(BoundaryPathFlags.Outermost))
                     continue;
@@ -64,7 +70,12 @@ namespace CadViewer3D.Load
                 }
                 RemoveAdjacentDuplicates(points);
                 if (points.Count >= 3)
-                    contours.Add(points.Select(p => new PointF((float)p.X, (float)p.Y)).ToList());
+                {
+                    var contour = points.Select(p => new PointF((float)p.X, (float)p.Y)).ToList();
+                    contours.Add(contour);
+                    if (isAssociatedTextBox)
+                        textBoxContours.Add(contour);
+                }
             }
 
             if (contours.Count == 0)
@@ -109,7 +120,10 @@ namespace CadViewer3D.Load
                 {
                     // Outer fills only the first region inside each external contour. Keep its
                     // immediate island boundary, but discard any deeper nested boundaries.
-                    solidContours = SelectOutermostAreaContours(contours);
+                    // Associated text boxes remain parity loops over the selected hatch region.
+                    solidContours = SelectOutermostAreaContours(
+                        contours.Where(contour => !textBoxContours.Contains(contour)).ToArray());
+                    solidContours.AddRange(textBoxContours);
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 }
                 else if (hatch.Style == HatchStyleType.Ignore)
@@ -140,7 +154,7 @@ namespace CadViewer3D.Load
             {
                 var definitions = HatchConversion.ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
-                var lineCount = AddHatchPatternLines(scene, layer, hatch, contours, definitions, out var truncated, out var unsupported);
+                AddHatchPatternLines(scene, layer, hatch, contours, definitions, out var truncated, out var unsupported);
 
                 var reasons = new List<string>();
                 if (definitionIssue != null)
@@ -149,8 +163,6 @@ namespace CadViewer3D.Load
                     reasons.Add("some line definitions could not be interpreted");
                 if (truncated)
                     reasons.Add($"generation reached the {MaxHatchPatternSegments}-segment limit");
-                if (lineCount == 0)
-                    reasons.Add("no pattern geometry was generated");
                 if (reasons.Count > 0)
                 {
                     var patternName = string.IsNullOrWhiteSpace(hatch.Pattern?.Name) ? "(unnamed)" : hatch.Pattern.Name;
@@ -161,7 +173,7 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static int AddHatchPatternLines(
+        private static void AddHatchPatternLines(
             SceneGraph scene,
             ViewerLayer layer,
             Hatch hatch,
@@ -173,20 +185,20 @@ namespace CadViewer3D.Load
             truncated = false;
             unsupported = false;
             if (definitions.Count == 0)
-                return 0;
+                return;
 
             var patternOrigin = GetHatchPatternOrigin(hatch);
             if (!double.IsFinite(patternOrigin.X) || !double.IsFinite(patternOrigin.Y))
             {
                 unsupported = true;
-                return 0;
+                return;
             }
 
             if (!double.IsFinite(hatch.PatternScale) || Math.Abs(hatch.PatternScale) <= Epsilon ||
                 !double.IsFinite(hatch.PatternAngle))
             {
                 unsupported = true;
-                return 0;
+                return;
             }
 
             var minX = contours.SelectMany(c => c).Min(p => p.X);
@@ -365,7 +377,6 @@ namespace CadViewer3D.Load
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             }
 
-            return count;
         }
 
         private static XY GetHatchPatternOrigin(Hatch hatch)
@@ -509,12 +520,52 @@ namespace CadViewer3D.Load
                 var middle = new PointF(
                     (float)(origin.X + middleT * direction.X),
                     (float)(origin.Y + middleT * direction.Y));
-                if (!IsInsideContours(middle, contours, style))
+                if (IsOnContourBoundary(middle, contours) || !IsInsideContours(middle, contours, style))
                     continue;
                 yield return (
                     new PointF((float)(origin.X + startT * direction.X), (float)(origin.Y + startT * direction.Y)),
                     new PointF((float)(origin.X + endT * direction.X), (float)(origin.Y + endT * direction.Y)));
             }
+        }
+
+        private static bool IsOnContourBoundary(PointF point, IReadOnlyList<List<PointF>> contours)
+        {
+            // The intersection math stores contours and pattern points in PointF. Treat one
+            // representable float step at the current coordinate as the boundary tolerance.
+            static double FloatStep(float value)
+            {
+                var magnitude = MathF.Abs(value);
+                return MathF.BitIncrement(magnitude) - magnitude;
+            }
+
+            var tolerance = Math.Max(Epsilon, Math.Max(FloatStep(point.X), FloatStep(point.Y)) * 1.5);
+            foreach (var contour in contours)
+            {
+                for (var index = 0; index < contour.Count; index++)
+                {
+                    var start = contour[index];
+                    var end = contour[(index + 1) % contour.Count];
+                    var edgeX = (double)end.X - start.X;
+                    var edgeY = (double)end.Y - start.Y;
+                    var relativeX = (double)point.X - start.X;
+                    var relativeY = (double)point.Y - start.Y;
+                    var edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
+                    if (edgeLengthSquared <= tolerance * tolerance)
+                        continue;
+
+                    var edgeLength = Math.Sqrt(edgeLengthSquared);
+                    var projection = (relativeX * edgeX + relativeY * edgeY) / edgeLengthSquared;
+                    var parameterTolerance = tolerance / edgeLength;
+                    if (projection < -parameterTolerance || projection > 1 + parameterTolerance)
+                        continue;
+
+                    var cross = relativeX * edgeY - relativeY * edgeX;
+                    if (Math.Abs(cross) <= tolerance * edgeLength)
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours, HatchStyleType style)

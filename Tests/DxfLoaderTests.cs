@@ -913,6 +913,37 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void PaperSpaceByBlockEntityWithoutAnInsertUsesDefaultAciColor()
+    {
+        var path = Save(document =>
+        {
+            var layer = document.Layers["0"];
+            layer.Color = Color.Red;
+            document.PaperSpace.Entities.Add(new Circle(new XYZ(10, 20, 0), 3)
+            {
+                Color = Color.ByBlock,
+                Layer = layer
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var layout = Assert.Single(outcome.Layouts!);
+            var mesh = Assert.Single(layout.PaperScene.Layers.SelectMany(layer => layer.Drawables));
+
+            Assert.Equal(0xFFFFFFFFu,
+                layout.PaperScene.InstanceAttributes[(int)mesh.firstInstance].Color);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PaperLayoutLoadsPaperEntitiesAndActiveModelViewportsSeparately()
     {
         var path = Save(document =>
@@ -4964,8 +4995,60 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [SkippableTheory]
+    [InlineData("hatch_text_box_in_fill.dxf", 150f, 140f, false)]
+    [InlineData("hatch_text_box_in_fill.dxf", 200f, 140f, true)]
+    [InlineData("hatch_text_box_in_hole.dxf", 250f, 140f, true)]
+    [InlineData("hatch_text_box_in_hole.dxf", 260f, 170f, false)]
+    [InlineData("hatch_text_box_overlapping_fill_and_hole.dxf", 200f, 140f, false)]
+    [InlineData("hatch_text_box_overlapping_fill_and_hole.dxf", 220f, 140f, true)]
+    public void AssociatedHatchTextBoxPathsMatchAutoCadFillAcrossFilledAndHoleRegions(
+        string fileName,
+        float x,
+        float y,
+        bool expectedFilled)
+    {
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, fileName);
+        var source = DxfReader.Read(path)!;
+        var hatch = Assert.Single(source.Entities.OfType<ACadSharp.Entities.Hatch>());
+        var textBox = Assert.Single(hatch.Paths,
+            boundary => boundary.Flags.HasFlag(BoundaryPathFlags.Textbox));
+        Assert.Contains(textBox.Entities, entity => entity.ObjectName == "MTEXT");
+        var hatchHandle = hatch.Handle.ToString("X");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+            var hatchMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
+                               mesh.EntityRanges.Any(range => range.Entity.Handle == hatchHandle))
+                .ToArray();
+            Assert.NotEmpty(hatchMeshes);
+
+            var coveredByHatch = hatchMeshes.SelectMany(mesh => mesh.EntityRanges
+                    .Where(range => range.Entity.Handle == hatchHandle)
+                    .SelectMany(range => Enumerable.Range(0, (int)range.VertexCount / 3)
+                        .Select(triangle => mesh.vertexOffset + (int)range.FirstVertex + triangle * 3)))
+                .Any(first => PointInTriangle(
+                    new Vec2(x, y),
+                    scene.Vertices[first].Position,
+                    scene.Vertices[first + 1].Position,
+                    scene.Vertices[first + 2].Position));
+
+            Assert.Equal(expectedFilled, coveredByHatch);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Fact]
-    public void HatchTextboxInsideAnExistingHoleDoesNotRefillTheHole()
+    public void UnlinkedOutermostTextboxPathDoesNotAlterAnExistingHatchHole()
     {
         static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
         {
@@ -5015,7 +5098,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void OutermostHatchTextboxDoesNotRefillAnExistingHole()
+    public void UnlinkedTextboxPathDoesNotRefillAnExistingHatchHole()
     {
         static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
         {
@@ -5057,7 +5140,7 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void OutermostTextboxOverlappingHatchFillDoesNotCutOutTheFill()
+    public void UnlinkedTextboxPathDoesNotCutOutExistingHatchFill()
     {
         static HatchBoundaryPath Path(Polyline2D boundary, HatchBoundaryPathTypeFlags type)
         {
@@ -5155,6 +5238,81 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void PatternHatchDoesNotDrawSegmentsCoincidentWithItsBoundary()
+    {
+        var boundary = Rectangle(0, 0, 10, 10);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new XY(0, 0),
+            Delta = new XY(0, 5)
+        };
+        var hatch = new Hatch(
+            new HatchPattern("BOUNDARY_COINCIDENT_TEST", [line]),
+            [new HatchBoundaryPath(new EntityObject[] { boundary })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            Assert.Empty(outcome.Result.Issues);
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables));
+            Assert.Equal(GeometryPrimitive.Lines, mesh.primitiveType);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(new[] { new Vec3(0, 5, 0), new Vec3(10, 5, 0) }, vertices);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PatternHatchKeepsInteriorLinesNearBoundariesAtLargeCoordinates()
+    {
+        const double offset = 1_000_000;
+        var boundary = new DxfTestPolyline2D(
+            new[]
+            {
+                new XY(offset, offset),
+                new XY(offset + 10, offset),
+                new XY(offset + 10, offset + 10),
+                new XY(offset, offset + 10)
+            },
+            true);
+        var line = new HatchPatternLineDefinition
+        {
+            Angle = 0,
+            Origin = new XY(0, offset + 0.125),
+            Delta = new XY(0, 5)
+        };
+        var hatch = new Hatch(
+            new HatchPattern("LARGE_COORDINATE_BOUNDARY_TEST", [line]),
+            [new HatchBoundaryPath(new EntityObject[] { boundary })],
+            false);
+        var outcome = LoadHatch(hatch, out var path);
+
+        try
+        {
+            var mesh = Assert.Single(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables));
+            Assert.Equal(4u, mesh.vertexCount);
+            var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position).ToArray();
+            Assert.Equal(new Vec3((float)offset, (float)(offset + 0.125), 0), vertices[0]);
+            Assert.Equal(new Vec3((float)(offset + 10), (float)(offset + 0.125), 0), vertices[1]);
+            Assert.Equal(new Vec3((float)offset, (float)(offset + 5.125), 0), vertices[2]);
+            Assert.Equal(new Vec3((float)(offset + 10), (float)(offset + 5.125), 0), vertices[3]);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PatternHatchWithNoVisibleLinesDoesNotDrawItsBoundary()
     {
         var line = new HatchPatternLineDefinition
@@ -5177,8 +5335,7 @@ public sealed class DxfLoaderTests
         {
             Assert.NotNull(outcome.Scene);
             Assert.Equal(1, outcome.Result.LoadedEntityCount);
-            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
-            Assert.Contains("no pattern geometry was generated", issue.Message);
+            Assert.Empty(outcome.Result.Issues);
             Assert.Empty(outcome.Scene!.Vertices);
             Assert.Empty(outcome.Scene.Layers.SelectMany(layer => layer.Drawables));
         }

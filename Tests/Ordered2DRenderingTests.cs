@@ -1124,6 +1124,95 @@ public sealed class Ordered2DRenderingTests
     }
 
     [SkippableFact]
+    public void ModelSpaceByBlockCirclesRenderWithAutoCadDefaultColorWhileByLayerColorsStayInherited()
+    {
+        TestAssets.SkipUnlessAvailable();
+        const int width = 1864;
+        const int height = 853;
+        const double viewCenterX = 107.501362671024;
+        const double viewCenterY = 94.3906012718911;
+        const double viewHeight = 79.04218979541;
+        var scale = (float)(viewHeight / height);
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "colors.dxf");
+        var source = DxfReader.Read(path)!;
+        var entities = source.Entities.OfType<Circle>()
+            .Where(circle => circle.Handle.ToString("X") is "28F" or "347" or "219" or "343")
+            .ToDictionary(circle => circle.Handle.ToString("X"));
+        Assert.Equal(4, entities.Count);
+
+        using var gl = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        var outcome = DXFLoader.Load(path);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = width,
+            Height = height,
+            IsOrtho = true,
+            OrthoScale = scale
+        };
+        camera.LocalTransform.Translation = new Vector3((float)viewCenterX, (float)viewCenterY, 1000f);
+
+        try
+        {
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Viewport(0, 0, width, height);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthFunc(DepthFunction.Lequal);
+            GL.DepthMask(true);
+            GL.Enable(EnableCap.Blend);
+            GL.BlendFuncSeparate(
+                BlendingFactorSrc.SrcAlpha,
+                BlendingFactorDest.OneMinusSrcAlpha,
+                BlendingFactorSrc.One,
+                BlendingFactorDest.OneMinusSrcAlpha);
+
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: false,
+                ViewportBackground.DefaultColor);
+
+            AssertCircleColor("28F", IsDefaultWhite, "BYBLOCK on the BLUE layer must use default ACI 7.");
+            AssertCircleColor("347", IsDefaultWhite, "BYBLOCK on the RED layer must use default ACI 7.");
+            AssertCircleColor("219", IsBlue, "BYLAYER on the BLUE layer must remain blue.");
+            AssertCircleColor("343", IsRed, "BYLAYER on the RED layer must remain red.");
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            outcome.Scene?.Dispose();
+        }
+
+        void AssertCircleColor(string handle, Func<byte[], bool> matches, string message)
+        {
+            var entity = entities[handle];
+            var centerX = width * 0.5f + ((float)entity.Center.X - (float)viewCenterX) / scale;
+            var centerY = height * 0.5f + ((float)entity.Center.Y - (float)viewCenterY) / scale;
+            var sampleX = (int)MathF.Round(centerX + (float)entity.Radius / scale);
+            var sampleY = (int)MathF.Round(centerY);
+            var pixels = new List<byte[]>();
+            for (var y = sampleY - 3; y <= sampleY + 3; y++)
+                for (var x = sampleX - 3; x <= sampleX + 3; x++)
+                    pixels.Add(ReadPixel(x, y));
+
+            Assert.True(pixels.Any(matches), $"{message} No nearby viewport pixel matched.");
+            Assert.True(matches(pixels.MaxBy(pixel => pixel.Sum(value => (int)value))!), message);
+        }
+
+        static bool IsDefaultWhite(byte[] pixel) => pixel[0] > 220 && pixel[1] > 220 && pixel[2] > 220;
+        static bool IsBlue(byte[] pixel) => pixel[2] > pixel[0] + 100 && pixel[2] > pixel[1] + 80;
+        static bool IsRed(byte[] pixel) => pixel[0] > pixel[1] + 100 && pixel[0] > pixel[2] + 100;
+    }
+
+    [SkippableFact]
     public void UncommonPoint4AARendersCircleAndDiagonalCross()
     {
         TestAssets.SkipUnlessAvailable();

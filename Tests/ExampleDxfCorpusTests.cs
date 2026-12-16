@@ -72,7 +72,7 @@ public sealed class ExampleDxfCorpusTests
             ["text_oblique_rotate.dxf"] = new(DxfLoadStatus.Success, 317, 0, 0),
             ["text_stacked_shx_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
             ["text_stacked_true_type_font.dxf"] = new(DxfLoadStatus.Success, 439, 0, 0),
-            ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.PartialSuccess, 24, 0, 7),
+            ["transform_hatch_pattern.dxf"] = new(DxfLoadStatus.Success, 24, 0, 0),
             ["uncommon.dxf"] = new(DxfLoadStatus.PartialSuccess, 80, 2, 3),
             ["valid_lineweights.dxf"] = new(DxfLoadStatus.Success, 50, 0, 0),
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
@@ -239,6 +239,56 @@ public sealed class ExampleDxfCorpusTests
                 candidate => candidate.EntityRanges.Any(range => range.Entity.Handle == "509"));
 
             Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)mesh.firstInstance].Color);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public void ModelSpaceByBlockColorsUseAutoCadDefaultColorWithoutAnInsert()
+    {
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "colors.dxf");
+        var source = DxfReader.Read(path)!;
+        foreach (var (handle, expectedLayer, expectedByBlock) in new[]
+                 {
+                     ("28F", "BLUE", true),
+                     ("347", "RED", true),
+                     ("219", "BLUE", false),
+                     ("343", "RED", false)
+                 })
+        {
+            var sourceCircle = source.Entities.OfType<Circle>()
+                .Single(entity => entity.Handle.ToString("X") == handle);
+            Assert.Equal(expectedByBlock, sourceCircle.Color.IsByBlock);
+            Assert.Equal(expectedLayer, sourceCircle.Layer.Name);
+            Assert.Equal(ACadSharp.Tables.BlockRecord.ModelSpaceName,
+                Assert.IsType<ACadSharp.Tables.BlockRecord>(sourceCircle.Owner).Name);
+        }
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var scene = Assert.IsType<CadViewer3D.Scene.Scene>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+
+            foreach (var (handle, expectedColor) in new[]
+                     {
+                         ("28F", 0xFFFFFFFFu),
+                         ("347", 0xFFFFFFFFu),
+                         ("219", 0xFFFF0000u),
+                         ("343", 0xFF0000FFu)
+                     })
+            {
+                var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == handle))
+                    .ToArray();
+                Assert.NotEmpty(meshes);
+                Assert.All(meshes, mesh =>
+                    Assert.Equal(expectedColor, scene.InstanceAttributes[(int)mesh.firstInstance].Color));
+            }
         }
         finally
         {
@@ -1522,6 +1572,116 @@ public sealed class ExampleDxfCorpusTests
         finally
         {
             outcome.Scene?.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public void TransformHatchPatternExamplesGenerateTheirEmbeddedPatternLines()
+    {
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "transform_hatch_pattern.dxf");
+        var source = DxfReader.Read(path)!;
+        // Counts were measured by AutoCAD 2026 Hatch.Explode() on an isolated copy.
+        // The first seven hatch boundaries are smaller than their scaled pattern spacing,
+        // so AutoCAD produces no line geometry for them.
+        var expectedPatterns = new Dictionary<string, (string Name, int ExplodedLineCount)>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["62"] = ("AR-B816C", 0),
+            ["64"] = ("AR-B88", 0),
+            ["6C"] = ("AR-HBONE", 0),
+            ["6E"] = ("AR-PARQ1", 0),
+            ["72"] = ("AR-RSHKE", 0),
+            ["78"] = ("BLOCKS", 0),
+            ["90"] = ("BRICK_STRBOND", 0),
+            ["1D6"] = ("ACAD_ISO10W100", 35),
+            ["1D8"] = ("ANGLE", 18),
+            ["1DA"] = ("ANSI33", 69)
+        };
+        var autoCadAnchorSegments = new Dictionary<string, double[][]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["1D6"] =
+            [
+                [129.35511776651532, 67.15544456622771, 0, 134.33476383827573, 70.03044456622766, 0],
+                [152.66008138558124, 63.290063509461035, 0, 154.17562584220406, 64.16506350946106, 0]
+            ],
+            ["1D8"] =
+            [
+                [93.66170471066064, 44.49824947451023, 0, 98.0611137618856, 47.03824947451023, 0],
+                [105.76007960152928, 51.483249474510465, 0, 103.62257960152917, 55.18550807568916, 0]
+            ],
+            ["1DA"] =
+            [
+                [111.26160407465761, 54.49432956796824, 0, 112.87873739097813, 60.529553267088716, 0],
+                [134.9659663504659, 50.955779000862854, 0, 135.37684158456614, 52.48918625009675, 0]
+            ]
+        };
+        foreach (var (handle, expected) in expectedPatterns)
+        {
+            var hatch = Assert.Single(source.Entities.OfType<ACadSharp.Entities.Hatch>(),
+                entity => entity.Handle.ToString("X") == handle);
+            Assert.Equal(expected.Name, hatch.Pattern.Name);
+            Assert.NotEmpty(hatch.Pattern.Lines);
+        }
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.NotEqual(DxfLoadStatus.Failed, outcome.Result.Status);
+            foreach (var (handle, expected) in expectedPatterns)
+            {
+                var geometryRanges = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => range.Entity.Handle == handle)
+                        .Select(range => (Mesh: mesh, Range: range)))
+                    .ToArray();
+                var actualLineCount = (int)(geometryRanges.Sum(item => item.Range.VertexCount) / 2);
+                Assert.Equal(expected.ExplodedLineCount, actualLineCount);
+                Assert.All(geometryRanges, item => Assert.True(item.Range.VertexCount >= 2 && item.Range.VertexCount % 2 == 0));
+                if (autoCadAnchorSegments.TryGetValue(handle, out var expectedSegments))
+                {
+                    foreach (var expectedSegment in expectedSegments)
+                    {
+                        Assert.Contains(geometryRanges, item => Enumerable.Range(0, (int)item.Range.VertexCount / 2)
+                            .Any(segmentIndex =>
+                            {
+                                var first = scene.Vertices[(int)(item.Mesh.vertexOffset + item.Range.FirstVertex + (uint)(segmentIndex * 2))].Position;
+                                var second = scene.Vertices[(int)(item.Mesh.vertexOffset + item.Range.FirstVertex + (uint)(segmentIndex * 2 + 1))].Position;
+                                return MatchesSegment(first, second, expectedSegment);
+                            }));
+                    }
+                }
+            }
+
+            Assert.DoesNotContain(outcome.Result.Issues, issue => expectedPatterns.ContainsKey(issue.EntityHandle ?? string.Empty));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+
+        static bool MatchesSegment(Vec3 start, Vec3 end, IReadOnlyList<double> expected)
+        {
+            const double tolerance = 0.001;
+            static bool Matches(
+                Vec3 start,
+                Vec3 end,
+                IReadOnlyList<double> expected,
+                int startOffset,
+                int endOffset,
+                double tolerance)
+            {
+                return Math.Abs(start.X - expected[startOffset]) <= tolerance &&
+                       Math.Abs(start.Y - expected[startOffset + 1]) <= tolerance &&
+                       Math.Abs(start.Z - expected[startOffset + 2]) <= tolerance &&
+                       Math.Abs(end.X - expected[endOffset]) <= tolerance &&
+                       Math.Abs(end.Y - expected[endOffset + 1]) <= tolerance &&
+                       Math.Abs(end.Z - expected[endOffset + 2]) <= tolerance;
+            }
+
+            return Matches(start, end, expected, 0, 3, tolerance) ||
+                   Matches(start, end, expected, 3, 0, tolerance);
         }
     }
 

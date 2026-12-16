@@ -25,11 +25,10 @@ namespace CadViewer3D.Load
         internal static uint GetEntityColor(Entity entity)
         {
             var color = entity.Color;
-            if (color.IsByBlock && entity.Owner is ACadSharp.Tables.BlockRecord owner &&
-                owner.Name.Equals(ACadSharp.Tables.BlockRecord.ModelSpaceName, StringComparison.OrdinalIgnoreCase))
+            if (color.IsByBlock && entity.Owner is ACadSharp.Tables.BlockRecord owner && owner.Layout != null)
             {
-                // Model-space entities have no INSERT color to inherit; resolve BYBLOCK through the model-space record.
-                color = entity.GetActiveColor();
+                // A layout-root entity has no INSERT color to inherit, so AutoCAD uses default ACI 7.
+                color = ACadSharp.Color.Default;
             }
 
             return GetColor(color, entity.Layer, entity.Transparency);
