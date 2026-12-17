@@ -55,6 +55,8 @@ namespace CadViewer3D.Load
             if (!string.IsNullOrWhiteSpace(bigFont))
             {
                 var substituted = ApplySubstitution(bigFont);
+                if (string.Equals(substituted, bigFont.Trim(), StringComparison.OrdinalIgnoreCase))
+                    substituted = ResolveExtensionlessShxName(substituted);
                 if (IsShxFileName(substituted))
                 {
                     var fallback = ResolveStrokeCjkFallback();
@@ -72,6 +74,8 @@ namespace CadViewer3D.Load
             }
 
             var primary = GetSubstitutedPrimaryFontName(style?.Filename, out var requested);
+            if (string.Equals(primary, requested, StringComparison.OrdinalIgnoreCase))
+                primary = ResolveExtensionlessShxName(primary);
             return IsShxFileName(primary) || BundledStrokeFonts.Contains(primary)
                 ? ResolveStrokeCjkFallback()
                 : ResolveOutlineFamilyName(primary, FallbackCjk, requested);
@@ -85,6 +89,8 @@ namespace CadViewer3D.Load
         internal string ResolvePrimaryFontName(string? fontName)
         {
             var substituted = GetSubstitutedPrimaryFontName(fontName, out var requested);
+            if (string.Equals(substituted, requested, StringComparison.OrdinalIgnoreCase))
+                substituted = ResolveExtensionlessShxName(substituted);
 
             if (IsShxFileName(substituted))
                 return ResolveShxKey(substituted, reportMissing: !string.IsNullOrWhiteSpace(fontName) ||
@@ -100,6 +106,19 @@ namespace CadViewer3D.Load
         {
             requested = string.IsNullOrWhiteSpace(fontName) ? "simplex.shx" : fontName.Trim();
             return ApplySubstitution(requested);
+        }
+
+        private string ResolveExtensionlessShxName(string fontName)
+        {
+            if (string.IsNullOrWhiteSpace(fontName) || Path.HasExtension(fontName))
+                return fontName;
+
+            var fileName = Path.GetFileName(fontName);
+            if (string.IsNullOrWhiteSpace(fileName))
+                return fontName;
+
+            var shxFileName = $"{fileName}.shx";
+            return FindFile(shxFileName) != null ? shxFileName : fontName;
         }
 
         internal bool IsShapeFont(string? fontName) =>

@@ -133,10 +133,10 @@ viewer.FontOptions = new FontOptions(
 await viewer.LoadDxfAsync(drawingPath);
 ```
 
-- 先应用 `Substitutions`，再按图纸目录、`SearchPaths`、应用程序基目录下的 `Fonts` 顺序查找文件，不递归。`SearchPaths` 中的相对路径以图纸目录为准。使用 Demo 时，可在 `Demo.exe` 同级创建 `Fonts`，放入字体后重新打开图纸；源码目录里的字体不会自动复制到这里。
+- 先应用 `Substitutions`，再按图纸目录、`SearchPaths`、应用程序基目录下的 `Fonts` 顺序查找文件，不递归。没有扩展名的字体名会先尝试同名 `.shx` 文件，找到后按 SHX 加载；未找到时再按系统字体族解析。`SearchPaths` 中的相对路径以图纸目录为准。使用 Demo 时，可在 `Demo.exe` 同级创建 `Fonts`，放入字体后重新打开图纸；源码目录里的字体不会自动复制到这里。
 - 轮廓字体还可从系统字体查找；`.ttf`、`.otf`、`.ttc` 按完整文件名匹配，字族名按字族查找。回退仅影响显示，不改写 DXF `STYLE`。
 - 替换键按完整名称、文件名、去扩展名名称依次匹配，命中后不继续串联替换。异步加载在首次进度通知前捕获 `FontOptions`；在回调中替换配置只影响后续加载。
-- 明确指定的轮廓字体文件或替换目标未找到时报告 `MissingExternalResource`；文件无法加载或系统中存在多个同名文件时报告 `StyleDegraded`。诊断会注明采用的字体。无法识别的无扩展名旧式名称仍保留原回退行为，不视为缺失的轮廓文件。
+- 明确指定的轮廓字体文件或替换目标未找到时报告 `MissingExternalResource`；文件无法加载或系统中存在多个同名文件时报告 `StyleDegraded`。诊断会注明采用的字体。没有匹配 SHX 文件的无扩展名旧式名称仍保留原回退行为，不视为缺失的轮廓文件。
 - 文本 SHX 支持 AutoCAD-86 **unifont**。找到可读取的原 SHX 时优先使用其字形。显式声明的 SHX（含 `simplex.shx`）缺失时报告 `MissingExternalResource`；文件存在但不可读取或格式不支持时报告 `StyleDegraded`。未声明字体时可静默回退。
 - 原 SHX 缺失或无法读取时，以 **Relief SingleLine**（拉丁）作为主字体。主字体未覆盖的中文默认回退到 **Hei Stroke**；没有可用的单线字形时使用轮廓字体。可显式指定 `fallbackCjkFontFamily`，让中文走轮廓回退。Bigfont SHX 组合仍不支持，可通过 `Substitutions` 映射到轮廓字体族。
 - 替代字体的字宽、字形和换行可能与原 SHX 不同，竖排依据替代字体度量近似，未做 AutoCAD 显示对照。

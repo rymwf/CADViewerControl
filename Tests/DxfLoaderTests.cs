@@ -3200,6 +3200,56 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void ExtensionlessStyleNamePrefersMatchingShxFileFromSearchPath()
+    {
+        var fontDir = Path.Combine(Path.GetTempPath(), "CADViewerExtensionlessShx_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(fontDir);
+        File.WriteAllBytes(Path.Combine(fontDir, "searchpath.shx"), StrokeFontTests.MakeUnifont('X'));
+
+        var style = new DxfTestTextStyle("ExtensionlessSearchPathShx", "searchpath");
+        var drawingPath = Save(document =>
+        {
+            document.TextStyles.Add(style);
+            document.Entities.Add(new Text("X", new XY(0, 0), 10) { Style = style });
+        });
+
+        try
+        {
+            using var catalog = new FontCatalog(Path.GetDirectoryName(drawingPath)!, new FontOptions(searchPaths: [fontDir]), []);
+            Assert.Equal("searchpath.shx", catalog.GetFontName(style));
+            Assert.True(catalog.IsShapeFont("searchpath.shx"));
+            Assert.Equal(BundledStrokeFonts.Cjk, catalog.GetCjkFontName(style));
+
+            using var substitutedCatalog = new FontCatalog(
+                Path.GetDirectoryName(drawingPath)!,
+                new FontOptions(
+                    searchPaths: [fontDir],
+                    substitutions: new Dictionary<string, string> { ["searchpath"] = BundledStrokeFonts.Latin }),
+                []);
+            Assert.Equal(BundledStrokeFonts.Latin, substitutedCatalog.GetFontName(style));
+
+            var outcome = DXFLoader.Load(drawingPath, fontOptions: new FontOptions(searchPaths: [fontDir]));
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                Assert.Empty(outcome.Result.Issues);
+                Assert.Equal(new Vec3[] { new(0, 0, 0), new(8, 10, 0), new(0, 10, 0), new(8, 0, 0) },
+                    outcome.Scene!.Vertices.Select(vertex => vertex.Position));
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(drawingPath);
+            Directory.Delete(fontDir, recursive: true);
+        }
+    }
+
     [SkippableFact]
     public void MixedOutlineTextUsesThePrimaryAndAsianFontRuns()
     {
