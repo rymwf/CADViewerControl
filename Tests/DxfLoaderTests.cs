@@ -7944,6 +7944,55 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void DxfLineweightDisplaySettingFollowsTheDrawingHeader()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "columns_R2018.dxf");
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.NotNull(outcome.Scene);
+            Assert.False(outcome.Scene!.DisplayLineWeight);
+            Assert.All(outcome.Layouts!, layout =>
+            {
+                Assert.False(layout.PaperScene.DisplayLineWeight);
+                Assert.False(layout.ViewportBorderScene.DisplayLineWeight);
+            });
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DxfLineweightDisplaySettingPropagatesToPaperLayoutScenes(bool displayLineWeight)
+    {
+        var path = Save(document =>
+        {
+            document.Header.DisplayLineWeight = displayLineWeight;
+            document.PaperSpace.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var layout = Assert.Single(outcome.Layouts!);
+            Assert.Equal(displayLineWeight, outcome.Scene!.DisplayLineWeight);
+            Assert.Equal(displayLineWeight, layout.PaperScene.DisplayLineWeight);
+            Assert.Equal(displayLineWeight, layout.ViewportBorderScene.DisplayLineWeight);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void CameraUniformAppendsViewportHeightAfterTheGridPrefix()
     {
         Assert.Equal(128, Marshal.OffsetOf<UBOCameraData>(nameof(UBOCameraData.eyePos)).ToInt32());

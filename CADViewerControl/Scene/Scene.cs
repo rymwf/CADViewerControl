@@ -27,6 +27,9 @@ namespace CadViewer3D.Scene
         /// <summary>DXF $FILLMODE value controlling filled 2D entities while loading.</summary>
         internal bool FillMode { get; set; } = true;
 
+        /// <summary>DXF $LWDISPLAY state used by the viewport renderer.</summary>
+        internal bool DisplayLineWeight { get; set; } = true;
+
         internal float CompassArrowTipDistance { get; private set; }
 
         /// <summary>DXF $LTSCALE global linetype scale applied with each entity's LineTypeScale.</summary>

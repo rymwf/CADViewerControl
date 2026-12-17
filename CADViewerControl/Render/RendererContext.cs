@@ -190,7 +190,10 @@ namespace CadViewer3D.Render
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
             var submitted = 0;
-            var widenLines = AllowWideLines(pipelines.ActiveDescriptor, renderScene.LastOrderedCommandCount);
+            var widenLines = AllowWideLines(
+                pipelines.ActiveDescriptor,
+                renderScene.LastOrderedCommandCount,
+                renderScene.Data.DisplayLineWeight);
 
             foreach (var batch in batches)
             {
@@ -262,7 +265,10 @@ namespace CadViewer3D.Render
             var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
             GraphicsPipeline? boundPipeline = null;
             var submitted = 0;
-            var widenLines = AllowWideLines(pipelines.ActiveDescriptor, renderScene.LastOrderedCommandCount);
+            var widenLines = AllowWideLines(
+                pipelines.ActiveDescriptor,
+                renderScene.LastOrderedCommandCount,
+                renderScene.Data.DisplayLineWeight);
 
             for (var batchIndex = start; batchIndex < end; batchIndex++)
             {
@@ -319,8 +325,12 @@ namespace CadViewer3D.Render
             scene.RecordSubmittedBatchCount(submitted);
         }
 
-        private static bool AllowWideLines(VisualStyleDescriptor? descriptor, int orderedCommandCount) =>
+        private static bool AllowWideLines(
+            VisualStyleDescriptor? descriptor,
+            int orderedCommandCount,
+            bool displayLineWeight) =>
             descriptor?.ShowLineweightAndLinetype == true &&
+            displayLineWeight &&
             orderedCommandCount <= WideLineCommandBudget;
 
         private static bool IsMaterialBatch(DrawBatchKey key, VisualStyleDescriptor? descriptor) =>

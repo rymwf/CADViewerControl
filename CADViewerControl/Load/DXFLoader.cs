@@ -95,6 +95,7 @@ namespace CadViewer3D.Load
                 var pointDisplaySize = document.Header.PointDisplaySize;
                 scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
                 scene.FillMode = document.Header.FillMode;
+                scene.DisplayLineWeight = document.Header.DisplayLineWeight;
                 ConfigureSceneLighting(scene, document, file, issues);
                 // ACadSharp maps DXF $LTSCALE onto CadHeader.LineTypeScale.
                 var globalLineTypeScale = document.Header.LineTypeScale;
@@ -406,7 +407,10 @@ namespace CadViewer3D.Load
 
                 var paperScene = CreateLayoutScene(document, modelScene);
                 pendingPaperScene = paperScene;
-                var borderScene = new SceneGraph();
+                var borderScene = new SceneGraph
+                {
+                    DisplayLineWeight = paperScene.DisplayLineWeight
+                };
                 pendingBorderScene = borderScene;
                 var layoutIssues = new List<DxfLoadIssue>();
                 var context = new LoadContext(
@@ -545,6 +549,7 @@ namespace CadViewer3D.Load
                 PointDisplayMode = document.Header.PointDisplayMode,
                 PointDisplaySize = modelScene.PointDisplaySize,
                 FillMode = document.Header.FillMode,
+                DisplayLineWeight = modelScene.DisplayLineWeight,
                 GlobalLineTypeScale = modelScene.GlobalLineTypeScale
             };
             scene.Lighting.DefaultLightingEnabled = modelScene.Lighting.DefaultLightingEnabled;

@@ -926,6 +926,70 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [SkippableFact]
+    public void DrawingLineweightDisplaySettingControlsWideLineRendering()
+    {
+        TestAssets.SkipUnlessAvailable();
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        using var renderer = new RendererContext();
+        var scene = new Scene { DisplayLineWeight = false };
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddLine(scene, layer, "lineweight-toggle", -16, 0, 16, 0, 0, 0xFFFFFFFF, new EntityDrawOrderKey(0), lineWidth: 8f);
+        scene.BuildSpatialIndex();
+        var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera
+        {
+            Width = 64,
+            Height = 64,
+            IsOrtho = true,
+            OrthoScale = 1f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0, 0, 10);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            var background = System.Windows.Media.Color.FromRgb(0, 0, 0);
+            var descriptor = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
+            FrameRenderer.Render(renderer, camera, renderScene, descriptor, showGrid: false, background);
+            var hairlinePixelCount = CountWhitePixelsVertically(32);
+
+            scene.DisplayLineWeight = true;
+            FrameRenderer.Render(renderer, camera, renderScene, descriptor, showGrid: false, background);
+            var weightedPixelCount = CountWhitePixelsVertically(32);
+
+            Assert.InRange(hairlinePixelCount, 1, 2);
+            Assert.InRange(weightedPixelCount, 6, 10);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            renderScene.Dispose();
+            scene.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+
+        int CountWhitePixelsVertically(int x)
+        {
+            var count = 0;
+            for (var y = 24; y <= 40; y++)
+            {
+                var pixel = ReadPixel(x, y);
+                if (pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200)
+                    count++;
+            }
+            return count;
+        }
+    }
+
     [SkippableTheory]
     [InlineData(VisualStyle.TwoDWireframe, 0f, 0.125f, 40)]
     [InlineData(VisualStyle.Wireframe, 0f, 0.125f, 40)]
@@ -1517,7 +1581,8 @@ public sealed class Ordered2DRenderingTests
         float endY,
         float z,
         uint color,
-        EntityDrawOrderKey drawOrderKey)
+        EntityDrawOrderKey drawOrderKey,
+        float lineWidth = 1f)
     {
         var entityId = scene.RegisterSceneEntity(handle, "LINE");
         Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
@@ -1533,7 +1598,12 @@ public sealed class Ordered2DRenderingTests
         scene.Vertices.Add(new ViewerVertex(new Vec3(startX, startY, z), Vec3.UnitZ));
         scene.Vertices.Add(new ViewerVertex(new Vec3(endX, endY, z), Vec3.UnitZ));
         geometry.vertexCount = 2;
-        scene.InstanceAttributes.Add(new InstanceAttribute { Color = color, primitiveType = (int)GeometryPrimitive.Lines });
+        scene.InstanceAttributes.Add(new InstanceAttribute
+        {
+            Color = color,
+            LineWidth = lineWidth,
+            primitiveType = (int)GeometryPrimitive.Lines
+        });
         geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 2, 0, 0, drawOrderKey: drawOrderKey, isPlanar2D: true));
         layer.Drawables.Add(geometry);
     }
