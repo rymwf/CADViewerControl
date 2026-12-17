@@ -185,7 +185,7 @@ namespace CadViewer3D.Load
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
             var position = DxfCoordinateMap.AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
             return TextPathGeometry.AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
-                StyleResolver.GetColor(text.Color, text.Layer, text.Transparency), text.Style, fonts,
+                StyleResolver.GetEntityColor(text), text.Style, fonts,
                 mirrorX: mirrorX,
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
@@ -292,7 +292,7 @@ namespace CadViewer3D.Load
             // The column still has to lean: a lower character's origin moves by its column y.
             var obliqueAngle = Common.Rad2Deg(text.ObliqueAngle);
             var obliqueShear = Math.Tan(Common.Deg2Rad(obliqueAngle));
-            var color = StyleResolver.GetColor(text.Color, text.Layer, text.Transparency);
+            var color = StyleResolver.GetEntityColor(text);
             var loaded = false;
             var cursor = 0.0;
             for (var index = 0; index < characters.Length; index++)

@@ -296,6 +296,36 @@ public sealed class ExampleDxfCorpusTests
         }
     }
 
+    [SkippableFact]
+    public void ModelSpaceByBlockMTextUsesAutoCadDefaultColorWithoutAnInsert()
+    {
+        TestAssets.SkipUnlessAvailable();
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "colors.dxf");
+        var source = DxfReader.Read(path)!;
+        var sourceText = Assert.Single(source.Entities.OfType<MText>(),
+            entity => entity.Handle.ToString("X") == "296");
+        Assert.True(sourceText.Color.IsByBlock);
+        Assert.Equal("BLUE", sourceText.Layer.Name);
+        Assert.Equal(ACadSharp.Tables.BlockRecord.ModelSpaceName,
+            Assert.IsType<ACadSharp.Tables.BlockRecord>(sourceText.Owner).Name);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            var scene = Assert.IsType<CadViewer3D.Scene.Scene>(outcome.Scene);
+            var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "296"))
+                .ToArray();
+            Assert.NotEmpty(meshes);
+            Assert.All(meshes, mesh =>
+                Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)mesh.firstInstance].Color));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
     [Theory]
     [MemberData(nameof(ExampleDxfPaths))]
     public void ExampleDxfMatchesItsExpectedLoadOutcome(string relativePath)

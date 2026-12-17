@@ -194,7 +194,7 @@ namespace CadViewer3D.Load
                     verticalColumnPitch,
                     fontName,
                     cjkFontName,
-                    StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency),
+                    StyleResolver.GetEntityColor(mtext),
                     fonts);
             }
 
@@ -240,7 +240,7 @@ namespace CadViewer3D.Load
                     var localY = verticalOffset - lineIndex * linePitch;
                     var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
                     loaded |= TextPathGeometry.AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, orientation.Rotation, widthFactor,
-                        StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency), mtext.Style, fonts,
+                        StyleResolver.GetEntityColor(mtext), mtext.Style, fonts,
                         mirrorY: orientation.MirrorY,
                         normal: GetMTextPathNormal(mtext),
                         styleEntity: mtext);
@@ -595,7 +595,7 @@ namespace CadViewer3D.Load
 
         private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext, FontCatalog fonts)
         {
-            var baseColor = StyleResolver.GetColor(mtext.Color, mtext.Layer, mtext.Transparency);
+            var baseColor = StyleResolver.GetEntityColor(mtext);
             var paragraphs = ParseMTextInlineContent(mtext.Value, baseColor, fonts.GetFontName(mtext.Style), mtext, fonts);
             var cjkFontName = fonts.GetCjkFontName(mtext.Style);
             var baseWidthFactor = mtext.Style?.Width ?? 1.0;
