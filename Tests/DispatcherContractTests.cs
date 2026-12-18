@@ -37,6 +37,7 @@ public sealed class DispatcherContractTests
             Assert.Null(constructionError);
             Assert.NotNull(viewer);
             Assert.Throws<InvalidOperationException>(() => viewer!.GetLayerCount());
+            Assert.Throws<InvalidOperationException>(() => viewer!.InitialCameraMode = CadViewer3D.InitialCameraMode.DxfActiveViewportOrFit);
         }
         finally
         {

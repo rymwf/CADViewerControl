@@ -4,6 +4,22 @@ using CadViewer3D.Scene;
 
 namespace CadViewer3D.Load
 {
+    internal sealed record DxfActiveViewportData(
+        float ViewCenterX,
+        float ViewCenterY,
+        float ViewHeight,
+        float AspectRatio,
+        float TargetX,
+        float TargetY,
+        float TargetZ,
+        float DirectionX,
+        float DirectionY,
+        float DirectionZ,
+        float TwistAngle,
+        float LensLength,
+        bool IsPerspective,
+        ACadSharp.RenderMode RenderMode);
+
     internal sealed record DxfViewportData(
         float CenterX,
         float CenterY,

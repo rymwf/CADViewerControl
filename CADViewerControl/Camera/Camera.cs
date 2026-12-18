@@ -49,8 +49,10 @@ namespace CadViewer3D.Camera
         public float ZNear = 1f;
         public float ZFar = 100000f;
 
-        //public float OrthoNear = -1000f;
-        //public float OrthoFar = 1000f;
+        /// <summary>
+        /// Minimum half-depth around the camera focus distance used for orthographic near/far clip planes.
+        /// </summary>
+        public float OrthoDepthHalfRange = 1000f;
 
         public bool IsOrtho
         {
@@ -65,6 +67,54 @@ namespace CadViewer3D.Camera
             return this.MemberwiseClone();
         }
 
+        internal void ComputeMatrices(out Matrix4 view, out Matrix4 proj, out float clipNear, out float clipFar)
+        {
+            var safeWidth = Math.Max(Width, 1);
+            var safeHeight = Math.Max(Height, 1);
+            var cameraWorld = LocalTransform.GetMatrix() * ParentTransform.GetMatrix();
+            view = Matrix4.Invert(cameraWorld);
+
+            if (IsOrtho)
+            {
+                var safeScale = float.IsFinite(OrthoScale) && OrthoScale > 0f ? OrthoScale : 1f;
+                var w = safeWidth * 0.5f * safeScale;
+                var h = safeHeight * 0.5f * safeScale;
+                ComputeOrthoClipPlanes(safeWidth, safeHeight, safeScale, out clipNear, out clipFar);
+                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, clipNear, clipFar);
+            }
+            else
+            {
+                var aspect = safeWidth / (float)safeHeight;
+                var safeFovy = Math.Clamp(float.IsFinite(Fovy) ? Fovy : 60f, 0.1f, 179f);
+                clipNear = float.IsFinite(ZNear) && ZNear > 0f ? ZNear : 0.01f;
+                clipFar = float.IsFinite(ZFar) && ZFar > clipNear ? ZFar : MathF.Max(clipNear * 1000f, 100000f);
+                proj = Matrix4.CreatePerspectiveFieldOfView(Common.Deg2Rad(safeFovy), aspect, clipNear, clipFar);
+            }
+        }
+
+        internal Matrix4 ComputeViewProjection()
+        {
+            ComputeMatrices(out var view, out var proj, out _, out _);
+            return view * proj;
+        }
+
+        private void ComputeOrthoClipPlanes(int safeWidth, int safeHeight, float safeScale, out float orthoNear, out float orthoFar)
+        {
+            var focusDistance = float.IsFinite(LocalTransform.Translation.Z)
+                ? MathF.Max(LocalTransform.Translation.Z, 0f)
+                : 0f;
+            var viewportDepthPadding = MathF.Max(safeWidth, safeHeight) * safeScale * 2f;
+            var minHalfRange = float.IsFinite(OrthoDepthHalfRange) && OrthoDepthHalfRange > 0f
+                ? OrthoDepthHalfRange
+                : 1000f;
+            var halfRange = MathF.Max(minHalfRange, viewportDepthPadding);
+            if (!float.IsFinite(halfRange) || halfRange < 1e-3f)
+                halfRange = 1000f;
+
+            orthoNear = focusDistance - halfRange;
+            orthoFar = focusDistance + halfRange;
+        }
+
         public void UploadToGPU()
         {
             if (GPUBuffer == null)
@@ -72,27 +122,13 @@ namespace CadViewer3D.Camera
                 GPUBuffer = new GpuBuffer();
             }
 
-            float aspect = Width / (float)Height;
-            Matrix4 proj = Matrix4.Identity;
-
-            var view = Matrix4.Invert(LocalTransform.GetMatrix() * ParentTransform.GetMatrix());
-
-            if (IsOrtho)
-            {
-                var w = Width / 2 * OrthoScale;
-                var h = Height / 2 * OrthoScale;
-                proj = Matrix4.CreateOrthographicOffCenter(-w, w, -h, h, -1000, -view.Row3.Z + 1000);
-            }
-            else
-            {
-                proj = Matrix4.CreatePerspectiveFieldOfView(Common.Deg2Rad(Fovy), aspect, ZNear, ZFar);
-            }
-
+            var cameraWorld = LocalTransform.GetMatrix() * ParentTransform.GetMatrix();
+            ComputeMatrices(out var view, out var proj, out _, out _);
 
             uboCameraData.viewProj = view * proj;
             uboCameraData.viewProjInv = Matrix4.Invert(uboCameraData.viewProj);
 
-            uboCameraData.eyePos = -view.Row3.Xyz;
+            uboCameraData.eyePos = cameraWorld.Row3.Xyz;
             uboCameraData.viewportWidth = Width;
             uboCameraData.viewportHeight = Height;
             uboCameraData.zNear = ZNear;

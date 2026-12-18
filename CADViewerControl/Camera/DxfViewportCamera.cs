@@ -11,6 +11,41 @@ namespace CadViewer3D.Camera
 {
     internal static class DxfViewportCamera
     {
+        internal static float ConfigureActiveViewport(
+            Camera camera,
+            DxfActiveViewportData viewport,
+            AABB sceneBounds,
+            int width,
+            int height)
+        {
+            var safeWidth = Math.Max(width, 1);
+            var safeHeight = Math.Max(height, 1);
+            var adapted = new DxfViewportData(
+                CenterX: 0f,
+                CenterY: 0f,
+                Width: safeWidth,
+                Height: safeHeight,
+                ViewCenterX: viewport.ViewCenterX,
+                ViewCenterY: viewport.ViewCenterY,
+                ViewHeight: viewport.ViewHeight,
+                TargetX: viewport.TargetX,
+                TargetY: viewport.TargetY,
+                TargetZ: viewport.TargetZ,
+                DirectionX: viewport.DirectionX,
+                DirectionY: viewport.DirectionY,
+                DirectionZ: viewport.DirectionZ,
+                TwistAngle: viewport.TwistAngle,
+                LensLength: viewport.LensLength,
+                IsPerspective: viewport.IsPerspective,
+                IsClipped: false,
+                RenderMode: viewport.RenderMode,
+                FrozenLayers: EmptyFrozenLayers);
+            Configure(camera, adapted, safeWidth, safeHeight);
+            return CameraFitter.ConfigureClipPlanesForBounds(camera, sceneBounds);
+        }
+
+        private static readonly IReadOnlySet<string> EmptyFrozenLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         internal static void Configure(
             Camera camera,
             DxfViewportData viewport,

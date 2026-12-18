@@ -111,5 +111,6 @@ namespace CadViewer3D.Load
         CadViewer3D.Scene.Scene? Scene,
         DxfLoadResult Result,
         DxfLoadProfile? Profile = null,
-        IReadOnlyList<DxfLayoutSceneData>? Layouts = null);
+        IReadOnlyList<DxfLayoutSceneData>? Layouts = null,
+        DxfActiveViewportData? ActiveViewport = null);
 }

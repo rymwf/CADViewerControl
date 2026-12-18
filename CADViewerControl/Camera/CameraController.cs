@@ -24,6 +24,7 @@ namespace CadViewer3D.Camera
         private readonly bool adjustOrthographicDistance;
 
         public float MoveSpeed3D { get; set; } = 1.0f;
+        public float InitMoveSpeed3D { get; set; } = 1.0f;
 
         public Transform InitParentTransform = Transform.Identity;
         public Transform InitLocalTransform = Transform.Identity;
@@ -37,19 +38,40 @@ namespace CadViewer3D.Camera
             camera.LocalTransform.Translation = (0f, 0, 300);
 
             InitCamera = (Camera)camera.Clone();
+            InitMoveSpeed3D = MoveSpeed3D;
         }
         public void Reset()
         {
             Camera.ParentTransform = InitCamera.ParentTransform;
             Camera.LocalTransform = InitCamera.LocalTransform;
             Camera.Fovy = InitCamera.Fovy;
-            if (adjustOrthographicDistance)
-                Camera.LocalTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
+            Camera.OrthoScale = InitCamera.OrthoScale;
+            Camera.ZNear = InitCamera.ZNear;
+            Camera.ZFar = InitCamera.ZFar;
+            Camera.OrthoDepthHalfRange = InitCamera.OrthoDepthHalfRange;
+            MoveSpeed3D = InitMoveSpeed3D;
+            if (adjustOrthographicDistance && Camera.IsOrtho)
+            {
+                Camera.LocalTransform.Translation.Z = CameraFitter.ComputeEquivalentDistance(
+                    Camera.Height,
+                    Camera.OrthoScale,
+                    Camera.Fovy,
+                    InitCamera.LocalTransform.Translation.Z);
+            }
         }
 
-        public void SetInitCamera(Camera cam)
+        public void SetInitCamera(Camera cam, float? moveSpeed3D = null)
         {
             InitCamera = (Camera)cam.Clone();
+            if (moveSpeed3D is float speed && float.IsFinite(speed) && speed > 0f)
+            {
+                MoveSpeed3D = speed;
+                InitMoveSpeed3D = speed;
+            }
+            else
+            {
+                InitMoveSpeed3D = MoveSpeed3D;
+            }
         }
 
         public void OnMouseMove(Point pos)
@@ -130,19 +152,26 @@ namespace CadViewer3D.Camera
         public void OnMouseWheel(int delta)
         {
             var k = delta / 180f;
+            var factor = Math.Clamp((10f - k) / 10f, 0.1f, 10f);
             if (Camera != null)
             {
                 if (Camera.IsOrtho)
                 {
-                    Camera.OrthoScale *= (10f - k) / 10f;
+                    Camera.OrthoScale = MathF.Max(Camera.OrthoScale * factor, 1e-7f);
                     if (adjustOrthographicDistance)
-                        Camera.LocalTransform.Translation.Z = Camera.Height * Camera.OrthoScale * 1.732f / 2;
+                    {
+                        Camera.LocalTransform.Translation.Z = CameraFitter.ComputeEquivalentDistance(
+                            Camera.Height,
+                            Camera.OrthoScale,
+                            Camera.Fovy);
+                    }
                 }
                 else
                 {
-                    Camera.LocalTransform.Translation.Z *= (10f - k) / 10f;
-                    //Camera.Fovy *= (10f - k) / 10f;
-                    //Camera.Fovy = Math.Clamp(Camera.Fovy, 1, 120);
+                    var minDistance = MathF.Max(Camera.ZNear * 1.1f, 1e-4f);
+                    Camera.LocalTransform.Translation.Z = MathF.Max(
+                        Camera.LocalTransform.Translation.Z * factor,
+                        minDistance);
                 }
             }
         }

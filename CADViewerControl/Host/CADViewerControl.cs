@@ -51,6 +51,10 @@ namespace CadViewer3D
         private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
         private HatchGradientShiftOptions gradientShiftOptions = HatchGradientShiftOptions.Default;
         private FontOptions fontOptions = FontOptions.Default;
+        private InitialCameraMode initialCameraMode = InitialCameraMode.FitVisibleExtents;
+        private DxfActiveViewportData? loadedActiveViewport;
+        private bool hasRenderSize;
+        private bool pendingInitialCameraFit;
         private bool initStarted;
         private bool resourcesReleased;
         private bool showGrid = true;
@@ -142,6 +146,20 @@ namespace CadViewer3D
             }
         }
 
+        /// <summary>
+        /// Controls how the model-space camera is initialized after loading a DXF drawing.
+        /// Changes apply to subsequent DXF loads.
+        /// </summary>
+        public InitialCameraMode InitialCameraMode
+        {
+            get => initialCameraMode;
+            set
+            {
+                VerifyDispatcherAccess();
+                initialCameraMode = value;
+            }
+        }
+
         /// <summary>Currently selected entity, or null when no entity is selected.</summary>
         public ViewerEntityDetails? SelectedEntity
         {
@@ -218,6 +236,7 @@ namespace CadViewer3D
                 var camera = InteractionCamera;
                 if (camera.IsOrtho == value)
                     return;
+                pendingInitialCameraFit = false;
                 camera.IsOrtho = value;
                 if (value && mainCameraController != null)
                     InteractionController.Reset();
@@ -490,6 +509,46 @@ namespace CadViewer3D
             return result;
         }
 
+        internal static bool ApplyInitialModelCamera(
+            CameraType camera,
+            CameraController controller,
+            SceneType scene,
+            DxfActiveViewportData? activeViewport,
+            InitialCameraMode mode)
+        {
+            if (mode == InitialCameraMode.DxfActiveViewportOrFit && activeViewport != null)
+            {
+                var moveSpeed = DxfViewportCamera.ConfigureActiveViewport(
+                    camera,
+                    activeViewport,
+                    scene.AABB,
+                    camera.Width,
+                    camera.Height);
+                controller.SetInitCamera(camera, moveSpeed);
+                return true;
+            }
+
+            var fitBounds = scene.ComputeVisibleAABB();
+            if (!fitBounds.IsValid)
+                return false;
+
+            var fitMoveSpeed = CameraFitter.FitBounds(camera, fitBounds, preserveOrientation: false);
+            controller.SetInitCamera(camera, fitMoveSpeed);
+            return true;
+        }
+
+        private static void RestoreCameraState(CameraType target, CameraType snapshot)
+        {
+            target.ParentTransform = snapshot.ParentTransform;
+            target.LocalTransform = snapshot.LocalTransform;
+            target.OrthoScale = snapshot.OrthoScale;
+            target.IsOrtho = snapshot.IsOrtho;
+            target.Fovy = snapshot.Fovy;
+            target.ZNear = snapshot.ZNear;
+            target.ZFar = snapshot.ZFar;
+            target.OrthoDepthHalfRange = snapshot.OrthoDepthHalfRange;
+        }
+
         private DxfLoadResult ApplyLoadOutcome(DxfLoadOutcome outcome)
         {
             if (outcome.Scene == null)
@@ -499,6 +558,10 @@ namespace CadViewer3D
             RenderScene? candidate = null;
             List<LoadedLayout> candidateLayouts = [];
             var previousCamera = (CameraType)mainCamera.Clone();
+            var previousInitCamera = (CameraType)mainCameraController.InitCamera.Clone();
+            var previousMoveSpeed = mainCameraController.MoveSpeed3D;
+            var previousInitMoveSpeed = mainCameraController.InitMoveSpeed3D;
+            var cameraInitialized = false;
             try
             {
                 if (!glReady || rendererContext == null)
@@ -508,28 +571,21 @@ namespace CadViewer3D
                 candidate = rendererContext.UploadScene(candidateData);
                 candidateLayouts = UploadLayouts(rendererContext, outcome.Layouts ?? [], candidateData, mainCamera.Width, mainCamera.Height);
 
-                if (candidateData.AABB.IsValid)
-                {
-                    mainCamera.ParentTransform = mainCameraController.InitCamera.ParentTransform;
-                    mainCamera.LocalTransform = mainCameraController.InitCamera.LocalTransform;
-                    mainCamera.ParentTransform.Translation = OpenTkAdapter.ToOpenTk(candidateData.AABB.Center());
-
-                    var size = candidateData.AABB.Size();
-                    var maxSize = Math.Max(size.X, size.Y);
-                    var viewportSize = Math.Min(mainCamera.Width, mainCamera.Height);
-                    if (maxSize > 0 && viewportSize > 0)
-                        mainCamera.OrthoScale = maxSize / viewportSize * 1.2f;
+                cameraInitialized = ApplyInitialModelCamera(
+                    mainCamera,
+                    mainCameraController,
+                    candidateData,
+                    outcome.ActiveViewport,
+                    initialCameraMode);
+                if (cameraInitialized)
                     mainCamera.UploadToGPU();
-                    mainCameraController.InitCamera = (CameraType)mainCamera.Clone();
-                }
             }
             catch (Exception e)
             {
-                mainCamera.ParentTransform = previousCamera.ParentTransform;
-                mainCamera.LocalTransform = previousCamera.LocalTransform;
-                mainCamera.OrthoScale = previousCamera.OrthoScale;
-                mainCamera.IsOrtho = previousCamera.IsOrtho;
-                mainCameraController.InitCamera = (CameraType)previousCamera.Clone();
+                RestoreCameraState(mainCamera, previousCamera);
+                mainCameraController.InitCamera = previousInitCamera;
+                mainCameraController.MoveSpeed3D = previousMoveSpeed;
+                mainCameraController.InitMoveSpeed3D = previousInitMoveSpeed;
                 try
                 {
                     mainCamera.UploadToGPU();
@@ -561,6 +617,8 @@ namespace CadViewer3D
             testScene = candidateData;
             testRenderScene = candidate;
             loadedLayouts = candidateLayouts;
+            loadedActiveViewport = outcome.ActiveViewport;
+            pendingInitialCameraFit = cameraInitialized && !hasRenderSize;
             activeLayout = null;
             foreach (var layout in loadedLayouts)
                 DxfViewportCamera.ConfigurePaper(layout.PaperCamera, layout.Data.PaperBounds, mainCamera.Width, mainCamera.Height);
@@ -788,6 +846,8 @@ namespace CadViewer3D
             compassScene = null;
             testScene = new SceneType();
             loadedLayouts = [];
+            loadedActiveViewport = null;
+            pendingInitialCameraFit = false;
             activeLayout = null;
             enteredViewport = null;
             enteredViewportCamera = null;
@@ -830,7 +890,11 @@ namespace CadViewer3D
         protected override void OnKeyUp(KeyEventArgs e)
         {
             if (activeLayout == null || enteredViewport != null)
+            {
+                if (e.Key == Key.Space)
+                    pendingInitialCameraFit = false;
                 InteractionController?.OnKeyUp(e);
+            }
 
             if (e.Key == Key.D0)
             {
@@ -868,6 +932,7 @@ namespace CadViewer3D
             if (activeLayout == null && enteredViewport == null && compassScene != null && TryGetCompassBounds(out var compassBounds) &&
                 compassBounds.Contains((float)pos.X, (float)pos.Y))
             {
+                pendingInitialCameraFit = false;
                 compassDragActive = true;
                 lastCompassDragPosition = pos;
                 leftClickStart = null;
@@ -879,6 +944,8 @@ namespace CadViewer3D
 
             leftClickStart = e.GetPosition(this);
             leftClickMoved = false;
+            if (!InteractionCamera.IsOrtho)
+                pendingInitialCameraFit = false;
             InteractionController.OnMouseLeftButtonDown(pos);
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -905,6 +972,7 @@ namespace CadViewer3D
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
+            pendingInitialCameraFit = false;
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseRightButtonDown(pos);
         }
@@ -919,6 +987,7 @@ namespace CadViewer3D
         {
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
             {
+                pendingInitialCameraFit = false;
                 var pos = Map2Pixel(e.GetPosition(this));
                 InteractionController.OnMouseMiddleButtonDown(pos);
             }
@@ -936,6 +1005,7 @@ namespace CadViewer3D
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             if (resourcesReleased) return;
+            pendingInitialCameraFit = false;
             InteractionController?.OnMouseWheel(e.Delta);
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -971,8 +1041,14 @@ namespace CadViewer3D
             Trace.WriteLine($"{width} {height}");
 
             if (width == 0 || height == 0) return;
+            hasRenderSize = true;
             mainCamera.Width = (int)width;
             mainCamera.Height = (int)height;
+            if (pendingInitialCameraFit && activeLayout == null && enteredViewport == null && mainCameraController != null)
+            {
+                ApplyInitialModelCamera(mainCamera, mainCameraController, testScene, loadedActiveViewport, initialCameraMode);
+                pendingInitialCameraFit = false;
+            }
             if (activeLayout != null)
                 ResizePaperCamera(activeLayout, (int)width, (int)height);
             if (enteredViewportCamera != null)
@@ -1100,16 +1176,25 @@ namespace CadViewer3D
             VerifyDispatcherAccess();
             if (activeLayout != null && enteredViewport == null)
                 return;
+            pendingInitialCameraFit = false;
             InteractionController?.ToggleProjection();
         }
         public void ResetView()
         {
             VerifyDispatcherAccess();
+            pendingInitialCameraFit = false;
             InteractionController?.Reset();
         }
         public void CenterAndFitContent()
         {
             VerifyDispatcherAccess();
+            pendingInitialCameraFit = false;
+            if (activeLayout == null && enteredViewport == null)
+            {
+                CenterAndFitBounds(testScene.ComputeVisibleAABB());
+                return;
+            }
+
             InteractionController?.Reset();
         }
         public void CenterAndFitLayer(string name)
@@ -1118,7 +1203,8 @@ namespace CadViewer3D
             var layer = testScene.Layers.Find(x => x.Name == name);
             if (layer == null) return;
 
-            CenterAndFitBounds(layer.AABB);
+            pendingInitialCameraFit = false;
+            CenterAndFitBounds(testScene.ComputeVisibleLayerAABB(layer));
         }
 
         /// <summary>Returns a snapshot of top-level model-space entities for UI listing.</summary>
@@ -1191,6 +1277,7 @@ namespace CadViewer3D
             if (!entity.AABB.IsValid)
                 return false;
 
+            pendingInitialCameraFit = false;
             CenterAndFitBounds(entity.AABB);
             return true;
         }
@@ -1232,19 +1319,9 @@ namespace CadViewer3D
             if (!bounds.IsValid || mainCamera == null)
                 return;
 
-            var c = bounds.Center();
-            var s = bounds.Size();
-
-            var smax = Math.Max(s.X, s.Y);
-            if (smax <= 0)
-                smax = 1f;
-
-            float w = Math.Min(mainCamera.Width, mainCamera.Height);
-            if (w <= 0)
-                w = 1f;
-
-            mainCamera.ParentTransform.Translation = OpenTkAdapter.ToOpenTk(c);
-            mainCamera.OrthoScale = smax / w * 1.2f;
+            var moveSpeed = CameraFitter.FitBounds(mainCamera, bounds, preserveOrientation: true);
+            if (mainCameraController != null)
+                mainCameraController.MoveSpeed3D = moveSpeed;
         }
         public void ZoomIn()
         {
@@ -1281,6 +1358,7 @@ namespace CadViewer3D
         public void MoveToPoint(float x, float y, float z)
         {
             VerifyDispatcherAccess();
+            pendingInitialCameraFit = false;
             InteractionCamera.ParentTransform.Translation = (x, y, z);
         }
 

@@ -291,6 +291,59 @@ namespace CadViewer3D.Scene
             }
         }
 
+        /// <summary>
+        /// Computes bounds covering finite geometry on enabled, unfrozen layers whose owning entities are visible.
+        /// Falls back to <see cref="AABB"/> when no visible finite geometry exists.
+        /// </summary>
+        internal AABB ComputeVisibleAABB()
+        {
+            var visible = new AABB();
+            foreach (var layer in Layers)
+            {
+                if (!layer.Enable || layer.Frozen)
+                    continue;
+
+                MergeVisibleLayerBounds(layer, ref visible);
+            }
+
+            return visible.IsValid ? visible : AABB;
+        }
+
+        /// <summary>
+        /// Computes bounds covering visible finite geometry on a specific layer, falling back to <see cref="Layer.AABB"/>.
+        /// </summary>
+        internal AABB ComputeVisibleLayerAABB(Layer layer)
+        {
+            var visible = new AABB();
+            MergeVisibleLayerBounds(layer, ref visible);
+            return visible.IsValid ? visible : layer.AABB;
+        }
+
+        private static void MergeVisibleLayerBounds(Layer layer, ref AABB target)
+        {
+            foreach (var geometry in layer.Drawables)
+            {
+                if (geometry.InfiniteLine.HasValue)
+                    continue;
+
+                if (geometry.EntityRanges.Count == 0)
+                {
+                    if (geometry.AABB.IsValid)
+                        target.Merge(geometry.AABB);
+                    continue;
+                }
+
+                foreach (var range in geometry.EntityRanges)
+                {
+                    if (!range.Entity.Visible)
+                        continue;
+
+                    if (range.Bounds.IsValid)
+                        target.Merge(range.Bounds);
+                }
+            }
+        }
+
         private AABB BoundsOf(SceneGeometry geometry, EntityGeometryRange range)
         {
             var bounds = new AABB();

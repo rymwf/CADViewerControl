@@ -282,11 +282,13 @@ namespace CadViewer3D.Load
                 System.Diagnostics.Trace.WriteLine(profile.FormatSummary());
 
                 var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
+                var activeViewport = TryReadActiveViewport(document);
                 return new DxfLoadOutcome(
                     scene,
                     new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues),
                     profile,
-                    layoutScenes.AsReadOnly());
+                    layoutScenes.AsReadOnly(),
+                    activeViewport);
             }
             catch (OperationCanceledException)
             {
@@ -606,6 +608,55 @@ namespace CadViewer3D.Load
                 layout.PaperScene.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
+        }
+
+        private static DxfActiveViewportData? TryReadActiveViewport(CadDocument document)
+        {
+            var vport = document.VPorts.FirstOrDefault(candidate =>
+                candidate.Name.Equals(ACadSharp.Tables.VPort.DefaultName, StringComparison.OrdinalIgnoreCase));
+            if (vport == null || !IsUsableActiveViewport(vport))
+                return null;
+
+            var aspectRatio = IsFiniteFloatValue(vport.AspectRatio) && vport.AspectRatio > 0
+                ? (float)vport.AspectRatio
+                : 0f;
+            var lensLength = IsFiniteFloatValue(vport.LensLength) && vport.LensLength > 0
+                ? (float)vport.LensLength
+                : 50f;
+            var isPerspective = vport.ViewMode.HasFlag(ACadSharp.Tables.ViewModeType.PerspectiveView);
+            return new DxfActiveViewportData(
+                (float)vport.Center.X,
+                (float)vport.Center.Y,
+                (float)vport.ViewHeight,
+                aspectRatio,
+                (float)vport.Target.X,
+                (float)vport.Target.Y,
+                (float)vport.Target.Z,
+                (float)vport.Direction.X,
+                (float)vport.Direction.Y,
+                (float)vport.Direction.Z,
+                (float)vport.TwistAngle,
+                lensLength,
+                isPerspective,
+                vport.RenderMode);
+        }
+
+        private static bool IsUsableActiveViewport(ACadSharp.Tables.VPort vport)
+        {
+            if (!IsFiniteFloatValue(vport.Center.X) || !IsFiniteFloatValue(vport.Center.Y) ||
+                !IsFiniteFloatValue(vport.ViewHeight) || vport.ViewHeight <= 0 ||
+                !IsFiniteFloatValue(vport.Target.X) || !IsFiniteFloatValue(vport.Target.Y) || !IsFiniteFloatValue(vport.Target.Z) ||
+                !IsFiniteFloatValue(vport.Direction.X) || !IsFiniteFloatValue(vport.Direction.Y) || !IsFiniteFloatValue(vport.Direction.Z) ||
+                !IsFiniteFloatValue(vport.TwistAngle))
+            {
+                return false;
+            }
+
+            var directionLengthSquared =
+                vport.Direction.X * vport.Direction.X +
+                vport.Direction.Y * vport.Direction.Y +
+                vport.Direction.Z * vport.Direction.Z;
+            return double.IsFinite(directionLengthSquared) && directionLengthSquared > 1e-12;
         }
 
         private static bool IsDrawableViewport(Viewport viewport) =>
