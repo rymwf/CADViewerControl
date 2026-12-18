@@ -103,7 +103,7 @@ namespace CadViewer3D.Load
             var plainTextSource = StripMTextVerticalAlignment(mtext.Value, out var hasMalformedAlignment);
             var columnValues = SplitMTextColumns(plainTextSource, out var hasColumnBreaks);
             var sourceColumnData = mtext.ColumnData;
-            var columnLayout = sourceColumnData.ColumnType != ColumnType.NoColumns
+            var columnLayout = sourceColumnData.ColumnType != ColumnType.NoColumns && sourceColumnData.ColumnCount > 0
                 ? new MTextColumnLayout(
                     sourceColumnData.ColumnCount,
                     (int)sourceColumnData.ColumnType,
@@ -1244,7 +1244,12 @@ namespace CadViewer3D.Load
             if (columnHeight <= 0)
                 return int.MaxValue;
 
-            return Math.Max(1, (int)Math.Floor((columnHeight + 1e-8) / Math.Max(linePitch, 1e-8)));
+            var effectiveTextHeight = textHeight > 0 ? textHeight : 0.0;
+            if (columnHeight + 1e-8 < effectiveTextHeight)
+                return 1;
+
+            // N lines span (N - 1) * linePitch + textHeight (the final line does not need trailing spacing).
+            return 1 + (int)Math.Floor((columnHeight - effectiveTextHeight + 1e-8) / Math.Max(linePitch, 1e-8));
         }
 
         private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height, FontCatalog fonts)

@@ -7443,6 +7443,7 @@ public sealed class DxfLoaderTests
         {
             var layouts = entities.Select(entity => entity.ColumnData).ToArray();
             Assert.Contains(layouts, layout => (int)layout.ColumnType == expectedColumnType && layout.ColumnCount == expectedColumnCount);
+            Assert.Contains(layouts, layout => layout.ColumnType == ACadSharp.Entities.ColumnType.StaticColumns && layout.ColumnCount == 3 && layout.Heights.Count == 0);
             Assert.Contains(layouts, layout =>
                 Math.Abs(layout.Width - expectedWidth) < 1e-6 &&
                 Math.Abs(layout.Gutter - expectedGutter) < 1e-6);
@@ -7454,6 +7455,104 @@ public sealed class DxfLoaderTests
             entity.ExtendedData.TryGet("ACAD", out var data) &&
             data.Records.OfType<ExtendedDataString>().Any(record =>
                 record.Value == "ACAD_MTEXT_COLUMN_INFO_BEGIN"));
+    }
+
+    [Fact]
+    public void MTextStaticAndAutoHeightColumnCountsRoundTripAndRespectLineCapacity()
+    {
+        var path = Save(document =>
+        {
+            document.Header.Version = ACadVersion.AC1032;
+
+            var staticColumns = new ACadSharp.Entities.MText(@"Line 1\PLine 2\PLine 3\PLine 4")
+            {
+                InsertPoint = new XYZ(0, 100, 0),
+                Height = 2.5,
+                RectangleWidth = 80,
+                RectangleHeight = 7.088535886340386
+            };
+            staticColumns.ColumnData.ColumnType = ACadSharp.Entities.ColumnType.StaticColumns;
+            staticColumns.ColumnData.ColumnCount = 3;
+            staticColumns.ColumnData.Width = 23.0;
+            staticColumns.ColumnData.Gutter = 5.0;
+            document.Entities.Add(staticColumns);
+
+            var shortReversedColumns = new ACadSharp.Entities.MText(@"A\PB\PC")
+            {
+                InsertPoint = new XYZ(0, 50, 0),
+                Height = 2.5,
+                RectangleWidth = 50,
+                RectangleHeight = 1.0
+            };
+            shortReversedColumns.ColumnData.ColumnType = ACadSharp.Entities.ColumnType.DynamicColumns;
+            shortReversedColumns.ColumnData.ColumnCount = 3;
+            shortReversedColumns.ColumnData.Width = 10.0;
+            shortReversedColumns.ColumnData.Gutter = 2.0;
+            shortReversedColumns.ColumnData.AutoHeight = true;
+            shortReversedColumns.ColumnData.FlowReversed = true;
+            document.Entities.Add(shortReversedColumns);
+        });
+
+        try
+        {
+            var roundTripped = DxfReader.Read(path);
+            Assert.NotNull(roundTripped);
+            var mtexts = roundTripped!.Entities.OfType<ACadSharp.Entities.MText>().ToArray();
+            Assert.Equal(2, mtexts.Length);
+            Assert.Equal(3, mtexts[0].ColumnData.ColumnCount);
+            Assert.Empty(mtexts[0].ColumnData.Heights);
+            Assert.Equal(3, mtexts[1].ColumnData.ColumnCount);
+            Assert.True(mtexts[1].ColumnData.AutoHeight);
+            Assert.Empty(mtexts[1].ColumnData.Heights);
+
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var entities = outcome.Scene!.Entities.ToArray();
+                Assert.Equal(2, entities.Length);
+
+                // Static columns: 2 lines fit in 7.0885 height (2.5 + 4.1667 = 6.6667 <= 7.0885),
+                // so Line 1 & 2 stay in column 0 (x ~ 0) and Line 3 & 4 flow into column 1 (x ~ 28).
+                var staticRanges = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => ReferenceEquals(range.Entity, entities[0]))
+                        .Select(range => outcome.Scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)
+                            .ToArray()))
+                    .Where(vertices => vertices.Length > 0)
+                    .ToArray();
+                Assert.Equal(4, staticRanges.Length);
+                Assert.Equal(2, staticRanges.Count(vertices => vertices.Min(point => point.X) < 5f));
+                Assert.Equal(2, staticRanges.Count(vertices => vertices.Min(point => point.X) > 25f && vertices.Min(point => point.X) < 35f));
+
+                // Short reversed columns (height 1.0 < textHeight 2.5): capacity clamps to 1 line per column,
+                // and FlowReversed places A in the rightmost column (x ~ 24), B in middle (x ~ 12), C in leftmost (x ~ 0).
+                var reversedRanges = outcome.Scene.Layers.SelectMany(layer => layer.Drawables)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => ReferenceEquals(range.Entity, entities[1]))
+                        .Select(range => outcome.Scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)
+                            .ToArray()))
+                    .Where(vertices => vertices.Length > 0)
+                    .Select(vertices => vertices.Min(point => point.X))
+                    .ToArray();
+                Assert.Equal(3, reversedRanges.Length);
+                Assert.InRange(reversedRanges[0], 23.5f, 25.0f);
+                Assert.InRange(reversedRanges[1], 11.5f, 13.0f);
+                Assert.InRange(reversedRanges[2], -0.5f, 1.0f);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

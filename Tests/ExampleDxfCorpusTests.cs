@@ -1739,23 +1739,15 @@ public sealed class ExampleDxfCorpusTests
                 ["150"] = ["150", "18C", "18D"],
                 ["165"] = ["165", "18E", "18F", "190"]
             };
-            static (double X, double Y, double Z)[] GetTextVertices(
+            static Vec3[] GetTextVertices(
                 CadViewer3D.Scene.Scene scene,
                 IEnumerable<string> handles)
             {
-                var handleSet = new HashSet<string>(handles, StringComparer.OrdinalIgnoreCase);
-                return scene.Layers.SelectMany(layer => layer.Drawables)
-                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
-                                   mesh.EntityRanges.Any(range => range.Entity.Handle is { } handle && handleSet.Contains(handle)))
-                    .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount)
-                        .Select(index => scene.Vertices[mesh.vertexOffset + index].Position))
-                    .Select(position => (
-                        X: Math.Round(position.X, 4),
-                        Y: Math.Round(position.Y, 4),
-                        Z: Math.Round(position.Z, 4)))
-                    .OrderBy(position => position.X)
-                    .ThenBy(position => position.Y)
-                    .ThenBy(position => position.Z)
+                return handles
+                    .SelectMany(handle => GetEntityTextVertices(scene, handle))
+                    .OrderBy(position => Math.Round(position.X, 3))
+                    .ThenBy(position => Math.Round(position.Y, 3))
+                    .ThenBy(position => Math.Round(position.Z, 3))
                     .ToArray();
             }
 
@@ -1766,16 +1758,73 @@ public sealed class ExampleDxfCorpusTests
                 Assert.Single(r2018.Scene!.Entities, entity => entity.Handle == mainHandle);
                 var expectedVertices = GetTextVertices(r2007.Scene!, linkedHandles);
                 var actualVertices = GetTextVertices(r2018.Scene!, [mainHandle]);
-                // A uniform 5/3 pitch changes fixed-height column flow, so old coordinates are no longer comparable.
-                // Confirm that every glyph from the linked entities still loads.
-                Assert.Equal(expectedVertices.Length, actualVertices.Length);
                 Assert.NotEmpty(actualVertices);
+                Assert.Equal(expectedVertices.Length, actualVertices.Length);
+                for (var index = 0; index < expectedVertices.Length; index++)
+                {
+                    Assert.True(
+                        Math.Abs(expectedVertices[index].X - actualVertices[index].X) <= 1e-2f &&
+                        Math.Abs(expectedVertices[index].Y - actualVertices[index].Y) <= 1e-2f &&
+                        Math.Abs(expectedVertices[index].Z - actualVertices[index].Z) <= 1e-2f,
+                        $"MTEXT #{mainHandle} vertex {index} mismatch: expected {expectedVertices[index]}, actual {actualVertices[index]}.");
+                }
             }
         }
         finally
         {
             r2007.Scene?.Dispose();
             r2018.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ColumnsR2018Entity150PlacesOverflowColumnBreaksInThirdColumn()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "columns_R2018.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            Assert.Contains(
+                outcome.Result.Issues,
+                issue => issue.EntityHandle == "150" && issue.Kind == DxfLoadIssueKind.StyleDegraded);
+
+            var lineMeshes = GetEntityTextMeshVertices(outcome.Scene!, "150");
+            Assert.Equal(4, lineMeshes.Length);
+
+            var lineBounds = lineMeshes
+                .Select(vertices => (
+                    MinX: vertices.Min(point => point.X),
+                    MaxX: vertices.Max(point => point.X),
+                    MinY: vertices.Min(point => point.Y),
+                    MaxY: vertices.Max(point => point.Y)))
+                .OrderBy(bounds => Math.Round(bounds.MinX, 1))
+                .ThenByDescending(bounds => bounds.MaxY)
+                .ToArray();
+
+            const double insertX = 95.25995334005074;
+            const double insertY = 106.1195416239736;
+            const double columnPitch = 23.14515541989925 + 5.4632511217971;
+            const double linePitch = 2.5 * 5.0 / 3.0;
+
+            // Column 1 (index 0): Line 1 and Line 2 inside the 7.0885-high column box (capacity = 2).
+            Assert.InRange(lineBounds[0].MinX, insertX - 0.2, insertX + 1.0);
+            Assert.InRange(lineBounds[1].MinX, insertX - 0.2, insertX + 1.0);
+            Assert.InRange(lineBounds[0].MaxY - lineBounds[1].MaxY, linePitch - 0.05, linePitch + 0.05);
+
+            // Column 2 (index 1) is empty; Column 3 (index 2) holds Line 3 (row 2) and Line 4 (row 4).
+            var thirdColumnX = insertX + 2.0 * columnPitch;
+            Assert.InRange(lineBounds[2].MinX, thirdColumnX - 0.2, thirdColumnX + 1.0);
+            Assert.InRange(lineBounds[3].MinX, thirdColumnX - 0.2, thirdColumnX + 1.0);
+            Assert.InRange(insertY - lineBounds[2].MaxY, 2.0 * linePitch - 0.1, 2.0 * linePitch + 0.1);
+            Assert.InRange(insertY - lineBounds[3].MaxY, 4.0 * linePitch - 0.1, 4.0 * linePitch + 0.1);
+            Assert.InRange(lineBounds[2].MinY - lineBounds[3].MinY, 2.0 * linePitch - 0.05, 2.0 * linePitch + 0.05);
+            Assert.InRange(insertY - lineBounds[3].MinY, 19.1667 - 0.5, 19.1667 + 0.5);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
         }
     }
 
