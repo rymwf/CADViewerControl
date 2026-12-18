@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using ACadSharp;
 using ACadSharp.Entities;
+using ACadSharp.Header;
 using ACadSharp.IO;
 using ACadSharp.Objects;
 using ACadSharp.Tables;
@@ -1927,6 +1928,374 @@ public sealed class DxfLoaderTests
                     Assert.InRange(Math.Abs(bounds.Min.X - (baselineStart + localXs.Min())), 0, 0.01);
                     Assert.InRange(Math.Abs(bounds.Max.X - (baselineStart + localXs.Max())), 0, 0.01);
                 }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ModelSpaceAttributeDefinitionsRenderTagInsteadOfDefaultValue()
+    {
+        var specs = new[]
+        {
+            (Tag: "TAG_NORM", Value: "LONG_DEFAULT_VALUE_FOR_NORMAL_ATTDEF", AnchorX: 100.0, Flags: AttributeFlags.None),
+            (Tag: "TAG_HID", Value: "LONG_DEFAULT_VALUE_FOR_HIDDEN_ATTDEF", AnchorX: 400.0, Flags: AttributeFlags.Hidden),
+            (Tag: "TAG_CON", Value: "LONG_DEFAULT_VALUE_FOR_CONSTANT_ATTDEF", AnchorX: 700.0, Flags: AttributeFlags.Constant)
+        };
+        var path = Save(document =>
+        {
+            // Loose ATTDEF entities remain visible and display their Tag in ModelSpace even when
+            // $ATTMODE is Off (0) or the definition has Hidden/Constant flags.
+            document.Header.AttributeVisibility = AttributeVisibilityMode.None;
+            var style = new DxfTestTextStyle("AttdefTagSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            foreach (var (tag, value, anchorX, flags) in specs)
+            {
+                document.ModelSpace.Entities.Add(new DxfTestAttributeDefinition(tag, 10, style)
+                {
+                    Value = value,
+                    Flags = flags,
+                    Position = new XYZ(anchorX, 20, 0),
+                    Alignment = TextAlignment.BaselineCenter
+                });
+            }
+        });
+
+        try
+        {
+            var source = DxfReader.Read(path);
+            Assert.NotNull(source);
+            var definitions = source!.ModelSpace.AttributeDefinitions
+                .ToDictionary(definition => definition.Tag, StringComparer.OrdinalIgnoreCase);
+            var outcome = DXFLoader.Load(path);
+
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind != DxfLoadIssueKind.MissingExternalResource);
+                foreach (var (tag, value, anchorX, _) in specs)
+                {
+                    var definition = definitions[tag];
+                    var entity = Assert.Single(outcome.Scene!.Entities, item => item.Handle == Handle(definition.Handle));
+                    Assert.Equal("AttributeDefinition", entity.EntityType);
+                    var bounds = entity.AABB;
+                    Assert.True(bounds.IsValid);
+
+                    var tagGeometry = FontLoader.GetFontGeometry(tag, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
+                    var tagLocalXs = tagGeometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
+                    var tagWidth = FontLoader.MeasureWidth(tag, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
+                    var valueWidth = FontLoader.MeasureWidth(value, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
+                    Assert.True(valueWidth > tagWidth * 2.0);
+
+                    var baselineStart = anchorX - tagWidth / 2.0;
+                    Assert.InRange(Math.Abs(bounds.Min.X - (baselineStart + tagLocalXs.Min())), 0, 0.01);
+                    Assert.InRange(Math.Abs(bounds.Max.X - (baselineStart + tagLocalXs.Max())), 0, 0.01);
+                }
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PaperSpaceAttributeDefinitionsRenderTagInsteadOfDefaultValue()
+    {
+        const string tag = "PS_TAG";
+        const string defaultValue = "PAPER_SPACE_DEFAULT_VALUE_THAT_MUST_NOT_RENDER";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("PaperAttdefSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            document.PaperSpace.Entities.Add(new DxfTestAttributeDefinition(tag, 10, style)
+            {
+                Value = defaultValue,
+                Position = new XYZ(50, 30, 0),
+                Alignment = TextAlignment.BaselineLeft
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var source = DxfReader.Read(path);
+            Assert.NotNull(source);
+            var definition = Assert.Single(source!.PaperSpace.AttributeDefinitions);
+            outcome = DXFLoader.Load(path);
+
+            var layout = Assert.Single(outcome.Layouts!);
+            var entity = Assert.Single(layout.PaperScene.Entities, item => item.Handle == Handle(definition.Handle));
+            Assert.Equal("AttributeDefinition", entity.EntityType);
+            Assert.True(entity.AABB.IsValid);
+
+            var tagGeometry = FontLoader.GetFontGeometry(tag, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
+            var tagLocalXs = tagGeometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
+            var expectedWidth = tagLocalXs.Max() - tagLocalXs.Min();
+            var valueWidth = FontLoader.MeasureWidth(defaultValue, BundledStrokeFonts.Latin, "FangSong", (float)definition.Height);
+            Assert.True(valueWidth > expectedWidth * 3.0);
+            Assert.InRange(Math.Abs((entity.AABB.Max.X - entity.AABB.Min.X) - expectedWidth), 0, 0.01);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(AttributeVisibilityMode.None, false, false)]
+    [InlineData(AttributeVisibilityMode.Normal, true, false)]
+    [InlineData(AttributeVisibilityMode.All, true, true)]
+    public void InsertAttributeVisibilityFollowsAttModeAndHiddenFlag(
+        AttributeVisibilityMode attMode,
+        bool expectVisibleAttribute,
+        bool expectHiddenAttribute)
+    {
+        const string visibleValue = "VIS_ATTR";
+        const string hiddenValue = "HID_ATTR_VALUE";
+        var path = Save(document =>
+        {
+            document.Header.AttributeVisibility = attMode;
+            var style = new DxfTestTextStyle("AttModeSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var block = new DxfTestBlock("AttModeBlock");
+            block.Entities.Add(new DxfTestAttributeDefinition("VIS", 10, style)
+            {
+                Value = visibleValue,
+                Flags = AttributeFlags.None,
+                Position = new XYZ(0, 0, 0)
+            });
+            block.Entities.Add(new DxfTestAttributeDefinition("HID", 10, style)
+            {
+                Value = hiddenValue,
+                Flags = AttributeFlags.Hidden,
+                Position = new XYZ(0, 20, 0)
+            });
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind != DxfLoadIssueKind.MissingExternalResource);
+
+                var visibleVertices = FontLoader.GetFontGeometry(visibleValue, BundledStrokeFonts.Latin, "FangSong", 10f).ShapeLineSegments.Length / 2;
+                var hiddenVertices = FontLoader.GetFontGeometry(hiddenValue, BundledStrokeFonts.Latin, "FangSong", 10f).ShapeLineSegments.Length / 2;
+                var expectedVertices = (expectVisibleAttribute ? visibleVertices : 0) +
+                                       (expectHiddenAttribute ? hiddenVertices : 0);
+
+                var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Insert");
+                var actualVertices = outcome.Scene.EntityMappings.TryGetValue(entity.Id, out var mapping)
+                    ? GetTextMeshRanges(outcome.Scene, mapping).SelectMany(range => range).Count()
+                    : 0;
+                Assert.Equal(expectedVertices, actualVertices);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(AttributeVisibilityMode.Normal, AttributeFlags.Constant, true)]
+    [InlineData(AttributeVisibilityMode.Normal, AttributeFlags.Constant | AttributeFlags.Hidden, false)]
+    [InlineData(AttributeVisibilityMode.All, AttributeFlags.Constant | AttributeFlags.Hidden, true)]
+    [InlineData(AttributeVisibilityMode.None, AttributeFlags.Constant, false)]
+    public void InsertConstantAttributeDefinitionRendersDefaultValueWithoutAttribEntity(
+        AttributeVisibilityMode attMode,
+        AttributeFlags flags,
+        bool expectRendered)
+    {
+        const string tag = "CONST_TAG";
+        const string constantValue = "FIXED_BLOCK_VALUE_999";
+        var path = Save(document =>
+        {
+            document.Header.AttributeVisibility = attMode;
+            var style = new DxfTestTextStyle("ConstantAttrSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var targetLayer = new DxfLayer("TitleBlock");
+            document.Layers.Add(targetLayer);
+
+            var innerBlock = new DxfTestBlock("ConstantInnerBlock");
+            innerBlock.Entities.Add(new DxfTestAttributeDefinition(tag, 10, style)
+            {
+                Value = constantValue,
+                Flags = flags,
+                Layer = document.Layers["0"],
+                Position = new XYZ(5, 10, 0)
+            });
+            document.BlockRecords.Add(innerBlock);
+
+            var insert = new DxfTestInsert(innerBlock, new XYZ(100, 200, 0))
+            {
+                Layer = targetLayer
+            };
+            // AutoCAD omits ATTRIB sub-entities for constant ATTDEFs inside INSERT.
+            insert.Attributes.Clear();
+            document.Entities.Add(insert);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind != DxfLoadIssueKind.MissingExternalResource);
+
+                var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Insert");
+                var vertices = outcome.Scene.EntityMappings.TryGetValue(entity.Id, out var mapping)
+                    ? GetTextMeshRanges(outcome.Scene, mapping).SelectMany(range => range).ToArray()
+                    : [];
+                if (!expectRendered)
+                {
+                    Assert.Empty(vertices);
+                    return;
+                }
+
+                var constantGeometry = FontLoader.GetFontGeometry(constantValue, BundledStrokeFonts.Latin, "FangSong", 10f);
+                var expectedVertices = constantGeometry.ShapeLineSegments.Length / 2;
+                var tagVertices = FontLoader.GetFontGeometry(tag, BundledStrokeFonts.Latin, "FangSong", 10f).ShapeLineSegments.Length / 2;
+                Assert.NotEqual(expectedVertices, tagVertices);
+                Assert.Equal(expectedVertices, vertices.Length);
+
+                // Layer 0 constant ATTDEF adopts the INSERT's layer and block translation (100+5, 200+10).
+                var titleBlockLayer = Assert.Single(outcome.Scene.Layers, layer => layer.Name == "TitleBlock");
+                Assert.NotEmpty(titleBlockLayer.Drawables);
+                var localXs = constantGeometry.ShapeLineSegments.Where((_, index) => index % 2 == 0).ToArray();
+                var localYs = constantGeometry.ShapeLineSegments.Where((_, index) => index % 2 == 1).ToArray();
+                Assert.InRange(Math.Abs(entity.AABB.Min.X - (105.0 + localXs.Min())), 0, 0.01);
+                Assert.InRange(Math.Abs(entity.AABB.Max.X - (105.0 + localXs.Max())), 0, 0.01);
+                Assert.InRange(Math.Abs(entity.AABB.Min.Y - (210.0 + localYs.Min())), 0, 0.01);
+                Assert.InRange(Math.Abs(entity.AABB.Max.Y - (210.0 + localYs.Max())), 0, 0.01);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void InsertConstantAttributeDoesNotDuplicateWhenExplicitAttribIsPresent()
+    {
+        const string constantValue = "CONST_ONCE";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ConstantDedupSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+            var block = new DxfTestBlock("ConstantDedupBlock");
+            block.Entities.Add(new DxfTestAttributeDefinition("CONST_TAG", 10, style)
+            {
+                Value = constantValue,
+                Flags = AttributeFlags.Constant,
+                Position = XYZ.Zero
+            });
+            document.BlockRecords.Add(block);
+            // DxfTestInsert keeps the auto-populated ATTRIB with the same tag.
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Insert");
+                var mapping = Assert.Contains(entity.Id, outcome.Scene.EntityMappings);
+                var vertices = GetTextMeshRanges(outcome.Scene, mapping).SelectMany(range => range).ToArray();
+                var expectedVertices = FontLoader.GetFontGeometry(constantValue, BundledStrokeFonts.Latin, "FangSong", 10f).ShapeLineSegments.Length / 2;
+                Assert.Equal(expectedVertices, vertices.Length);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(AttributeVisibilityMode.None, false)]
+    [InlineData(AttributeVisibilityMode.Normal, true)]
+    public void NestedBlockConstantAttributePropagatesAttModeThroughBlockBake(
+        AttributeVisibilityMode attMode,
+        bool expectRendered)
+    {
+        const string constantValue = "NESTED_CONST_VAL";
+        var path = Save(document =>
+        {
+            document.Header.AttributeVisibility = attMode;
+            var style = new DxfTestTextStyle("NestedConstSimplex", "simplex.shx");
+            document.TextStyles.Add(style);
+
+            var innerBlock = new DxfTestBlock("NestedConstInner");
+            innerBlock.Entities.Add(new DxfTestAttributeDefinition("NESTED_TAG", 10, style)
+            {
+                Value = constantValue,
+                Flags = AttributeFlags.Constant,
+                Position = XYZ.Zero
+            });
+            document.BlockRecords.Add(innerBlock);
+
+            var innerInsert = new DxfTestInsert(innerBlock, new XYZ(10, 0, 0));
+            innerInsert.Attributes.Clear();
+
+            // Outer block has no direct ATTDEFs, so outer INSERT uses BakeBlockGeometry.
+            var outerBlock = new DxfTestBlock("NestedConstOuter");
+            outerBlock.Entities.Add(new Line(XYZ.Zero, new XYZ(5, 0, 0)));
+            outerBlock.Entities.Add(innerInsert);
+            document.BlockRecords.Add(outerBlock);
+
+            document.Entities.Add(new DxfTestInsert(outerBlock, new XYZ(20, 30, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                Assert.NotNull(outcome.Scene);
+                Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind != DxfLoadIssueKind.MissingExternalResource);
+
+                var entity = Assert.Single(outcome.Scene!.Entities, item => item.EntityType == "Insert");
+                var mapping = Assert.Contains(entity.Id, outcome.Scene.EntityMappings);
+                var vertices = GetTextMeshRanges(outcome.Scene, mapping).SelectMany(range => range).ToArray();
+                // Outer block contributes a 2-vertex Line segment in addition to any nested constant ATTDEF strokes.
+                const int outerLineVertices = 2;
+                var expectedVertices = outerLineVertices + (expectRendered
+                    ? FontLoader.GetFontGeometry(constantValue, BundledStrokeFonts.Latin, "FangSong", 10f).ShapeLineSegments.Length / 2
+                    : 0);
+                Assert.Equal(expectedVertices, vertices.Length);
             }
             finally
             {

@@ -3,6 +3,7 @@
 using System.Drawing;
 using ACadSharp;
 using ACadSharp.Entities;
+using ACadSharp.Header;
 using ACadSharp.Tables;
 using CSMath;
 using CSMath.Extensions;
@@ -92,6 +93,7 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var loaded = false;
+            var omittedHiddenAttribute = false;
             var parentDrawOrderPath = context.CurrentDrawOrderPath;
             // Keep the phase and spacing in block coordinates even when siblings require Explode.
             BlockTemplate? hatchTemplate = null;
@@ -121,6 +123,11 @@ namespace CadViewer3D.Load
                         var blockEntities = cellInsert.Block.Entities.ToArray();
                         var cellMatrix = cellInsert.GetTransform().Matrix;
                         var explodedEntities = cellInsert.Explode().ToArray();
+                        var attachedAttributeTags = new HashSet<string>(
+                            cellInsert.Attributes
+                                .Select(attribute => attribute.Tag)
+                                .Where(tag => !string.IsNullOrEmpty(tag)),
+                            StringComparer.OrdinalIgnoreCase);
 
                         var cellOrder = row * insert.ColumnCount + column;
                         if (hatchTemplate != null)
@@ -143,9 +150,30 @@ namespace CadViewer3D.Load
                                 explodedWipeout.VVector = TransformLinearVector(cellMatrix, sourceWipeout.VVector).RoundZero();
                             }
 
-                            // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
-                            if (exploded is AttributeDefinition ||
-                                hatchTemplate != null && exploded is Hatch { IsSolid: false, GradientColor.Enabled: false })
+                            if (exploded is AttributeDefinition definition)
+                            {
+                                // Non-constant ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
+                                // Constant ATTDEF (DXF group 70 bit 2) has no per-insert ATTRIB in DXF and renders
+                                // its default value directly unless an explicit ATTRIB with the same tag exists.
+                                if (!definition.Flags.HasFlag(AttributeFlags.Constant) ||
+                                    attachedAttributeTags.Contains(definition.Tag))
+                                {
+                                    continue;
+                                }
+
+                                if (!IsAttributeVisible(definition.Flags, context.AttributeVisibility))
+                                {
+                                    omittedHiddenAttribute = true;
+                                    continue;
+                                }
+
+                                context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedIndex);
+                                var constantText = TextEntityConverter.CreateConstantAttributeText(definition);
+                                loaded |= DXFLoader.ConvertNestedEntity(scene, PlaceOnInsertLayer(constantText, insert), sourceEntity, context);
+                                continue;
+                            }
+
+                            if (hatchTemplate != null && exploded is Hatch { IsSolid: false, GradientColor.Enabled: false })
                                 continue;
 
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedIndex);
@@ -163,6 +191,12 @@ namespace CadViewer3D.Load
                         for (var attributeIndex = 0; attributeIndex < cellInsert.Attributes.Count; attributeIndex++)
                         {
                             var attribute = cellInsert.Attributes[attributeIndex];
+                            if (!IsAttributeVisible(attribute.Flags, context.AttributeVisibility))
+                            {
+                                omittedHiddenAttribute = true;
+                                continue;
+                            }
+
                             RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
                             attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedEntities.Length + attributeIndex);
@@ -175,8 +209,16 @@ namespace CadViewer3D.Load
             {
                 context.CurrentDrawOrderPath = parentDrawOrderPath;
             }
-            return loaded;
+            return loaded || omittedHiddenAttribute;
         }
+
+        private static bool IsAttributeVisible(AttributeFlags flags, AttributeVisibilityMode mode) =>
+            mode switch
+            {
+                AttributeVisibilityMode.None => false,
+                AttributeVisibilityMode.All => true,
+                _ => !flags.HasFlag(AttributeFlags.Hidden)
+            };
 
         private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
         {
@@ -260,6 +302,7 @@ namespace CadViewer3D.Load
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.DisplayImageFrames = context.DisplayImageFrames;
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
+            bakeContext.AttributeVisibility = context.AttributeVisibility;
             bakeContext.CaptureBlockStyleInheritance = true;
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.

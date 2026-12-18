@@ -101,7 +101,12 @@ namespace CadViewer3D.Load
             var fonts = context.Fonts;
             var fontName = fonts.GetFontName(text.Style);
             var cjkFontName = fonts.GetCjkFontName(text.Style);
-            var value = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(text.Value), preserveLineBreaks: false);
+            // Standalone ATTDEF entities render their tag (DXF group 2), whereas TEXT and
+            // instantiated ATTRIB entities render their text value (DXF group 1).
+            var rawText = text is AttributeDefinition definition
+                ? definition.Tag
+                : text.Value;
+            var value = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(rawText), preserveLineBreaks: false);
             // STYLE flag 4 stacks characters down the column. Horizontal TEXT keeps the baseline path below.
             if (text.Style?.Flags.HasFlag(StyleFlags.VerticalText) == true)
                 return AddStackedText(scene, layer, text, context, value, fontName, cjkFontName);
@@ -434,7 +439,7 @@ namespace CadViewer3D.Load
             return hasInk;
         }
 
-        private static TextEntity CreateAttributeText(AttributeDefinition definition)
+        internal static TextEntity CreateConstantAttributeText(AttributeDefinition definition)
         {
             var text = new TextEntity
             {
@@ -454,7 +459,9 @@ namespace CadViewer3D.Load
                 Transparency = definition.Transparency,
                 LineTypeScale = definition.LineTypeScale,
                 Normal = definition.Normal,
-                Style = definition.Style
+                Style = definition.Style,
+                IsInvisible = definition.IsInvisible,
+                Thickness = definition.Thickness
             };
 
             text.AlignmentPoint = definition.AlignmentPoint;

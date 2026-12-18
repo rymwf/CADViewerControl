@@ -167,6 +167,7 @@ namespace CadViewer3D.Load
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.DisplayImageFrames = ResolveDisplayImageFrames(document);
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
+                context.AttributeVisibility = document.Header.AttributeVisibility;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -428,7 +429,8 @@ namespace CadViewer3D.Load
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),
                     DisplayImageFrames = ResolveDisplayImageFrames(document),
-                    GlobalLineTypeScale = paperScene.GlobalLineTypeScale
+                    GlobalLineTypeScale = paperScene.GlobalLineTypeScale,
+                    AttributeVisibility = document.Header.AttributeVisibility
                 };
 
                 var entities = BlockInstancing.GetBlockEntitiesInDrawOrder(

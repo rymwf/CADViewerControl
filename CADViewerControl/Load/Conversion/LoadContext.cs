@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using ACadSharp;
 using ACadSharp.Entities;
+using ACadSharp.Header;
 using CSMath;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
@@ -59,6 +60,8 @@ namespace CadViewer3D.Load
         internal bool DisplayImageFrames { get; set; } = true;
         /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
+        /// <summary>DXF $ATTMODE visibility mode for block attributes (0=Off, 1=Normal, 2=On).</summary>
+        internal AttributeVisibilityMode AttributeVisibility { get; set; } = AttributeVisibilityMode.Normal;
         internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }
         internal Entity? CurrentSourceEntity { get; set; }
         internal bool CaptureBlockStyleInheritance { get; set; }

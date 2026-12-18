@@ -721,6 +721,13 @@ public sealed class ExampleDxfCorpusTests
     public void TextExamplesRenderRawModelSpaceAttributeDefinitions(string fileName)
     {
         var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, fileName);
+        var document = DxfReader.Read(path);
+        Assert.NotNull(document);
+        var sourceDefinitions = document!.ModelSpace.AttributeDefinitions
+            .ToDictionary(definition => definition.Handle.ToString("X"), StringComparer.OrdinalIgnoreCase);
+        var sourceInsert = Assert.Single(
+            document.Entities.OfType<Insert>(),
+            insert => insert.Handle.ToString("X").Equals("756", StringComparison.OrdinalIgnoreCase));
         var outcome = DXFLoader.Load(path);
 
         try
@@ -728,14 +735,46 @@ public sealed class ExampleDxfCorpusTests
             Assert.NotNull(outcome.Scene);
             var scene = outcome.Scene!;
 
+            // AutoCAD 2026 displays standalone ATTDEF entities (#747..#74A) using DXF group 2 (Tag),
+            // whereas the instantiated block attributes on INSERT #756 display DXF group 1 (Value).
             foreach (var handle in new[] { "747", "748", "749", "74A" })
             {
                 var entity = Assert.Single(scene.Entities, item => item.Handle == handle);
                 Assert.Equal("AttributeDefinition", entity.EntityType);
-                Assert.NotEmpty(GetEntityTextVertices(scene, handle));
+                var vertices = GetEntityTextVertices(scene, handle);
+                Assert.NotEmpty(vertices);
+
+                var definition = sourceDefinitions[handle];
+                var tagVertices = FontLoader.GetFontGeometry(
+                    definition.Tag,
+                    BundledStrokeFonts.Latin,
+                    "FangSong",
+                    (float)definition.Height).ShapeLineSegments.Length / 2;
+                var valueVertices = FontLoader.GetFontGeometry(
+                    definition.Value,
+                    BundledStrokeFonts.Latin,
+                    "FangSong",
+                    (float)definition.Height).ShapeLineSegments.Length / 2;
+                Assert.NotEqual(tagVertices, valueVertices);
+                Assert.Equal(tagVertices, vertices.Length);
             }
 
-            Assert.NotEmpty(GetEntityTextVertices(scene, "756"));
+            var insertVertices = GetEntityTextVertices(scene, "756");
+            Assert.NotEmpty(insertVertices);
+            var expectedInsertValueVertices = sourceInsert.Attributes.Sum(attribute =>
+                FontLoader.GetFontGeometry(
+                    attribute.Value,
+                    BundledStrokeFonts.Latin,
+                    "FangSong",
+                    (float)attribute.Height).ShapeLineSegments.Length / 2);
+            var unexpectedInsertTagVertices = sourceInsert.Attributes.Sum(attribute =>
+                FontLoader.GetFontGeometry(
+                    attribute.Tag,
+                    BundledStrokeFonts.Latin,
+                    "FangSong",
+                    (float)attribute.Height).ShapeLineSegments.Length / 2);
+            Assert.NotEqual(expectedInsertValueVertices, unexpectedInsertTagVertices);
+            Assert.Equal(expectedInsertValueVertices, insertVertices.Length);
         }
         finally
         {
