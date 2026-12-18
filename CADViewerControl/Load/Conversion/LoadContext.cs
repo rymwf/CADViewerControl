@@ -52,6 +52,11 @@ namespace CadViewer3D.Load
         /// AutoCAD <c>WIPEOUTFRAME</c> display (1 or 2); default true matches AutoCAD initial value 1.
         /// </summary>
         internal bool DisplayWipeoutFrames { get; set; } = true;
+        /// <summary>
+        /// Whether IMAGE frames are drawn. Mirrors <c>RASTERVARIABLES</c> group 70 /
+        /// AutoCAD <c>IMAGEFRAME</c> display (1 or 2); default true matches AutoCAD initial value 1.
+        /// </summary>
+        internal bool DisplayImageFrames { get; set; } = true;
         /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
         internal EntityDrawOrderKey? CurrentDrawOrderPath { get; set; }

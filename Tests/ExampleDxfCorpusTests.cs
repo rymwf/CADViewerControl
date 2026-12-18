@@ -1966,6 +1966,185 @@ public sealed class ExampleDxfCorpusTests
             outcome.Scene?.Dispose();
         }
     }
+
+    [Fact]
+    public void ImageViewportsCorpusAppliesRectangularPolygonalInvertedClippingAndFrames()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "image", "viewports.dxf");
+        var document = DxfReader.Read(path)!;
+        var invertedImage = document.Entities.OfType<RasterImage>()
+            .Single(entity => entity.Handle == 0x7E9);
+        Assert.Equal(ClipMode.Inside, invertedImage.ClipMode);
+
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.NotNull(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            var scene = outcome.Scene!;
+
+            // #77F: Image Full (unclipped 280=0) spans full image extents with a 4-edge frame.
+            var fullTris = GetEntityTexturedTriangles(scene, "77F");
+            Assert.NotEmpty(fullTris);
+            AssertBounds(fullTris, 2.9821f, 38.2598f, 65.8448f, 89.3751f);
+            var fullFrame = GetEntityLineSegments(scene, "77F").ToArray();
+            Assert.Equal(4, fullFrame.Length);
+            AssertSegmentBounds(fullFrame, 2.9821f, 38.2598f, 65.8448f, 89.3751f);
+
+            // #788: Image Clipped Rect (2-vertex rectangular clip 71=1, 280=1, 290=0).
+            var rectTris = GetEntityTexturedTriangles(scene, "788");
+            Assert.NotEmpty(rectTris);
+            AssertBounds(rectTris, 53.0148f, 71.3360f, 70.8977f, 85.0612f);
+            var rectUvs = rectTris.SelectMany(triangle => new[] { triangle.A.TexCoord, triangle.B.TexCoord, triangle.C.TexCoord }).ToArray();
+            Assert.InRange(rectUvs.Min(uv => uv.X), 0.213f, 0.216f);
+            Assert.InRange(rectUvs.Max(uv => uv.X), 0.732f, 0.735f);
+            Assert.InRange(rectUvs.Min(uv => uv.Y), 0.213f, 0.216f);
+            Assert.InRange(rectUvs.Max(uv => uv.Y), 0.815f, 0.818f);
+            var rectFrame = GetEntityLineSegments(scene, "788").ToArray();
+            Assert.Equal(4, rectFrame.Length);
+            AssertSegmentBounds(rectFrame, 53.0148f, 71.3360f, 70.8977f, 85.0612f);
+
+            // #78E: Image Clipped Polygonal Convex (flat edge on top at Y=86.6052, bottom at Y=69.9105).
+            var convexTris = GetEntityTexturedTriangles(scene, "78E");
+            Assert.NotEmpty(convexTris);
+            AssertBounds(convexTris, 85.8359f, 113.6604f, 69.9105f, 86.6052f);
+            Assert.True(TrianglesContainPoint(convexTris, 100f, 85.5f), "Upper flat-top region of convex clip must be covered.");
+            Assert.False(TrianglesContainPoint(convexTris, 86f, 70.5f), "Cut-away lower-left corner must stay empty.");
+            var convexFrame = GetEntityLineSegments(scene, "78E").ToArray();
+            Assert.Equal(6, convexFrame.Length);
+
+            // #79A: Image Clipped Polygonal Concave (C-shape aligned to reference grid lines #7A0-#7A5).
+            var concaveTris = GetEntityTexturedTriangles(scene, "79A");
+            Assert.NotEmpty(concaveTris);
+            AssertBounds(concaveTris, 16.0839f, 44.7308f, 32.2953f, 46.8701f);
+            Assert.True(TrianglesContainPoint(concaveTris, 24f, 44.0f), "Top arm must be covered.");
+            Assert.True(TrianglesContainPoint(concaveTris, 38f, 39.5f), "Right arm must be covered.");
+            Assert.True(TrianglesContainPoint(concaveTris, 24f, 35.0f), "Bottom arm must be covered.");
+            Assert.False(TrianglesContainPoint(concaveTris, 24f, 39.5f), "Concave middle notch must stay empty.");
+            var concaveFrame = GetEntityLineSegments(scene, "79A").ToArray();
+            Assert.Equal(8, concaveFrame.Length);
+
+            // #7E9: Image Clipped Rect Outside (inverted 2-vertex rect 290=1 punches a central hole).
+            var invertedTris = GetEntityTexturedTriangles(scene, "7E9");
+            Assert.NotEmpty(invertedTris);
+            AssertBounds(invertedTris, 67.2498f, 102.5275f, 26.3819f, 49.9122f);
+            Assert.False(TrianglesContainPoint(invertedTris, 84.0f, 38.5f), "Central inverted-clip hole must be empty.");
+            Assert.True(TrianglesContainPoint(invertedTris, 70.0f, 38.5f), "Left outer band must be covered.");
+            Assert.True(TrianglesContainPoint(invertedTris, 98.0f, 38.5f), "Right outer band must be covered.");
+            Assert.True(TrianglesContainPoint(invertedTris, 84.0f, 48.0f), "Top outer band must be covered.");
+            Assert.True(TrianglesContainPoint(invertedTris, 84.0f, 29.0f), "Bottom outer band must be covered.");
+            var invertedFrame = GetEntityLineSegments(scene, "7E9").ToArray();
+            Assert.Equal(4, invertedFrame.Length);
+            AssertSegmentBounds(invertedFrame, 74.8103f, 93.1315f, 31.4348f, 45.5983f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void ImagesCorpusPolygonalClipUsesTopDownPixelCoordinates()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "image", "images.dxf");
+        var outcome = DXFLoader.Load(path);
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var clippedTris = GetEntityTexturedTriangles(outcome.Scene!, "11A");
+            Assert.NotEmpty(clippedTris);
+            var uvs = clippedTris
+                .SelectMany(triangle => new[] { triangle.A.TexCoord, triangle.B.TexCoord, triangle.C.TexCoord })
+                .ToArray();
+            // #11A vertices touch py=-0.5 (top edge v=1) and reach py=562.17 (v≈0.156).
+            Assert.InRange(uvs.Max(uv => uv.Y), 0.999f, 1.001f);
+            Assert.InRange(uvs.Min(uv => uv.Y), 0.15f, 0.17f);
+            Assert.All(uvs, uv =>
+            {
+                Assert.InRange(uv.X, -1e-4f, 1.0001f);
+                Assert.InRange(uv.Y, -1e-4f, 1.0001f);
+            });
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    private static (CadViewer3D.Scene.Vertex A, CadViewer3D.Scene.Vertex B, CadViewer3D.Scene.Vertex C)[] GetEntityTexturedTriangles(Scene scene, string handle)
+    {
+        var entity = Assert.Single(scene.EntityMappings.Values, item => item.Handle == handle);
+        var triangles = new List<(CadViewer3D.Scene.Vertex A, CadViewer3D.Scene.Vertex B, CadViewer3D.Scene.Vertex C)>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables)
+                     .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles && mesh.RenderState.TextureIndex >= 0))
+        {
+            foreach (var range in mesh.EntityRanges.Where(range => ReferenceEquals(range.Entity, entity)))
+            {
+                var offset = mesh.vertexOffset + (int)range.FirstVertex;
+                var count = (int)range.VertexCount;
+                for (var index = 0; index + 2 < count; index += 3)
+                {
+                    triangles.Add((
+                        scene.Vertices[offset + index],
+                        scene.Vertices[offset + index + 1],
+                        scene.Vertices[offset + index + 2]));
+                }
+            }
+        }
+
+        return triangles.ToArray();
+    }
+
+    private static void AssertBounds(
+        (CadViewer3D.Scene.Vertex A, CadViewer3D.Scene.Vertex B, CadViewer3D.Scene.Vertex C)[] triangles,
+        float minX,
+        float maxX,
+        float minY,
+        float maxY,
+        float tolerance = 1e-2f)
+    {
+        var positions = triangles.SelectMany(triangle => new[] { triangle.A.Position, triangle.B.Position, triangle.C.Position }).ToArray();
+        Assert.InRange(positions.Min(point => point.X), minX - tolerance, minX + tolerance);
+        Assert.InRange(positions.Max(point => point.X), maxX - tolerance, maxX + tolerance);
+        Assert.InRange(positions.Min(point => point.Y), minY - tolerance, minY + tolerance);
+        Assert.InRange(positions.Max(point => point.Y), maxY - tolerance, maxY + tolerance);
+    }
+
+    private static void AssertSegmentBounds(
+        (Vec3 Start, Vec3 End)[] segments,
+        float minX,
+        float maxX,
+        float minY,
+        float maxY,
+        float tolerance = 1e-2f)
+    {
+        var positions = segments.SelectMany(segment => new[] { segment.Start, segment.End }).ToArray();
+        Assert.InRange(positions.Min(point => point.X), minX - tolerance, minX + tolerance);
+        Assert.InRange(positions.Max(point => point.X), maxX - tolerance, maxX + tolerance);
+        Assert.InRange(positions.Min(point => point.Y), minY - tolerance, minY + tolerance);
+        Assert.InRange(positions.Max(point => point.Y), maxY - tolerance, maxY + tolerance);
+    }
+
+    private static bool TrianglesContainPoint((CadViewer3D.Scene.Vertex A, CadViewer3D.Scene.Vertex B, CadViewer3D.Scene.Vertex C)[] triangles, float x, float y)
+    {
+        static float Cross(Vec3 first, Vec3 second, float px, float py) =>
+            (second.X - first.X) * (py - first.Y) - (second.Y - first.Y) * (px - first.X);
+
+        foreach (var (a, b, c) in triangles)
+        {
+            var c1 = Cross(a.Position, b.Position, x, y);
+            var c2 = Cross(b.Position, c.Position, x, y);
+            var c3 = Cross(c.Position, a.Position, x, y);
+            if ((c1 >= -1e-4f && c2 >= -1e-4f && c3 >= -1e-4f) ||
+                (c1 <= 1e-4f && c2 <= 1e-4f && c3 <= 1e-4f))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
     private static TextAlignment NativeTextAlignment(TextEntity text)
     {
         if (text.VerticalAlignment == TextVerticalAlignmentType.Baseline)

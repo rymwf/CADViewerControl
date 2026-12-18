@@ -4826,6 +4826,140 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void RasterImageHidesFrameWhenRasterVariablesDisableDisplay()
+    {
+        var definition = new ImageDefinition
+        {
+            Name = "missing",
+            FileName = "missing_image_frame_test.png",
+            Size = new XY(100, 50)
+        };
+        var image = new RasterImage(definition)
+        {
+            InsertPoint = new XYZ(10, 20, 0),
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            Size = new XY(100, 50),
+            ClippingState = false,
+            ClipBoundaryVertices = [new XY(-0.5, -0.5), new XY(99.5, 49.5)]
+        };
+
+        var path = Save(document =>
+        {
+            document.RootDictionary.Add("ACAD_IMAGE_VARS", new RasterVariables { IsDisplayFrameShown = false });
+            document.Entities.Add(image);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            Assert.NotNull(outcome.Scene);
+            Assert.Contains(
+                outcome.Scene!.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            Assert.DoesNotContain(
+                outcome.Scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip);
+            outcome.Scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void RasterImageClipsBoundaryToImageExtentsAndHandlesInvertedOverlap()
+    {
+        var definition = new ImageDefinition
+        {
+            Name = "clip_test",
+            FileName = "missing_clip_overlap.png",
+            Size = new XY(100, 100)
+        };
+        // Normal rectangular clip extending beyond right and top edges of the 100x100 image.
+        var normalOversized = new RasterImage(definition)
+        {
+            InsertPoint = new XYZ(0, 0, 0),
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            Size = new XY(100, 100),
+            ClippingState = true,
+            ClipMode = ClipMode.Outside,
+            ClipBoundaryVertices = [new XY(49.5, -50.5), new XY(149.5, 49.5)]
+        };
+        // Inverted rectangular clip overlapping the left edge of a second 100x100 image.
+        var invertedOverlap = new RasterImage(definition)
+        {
+            InsertPoint = new XYZ(200, 0, 0),
+            UVector = new XYZ(1, 0, 0),
+            VVector = new XYZ(0, 1, 0),
+            Size = new XY(100, 100),
+            ClippingState = true,
+            ClipMode = ClipMode.Inside,
+            ClipBoundaryVertices = [new XY(-20.5, 19.5), new XY(39.5, 79.5)]
+        };
+
+        var path = Save(document =>
+        {
+            document.RootDictionary.Add("ACAD_IMAGE_VARS", new RasterVariables { IsDisplayFrameShown = false });
+            document.Entities.Add(normalOversized);
+            document.Entities.Add(invertedOverlap);
+        });
+
+        try
+        {
+            var reloaded = DxfReader.Read(path)!;
+            var reloadedImages = reloaded.Entities.OfType<RasterImage>().ToArray();
+            Assert.Equal(2, reloadedImages.Length);
+            Assert.Equal(ClipMode.Outside, reloadedImages[0].ClipMode);
+            Assert.Equal(ClipMode.Inside, reloadedImages[1].ClipMode);
+
+            var outcome = DXFLoader.Load(path);
+            Assert.NotNull(outcome.Scene);
+            var scene = outcome.Scene!;
+
+            var triangles = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
+                .SelectMany(mesh => Enumerable.Range(0, (int)mesh.vertexCount / 3)
+                    .Select(tri => (
+                        A: scene.Vertices[mesh.vertexOffset + tri * 3].Position,
+                        B: scene.Vertices[mesh.vertexOffset + tri * 3 + 1].Position,
+                        C: scene.Vertices[mesh.vertexOffset + tri * 3 + 2].Position)))
+                .ToArray();
+
+            var firstImageTris = triangles.Where(tri => tri.A.X < 150f).ToArray();
+            Assert.NotEmpty(firstImageTris);
+            var firstPositions = firstImageTris.SelectMany(tri => new[] { tri.A, tri.B, tri.C }).ToArray();
+            // Clipped to intersection of [50, 150]x[50, 150] with image [0, 100]x[0, 100] -> [50, 100]x[50, 100].
+            Assert.InRange(firstPositions.Min(point => point.X), 49.9f, 50.1f);
+            Assert.InRange(firstPositions.Max(point => point.X), 99.9f, 100.1f);
+            Assert.InRange(firstPositions.Min(point => point.Y), 49.9f, 50.1f);
+            Assert.InRange(firstPositions.Max(point => point.Y), 99.9f, 100.1f);
+
+            var secondImageTris = triangles.Where(tri => tri.A.X >= 150f).ToArray();
+            Assert.NotEmpty(secondImageTris);
+            var secondPositions = secondImageTris.SelectMany(tri => new[] { tri.A, tri.B, tri.C }).ToArray();
+            // Never leaks outside [200, 300]x[0, 100], and excludes the overlap hole [200, 240]x[20, 80].
+            Assert.InRange(secondPositions.Min(point => point.X), 199.9f, 200.1f);
+            Assert.InRange(secondPositions.Max(point => point.X), 299.9f, 300.1f);
+            Assert.InRange(secondPositions.Min(point => point.Y), -0.1f, 0.1f);
+            Assert.InRange(secondPositions.Max(point => point.Y), 99.9f, 100.1f);
+            Assert.DoesNotContain(secondImageTris, tri => PointInTriangle(new Vec2(220f, 50f), tri.A, tri.B, tri.C));
+            Assert.Contains(secondImageTris, tri => PointInTriangle(new Vec2(270f, 50f), tri.A, tri.B, tri.C));
+            Assert.Contains(secondImageTris, tri => PointInTriangle(new Vec2(220f, 10f), tri.A, tri.B, tri.C));
+            Assert.Contains(secondImageTris, tri => PointInTriangle(new Vec2(220f, 90f), tri.A, tri.B, tri.C));
+
+            scene.Dispose();
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void WipeoutSkipsMaskFillWhenFillModeIsOffButStillDrawsFrame()
     {
         var wipeout = new Wipeout(new ClippingBoundary(new[]

@@ -165,6 +165,7 @@ namespace CadViewer3D.Load
                     gradientShiftOptions: gradientShiftOptions);
                 context.FillMode = scene.FillMode;
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
+                context.DisplayImageFrames = ResolveDisplayImageFrames(document);
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -426,6 +427,7 @@ namespace CadViewer3D.Load
                 {
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),
+                    DisplayImageFrames = ResolveDisplayImageFrames(document),
                     GlobalLineTypeScale = paperScene.GlobalLineTypeScale
                 };
 
@@ -850,6 +852,23 @@ namespace CadViewer3D.Load
                 Viewport => false,
                 _ => false
             };
+        }
+
+        /// <summary>
+        /// Reads AutoCAD IMAGEFRAME display from <c>ACAD_IMAGE_VARS</c>.
+        /// Missing object defaults to true (AutoCAD initial IMAGEFRAME=1).
+        /// Viewer has no plot path, so DXF group 70 = 1 covers both display-and-plot and display-no-plot.
+        /// </summary>
+        private static bool ResolveDisplayImageFrames(CadDocument document)
+        {
+            if (document.RootDictionary != null &&
+                document.RootDictionary.TryGetEntry("ACAD_IMAGE_VARS", out RasterVariables? variables) &&
+                variables != null)
+            {
+                return variables.IsDisplayFrameShown;
+            }
+
+            return true;
         }
 
         /// <summary>

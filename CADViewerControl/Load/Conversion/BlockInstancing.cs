@@ -258,6 +258,7 @@ namespace CadViewer3D.Load
                 context.GradientShiftOptions);
             bakeContext.FillMode = context.FillMode;
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
+            bakeContext.DisplayImageFrames = context.DisplayImageFrames;
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.CaptureBlockStyleInheritance = true;
 
