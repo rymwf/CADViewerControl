@@ -118,6 +118,8 @@ namespace CadViewer3D.Load
                         cellInsert.InsertPoint += arrayOffset;
                         cellInsert.RowCount = 1;
                         cellInsert.ColumnCount = 1;
+                        var blockEntities = cellInsert.Block.Entities.ToArray();
+                        var cellMatrix = cellInsert.GetTransform().Matrix;
                         var explodedEntities = cellInsert.Explode().ToArray();
 
                         var cellOrder = row * insert.ColumnCount + column;
@@ -130,6 +132,17 @@ namespace CadViewer3D.Load
                         for (var explodedIndex = 0; explodedIndex < explodedEntities.Length; explodedIndex++)
                         {
                             var exploded = explodedEntities[explodedIndex];
+                            if (exploded is CadWipeoutBase explodedWipeout &&
+                                explodedIndex < blockEntities.Length &&
+                                blockEntities[explodedIndex] is CadWipeoutBase sourceWipeout)
+                            {
+                                // ACadSharp's CadWipeoutBase.ApplyTransform translates UVector/VVector as points
+                                // instead of direction vectors. Re-apply only the linear part of CSMath.Matrix4
+                                // (which stores basis rows in M00..M22 and translation in M30..M32).
+                                explodedWipeout.UVector = TransformLinearVector(cellMatrix, sourceWipeout.UVector).RoundZero();
+                                explodedWipeout.VVector = TransformLinearVector(cellMatrix, sourceWipeout.VVector).RoundZero();
+                            }
+
                             // ATTDEF is block metadata; its instantiated ATTRIB is rendered below.
                             if (exploded is AttributeDefinition ||
                                 hatchTemplate != null && exploded is Hatch { IsSolid: false, GradientColor.Enabled: false })
@@ -1291,7 +1304,13 @@ namespace CadViewer3D.Load
 
         private static XYZ TransformDirection(CSMath.Transform transform, XYZ direction)
         {
-            return transform.ApplyTransform(direction) - transform.ApplyTransform(XYZ.Zero);
+            return TransformLinearVector(transform.Matrix, direction);
         }
+
+        private static XYZ TransformLinearVector(CSMath.Matrix4 matrix, XYZ vector) =>
+            new(
+                matrix.M00 * vector.X + matrix.M10 * vector.Y + matrix.M20 * vector.Z,
+                matrix.M01 * vector.X + matrix.M11 * vector.Y + matrix.M21 * vector.Z,
+                matrix.M02 * vector.X + matrix.M12 * vector.Y + matrix.M22 * vector.Z);
     }
 }
