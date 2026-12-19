@@ -5,6 +5,7 @@ using System.Drawing.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using ACadSharp.Tables;
+using ACadSharp.XData;
 using WpfFonts = System.Windows.Media.Fonts;
 
 namespace CadViewer3D.Load
@@ -47,7 +48,7 @@ namespace CadViewer3D.Load
 
         internal string FallbackCjk => options.FallbackCjkFontFamily;
 
-        internal string GetFontName(TextStyle? style) => ResolvePrimaryFontName(style?.Filename);
+        internal string GetFontName(TextStyle? style) => ResolvePrimaryFontName(GetPrimaryFontName(style));
 
         internal string GetCjkFontName(TextStyle? style)
         {
@@ -73,12 +74,34 @@ namespace CadViewer3D.Load
                 return ResolveOutlineFamilyName(substituted, FallbackCjk, bigFont);
             }
 
-            var primary = GetSubstitutedPrimaryFontName(style?.Filename, out var requested);
+            var primary = GetSubstitutedPrimaryFontName(GetPrimaryFontName(style), out var requested);
             if (string.Equals(primary, requested, StringComparison.OrdinalIgnoreCase))
                 primary = ResolveExtensionlessShxName(primary);
             return IsShxFileName(primary) || BundledStrokeFonts.Contains(primary)
                 ? ResolveStrokeCjkFallback()
                 : ResolveOutlineFamilyName(primary, FallbackCjk, requested);
+        }
+
+        private static string? GetPrimaryFontName(TextStyle? style)
+        {
+            if (style is null)
+                return null;
+
+            if (!string.IsNullOrWhiteSpace(style.Filename))
+                return style.Filename;
+
+            if (!style.ExtendedData.TryGet("ACAD", out var acadData))
+                return null;
+
+            var records = acadData.Records;
+            // AutoCAD stores the typeface and TrueType flags as an ACAD XData string/integer pair.
+            if (records.Count < 2 ||
+                records[0] is not ExtendedDataString typeface ||
+                records[1] is not ExtendedDataInteger32)
+                return null;
+
+            var fontName = typeface.Value.Trim();
+            return fontName.Length == 0 ? null : fontName;
         }
 
         private string ResolveStrokeCjkFallback() => options.UseBundledCjkStrokeFallback

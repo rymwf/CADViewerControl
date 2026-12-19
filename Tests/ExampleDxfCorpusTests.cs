@@ -8,6 +8,7 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.IO;
 using ACadSharp.Tables;
+using ACadSharp.XData;
 using CSMath;
 using Text = ACadSharp.Entities.TextEntity;
 
@@ -602,6 +603,65 @@ public sealed class ExampleDxfCorpusTests
     }
 
     [Fact]
+    public void MTextEntity744UsesAcadStyleTypefaceAndStaysOnOneLine()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
+        var document = DxfReader.Read(path)!;
+        var source = document.Entities.OfType<MText>().Single(entity => entity.Handle == Convert.ToUInt64("744", 16));
+        var outputDirectory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var configuration = Directory.GetParent(outputDirectory)!.Name;
+        var targetFramework = Path.GetFileName(outputDirectory);
+        var repositoryRoot = Path.GetFullPath(Path.Combine(outputDirectory, "..", "..", "..", ".."));
+        var demoFontDirectory = Path.Combine(repositoryRoot, "Demo", "bin", configuration, targetFramework, "Fonts");
+        var fontOptions = Directory.Exists(demoFontDirectory)
+            ? new FontOptions(searchPaths: [demoFontDirectory])
+            : FontOptions.Default;
+
+        Assert.Equal("Standard", source.Style?.Name);
+        Assert.True(string.IsNullOrWhiteSpace(source.Style?.Filename));
+        Assert.Equal(
+            "Arial",
+            Assert.Single(source.Style!.ExtendedData.Get("ACAD").Records.OfType<ExtendedDataString>()).Value);
+
+        using (var fonts = new FontCatalog(Path.GetDirectoryName(path)!, fontOptions, []))
+            Assert.Equal("Arial", fonts.GetFontName(source.Style));
+
+        var simplexStyle = document.TextStyles.Single(style => style.Name == "Simplex_100");
+        simplexStyle.ExtendedData.Add(
+            "ACAD",
+            new ExtendedData([new ExtendedDataString("Arial"), new ExtendedDataInteger32(34)]));
+        using (var substitutedFonts = new FontCatalog(
+                   Path.GetDirectoryName(path)!,
+                   new FontOptions(substitutions: new Dictionary<string, string>
+                   {
+                       ["simplex.shx"] = BundledStrokeFonts.Cjk
+                   }),
+                   []))
+        {
+            Assert.Equal(
+                BundledStrokeFonts.Cjk,
+                substitutedFonts.GetFontName(simplexStyle));
+            Assert.Equal("Arial", substitutedFonts.GetFontName(source.Style));
+        }
+
+        var outcome = DXFLoader.Load(path, fontOptions: fontOptions);
+        try
+        {
+            var meshes = GetEntityTextMeshVertices(outcome.Scene!, "744");
+            var line = Assert.Single(meshes);
+            Assert.InRange(
+                line.Max(point => point.X) - line.Min(point => point.X),
+                1200,
+                source.RectangleWidth);
+            Assert.InRange(line.Max(point => point.Y) - line.Min(point => point.Y), 0, 150);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
     public void MTextEntity534PlacesSecondWordInSecondColumnBox()
     {
         var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "text.dxf");
@@ -1101,12 +1161,16 @@ public sealed class ExampleDxfCorpusTests
         var source = Assert.Single(document!.Entities.OfType<MText>(), entity => entity.Handle == Convert.ToUInt64("506", 16));
         Assert.Equal(AttachmentPointType.TopLeft, source.AttachmentPoint);
         Assert.True(string.IsNullOrWhiteSpace(source.Style?.Filename));
-        var outcome = DXFLoader.Load(path);
+        using var fonts = new FontCatalog(Path.GetDirectoryName(path)!, FontOptions.Default, []);
+        var fontName = fonts.GetFontName(source.Style);
+        var cjkFontName = fonts.GetCjkFontName(source.Style);
+        Assert.Equal("Arial", fontName);
+        var outcome = DXFLoader.Load(path, fontOptions: FontOptions.Default);
         try
         {
             var vertices = GetEntityTextVertices(outcome.Scene!, "506");
             Assert.NotEmpty(vertices);
-            var glyphBounds = FontLoader.MeasureBounds(source.PlainText, BundledStrokeFonts.Latin, "FangSong", (float)source.Height);
+            var glyphBounds = FontLoader.MeasureBounds(source.PlainText, fontName, cjkFontName, (float)source.Height, fonts);
             var renderedBaseline = vertices.Max(vertex => vertex.Y) - glyphBounds.Bottom;
             var capHeightBaseline = source.InsertPoint.Y - source.Height;
             Assert.True(
