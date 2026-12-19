@@ -55,6 +55,62 @@ public sealed class XClipTests
     }
 
     [Fact]
+    public void XClipFrameHeaderDisplaysTheActiveBoundary()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            const float minX = 7.0755005f;
+            const float minY = 2.9227509f;
+            const float maxX = 10.129191f;
+            const float maxY = 13.412526f;
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, minX, minY));
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, minX, maxY));
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, maxX, minY));
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, maxX, maxY));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void XClipFrameHeaderZeroHidesTheBoundary()
+    {
+        var sourcePath = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
+        var path = Path.Combine(Path.GetTempPath(), $"xclip-frame-{Guid.NewGuid():N}.dxf");
+        var text = File.ReadAllText(sourcePath, Encoding.ASCII)
+            .Replace("$XCLIPFRAME\r\n280\r\n     2", "$XCLIPFRAME\r\n280\r\n     0", StringComparison.Ordinal);
+        File.WriteAllText(path, text, Encoding.ASCII);
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            const float minX = 7.0755005f;
+            const float minY = 2.9227509f;
+            const float maxX = 10.129191f;
+            const float maxY = 13.412526f;
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, minX, minY));
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, minX, maxY));
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, maxX, minY));
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, maxX, maxY));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    private static bool Near(Vec3 point, float x, float y) =>
+        Math.Abs(point.X - x) <= 1e-4f && Math.Abs(point.Y - y) <= 1e-4f;
+
+    [Fact]
     public void SpatialFilterClipsInheritedWideLinetypeAfterPatterningTheWholePath()
     {
         var path = CreateFixtureWithWideInheritedLinetypeUnderXClip();
@@ -175,6 +231,36 @@ public sealed class XClipTests
                 !IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
             Assert.DoesNotContain(points, point =>
                 IsStrictlyInside(new Vector2(point.X, point.Y), originalClip));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void InvertedConcaveXClipDisplaysBothFrameContours()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
+        var outcome = DXFLoader.Load(path);
+        const float offsetY = -9.458689f;
+        Vector2[] originalClip =
+        [
+            new(34.938399f, 13.236809f + offsetY),
+            new(42.313863f, 13.236809f + offsetY),
+            new(42.313863f, 6.820809f + offsetY),
+            new(34.940098f, 6.820809f + offsetY),
+            new(34.940098f, 8.711822f + offsetY),
+            new(40.922362f, 8.711822f + offsetY),
+            new(40.922362f, 11.875405f + offsetY),
+            new(34.940098f, 11.875405f + offsetY)
+        ];
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            foreach (var point in originalClip)
+                Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, point.X, point.Y));
         }
         finally
         {

@@ -312,6 +312,7 @@ namespace CadViewer3D.Load
             bakeContext.FillMode = context.FillMode;
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.DisplayImageFrames = context.DisplayImageFrames;
+            bakeContext.DisplayXClipFrames = context.DisplayXClipFrames;
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.AttributeVisibility = context.AttributeVisibility;
             bakeContext.CaptureBlockStyleInheritance = true;
@@ -682,9 +683,94 @@ namespace CadViewer3D.Load
                 loaded = true;
             }
 
+            if (clipBoundary is { Length: >= 2 } && context.DisplayXClipFrames)
+            {
+                AddXClipFrame(
+                    scene,
+                    insert,
+                    transform,
+                    arrayOffset,
+                    clipBoundary,
+                    excludedBoundary,
+                    cellOrder,
+                    context);
+                loaded = true;
+            }
+
             // A valid filter may remove every drawable child; the INSERT was still
             // handled successfully and should not be reported as an unsupported entity.
             return loaded || clipBoundary is not null;
+        }
+
+        private static void AddXClipFrame(
+            SceneGraph scene,
+            Insert insert,
+            CSMath.Transform transform,
+            XYZ arrayOffset,
+            IReadOnlyList<Vec2> boundary,
+            IReadOnlyList<Vec2>? excludedBoundary,
+            int cellOrder,
+            LoadContext context)
+        {
+            var layer = GeometryWriter.GetLayer(scene, insert.Layer?.Name);
+            AddXClipFrameLoop(
+                scene,
+                layer,
+                transform,
+                arrayOffset,
+                boundary,
+                cellOrder,
+                context);
+            if (excludedBoundary is { Count: >= 2 })
+            {
+                AddXClipFrameLoop(
+                    scene,
+                    layer,
+                    transform,
+                    arrayOffset,
+                    excludedBoundary,
+                    cellOrder,
+                    context);
+            }
+        }
+
+        private static void AddXClipFrameLoop(
+            SceneGraph scene,
+            ViewerLayer layer,
+            CSMath.Transform transform,
+            XYZ arrayOffset,
+            IReadOnlyList<Vec2> boundary,
+            int cellOrder,
+            LoadContext context)
+        {
+            var drawOrderKey = context.CurrentDrawOrderPath?.Append(cellOrder).Append(int.MaxValue);
+            var frame = new ViewerMesh
+            {
+                vertexOffset = scene.Vertices.Count,
+                primitiveType = GeometryPrimitive.LineLoop,
+                firstInstance = (uint)scene.InstanceAttributes.Count,
+                RenderState = new GeometryRenderState
+                {
+                    AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous
+                },
+                DrawOrderKey = drawOrderKey,
+                IsPlanar2D = true
+            };
+            layer.Drawables.Add(frame);
+
+            foreach (var point in boundary)
+            {
+                var world = TransformPoint(transform, arrayOffset, new Vec3((float)point.X, (float)point.Y, 0));
+                scene.Vertices.Add(new ViewerVertex(world, Vec3.UnitZ));
+            }
+
+            frame.vertexCount = (uint)boundary.Count;
+            scene.InstanceAttributes.Add(new ViewerInstanceAttribute
+            {
+                Color = 0xffffffff,
+                LineWidth = 1,
+                primitiveType = (int)GeometryPrimitive.LineLoop
+            });
         }
 
         /// <summary>

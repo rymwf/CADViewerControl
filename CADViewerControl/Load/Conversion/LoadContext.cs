@@ -58,6 +58,12 @@ namespace CadViewer3D.Load
         /// AutoCAD <c>IMAGEFRAME</c> display (1 or 2); default true matches AutoCAD initial value 1.
         /// </summary>
         internal bool DisplayImageFrames { get; set; } = true;
+        /// <summary>
+        /// Whether XCLIP boundaries are drawn. Mirrors the AutoCAD <c>$XCLIPFRAME</c>
+        /// header value. The viewer has no plot path, so both display modes (1 and 2)
+        /// are rendered while 0 remains hidden.
+        /// </summary>
+        internal bool DisplayXClipFrames { get; set; } = true;
         /// <summary>DXF $LTSCALE propagated into block bake scenes.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
         /// <summary>DXF $ATTMODE visibility mode for block attributes (0=Off, 1=Normal, 2=On).</summary>

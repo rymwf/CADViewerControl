@@ -7,6 +7,7 @@ using System.Threading;
 using System.Text;
 using ACadSharp;
 using ACadSharp.Entities;
+using ACadSharp.Header;
 using ACadSharp.IO;
 using ACadSharp.Objects;
 using CSMath;
@@ -166,6 +167,7 @@ namespace CadViewer3D.Load
                 context.FillMode = scene.FillMode;
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.DisplayImageFrames = ResolveDisplayImageFrames(document);
+                context.DisplayXClipFrames = document.Header.ExternalReferenceClippingBoundaryType != XClipFrameType.None;
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 context.AttributeVisibility = document.Header.AttributeVisibility;
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -429,6 +431,7 @@ namespace CadViewer3D.Load
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),
                     DisplayImageFrames = ResolveDisplayImageFrames(document),
+                    DisplayXClipFrames = document.Header.ExternalReferenceClippingBoundaryType != XClipFrameType.None,
                     GlobalLineTypeScale = paperScene.GlobalLineTypeScale,
                     AttributeVisibility = document.Header.AttributeVisibility
                 };
