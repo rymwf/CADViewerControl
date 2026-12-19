@@ -198,7 +198,7 @@ namespace CadViewer3D.Load
                             }
 
                             RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
-                            attribute.ApplyTransform(CSMath.Transform.CreateTranslation(arrayOffset));
+                            TranslateAttributeByWorldOffset(attribute, arrayOffset);
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(explodedEntities.Length + attributeIndex);
                             loaded |= DXFLoader.ConvertNestedEntity(scene, PlaceOnInsertLayer(attribute, insert), sourceEntity, context);
                         }
@@ -219,6 +219,17 @@ namespace CadViewer3D.Load
                 AttributeVisibilityMode.All => true,
                 _ => !flags.HasFlag(AttributeFlags.Hidden)
             };
+
+        private static void TranslateAttributeByWorldOffset(AttributeEntity attribute, XYZ worldOffset)
+        {
+            var ocsOffset = DxfGeometryTransform.WorldToOcs(worldOffset, attribute.Normal);
+            attribute.InsertPoint += ocsOffset;
+            if (attribute.HorizontalAlignment != TextHorizontalAlignment.Left ||
+                attribute.VerticalAlignment != TextVerticalAlignmentType.Baseline)
+            {
+                attribute.AlignmentPoint += ocsOffset;
+            }
+        }
 
         private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
         {

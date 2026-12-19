@@ -61,9 +61,7 @@ namespace CadViewer3D.Load
         private static bool HasAlignmentPoint(TextEntity text) => TextPathGeometry.HasAlignmentPoint(text);
 
         private static XYZ TextEntityPointToWorld(TextEntity text, XYZ point) =>
-            text is AttributeEntity
-                ? point
-                : DxfGeometryTransform.OcsToWorld(point, text.Normal);
+            DxfGeometryTransform.OcsToWorld(point, text.Normal);
 
         private static TextAlignment GetTextAlignment(TextEntity text)
         {

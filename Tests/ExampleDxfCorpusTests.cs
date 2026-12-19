@@ -835,6 +835,21 @@ public sealed class ExampleDxfCorpusTests
                     (float)attribute.Height).ShapeLineSegments.Length / 2);
             Assert.NotEqual(expectedInsertValueVertices, unexpectedInsertTagVertices);
             Assert.Equal(expectedInsertValueVertices, insertVertices.Length);
+
+            if (fileName.Equals("text_negative_extrusion.dxf", StringComparison.OrdinalIgnoreCase))
+            {
+                var negativeExtrusionBox = GetPolyline(document, "746");
+                var boxMinX = negativeExtrusionBox.Vertices.Min(vertex => (float)vertex.Location[0]);
+                var boxMaxX = negativeExtrusionBox.Vertices.Max(vertex => (float)vertex.Location[0]);
+                var boxMinY = negativeExtrusionBox.Vertices.Min(vertex => (float)vertex.Location[1]);
+                var boxMaxY = negativeExtrusionBox.Vertices.Max(vertex => (float)vertex.Location[1]);
+
+                Assert.All(insertVertices, point =>
+                {
+                    Assert.InRange(point.X, boxMinX, boxMaxX);
+                    Assert.InRange(point.Y, boxMinY, boxMaxY);
+                });
+            }
         }
         finally
         {

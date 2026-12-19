@@ -2354,9 +2354,14 @@ public sealed class DxfLoaderTests
     }
 
     [Theory]
-    [InlineData(TextAlignment.Aligned, 3)]
-    [InlineData(TextAlignment.Fit, 5)]
-    public void InsertAttributeTextFollowsRawAlignmentPointsAcrossArrayCells(TextAlignment alignment, short horizontalAlignment)
+    [InlineData(TextAlignment.Aligned, 3, false)]
+    [InlineData(TextAlignment.Fit, 5, false)]
+    [InlineData(TextAlignment.Aligned, 3, true)]
+    [InlineData(TextAlignment.Fit, 5, true)]
+    public void InsertAttributeTextFollowsRawAlignmentPointsAcrossArrayCells(
+        TextAlignment alignment,
+        short horizontalAlignment,
+        bool negativeExtrusion)
     {
         const string value = "INSERT ATTRIBUTE";
         var path = Save(document =>
@@ -2389,21 +2394,25 @@ public sealed class DxfLoaderTests
             var rawEnd = rawStart + new XYZ(100, 50, 0);
             SetRawEntityGroups(path, "ATTRIB", 1, value,
                 (11, rawEnd.X), (21, rawEnd.Y), (31, rawEnd.Z),
-                (50, Math.Atan2(50, 100) * 180 / Math.PI), (72, horizontalAlignment));
-
-            var expectedStart = attribute.InsertPoint;
-            var expectedEnd = DxfGeometryTransform.OcsToWorld(rawEnd, attribute.Normal);
-            var arrayOffset = insert.GetTransformation() * new XYZ(insert.ColumnSpacing, 0, 0);
+                (50, Math.Atan2(50, 100) * 180 / Math.PI), (72, horizontalAlignment),
+                (210, 0), (220, 0), (230, negativeExtrusion ? -1 : 1));
 
             var parsedSource = DxfReader.Read(path);
             Assert.NotNull(parsedSource);
             var parsedInsert = Assert.Single(parsedSource!.Entities.OfType<Insert>());
             var parsedAttribute = Assert.Single(parsedInsert.Attributes);
-            Assert.Equal(expectedEnd, parsedAttribute.AlignmentPoint);
-            var explodedSecondCellAttribute = Assert.Single(
-                parsedInsert.Explode(0, 1).OfType<AttributeEntity>(),
-                text => text.Value == value);
-            Assert.Equal(expectedEnd + arrayOffset, explodedSecondCellAttribute.AlignmentPoint);
+            var normal = parsedAttribute.Normal;
+            var expectedStart = DxfGeometryTransform.OcsToWorld(parsedAttribute.InsertPoint, normal);
+            var expectedEnd = DxfGeometryTransform.OcsToWorld(rawEnd, normal);
+            var arrayOffset = parsedInsert.GetTransformation() * new XYZ(parsedInsert.ColumnSpacing, 0, 0);
+            Assert.Equal(rawEnd, parsedAttribute.AlignmentPoint);
+            if (!negativeExtrusion)
+            {
+                var explodedSecondCellAttribute = Assert.Single(
+                    parsedInsert.Explode(0, 1).OfType<AttributeEntity>(),
+                    text => text.Value == value);
+                Assert.Equal(expectedEnd + arrayOffset, explodedSecondCellAttribute.AlignmentPoint);
+            }
 
             var outcome = DXFLoader.Load(path);
 
@@ -2417,8 +2426,8 @@ public sealed class DxfLoaderTests
 
                 var axis = new Vec3((float)(expectedEnd.X - expectedStart.X), (float)(expectedEnd.Y - expectedStart.Y), (float)(expectedEnd.Z - expectedStart.Z));
                 axis = axis.Normalized();
-                var normal = new Vec3((float)attribute.Normal.X, (float)attribute.Normal.Y, (float)attribute.Normal.Z);
-                var side = Vec3.Cross(normal, axis);
+                var normalVector = new Vec3((float)normal.X, (float)normal.Y, (float)normal.Z);
+                var side = Vec3.Cross(normalVector, axis);
                 side = side.Normalized();
                 var origin = new Vec3((float)expectedStart.X, (float)expectedStart.Y, (float)expectedStart.Z);
                 var baselineLength = (expectedEnd - expectedStart).GetLength();
