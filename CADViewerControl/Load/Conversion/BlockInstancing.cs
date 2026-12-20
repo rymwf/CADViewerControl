@@ -713,25 +713,20 @@ namespace CadViewer3D.Load
             LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, insert.Layer?.Name);
+            // Inverted filters carry a synthetic outer polygon for clipping math and retain
+            // the user-authored exclusion contour separately. AutoCAD displays the exclusion
+            // contour as the XCLIP frame. The synthetic contour is not a user-visible frame.
+            var visibleBoundary = excludedBoundary is { Count: >= 3 }
+                ? excludedBoundary
+                : boundary;
             AddXClipFrameLoop(
                 scene,
                 layer,
                 transform,
                 arrayOffset,
-                boundary,
+                visibleBoundary,
                 cellOrder,
                 context);
-            if (excludedBoundary is { Count: >= 2 })
-            {
-                AddXClipFrameLoop(
-                    scene,
-                    layer,
-                    transform,
-                    arrayOffset,
-                    excludedBoundary,
-                    cellOrder,
-                    context);
-            }
         }
 
         private static void AddXClipFrameLoop(

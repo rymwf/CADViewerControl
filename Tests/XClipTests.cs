@@ -239,7 +239,7 @@ public sealed class XClipTests
     }
 
     [Fact]
-    public void InvertedConcaveXClipDisplaysBothFrameContours()
+    public void InvertedConcaveXClipDisplaysTheExclusionContourWithoutItsSyntheticOuterPath()
     {
         var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
         var outcome = DXFLoader.Load(path);
@@ -261,6 +261,26 @@ public sealed class XClipTests
             var scene = Assert.IsType<Scene>(outcome.Scene);
             foreach (var point in originalClip)
                 Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, point.X, point.Y));
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, 34.560173f, 4.453064f));
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void InvertedConcaveFilterDoesNotDisplaySyntheticOuterBoundary()
+    {
+        var path = Path.Combine(TestAssets.ExamplesDxfDirectory!, "xclip.dxf");
+        var outcome = DXFLoader.Load(path);
+
+        try
+        {
+            var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, 27.565762f, 8.838387f));
+            Assert.Contains(scene.Vertices, vertex => Near(vertex.Position, 31.012402f, 11.385904f));
+            Assert.DoesNotContain(scene.Vertices, vertex => Near(vertex.Position, 33.094048f, 13.847336f));
         }
         finally
         {
