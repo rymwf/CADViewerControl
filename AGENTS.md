@@ -30,23 +30,23 @@ This project is indexed by GitNexus as **CADViewerControl** (1075 symbols, 3025 
 | `gitnexus://repo/CADViewerControl/processes` | All execution flows |
 | `gitnexus://repo/CADViewerControl/process/{name}` | Step-by-step execution trace |
 
-## CLI
+## GitNexus task routing
 
-| Task | Read this skill file |
+| Task | Start with |
 | --- | --- |
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus-cli/SKILL.md` |
+| Understand architecture or execution flow | `query({search_query: "concept", repo: "CADViewerControl"})`, then inspect `context` or the matching process resource. |
+| Check change impact | `impact({target: "symbolName", direction: "upstream", repo: "CADViewerControl"})`. |
+| Trace a bug | `query`, `context`, or `trace` for the relevant concept and symbols. |
+| Rename a symbol | Run impact first, then use GitNexus `rename` and review its proposed edits. |
+| Check graph changes before commit | Run `detect_changes({scope: "all", repo: "CADViewerControl"})`. |
+| Manage the local index | Use `node .gitnexus/run.cjs status`, `analyze`, `clean`, or `wiki` from the project root. |
 
 <!-- gitnexus:end -->
 
 ## 修复任务技能入口
 
 - 处理用户要求修复的具体缺陷、失败测试或行为回归时，必须在源码探索前读取 `.agents/skills/fix-issue/SKILL.md`。不要求用户点名技能。
-- 缺陷涉及 DXF 解析或显示行为时，还必须读取 `.claude/skills/dxf-visual-behavior/SKILL.md`，并遵循其中的 AutoCAD 对照、覆盖和验证要求。
+- 缺陷涉及 DXF 解析或显示行为时，还必须读取 `.agents/skills/dxf-visual-behavior/SKILL.md`，并遵循其中的 AutoCAD 对照、覆盖和验证要求。
 - 用户只要求解释或调查且未授权代码修改时，不把请求扩展为实现任务。
 
 ## Viewer architecture
