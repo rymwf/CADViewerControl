@@ -226,13 +226,14 @@ public sealed class DxfLoaderTests
     public void ShapeMissingFileReportsMissingExternalResource()
     {
         const string styleName = "MissingShapeShx";
+        const string shapeName = "MYSHAPE";
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle(styleName, "missing_shape_phase.shx");
             style.Flags |= StyleFlags.IsShape;
             document.TextStyles.Add(style);
         });
-        InsertRawShapeEntity(path, styleName, new XYZ(0, 0, 0), 2.5);
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 2.5);
 
         DxfLoadOutcome? outcome = null;
         try
@@ -241,7 +242,9 @@ public sealed class DxfLoaderTests
             Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
             Assert.Equal(1, outcome.Result.SkippedEntityCount);
             var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.MissingExternalResource);
-            Assert.Contains("SHAPE geometry was omitted", issue.Message, StringComparison.Ordinal);
+            Assert.Equal(
+                "No SHAPEFILE SHX file was found for shape 'MYSHAPE' in the drawing directory or configured SHX search paths; SHAPE geometry was omitted.",
+                issue.Message);
             var shapeEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "Shape");
             Assert.NotNull(shapeEntity.Handle);
             Assert.Empty(EntityPoints(outcome.Scene, shapeEntity.Handle));
@@ -250,6 +253,360 @@ public sealed class DxfLoaderTests
         {
             outcome?.Scene?.Dispose();
             File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ShapeNameFindsItsDefinitionInDrawingDirectoryShx()
+    {
+        const string styleName = "ShapeResourceStyle";
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "shape-resource-test.shx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle(styleName, shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        var roundTripPath = Path.ChangeExtension(path, ".roundtrip.dxf");
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 2.5);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx(shapeName));
+
+            var source = DxfReader.Read(path);
+            Assert.NotNull(source);
+            var parsedShape = Assert.Single(source!.Entities.OfType<ACadSharp.Entities.Shape>());
+            Assert.Equal(shapeName, parsedShape.ShapeName);
+            DxfWriter.Write(roundTripPath, source, configuration: new DxfWriterConfiguration { WriteShapes = true });
+            var roundTripped = DxfReader.Read(roundTripPath);
+            Assert.NotNull(roundTripped);
+            Assert.Equal(shapeName, Assert.Single(roundTripped!.Entities.OfType<ACadSharp.Entities.Shape>()).ShapeName);
+
+            outcome = DXFLoader.Load(path);
+            Assert.Empty(outcome.Result.Issues);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var shapeEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "Shape");
+            var points = EntityPoints(outcome.Scene, shapeEntity.Handle!);
+            Assert.Equal(2, points.Length);
+            Assert.Contains(points, point => Nearly(point, 0, 0, 0));
+            Assert.Contains(points, point => Nearly(point, 2.5f, 1.25f, 0));
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(roundTripPath);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void ShapeAppliesSizeScaleObliqueRotationAndExtrusionNormal()
+    {
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "shape-transform-test.shx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ShapeTransformStyle", shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        InsertRawShapeEntity(
+            path,
+            shapeName,
+            new XYZ(10, 20, 30),
+            2,
+            relativeXScale: 2,
+            rotationDegrees: 90,
+            obliqueAngleDegrees: 45,
+            normal: new XYZ(0, 1, 0));
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx(shapeName));
+            outcome = DXFLoader.Load(path);
+
+            Assert.Empty(outcome.Result.Issues);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            var shapeEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "Shape");
+            var points = EntityPoints(outcome.Scene, shapeEntity.Handle!);
+            Assert.Equal(2, points.Length);
+            Assert.Contains(points, point => Nearly(point, 10, 20, 30));
+            Assert.Contains(points, point => Nearly(point, 11, 20, 35));
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void ShapeInsideInsertedBlockProducesTransformedGeometry()
+    {
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "shape-block-test.shx";
+        var block = new DxfTestBlock("ShapeBlock");
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ShapeBlockStyle", shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new DxfTestInsert(block, new XYZ(5, 10, 0)));
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        InsertRawShapeEntityIntoBlock(path, block.Name, shapeName, new XYZ(2, 3, 0), 2);
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx(shapeName));
+            var parsed = DxfReader.Read(path);
+            Assert.NotNull(parsed);
+            Assert.NotNull(Assert.Single(parsed!.Entities.OfType<Insert>()).Block);
+            Assert.Single(parsed.BlockRecords.Single(item => item.Name == "ShapeBlock").Entities.OfType<ACadSharp.Entities.Shape>());
+            outcome = DXFLoader.Load(path);
+
+            Assert.Empty(outcome.Result.Issues);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            var points = outcome.Scene!.Layers.SelectMany(layer => layer.Drawables)
+                .SelectMany(mesh => outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.Contains(points, point => Nearly(point, 7, 13, 0));
+            Assert.Contains(points, point => Nearly(point, 9, 14, 0));
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void ShapeWithNonZeroThicknessReportsUnsupportedGeometry()
+    {
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "shape-thickness-test.shx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ShapeThicknessStyle", shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 1, thickness: 1);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx(shapeName));
+            outcome = DXFLoader.Load(path);
+
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Contains("non-zero thickness", issue.Message, StringComparison.Ordinal);
+            Assert.Equal(1, outcome.Result.SkippedEntityCount);
+            var shapeEntity = Assert.Single(outcome.Scene!.Entities, entity => entity.EntityType == "Shape");
+            Assert.Empty(EntityPoints(outcome.Scene, shapeEntity.Handle!));
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void ShapeNameMissingFromExistingShxReportsMissingDefinition()
+    {
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "shape-definition-missing.shx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ShapeDefinitionMissingStyle", shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 1);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx("OTHER_SHAPE"));
+            outcome = DXFLoader.Load(path);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.MissingExternalResource);
+            Assert.Equal(
+                $"Shape '{shapeName}' was not defined in the SHAPEFILE resources referenced by the drawing; SHAPE geometry was omitted.",
+                issue.Message);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void DuplicateShapeDefinitionsReportAmbiguousShxResources()
+    {
+        const string shapeName = "MYSHAPE";
+        const string firstFileName = "shape-first.shx";
+        const string secondFileName = "shape-second.shx";
+        var path = Save(document =>
+        {
+            var firstStyle = new DxfTestTextStyle("ShapeFirstStyle", firstFileName);
+            firstStyle.Flags |= StyleFlags.IsShape;
+            var secondStyle = new DxfTestTextStyle("ShapeSecondStyle", secondFileName);
+            secondStyle.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(firstStyle);
+            document.TextStyles.Add(secondStyle);
+        });
+        var directory = Path.GetDirectoryName(path)!;
+        var firstPath = Path.Combine(directory, firstFileName);
+        var secondPath = Path.Combine(directory, secondFileName);
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 1);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(firstPath, MakeNamedShapeShx(shapeName));
+            File.WriteAllBytes(secondPath, MakeNamedShapeShx(shapeName));
+            outcome = DXFLoader.Load(path);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Equal(
+                $"Shape '{shapeName}' was found in multiple SHAPEFILE resources ('{firstFileName}', '{secondFileName}'); SHAPE geometry was omitted.",
+                issue.Message);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(firstPath);
+            File.Delete(secondPath);
+        }
+    }
+
+    [Fact]
+    public void InvalidShxResourceReportsUnsupportedFormat()
+    {
+        const string shapeName = "MYSHAPE";
+        const string shapeFileName = "invalid-shape-resource.shx";
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("InvalidShapeResourceStyle", shapeFileName);
+            style.Flags |= StyleFlags.IsShape;
+            document.TextStyles.Add(style);
+        });
+        var shxPath = Path.Combine(Path.GetDirectoryName(path)!, shapeFileName);
+        InsertRawShapeEntity(path, shapeName, new XYZ(0, 0, 0), 1);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            File.WriteAllBytes(shxPath, Encoding.ASCII.GetBytes("not an SHX shape file"));
+            outcome = DXFLoader.Load(path);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Equal(
+                $"SHAPEFILE resources ('{shapeFileName}') were found for shape '{shapeName}', but none are supported SHX shape files; SHAPE geometry was omitted.",
+                issue.Message);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(shxPath);
+        }
+    }
+
+    [Fact]
+    public void ShapeWithoutNameReportsMissingShapeName()
+    {
+        var path = Save(_ => { });
+        InsertRawShapeEntity(path, string.Empty, new XYZ(0, 0, 0), 1);
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var issue = Assert.Single(outcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Equal("SHAPE entity has no shape name; SHAPE geometry was omitted.", issue.Message);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ShapeFileReferenceCanResolveWithoutDxfShapeName()
+    {
+        const string shapeFileName = "shape-file-reference.shx";
+        var directory = Path.Combine(Path.GetTempPath(), "CADViewerShapeFileReference_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var shxPath = Path.Combine(directory, shapeFileName);
+        var style = new DxfTestTextStyle("ShapeFileReferenceStyle", shapeFileName);
+        style.Flags |= StyleFlags.IsShape;
+
+        try
+        {
+            File.WriteAllBytes(shxPath, MakeNamedShapeShx("MYSHAPE"));
+            var catalog = new ShxShapeCatalog(directory, [style], FontOptions.Default);
+            var resolution = catalog.Resolve(string.Empty, shapeFileName);
+
+            Assert.Equal(ShxShapeCatalog.ResolutionKind.FileFoundWithoutName, resolution.Kind);
+            Assert.Equal(shxPath, resolution.FilePath);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShapeCatalogPrefersReferencedShxForShapeName()
+    {
+        const string shapeName = "MYSHAPE";
+        const string fileName = "shape-preferred.shx";
+        var directory = Path.Combine(Path.GetTempPath(), "CADViewerShapePreferred_" + Guid.NewGuid().ToString("N"));
+        var firstDirectory = Path.Combine(directory, "first");
+        var secondDirectory = Path.Combine(directory, "second");
+        Directory.CreateDirectory(firstDirectory);
+        Directory.CreateDirectory(secondDirectory);
+        var firstPath = Path.Combine(firstDirectory, fileName);
+        var secondPath = Path.Combine(secondDirectory, fileName);
+        var firstStyle = new DxfTestTextStyle("ShapePreferredFirstStyle", firstPath);
+        firstStyle.Flags |= StyleFlags.IsShape;
+        var secondStyle = new DxfTestTextStyle("ShapePreferredSecondStyle", secondPath);
+        secondStyle.Flags |= StyleFlags.IsShape;
+
+        try
+        {
+            File.WriteAllBytes(firstPath, MakeNamedShapeShx(shapeName));
+            File.WriteAllBytes(secondPath, MakeNamedShapeShx(shapeName));
+            var catalog = new ShxShapeCatalog(directory, [firstStyle, secondStyle], FontOptions.Default);
+
+            var resolution = catalog.Resolve(shapeName, secondPath);
+            Assert.Equal(ShxShapeCatalog.ResolutionKind.Found, resolution.Kind);
+            Assert.Equal(secondPath, resolution.FilePath);
+            Assert.True(catalog.TryRender(shapeName, resolution, out var strokes));
+            Assert.NotEmpty(strokes);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
         }
     }
 
@@ -8361,7 +8718,7 @@ public sealed class DxfLoaderTests
         Assert.Contains(outcome.Result.Issues, issue =>
             issue.EntityHandle == "18CB" &&
             issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
-            issue.Message.Contains("SHAPE geometry was omitted", StringComparison.Ordinal));
+            issue.Message == "No SHAPEFILE SHX file was found for shape 'MYSHAPE' in the drawing directory or configured SHX search paths; SHAPE geometry was omitted.");
         Assert.Contains(outcome.Result.Issues, issue =>
             issue.EntityHandle == "622" &&
             issue.Kind == DxfLoadIssueKind.StyleDegraded &&
@@ -9521,7 +9878,16 @@ public sealed class DxfLoaderTests
 
     private static string Handle(ulong handle) => handle.ToString("X", CultureInfo.InvariantCulture);
 
-    private static void InsertRawShapeEntity(string path, string styleName, XYZ insertionPoint, double size)
+    private static void InsertRawShapeEntity(
+        string path,
+        string shapeName,
+        XYZ insertionPoint,
+        double size,
+        double relativeXScale = 1,
+        double rotationDegrees = 0,
+        double obliqueAngleDegrees = 0,
+        XYZ? normal = null,
+        double thickness = 0)
     {
         var lines = File.ReadAllLines(path).ToList();
         var entityEnd = -1;
@@ -9545,16 +9911,104 @@ public sealed class DxfLoaderTests
 
         Assert.True(entityEnd >= 0, "The generated DXF should expose an ENTITIES section.");
 
-        var shapeLines = new[]
+        var shapeLines = RawShapeEntityLines(shapeName, insertionPoint, size, relativeXScale, rotationDegrees, obliqueAngleDegrees, normal, thickness);
+        lines.InsertRange(entityEnd, shapeLines);
+        File.WriteAllLines(path, lines);
+    }
+
+    private static void InsertRawShapeEntityIntoBlock(
+        string path,
+        string blockName,
+        string shapeName,
+        XYZ insertionPoint,
+        double size,
+        double relativeXScale = 1,
+        double rotationDegrees = 0,
+        double obliqueAngleDegrees = 0,
+        XYZ? normal = null,
+        double thickness = 0)
+    {
+        var lines = File.ReadAllLines(path).ToList();
+        var blockEnd = -1;
+        for (var index = 0; index + 1 < lines.Count; index++)
+        {
+            if (lines[index].Trim() != "0" || lines[index + 1].Trim() != "BLOCK")
+                continue;
+
+            var blockStart = index + 2;
+            var blockRecordName = string.Empty;
+            while (blockStart + 1 < lines.Count && lines[blockStart].Trim() != "0")
+            {
+                if (lines[blockStart].Trim() == "2")
+                    blockRecordName = lines[blockStart + 1].Trim();
+                blockStart += 2;
+            }
+            if (!blockRecordName.Equals(blockName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            for (var end = blockStart; end + 1 < lines.Count; end += 2)
+            {
+                if (lines[end].Trim() == "0" && lines[end + 1].Trim() == "ENDBLK")
+                {
+                    blockEnd = end;
+                    break;
+                }
+            }
+            break;
+        }
+
+        Assert.True(blockEnd >= 0, $"The generated DXF should contain block '{blockName}'.");
+        lines.InsertRange(blockEnd, RawShapeEntityLines(
+            shapeName, insertionPoint, size, relativeXScale, rotationDegrees, obliqueAngleDegrees, normal, thickness));
+        File.WriteAllLines(path, lines);
+    }
+
+    private static string[] RawShapeEntityLines(
+        string shapeName,
+        XYZ insertionPoint,
+        double size,
+        double relativeXScale,
+        double rotationDegrees,
+        double obliqueAngleDegrees,
+        XYZ? normal,
+        double thickness)
+    {
+        var extrusion = normal ?? XYZ.AxisZ;
+        return new[]
         {
             "  0", "SHAPE", "  5", Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(), "100", "AcDbEntity", "  8", "0", "100", "AcDbShape",
             " 10", insertionPoint.X.ToString(CultureInfo.InvariantCulture),
             " 20", insertionPoint.Y.ToString(CultureInfo.InvariantCulture),
             " 30", insertionPoint.Z.ToString(CultureInfo.InvariantCulture),
-            " 40", size.ToString(CultureInfo.InvariantCulture), "  2", styleName,
+            " 39", thickness.ToString(CultureInfo.InvariantCulture),
+            " 40", size.ToString(CultureInfo.InvariantCulture),
+            " 41", relativeXScale.ToString(CultureInfo.InvariantCulture),
+            " 50", rotationDegrees.ToString(CultureInfo.InvariantCulture),
+            " 51", obliqueAngleDegrees.ToString(CultureInfo.InvariantCulture),
+            "  2", shapeName,
+            "210", extrusion.X.ToString(CultureInfo.InvariantCulture),
+            "220", extrusion.Y.ToString(CultureInfo.InvariantCulture),
+            "230", extrusion.Z.ToString(CultureInfo.InvariantCulture),
         };
-        lines.InsertRange(entityEnd, shapeLines);
-        File.WriteAllLines(path, lines);
+    }
+
+    private static byte[] MakeNamedShapeShx(string shapeName)
+    {
+        var nameBytes = Encoding.ASCII.GetBytes(shapeName);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream, Encoding.ASCII, leaveOpen: true);
+        writer.Write(Encoding.ASCII.GetBytes("AutoCAD-86 shapes 1.0\r\n"));
+        writer.Write((byte)0x1A);
+        writer.Write((ushort)1);
+        writer.Write((ushort)1);
+        writer.Write((ushort)1);
+        writer.Write((ushort)1);
+        writer.Write((ushort)(nameBytes.Length + 1 + 2));
+        writer.Write(nameBytes);
+        writer.Write((byte)0);
+        writer.Write((byte)0x11);
+        writer.Write((byte)0);
+        return stream.ToArray();
     }
 
     private static void DisposeDxfLoadOutcome(DxfLoadOutcome? outcome)

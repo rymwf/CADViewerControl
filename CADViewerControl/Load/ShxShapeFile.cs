@@ -15,13 +15,20 @@ internal sealed class ShxShapeFile
     private static readonly float[] VectorY = [0, 0.5f, 1, 1, 1, 1, 1, 0.5f, 0, -0.5f, -1, -1, -1, -1, -1, -0.5f];
 
     private readonly IReadOnlyDictionary<short, byte[]> shapes;
+    private readonly IReadOnlyDictionary<string, short> shapeNumbersByName;
 
-    private ShxShapeFile(IReadOnlyDictionary<short, byte[]> shapes)
+    private ShxShapeFile(
+        IReadOnlyDictionary<short, byte[]> shapes,
+        IReadOnlyDictionary<string, short> shapeNumbersByName)
     {
         this.shapes = shapes;
+        this.shapeNumbersByName = shapeNumbersByName;
     }
 
     internal bool Contains(short shapeNumber) => shapes.ContainsKey(shapeNumber);
+
+    internal bool TryGetShapeNumber(string shapeName, out short shapeNumber) =>
+        shapeNumbersByName.TryGetValue(shapeName, out shapeNumber);
 
     internal static bool TryLoad(string path, out ShxShapeFile? shapeFile)
     {
@@ -31,7 +38,7 @@ internal sealed class ShxShapeFile
             shapeFile = Load(stream);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             shapeFile = null;
             return false;
@@ -45,7 +52,7 @@ internal sealed class ShxShapeFile
             shapeFile = Load(stream);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             shapeFile = null;
             return false;
@@ -102,6 +109,7 @@ internal sealed class ShxShapeFile
             index[shapeIndex] = (checked((short)ReadUInt16(data, ref offset)), ReadUInt16(data, ref offset));
 
         var shapes = new Dictionary<short, byte[]>();
+        var shapeNumbersByName = new Dictionary<string, short>(StringComparer.OrdinalIgnoreCase);
         foreach (var (shapeNumber, byteCount) in index)
         {
             if (offset + byteCount > data.Length)
@@ -111,14 +119,19 @@ internal sealed class ShxShapeFile
             if (nameEnd < 0 || nameEnd + 1 > recordEnd)
                 throw new InvalidDataException("SHX shape name is malformed.");
 
+            var shapeName = System.Text.Encoding.ASCII.GetString(data, offset, nameEnd - offset);
+            if (string.IsNullOrWhiteSpace(shapeName))
+                throw new InvalidDataException("SHX shape name is empty.");
+
             var instructions = data[(nameEnd + 1)..recordEnd];
             if (instructions.Length == 0 || instructions[^1] != 0)
                 throw new InvalidDataException("SHX shape instructions are not terminated.");
             shapes[shapeNumber] = instructions;
+            shapeNumbersByName.TryAdd(shapeName, shapeNumber);
             offset = recordEnd;
         }
 
-        return new ShxShapeFile(shapes);
+        return new ShxShapeFile(shapes, shapeNumbersByName);
     }
 
     private void RenderShape(short shapeNumber, RenderState state, int depth)

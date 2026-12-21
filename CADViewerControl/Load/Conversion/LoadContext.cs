@@ -23,7 +23,8 @@ namespace CadViewer3D.Load
             Dictionary<string, BlockTemplate>? blockTemplates = null,
             HashSet<string>? blockTemplatesInProgress = null,
             Dictionary<string, XClipFilter>? xclipFilters = null,
-            HatchGradientShiftOptions? gradientShiftOptions = null)
+            HatchGradientShiftOptions? gradientShiftOptions = null,
+            ShxShapeCatalog? shapeFiles = null)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             BaseDirectory = baseDirectory;
@@ -35,6 +36,7 @@ namespace CadViewer3D.Load
             BlockTemplatesInProgress = blockTemplatesInProgress ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             GradientShiftOptions = gradientShiftOptions ?? HatchGradientShiftOptions.Default;
+            ShapeFiles = shapeFiles ?? ShxShapeCatalog.Empty;
         }
 
         internal string BaseDirectory { get; }
@@ -47,6 +49,7 @@ namespace CadViewer3D.Load
         internal HashSet<string> BlockTemplatesInProgress { get; }
         internal Dictionary<string, XClipFilter> XClipFilters { get; }
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
+        internal ShxShapeCatalog ShapeFiles { get; }
         internal bool FillMode { get; set; } = true;
         /// <summary>
         /// Whether WIPEOUT frames are drawn. Mirrors <c>WIPEOUTVARIABLES</c> group 70 /

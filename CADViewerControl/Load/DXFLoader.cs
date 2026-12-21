@@ -156,6 +156,7 @@ namespace CadViewer3D.Load
 
                 var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
                 fonts = new FontCatalog(baseDirectory, fontOptions, issues);
+                var shapeFiles = new ShxShapeCatalog(baseDirectory, document.TextStyles, fontOptions ?? FontOptions.Default);
                 var context = new LoadContext(
                     baseDirectory,
                     issues,
@@ -163,7 +164,8 @@ namespace CadViewer3D.Load
                     fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
-                    gradientShiftOptions: gradientShiftOptions);
+                    gradientShiftOptions: gradientShiftOptions,
+                    shapeFiles: shapeFiles);
                 context.FillMode = scene.FillMode;
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.DisplayImageFrames = ResolveDisplayImageFrames(document);
@@ -260,6 +262,7 @@ namespace CadViewer3D.Load
                     xclipFilters,
                     gradientShiftOptions,
                     fonts,
+                    shapeFiles,
                     file,
                     progress));
 
@@ -322,6 +325,7 @@ namespace CadViewer3D.Load
             Dictionary<string, XClipFilter> xclipFilters,
             HatchGradientShiftOptions? gradientShiftOptions,
             FontCatalog fonts,
+            ShxShapeCatalog shapeFiles,
             string file,
             Action<DxfLoadProgressEventArgs>? progress)
         {
@@ -426,7 +430,8 @@ namespace CadViewer3D.Load
                     fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
-                    gradientShiftOptions: gradientShiftOptions)
+                    gradientShiftOptions: gradientShiftOptions,
+                    shapeFiles: shapeFiles)
                 {
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),

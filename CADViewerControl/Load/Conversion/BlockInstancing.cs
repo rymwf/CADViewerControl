@@ -308,7 +308,8 @@ namespace CadViewer3D.Load
                 context.BlockTemplates,
                 context.BlockTemplatesInProgress,
                 context.XClipFilters,
-                context.GradientShiftOptions);
+                context.GradientShiftOptions,
+                context.ShapeFiles);
             bakeContext.FillMode = context.FillMode;
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.DisplayImageFrames = context.DisplayImageFrames;
