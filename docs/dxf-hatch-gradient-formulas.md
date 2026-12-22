@@ -11,8 +11,8 @@
 | `450` | 是否为渐变填充 | `1` 时进入渐变路径 |
 | `452` | 单色/双色标记 | 读取并保留；当前纹理要求两个有效颜色停靠点 |
 | `453` | 颜色数量 | 必须解析出两个停靠点 |
-| `460` | 渐变角度 | 当前径向纹理未使用该角度旋转 |
-| `461` | 偏移定义混合值 | 用于计算渐变中心位置 |
+| `460` | 渐变角度 | 在 OCS 平面内按 $-\theta$ 旋转顶点后归一化到旋转包围盒 $[0,1]^2$ |
+| `461` | 偏移定义混合值 | 用于计算渐变中心（极点）的左上偏移量 |
 | `463` | 颜色停靠点位置 | 当前要求为 `0` 和 `1` |
 | `470` | 渐变类型名称 | 支持 `HEMISPHERICAL` 和 `INVSPHERICAL` |
 
@@ -20,78 +20,62 @@
 
 ## UV 映射
 
-设 HATCH 三角化几何的包围盒为：
+在 HATCH 的 OCS 二维平面内，设三角化顶点的包围盒中点为 $C_{ocs}=(C_x,C_y)$，DXF 组码 `460` 的渐变角为 $\theta$（弧度，逆时针为正）。将每个顶点绕 $C_{ocs}$ 逆向旋转 $-\theta$ 进入渐变局部坐标：
 
 $$
-B_{min}=(x_{min},y_{min}),\quad B_{max}=(x_{max},y_{max})
+r_x=(x-C_x)\cos(-\theta)-(y-C_y)\sin(-\theta),\qquad
+r_y=(x-C_x)\sin(-\theta)+(y-C_y)\cos(-\theta)
 $$
 
-代码使用较短边作为渐变直径，保证圆形渐变不会因矩形边界被拉伸：
+在旋转后的局部坐标上求轴对齐包围盒 $[r_{x,min},r_{x,max}]\times[r_{y,min},r_{y,max}]$，并归一化到 $[0,1]^2$：
 
 $$
-D=\min(x_{max}-x_{min},y_{max}-y_{min})
+u=\frac{r_x-r_{x,min}}{r_{x,max}-r_{x,min}},\qquad
+v=\frac{r_y-r_{y,min}}{r_{y,max}-r_{y,min}}
 $$
 
-包围盒中心为：
+因此，旋转角 `460` 仅作用在顶点 UV 上，相同渐变类型、颜色与偏移值的不同角度 HATCH 可复用同一张渐变纹理。例如 `sample.dxf` `#BDA`（正方形边界、`HEMISPHERICAL`、$\theta=45^\circ$）经 $-\frac{\pi}{4}$ 旋转后，右下角映射到 $(u,v)=(0.5,0)$、左上角映射到 $(0.5,1)$。
 
-$$
-C=\frac{B_{min}+B_{max}}{2}
-$$
-
-模型点 \(P=(x,y)\) 映射到纹理坐标：
-
-$$
-u=0.5+\frac{x-C_x}{D},\qquad
-v=0.5+\frac{y-C_y}{D}
-$$
-
-因此正方形区域通常覆盖 \([0,1]^2\)，矩形区域会在较长方向被裁剪或超出纹理边界。
-
-实现位置：[GeometryWriter.cs](../CADViewerControl/Load/Conversion/GeometryWriter.cs#L308) 的 `ProjectHatchGradientUv`。
+实现位置：[HatchConversion.cs](../CADViewerControl/Load/Conversion/HatchConversion.cs) 的 `ProjectHatchGradientUvs`。
 
 ## 偏移中心
 
-令 DXF 组码 `461` 的值为 \(s\)，范围为 \([0,1]\)。配置项为：
+令 DXF 组码 `461` 的值为 $s$，范围为 $[0,1]$。配置项为：
 
-- `CenteredPosition`：未偏移时的中心，默认 `0.5`；
-- `MaximumOffsetFraction`：完全偏移时的最大归一化偏移，默认 `0.45`。
+- `CenteredPosition`：未偏移时的水平中心（及球面垂直中心），默认 `0.5`；
+- `MaximumOffsetFraction`：完全偏移时的最大归一化偏移，默认 `0.25`。
 
-偏移中心公式为：
+偏移距离为：
 
 $$
 d=MaximumOffsetFraction\times s
 $$
 
-$$
-c_x=CenteredPosition-d,\qquad
-c_y=CenteredPosition+d
-$$
+在归一化旋转包围盒 $[0,1]^2$ 中：
 
-在模型坐标的 Y 轴向上时，这表示中心向左上方移动。默认参数下：
-
-- `s=0`：中心为 `(0.5, 0.5)`；
-- `s=1`：中心为 `(0.05, 0.95)`。
+- `INVSPHERICAL`（球面）：半径 $R=0.5$，中心 $(c_x,c_y)=(CenteredPosition-d,\; CenteredPosition+d)$。默认参数下，`s=0` 时中心为 `(0.5, 0.5)`；`s=1` 时中心为 `(0.25, 0.75)`（与 `sample.dxf` `#BD9` 内嵌的 AutoCAD 缩略图吻合）。
+- `HEMISPHERICAL`（半球面）：半径 $R=1.0$，未偏移时极点位于底边中点 $(CenteredPosition,0)$；`s>0` 时按 $(CenteredPosition-d,\; d)$ 向左上偏移。
 
 可通过 [HatchGradientShiftOptions.cs](../CADViewerControl/Load/HatchGradientShiftOptions.cs) 配置：
 
     viewer.GradientShiftOptions = new HatchGradientShiftOptions(
         centeredPosition: 0.5,
-        maximumOffsetFraction: 0.45,
+        maximumOffsetFraction: 0.25,
         radialStartTangent: 2.25,
         radialEndTangent: 0);
 
-该偏移比例是可配置近似值。Autodesk 公开文档只说明 `461` 在未偏移定义和偏移定义之间插值，并说明方向向左上，没有公开这里的数值位移公式。
+Autodesk 公开文档说明 `461` 在未偏移定义与向左上偏移的定义之间插值，但未公开数值公式。默认值 `0.25` 与 `HEMISPHERICAL` 极点 `(0.5, 0)`、半径 `1.0` 已对照 `sample.dxf` 内嵌的 AutoCAD `Thumbnail_Data`（`#BD9`、`#BDA`）；中间偏移值 $0<s<1$ 及带偏移 `HEMISPHERICAL` 尚未在 AutoCAD 实机视口中逐项核对。
 
 ## 从中心到边缘的径向公式
 
-将纹理坐标转换为以渐变中心为原点的坐标：
+将纹理坐标 $(u,v)\in[0,1]^2$ 转换为以渐变中心（极点）为原点、按半径 $R$ 归一化的坐标：
 
 $$
-q_x=2u-1-(2c_x-1),\qquad
-q_y=2v-1-(2c_y-1)
+q_x=\frac{u-c_x}{R},\qquad
+q_y=\frac{v-c_y}{R}
 $$
 
-归一化半径为：
+归一化半径平方为：
 
 $$
 r^2=\operatorname{clamp}(q_x^2+q_y^2,0,1)
@@ -148,15 +132,14 @@ $$
 
 其中 `C0` 表示中心颜色，`C1` 表示边缘颜色。默认 Hermite 曲线会增强中心附近的颜色变化，并平缓边缘过渡。曲线参数可调，但当前默认值尚未通过 AutoCAD 对照确认。
 
-实现位置：[HatchConversion.cs](../CADViewerControl/Load/Conversion/HatchConversion.cs#L832) 的 `GenerateHatchGradientPixels`。
+实现位置：[HatchConversion.cs](../CADViewerControl/Load/Conversion/HatchConversion.cs) 的 `GenerateHatchGradientPixels`。
 
 ## 当前降级和限制
 
-1. `LINEAR`、`CYLINDER`、`CURVED` 等未实现类型使用第一个颜色停靠点绘制纯色，并产生 `StyleDegraded` 诊断。
+1. `LINEAR`、`CYLINDER`、`CURVED`、`SPHERICAL`、`INVHEMISPHERICAL` 等未实现类型使用第一个颜色停靠点绘制纯色，并产生 `StyleDegraded` 诊断。
 2. 缺少两个有效颜色停靠点、停靠点位置不是 `0`/`1`，或参数非法时，使用纯色降级。
-3. 当前径向纹理生成没有应用 DXF `460` 角度；径向公式本身是旋转对称的，但偏移中心和后续角度语义仍需进一步核对。
-4. 纹理颜色按 sRGB 字节值直接插值，没有转换到线性光颜色空间。
-5. 当前偏移、半球面和 Hermite 颜色曲线都没有通过 AutoCAD 像素级对照；测试验证的是数据读取、纹理生成、配置参数、缓存隔离和渲染趋势。
+3. 纹理颜色按 sRGB 字节值直接插值，没有转换到线性光颜色空间。
+4. `#BD9`（`INVSPHERICAL`，`461=1.0`）的默认偏移量 `0.25` 与 `#BDA`（`HEMISPHERICAL`，`460=45°`，`461=0.0`）的半球面极点与旋转包围盒映射已对照 `sample.dxf` 内嵌的 AutoCAD `Thumbnail_Data`；中间偏移值 `0 < 461 < 1`、带偏移的 `HEMISPHERICAL`、非正方形边界比例及高分辨率 AutoCAD 实机视口像素尚未逐项对照。
 
 ## 官方依据
 

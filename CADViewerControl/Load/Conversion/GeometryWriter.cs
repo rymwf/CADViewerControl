@@ -213,7 +213,7 @@ namespace CadViewer3D.Load
             bool surfaceMeshFill = false,
             int textureIndex = -1,
             AABB? textureBounds = null,
-            bool useHatchGradientUv = false)
+            IReadOnlyList<Vec2>? textureCoordinates = null)
         {
             if (points.Count < 3)
                 return false;
@@ -237,9 +237,12 @@ namespace CadViewer3D.Load
             if (!mesh.RenderState.IsWipeout && mesh.RenderState.Role != GeometryRenderRole.AnnotationFill && context != null)
                 ApplyMaterial(scene, mesh, styleEntity ?? entity, context);
 
+            var hasExplicitTextureCoordinates = textureCoordinates != null && textureCoordinates.Count >= validPointCount;
             var hasMaterialTexture = mesh.RenderState.MaterialTextureIndex >= 0;
-            var hasTextureCoordinates = hasMaterialTexture || textureIndex >= 0;
-            var planarBounds = textureBounds ?? (hasMaterialTexture ? BoundsOf(points) : default);
+            var hasTextureCoordinates = hasExplicitTextureCoordinates || hasMaterialTexture || textureIndex >= 0;
+            var planarBounds = hasExplicitTextureCoordinates
+                ? default
+                : textureBounds ?? (hasMaterialTexture ? BoundsOf(points) : default);
             for (var i = 0; i < validPointCount; i += 3)
             {
                 var a = points[i];
@@ -249,13 +252,13 @@ namespace CadViewer3D.Load
                 if (normal.LengthSquared < 1e-12f)
                     continue;
                 normal = normal.Normalized();
-                Vec2 Uv(Vec3 point) =>
-                    useHatchGradientUv
-                        ? ProjectHatchGradientUv(point, planarBounds)
+                Vec2 Uv(int vertexIndex, Vec3 point) =>
+                    hasExplicitTextureCoordinates
+                        ? textureCoordinates![vertexIndex]
                         : ProjectUv(point, planarBounds);
-                scene.Vertices.Add(new ViewerVertex(a, normal, hasTextureCoordinates ? Uv(a) : default));
-                scene.Vertices.Add(new ViewerVertex(b, normal, hasTextureCoordinates ? Uv(b) : default));
-                scene.Vertices.Add(new ViewerVertex(c, normal, hasTextureCoordinates ? Uv(c) : default));
+                scene.Vertices.Add(new ViewerVertex(a, normal, hasTextureCoordinates ? Uv(i, a) : default));
+                scene.Vertices.Add(new ViewerVertex(b, normal, hasTextureCoordinates ? Uv(i + 1, b) : default));
+                scene.Vertices.Add(new ViewerVertex(c, normal, hasTextureCoordinates ? Uv(i + 2, c) : default));
             }
 
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
@@ -303,22 +306,6 @@ namespace CadViewer3D.Load
             return new Vec2(
                 size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
                 size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
-        }
-
-        private static Vec2 ProjectHatchGradientUv(Vec3 point, AABB bounds)
-        {
-            var size = bounds.Size();
-            var diameter = Math.Min(size.X, size.Y);
-            if (!float.IsFinite(diameter) || diameter <= 1e-6f)
-                return Vec2.Zero;
-
-            // Keep spherical profiles circular in drawing units. A non-square boundary
-            // clips the unit disc to its narrower dimension rather than stretching it.
-            var radius = diameter * 0.5f;
-            var center = (bounds.Min + bounds.Max) * 0.5f;
-            return new Vec2(
-                0.5f + (point.X - center.X) / diameter,
-                0.5f + (point.Y - center.Y) / diameter);
         }
 
         internal static void ApplyMaterial(SceneGraph scene, ViewerMesh mesh, Entity entity, LoadContext context)

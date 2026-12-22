@@ -268,16 +268,81 @@ public sealed class HatchLoadingTests : IDisposable
         var outer = Pixel(texture.Pixels, texture.Width, 255, 128);
         if (name == "INVSPHERICAL")
         {
-            var shiftedCenter = Pixel(texture.Pixels, texture.Width, 13, 243);
+            var shiftedCenter = Pixel(texture.Pixels, texture.Width, 64, 192);
+            var topLeftCorner = Pixel(texture.Pixels, texture.Width, 0, 255);
             AssertColorNear(shiftedCenter, 0x4C5F99, 3);
-            AssertColorNear(center, secondColor, 3);
-            AssertColorNear(outer, secondColor, 20);
+            Assert.True((topLeftCorner >> 16 & 255) > (shiftedCenter >> 16 & 255) + 40,
+                "The top-left corner must already fade away from the (0.25, 0.75) shifted focal center.");
+            Assert.InRange((int)(center >> 16 & 255), 140, 190);
+            AssertColorNear(outer, secondColor, 3);
         }
         else
         {
-            AssertColorNear(center, secondColor, 2);
-            AssertColorNear(outer, 0x4C5F99, 20);
+            var bottomPole = Pixel(texture.Pixels, texture.Width, 128, 0);
+            var topEdge = Pixel(texture.Pixels, texture.Width, 128, 255);
+            AssertColorNear(bottomPole, secondColor, 3);
+            AssertColorNear(topEdge, 0x4C5F99, 3);
+            Assert.True((center >> 16 & 255) > ((0x4C + (secondColor >> 16 & 255)) / 2),
+                "HEMISPHERICAL center must curve toward the bright pole rather than fading linearly.");
+            var vertices = Enumerable.Range(gradientMesh.vertexOffset, (int)gradientMesh.vertexCount)
+                .Select(index => scene.Vertices[index])
+                .ToArray();
+            var bottomRight = vertices.OrderByDescending(v => v.Position.X - v.Position.Y).First();
+            var topLeft = vertices.OrderByDescending(v => v.Position.Y - v.Position.X).First();
+            Assert.InRange(bottomRight.TexCoord.X, 0.49f, 0.51f);
+            Assert.InRange(bottomRight.TexCoord.Y, 0.0f, 0.01f);
+            Assert.InRange(topLeft.TexCoord.X, 0.49f, 0.51f);
+            Assert.InRange(topLeft.TexCoord.Y, 0.99f, 1.0f);
         }
+    }
+
+    [Fact]
+    public void GradientAngleRotatesHatchUvsWithoutDuplicatingTextures()
+    {
+        var unrotated = GradientHatch("HEMISPHERICAL", centered: true);
+        unrotated.GradientColor.Angle = 0;
+        var rotated = GradientHatch("HEMISPHERICAL", centered: true);
+        rotated.GradientColor.Angle = Math.PI / 2;
+        var drawing = Save(unrotated, rotated);
+
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Single(scene.ImageTextures);
+
+        var rotatedMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
+                    mesh.EntityRanges.Any(range => range.Entity.Handle == rotated.Handle.ToString("X")));
+        var vertices = Enumerable.Range(rotatedMesh.vertexOffset, (int)rotatedMesh.vertexCount)
+            .Select(index => scene.Vertices[index])
+            .ToArray();
+        // Rotating a bottom-pole (0.5, 0) hemisphere by +90 degrees CCW places the pole along the right edge (max X).
+        var rightEdge = vertices.Where(v => v.Position.X > 19.9f).ToArray();
+        var leftEdge = vertices.Where(v => v.Position.X < 0.1f).ToArray();
+        Assert.NotEmpty(rightEdge);
+        Assert.NotEmpty(leftEdge);
+        Assert.All(rightEdge, v => Assert.InRange(v.TexCoord.Y, 0.0f, 0.01f));
+        Assert.All(leftEdge, v => Assert.InRange(v.TexCoord.Y, 0.99f, 1.0f));
+    }
+
+    [Fact]
+    public void GradientHatchOnNonDefaultOcsNormalProjectsUvsInOcsPlane()
+    {
+        var hatch = GradientHatch("HEMISPHERICAL", centered: true);
+        hatch.Normal = new XYZ(0, 1, 0);
+        var drawing = Save(hatch);
+
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                         candidate.RenderState.TextureIndex >= 0);
+        var uvs = Enumerable.Range(mesh.vertexOffset, (int)mesh.vertexCount)
+            .Select(index => scene.Vertices[index].TexCoord)
+            .ToArray();
+        Assert.Equal(0f, uvs.Min(uv => uv.X), 3);
+        Assert.Equal(1f, uvs.Max(uv => uv.X), 3);
+        Assert.Equal(0f, uvs.Min(uv => uv.Y), 3);
+        Assert.Equal(1f, uvs.Max(uv => uv.Y), 3);
     }
 
     [Fact]
@@ -420,7 +485,7 @@ public sealed class HatchLoadingTests : IDisposable
         using var scene = Assert.IsType<Scene>(outcome.Scene);
         Assert.Single(scene.ImageTextures);
         var texture = scene.ImageTextures[0];
-        AssertColorNear(Pixel(texture.Pixels, texture.Width, 64, 192), 0xB0BAD8, 3);
+        AssertColorNear(Pixel(texture.Pixels, texture.Width, 64, 64), 0xB0BAD8, 3);
         var meshes = scene.Layers.SelectMany(layer => layer.Drawables)
             .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                            mesh.RenderState.TextureIndex >= 0 &&

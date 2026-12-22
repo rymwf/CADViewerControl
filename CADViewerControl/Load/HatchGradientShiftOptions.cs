@@ -6,19 +6,22 @@ namespace CadViewer3D.Load
     /// Controls radial HATCH gradient placement and color-transition shaping.
     /// </summary>
     /// <remarks>
-    /// For group code 461 value <c>shift</c>, the center is placed at
+    /// For group code 461 value <c>shift</c>, spherical gradients place the center at
     /// <c>(CenteredPosition - MaximumOffsetFraction * shift, CenteredPosition + MaximumOffsetFraction * shift)</c>
-    /// in the texture's normalized coordinates. The defaults use the configurable approximation
-    /// <c>0.5 - 0.45 * shift</c> on X and mirror that offset upward on Y. This rendering formula
-    /// has not been verified against AutoCAD. Radial color progress is mapped through a cubic
-    /// Hermite curve using the configured start and end tangents.
+    /// and hemispherical gradients shift from <c>(CenteredPosition, 0)</c> by the same
+    /// <c>(-MaximumOffsetFraction * shift, +MaximumOffsetFraction * shift)</c> offset in the
+    /// gradient's rotated normalized bounding box. The default <c>MaximumOffsetFraction</c> is
+    /// <c>0.25</c>, matching the AutoCAD thumbnail of <c>sample.dxf</c> <c>#BD9</c>
+    /// (<c>INVSPHERICAL</c>, <c>shift = 1</c>); intermediate shift values and shifted
+    /// <c>HEMISPHERICAL</c> placement have not been verified against AutoCAD. Radial color
+    /// progress is mapped through a cubic Hermite curve using the configured start and end tangents.
     /// </remarks>
     public sealed class HatchGradientShiftOptions
     {
         /// <summary>The default center position and maximum offset fraction.</summary>
         public static HatchGradientShiftOptions Default { get; } = new();
 
-        /// <summary>The normalized position used for both axes when the DXF shift is zero.</summary>
+        /// <summary>The normalized position used for the unshifted horizontal center (and vertical center for spherical gradients) when the DXF shift is zero.</summary>
         public double CenteredPosition { get; }
 
         /// <summary>The maximum normalized offset on each axis when the DXF shift is one.</summary>
@@ -38,7 +41,7 @@ namespace CadViewer3D.Load
 
         public HatchGradientShiftOptions(
             double centeredPosition = 0.5,
-            double maximumOffsetFraction = 0.45)
+            double maximumOffsetFraction = 0.25)
             : this(centeredPosition, maximumOffsetFraction, 2.25, 0)
         {
         }

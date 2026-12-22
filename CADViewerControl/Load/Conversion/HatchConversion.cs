@@ -131,9 +131,15 @@ namespace CadViewer3D.Load
                 else
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 Common.Triangulate(solidContours, windingRule, out var tessellated);
-                var triangles = tessellated.Chunk(2)
-                    .Select(pair => DxfCoordinateMap.Map(new XY(pair[0], pair[1]), hatch.Normal, hatch.Elevation))
+                var ocsPoints = tessellated.Chunk(2)
+                    .Select(pair => new XY(pair[0], pair[1]))
                     .ToList();
+                var triangles = ocsPoints
+                    .Select(point => DxfCoordinateMap.Map(point, hatch.Normal, hatch.Elevation))
+                    .ToList();
+                var gradientUvs = gradientTextureIndex >= 0
+                    ? ProjectHatchGradientUvs(ocsPoints, gradient!.Angle)
+                    : null;
                 GeometryWriter.AddTriangles(
                     scene,
                     layer,
@@ -145,8 +151,7 @@ namespace CadViewer3D.Load
                     keepFilledInWireframe: true,
                     context: context,
                     textureIndex: gradientTextureIndex,
-                    textureBounds: gradientTextureIndex >= 0 ? GeometryWriter.BoundsOf(triangles) : null,
-                    useHatchGradientUv: gradientTextureIndex >= 0,
+                    textureCoordinates: gradientUvs,
                     generateMeshEdges: false);
             }
 
@@ -880,6 +885,65 @@ namespace CadViewer3D.Load
         private static uint PackRgb(ACadSharp.Color color) =>
             (uint)(color.R << 16 | color.G << 8 | color.B);
 
+        private static Vec2[] ProjectHatchGradientUvs(IReadOnlyList<XY> ocsPoints, double angle)
+        {
+            var result = new Vec2[ocsPoints.Count];
+            if (ocsPoints.Count == 0)
+                return result;
+
+            var minX = double.PositiveInfinity;
+            var maxX = double.NegativeInfinity;
+            var minY = double.PositiveInfinity;
+            var maxY = double.NegativeInfinity;
+            for (var i = 0; i < ocsPoints.Count; i++)
+            {
+                var p = ocsPoints[i];
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+
+            // Rotate OCS vertices by -angle into gradient-local coordinates around the OCS
+            // midpoint, then normalize to the rotated bounding box [0, 1] x [0, 1].
+            var pivotX = (minX + maxX) * 0.5;
+            var pivotY = (minY + maxY) * 0.5;
+            var cos = Math.Cos(-angle);
+            var sin = Math.Sin(-angle);
+            var rotatedX = new double[ocsPoints.Count];
+            var rotatedY = new double[ocsPoints.Count];
+            var minRx = double.PositiveInfinity;
+            var maxRx = double.NegativeInfinity;
+            var minRy = double.PositiveInfinity;
+            var maxRy = double.NegativeInfinity;
+            for (var i = 0; i < ocsPoints.Count; i++)
+            {
+                var dx = ocsPoints[i].X - pivotX;
+                var dy = ocsPoints[i].Y - pivotY;
+                var rx = dx * cos - dy * sin;
+                var ry = dx * sin + dy * cos;
+                rotatedX[i] = rx;
+                rotatedY[i] = ry;
+                if (rx < minRx) minRx = rx;
+                if (rx > maxRx) maxRx = rx;
+                if (ry < minRy) minRy = ry;
+                if (ry > maxRy) maxRy = ry;
+            }
+
+            var spanX = maxRx - minRx;
+            var spanY = maxRy - minRy;
+            if (!double.IsFinite(spanX) || !double.IsFinite(spanY) || spanX <= Epsilon || spanY <= Epsilon)
+                return result;
+
+            for (var i = 0; i < ocsPoints.Count; i++)
+            {
+                result[i] = new Vec2(
+                    (float)((rotatedX[i] - minRx) / spanX),
+                    (float)((rotatedY[i] - minRy) / spanY));
+            }
+            return result;
+        }
+
         private static byte[] GenerateHatchGradientPixels(
             string profile,
             ACadSharp.Color first,
@@ -888,26 +952,33 @@ namespace CadViewer3D.Load
             HatchGradientShiftOptions shiftOptions)
         {
             var pixels = new byte[HatchGradientTextureSize * HatchGradientTextureSize * 4];
+            var isHemispherical = profile == "HEMISPHERICAL";
             var shiftDistance = shiftOptions.MaximumOffsetFraction * shift;
+            // In the normalized rotated bounding box [0, 1]^2:
+            // - INVSPHERICAL is centered at (0.5, 0.5) with radius 0.5 and shifts up-left by shiftDistance.
+            // - HEMISPHERICAL is a half-sphere with pole at bottom-center (0.5, 0.0) and radius 1.0,
+            //   sweeping upward to the opposite edge (0.5, 1.0) at angle=0 (and rotating CCW with DXF 460).
             var centerX = shiftOptions.CenteredPosition - shiftDistance;
-            var centerY = shiftOptions.CenteredPosition + shiftDistance;
-            var normalizedCenterX = centerX * 2 - 1;
-            var normalizedCenterY = centerY * 2 - 1;
+            var centerY = (isHemispherical ? 0.0 : shiftOptions.CenteredPosition) + shiftDistance;
+            var radius = isHemispherical ? 1.0 : 0.5;
+            var inverseRadius = 1.0 / radius;
             for (var y = 0; y < HatchGradientTextureSize; y++)
             {
-                var py = (y + 0.5) * (2.0 / HatchGradientTextureSize) - 1 - normalizedCenterY;
+                var v = (y + 0.5) / HatchGradientTextureSize;
+                var dy = (v - centerY) * inverseRadius;
                 for (var x = 0; x < HatchGradientTextureSize; x++)
                 {
-                    var px = (x + 0.5) * (2.0 / HatchGradientTextureSize) - 1 - normalizedCenterX;
-                    var squaredRadius = Math.Min(1, px * px + py * py);
+                    var u = (x + 0.5) / HatchGradientTextureSize;
+                    var dx = (u - centerX) * inverseRadius;
+                    var squaredRadius = Math.Min(1.0, dx * dx + dy * dy);
 
-                    var surface = Math.Sqrt(1 - squaredRadius);
-                    var radialProgress = 1 - surface;
+                    var surface = Math.Sqrt(1.0 - squaredRadius);
+                    var radialProgress = 1.0 - surface;
                     var easedProgress = EvaluateRadialHermite(
                         radialProgress,
                         shiftOptions.RadialStartTangent,
                         shiftOptions.RadialEndTangent);
-                    var amount = profile == "HEMISPHERICAL" ? 1 - easedProgress : easedProgress;
+                    var amount = isHemispherical ? 1.0 - easedProgress : easedProgress;
                     var offset = (y * HatchGradientTextureSize + x) * 4;
                     pixels[offset] = Interpolate(first.R, second.R, amount);
                     pixels[offset + 1] = Interpolate(first.G, second.G, amount);

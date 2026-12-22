@@ -561,8 +561,8 @@ public sealed class Ordered2DRenderingTests
     }
 
     [SkippableTheory]
-    [InlineData("BDA", 176, 186, 216, 32, 32, 55, 32, false)]
-    [InlineData("BD9", 76, 95, 153, 10, 54, 55, 10, true)]
+    [InlineData("BDA", 176, 186, 216, 55, 9, 9, 55, false)]
+    [InlineData("BD9", 76, 95, 153, 20, 45, 55, 10, true)]
     public void AutoCadHatchGradientTextureChangesTheRenderedPixelAcrossItsRadius(
         string handle,
         byte centerR,
@@ -632,13 +632,28 @@ public sealed class Ordered2DRenderingTests
 
             var center = ReadPixel(centerX, centerY);
             var offCenter = ReadPixel(offCenterX, offCenterY);
-            AssertColorNear(center, centerR, centerG, centerB, 3);
+            AssertColorNear(center, centerR, centerG, centerB, 8);
             var fadesTowardStop = inverted
                 ? offCenter[0] > center[0] + 30 && offCenter[1] > center[1] + 30 && center[2] > offCenter[2] + 20
                 : center[0] > offCenter[0] + 30 && center[1] > offCenter[1] + 30 && center[2] > offCenter[2] + 20;
             Assert.True(
                 fadesTowardStop,
-                $"The center and boundary must trend toward opposite HATCH color stops; center=({center[0]}, {center[1]}, {center[2]}), off-center=({offCenter[0]}, {offCenter[1]}, {offCenter[2]}).");
+                $"The focal pole and far side must trend toward opposite HATCH color stops; pole=({center[0]}, {center[1]}, {center[2]}), far=({offCenter[0]}, {offCenter[1]}, {offCenter[2]}).");
+            var mid = ReadPixel(32, 32);
+            if (handle == "BD9")
+            {
+                var topLeft = ReadPixel(9, 55);
+                Assert.True(topLeft[0] > center[0] + 30,
+                    $"BD9 top-left corner must fade away from the shifted (0.25, 0.75) center; center=({center[0]},{center[1]},{center[2]}), topLeft=({topLeft[0]},{topLeft[1]},{topLeft[2]}).");
+                Assert.InRange(mid[0], (byte)130, (byte)205);
+            }
+            else
+            {
+                var topRight = ReadPixel(55, 55);
+                var bottomLeft = ReadPixel(9, 9);
+                Assert.True(mid[0] > topRight[0] + 5 && mid[0] > bottomLeft[0] + 5,
+                    $"BDA hemispherical center must bulge brighter than the side corners; mid=({mid[0]},{mid[1]},{mid[2]}), topRight=({topRight[0]},{topRight[1]},{topRight[2]}), bottomLeft=({bottomLeft[0]},{bottomLeft[1]},{bottomLeft[2]}).");
+            }
             Assert.Equal(0xFFFFFFFFu, scene.InstanceAttributes[(int)gradientMesh.firstInstance].Color);
         }
         finally
