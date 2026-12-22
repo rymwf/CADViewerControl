@@ -9322,18 +9322,27 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
-    public void ScreenLineweightIncreasesAcrossTheStandardTable()
+    public void ScreenLineweightMatchesAutoCadModelSpaceTable()
     {
-        var weights = new[]
+        // Measured in AutoCAD 2026 model space at 96 DPI with the default display scale:
+        // <= 0.25 mm stays a 1 px hairline; heavier standard weights step through odd pixel widths.
+        var expected = new (int Weight, float Pixels)[]
         {
-            0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211
+            (0, 1f), (5, 1f), (9, 1f), (13, 1f), (15, 1f), (18, 1f), (20, 1f), (25, 1f),
+            (30, 3f), (35, 3f),
+            (40, 5f), (50, 5f), (53, 5f),
+            (60, 7f), (70, 7f),
+            (80, 9f), (90, 9f),
+            (100, 11f), (106, 11f),
+            (120, 13f), (140, 13f),
+            (158, 15f), (200, 15f), (211, 15f)
         };
-        var pixels = weights.Select(LineweightMapping.ToScreenPixels).ToArray();
 
-        Assert.Equal(LineweightMapping.HairlinePixels, pixels[0]);
-        Assert.True(pixels[^1] < LineweightMapping.MaxPixels);
-        for (var i = 1; i < pixels.Length; i++)
-            Assert.True(pixels[i] > pixels[i - 1]);
+        foreach (var (weight, pixels) in expected)
+            Assert.Equal(pixels, LineweightMapping.ToScreenPixels(weight));
+
+        Assert.Equal(LineweightMapping.HairlinePixels, LineweightMapping.ToScreenPixels(0));
+        Assert.Equal(LineweightMapping.MaxPixels, LineweightMapping.ToScreenPixels(211));
     }
 
     [Fact]
@@ -9390,11 +9399,17 @@ public sealed class DxfLoaderTests
         {
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             var widths = LineWidths(outcome.Scene!).Distinct().OrderBy(width => width).ToArray();
-            Assert.Contains(LineweightMapping.ToScreenPixels(0), widths);
-            Assert.Contains(LineweightMapping.ToScreenPixels(5), widths);
-            Assert.Contains(LineweightMapping.ToScreenPixels(25), widths);
-            Assert.Contains(LineweightMapping.ToScreenPixels(211), widths);
-            Assert.True(widths.Length >= 20);
+            Assert.Equal(
+            [
+                LineweightMapping.ToScreenPixels(0),
+                LineweightMapping.ToScreenPixels(30),
+                LineweightMapping.ToScreenPixels(40),
+                LineweightMapping.ToScreenPixels(60),
+                LineweightMapping.ToScreenPixels(80),
+                LineweightMapping.ToScreenPixels(100),
+                LineweightMapping.ToScreenPixels(120),
+                LineweightMapping.ToScreenPixels(158)
+            ], widths);
         }
         finally
         {
