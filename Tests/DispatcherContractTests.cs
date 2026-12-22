@@ -38,6 +38,7 @@ public sealed class DispatcherContractTests
             Assert.NotNull(viewer);
             Assert.Throws<InvalidOperationException>(() => viewer!.GetLayerCount());
             Assert.Throws<InvalidOperationException>(() => viewer!.InitialCameraMode = CadViewer3D.InitialCameraMode.DxfActiveViewportOrFit);
+            Assert.Throws<InvalidOperationException>(() => viewer!.MaxHatchPatternSegments = 50_000);
         }
         finally
         {

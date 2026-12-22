@@ -49,6 +49,7 @@ namespace CadViewer3D
         private bool glReady;
         private readonly DxfLoadCoordinator loadCoordinator = new();
         private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
+        private int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments;
         private HatchGradientShiftOptions gradientShiftOptions = HatchGradientShiftOptions.Default;
         private FontOptions fontOptions = FontOptions.Default;
         private InitialCameraMode initialCameraMode = InitialCameraMode.FitVisibleExtents;
@@ -113,6 +114,21 @@ namespace CadViewer3D
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
                 hatchPatternFiles = Array.AsReadOnly(value.ToArray());
+            }
+        }
+
+        /// <summary>
+        /// Maximum number of line segments and dots generated for a single patterned HATCH entity.
+        /// Defaults to 100,000 (matching AutoCAD's MAXHATCH default); valid range is 100 to 10,000,000.
+        /// Changes apply to subsequent DXF loads.
+        /// </summary>
+        public int MaxHatchPatternSegments
+        {
+            get => maxHatchPatternSegments;
+            set
+            {
+                VerifyDispatcherAccess();
+                maxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(value, nameof(value));
             }
         }
 
@@ -378,7 +394,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions);
+            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -414,6 +430,7 @@ namespace CadViewer3D
             var patternFiles = hatchPatternFiles;
             var shiftOptions = gradientShiftOptions;
             var fonts = fontOptions;
+            var maxHatchSegments = maxHatchPatternSegments;
 
             var request = loadCoordinator.Begin(cancellationToken);
             PublishLoadProgress(request, new DxfLoadProgressEventArgs(
@@ -433,7 +450,8 @@ namespace CadViewer3D
                         patternFiles,
                         shiftOptions,
                         progress => PublishLoadProgress(request, progress),
-                        fonts),
+                        fonts,
+                        maxHatchSegments),
                     request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)

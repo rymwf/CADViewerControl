@@ -28,7 +28,21 @@ namespace CadViewer3D.Load
     internal static class HatchConversion
     {
         private const double Epsilon = 1e-8;
-        private const int MaxHatchPatternSegments = 1024;
+        internal const int DefaultMaxHatchPatternSegments = 100_000;
+        internal const int MinHatchPatternSegments = 100;
+        internal const int MaxAllowedHatchPatternSegments = 10_000_000;
+
+        internal static int ValidateMaxHatchPatternSegments(int value, string paramName = "maxHatchPatternSegments")
+        {
+            if (value < MinHatchPatternSegments || value > MaxAllowedHatchPatternSegments)
+            {
+                throw new ArgumentOutOfRangeException(
+                    paramName,
+                    value,
+                    $"MaxHatchPatternSegments must be between {MinHatchPatternSegments} and {MaxAllowedHatchPatternSegments}.");
+            }
+            return value;
+        }
         private const int HatchGradientTextureSize = 256;
 
         internal static bool Convert(SceneGraph scene, Hatch hatch, LoadContext context)
@@ -150,7 +164,7 @@ namespace CadViewer3D.Load
             {
                 var definitions = HatchConversion.ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
-                AddHatchPatternLines(scene, layer, hatch, contours, definitions, out var truncated, out var unsupported);
+                AddHatchPatternLines(scene, layer, hatch, contours, definitions, context.MaxHatchPatternSegments, context.Cancellation, out var truncated, out var unsupported);
 
                 var reasons = new List<string>();
                 if (definitionIssue != null)
@@ -158,7 +172,7 @@ namespace CadViewer3D.Load
                 if (unsupported)
                     reasons.Add("some line definitions could not be interpreted");
                 if (truncated)
-                    reasons.Add($"generation reached the {MaxHatchPatternSegments}-segment limit");
+                    reasons.Add($"generation reached the {context.MaxHatchPatternSegments}-segment limit");
                 if (reasons.Count > 0)
                 {
                     var patternName = string.IsNullOrWhiteSpace(hatch.Pattern?.Name) ? "(unnamed)" : hatch.Pattern.Name;
@@ -175,6 +189,8 @@ namespace CadViewer3D.Load
             Hatch hatch,
             List<List<PointF>> contours,
             IReadOnlyList<HatchPattern.Line> definitions,
+            int maxSegments,
+            CancellationToken cancellationToken,
             out bool truncated,
             out bool unsupported)
         {
@@ -197,14 +213,11 @@ namespace CadViewer3D.Load
                 return;
             }
 
-            var minX = contours.SelectMany(c => c).Min(p => p.X);
-            var maxX = contours.SelectMany(c => c).Max(p => p.X);
-            var minY = contours.SelectMany(c => c).Min(p => p.Y);
-            var maxY = contours.SelectMany(c => c).Max(p => p.Y);
             var lineSegments = new List<(PointF Start, PointF End)>();
             var dots = new List<PointF>();
             var count = 0;
-            var inspectedLines = 0;
+            var inspectedLines = 0L;
+            var maxInspectedLines = Math.Min((long)maxSegments * 8L, 20_000_000L);
 
             foreach (var definition in definitions)
             {
@@ -249,11 +262,16 @@ namespace CadViewer3D.Load
                 var anchor = new PointF((float)anchorX, (float)anchorY);
                 var minOffset = float.PositiveInfinity;
                 var maxOffset = float.NegativeInfinity;
-                foreach (var corner in new[] { new PointF(minX, minY), new PointF(minX, maxY), new PointF(maxX, minY), new PointF(maxX, maxY) })
+                // Linear extrema of polygons occur at their vertices; projecting contour vertices
+                // avoids scanning empty corners of thin diagonal hatches.
+                foreach (var contour in contours)
                 {
-                    var projection = (corner.X - anchor.X) * normal.X + (corner.Y - anchor.Y) * normal.Y;
-                    minOffset = Math.Min(minOffset, projection);
-                    maxOffset = Math.Max(maxOffset, projection);
+                    foreach (var point in contour)
+                    {
+                        var projection = (point.X - anchor.X) * normal.X + (point.Y - anchor.Y) * normal.Y;
+                        minOffset = Math.Min(minOffset, projection);
+                        maxOffset = Math.Max(maxOffset, projection);
+                    }
                 }
 
                 var firstLine = Math.Ceiling(Math.Min(minOffset / normalStep, maxOffset / normalStep));
@@ -295,11 +313,13 @@ namespace CadViewer3D.Load
                 var lastLineIndex = (long)lastLine;
                 for (; lineIndex <= lastLineIndex; lineIndex++)
                 {
-                    if (inspectedLines >= MaxHatchPatternSegments)
+                    if (inspectedLines >= maxInspectedLines)
                     {
                         truncated = true;
                         break;
                     }
+                    if ((inspectedLines & 1023) == 0)
+                        cancellationToken.ThrowIfCancellationRequested();
                     inspectedLines++;
 
                     var acrossStep = normalStep * lineIndex;
@@ -320,7 +340,7 @@ namespace CadViewer3D.Load
                     {
                         if (dashPattern.Count == 0)
                         {
-                            if (!TryAddHatchPatternSegment(start, end, lineSegments, ref count))
+                            if (!TryAddHatchPatternSegment(start, end, lineSegments, maxSegments, ref count))
                             {
                                 truncated = true;
                                 break;
@@ -339,6 +359,7 @@ namespace CadViewer3D.Load
                                 dashPeriod,
                                 lineSegments,
                                 dots,
+                                maxSegments,
                                 ref count,
                                 out var invalidInterval))
                         {
@@ -389,14 +410,15 @@ namespace CadViewer3D.Load
             PointF start,
             PointF end,
             List<(PointF Start, PointF End)> output,
+            int maxSegments,
             ref int count)
         {
-            if (count >= MaxHatchPatternSegments)
-                return false;
             var dx = start.X - end.X;
             var dy = start.Y - end.Y;
             if (dx * dx + dy * dy <= Epsilon * Epsilon)
                 return true;
+            if (count >= maxSegments)
+                return false;
             output.Add((start, end));
             count++;
             return true;
@@ -411,6 +433,7 @@ namespace CadViewer3D.Load
             double period,
             List<(PointF Start, PointF End)> lineSegments,
             List<PointF> dots,
+            int maxSegments,
             ref int count,
             out bool unsupported)
         {
@@ -432,7 +455,7 @@ namespace CadViewer3D.Load
                     {
                         if (cursor >= start - Epsilon && cursor <= end + Epsilon)
                         {
-                            if (count >= MaxHatchPatternSegments)
+                            if (count >= maxSegments)
                                 return false;
                             dots.Add(new PointF(
                                 (float)(lineOrigin.X + direction.X * cursor),
@@ -449,7 +472,7 @@ namespace CadViewer3D.Load
                         var clippedEnd = Math.Min(next, end);
                         if (clippedEnd - clippedStart > Epsilon)
                         {
-                            if (count >= MaxHatchPatternSegments)
+                            if (count >= maxSegments)
                                 return false;
                             lineSegments.Add((
                                 new PointF((float)(lineOrigin.X + direction.X * clippedStart), (float)(lineOrigin.Y + direction.Y * clippedStart)),

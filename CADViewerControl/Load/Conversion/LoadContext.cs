@@ -24,7 +24,8 @@ namespace CadViewer3D.Load
             HashSet<string>? blockTemplatesInProgress = null,
             Dictionary<string, XClipFilter>? xclipFilters = null,
             HatchGradientShiftOptions? gradientShiftOptions = null,
-            ShxShapeCatalog? shapeFiles = null)
+            ShxShapeCatalog? shapeFiles = null,
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             BaseDirectory = baseDirectory;
@@ -37,6 +38,7 @@ namespace CadViewer3D.Load
             XClipFilters = xclipFilters ?? new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             GradientShiftOptions = gradientShiftOptions ?? HatchGradientShiftOptions.Default;
             ShapeFiles = shapeFiles ?? ShxShapeCatalog.Empty;
+            MaxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
         }
 
         internal string BaseDirectory { get; }
@@ -50,6 +52,7 @@ namespace CadViewer3D.Load
         internal Dictionary<string, XClipFilter> XClipFilters { get; }
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal ShxShapeCatalog ShapeFiles { get; }
+        internal int MaxHatchPatternSegments { get; }
         internal bool FillMode { get; set; } = true;
         /// <summary>
         /// Whether WIPEOUT frames are drawn. Mirrors <c>WIPEOUTVARIABLES</c> group 70 /

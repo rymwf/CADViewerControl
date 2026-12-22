@@ -53,6 +53,7 @@
 | `LastLoadedPath` | `string?` | 只读 | 最近一次加载**尝试**的路径，含拖放，不一定是当前显示的图纸。 |
 | `LastDxfLoadResult` | `DxfLoadResult?` | 只读 | 最近记录的加载结果；没有结果时为 `null`。加载进行中时可能仍是上一次的结果。 |
 | `HatchPatternFiles` | `IReadOnlyList<string>` | 读写 | 后续加载使用的有序 PAT 文件列表；相对路径以图纸目录为基准。 |
+| `MaxHatchPatternSegments` | `int` | 读写 | 单个图案 `HATCH` 允许生成的最大线段与点数量，默认 `100000`、范围 `100`–`10000000`（对齐 AutoCAD `MAXHATCH`）；对后续加载生效。 |
 | `GradientShiftOptions` | `HatchGradientShiftOptions` | 读写 | 后续加载使用的带偏移径向 HATCH 渐变配置。 |
 | `FontOptions` | `FontOptions` | 读写 | 后续加载使用的[字体搜索、替代和回退配置](../README.md#字体搜索与回退)。 |
 | `LayoutNames` | `IReadOnlyList<string>` | 只读 | 可用布局名，始终包含 `Model`。 |

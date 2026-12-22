@@ -7197,19 +7197,19 @@ public sealed class DxfLoaderTests
         };
         var dense = new Hatch(
             new HatchPattern("DENSE_TEST", [denseLine]),
-            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 2000) })],
+            [new HatchBoundaryPath(new EntityObject[] { Rectangle(0, 0, 10, 100_050) })],
             false);
         var denseOutcome = LoadHatch(dense, out var densePath);
         try
         {
             var issue = Assert.Single(denseOutcome.Result.Issues, item => item.Kind == DxfLoadIssueKind.StyleDegraded);
             Assert.Contains("DENSE_TEST", issue.Message);
-            Assert.Contains("1024", issue.Message);
+            Assert.Contains(HatchConversion.DefaultMaxHatchPatternSegments.ToString(CultureInfo.InvariantCulture), issue.Message);
             Assert.False(string.IsNullOrWhiteSpace(issue.EntityHandle));
             var generatedLineVertices = denseOutcome.Scene!.Layers.SelectMany(layer => layer.Drawables)
                 .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
                 .Sum(mesh => (int)mesh.vertexCount);
-            Assert.InRange(generatedLineVertices, 1, 2048);
+            Assert.InRange(generatedLineVertices, 1, HatchConversion.DefaultMaxHatchPatternSegments * 2);
         }
         finally
         {

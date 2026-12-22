@@ -114,6 +114,7 @@ await viewer.LoadDxfAsync(drawingPath);
 - 按配置顺序、不区分大小写匹配图案名；相对路径相对 DXF 所在目录
 - 默认列表为空；无法解析的图案会写入 `DxfLoadResult.Issues`（含 hatch handle）
 - 请使用与图纸单位匹配的 PAT 库
+- 单个图案 `HATCH` 的线段与点生成上限可通过 `MaxHatchPatternSegments` 配置（默认 `100,000`，范围 `100`–`10,000,000`，对齐 AutoCAD `MAXHATCH`）；超限时会截断并报告 `StyleDegraded`
 
 全部 9 种 AutoCAD 标准渐变类型（`LINEAR`、`CYLINDER`、`INVCYLINDER`、`SPHERICAL`、`INVSPHERICAL`、`HEMISPHERICAL`、`INVHEMISPHERICAL`、`CURVED`、`INVCURVED`）已对照 AutoCAD 2026 实测像素实现并生成 256×256 纹理；未知类型或非法参数回退为实体填充并报告 `StyleDegraded`。
 

@@ -767,6 +767,117 @@ public sealed class HatchLoadingTests : IDisposable
         new HatchBoundaryPath([new DxfTestPolyline2D(
             [new XY(minX, minY), new XY(maxX, minY), new XY(maxX, maxY), new XY(minX, maxY)], true)]);
 
+    [Fact]
+    public void DenseHatchExceedingOld1024LimitLoadsCompletelyWithDefaultLimit()
+    {
+        var hatch = new DxfHatch
+        {
+            Pattern = new DxfPattern("DENSE_LINES"),
+            PatternType = HatchPatternType.UserDefined,
+            PatternScale = 1,
+            Paths = [Rectangle(0, 0, 10, 2001)]
+        };
+        hatch.Pattern.Lines.Add(new DxfPattern.Line { BasePoint = new XY(0, 0.5), Offset = new XY(0, 1) });
+        var drawing = Save(hatch);
+
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+        Assert.Empty(outcome.Result.Issues);
+        Assert.Equal(2001, HatchSegments(scene, hatch.Handle.ToString("X")).Count);
+    }
+
+    [Fact]
+    public void DiagonalThinStripHatchProjectsActualContourVerticesInsteadOfAabbCorners()
+    {
+        const double length = 2000;
+        const double width = 2;
+        var invSqrt2 = 1.0 / Math.Sqrt(2.0);
+        // Thin strip tilted 45 degrees: AABB diagonal spans ~1414 units normal to the lines,
+        // whereas actual contour vertex projection onto the normal spans only 2 units.
+        var p0 = new XY(0, 0);
+        var p1 = new XY(length * invSqrt2, length * invSqrt2);
+        var p2 = new XY(p1.X - width * invSqrt2, p1.Y + width * invSqrt2);
+        var p3 = new XY(-width * invSqrt2, width * invSqrt2);
+        var hatch = new DxfHatch
+        {
+            Pattern = new DxfPattern("DIAG_STRIP"),
+            PatternType = HatchPatternType.UserDefined,
+            PatternAngle = Math.PI / 4,
+            PatternScale = 1,
+            Paths = [new HatchBoundaryPath([new DxfTestPolyline2D([p0, p1, p2, p3], true)])]
+        };
+        hatch.Pattern.Lines.Add(new DxfPattern.Line
+        {
+            Angle = Math.PI / 4,
+            BasePoint = new XY(-0.5 * invSqrt2, 0.5 * invSqrt2),
+            Offset = new XY(-0.5 * invSqrt2, 0.5 * invSqrt2)
+        });
+        var drawing = Save(hatch);
+
+        var outcome = DXFLoader.Load(drawing, maxHatchPatternSegments: 100);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+        Assert.Empty(outcome.Result.Issues);
+        var segments = HatchSegments(scene, hatch.Handle.ToString("X"));
+        Assert.InRange(segments.Count, 3, 4);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HatchPatternRespectsConfiguredMaxHatchPatternSegmentsInModelAndNestedBlocks(bool nestedBlock)
+    {
+        var hatch = new DxfHatch
+        {
+            Pattern = new DxfPattern("LIMITED_LINES"),
+            PatternType = HatchPatternType.UserDefined,
+            PatternScale = 1,
+            Paths = [Rectangle(0, 0, 10, 301)]
+        };
+        hatch.Pattern.Lines.Add(new DxfPattern.Line { BasePoint = new XY(0, 0.5), Offset = new XY(0, 1) });
+
+        string drawing;
+        if (nestedBlock)
+        {
+            var inner = new BlockRecord("InnerLimitedHatch");
+            inner.Entities.Add(hatch);
+            var outer = new BlockRecord("OuterLimitedHatch");
+            outer.Entities.Add(new Insert(inner));
+            drawing = Save(document =>
+            {
+                document.BlockRecords.Add(inner);
+                document.BlockRecords.Add(outer);
+                document.Entities.Add(new Insert(outer));
+            });
+        }
+        else
+        {
+            drawing = Save(hatch);
+        }
+
+        var outcome = DXFLoader.Load(drawing, maxHatchPatternSegments: 150);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+        var issue = Assert.Single(outcome.Result.Issues);
+        Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+        Assert.Contains("150-segment limit", issue.Message);
+        Assert.Equal(150, HatchSegments(scene).Count);
+    }
+
+    [Theory]
+    [InlineData(99)]
+    [InlineData(10_000_001)]
+    public void MaxHatchPatternSegmentsRejectsValuesOutsideAutoCadRange(int invalidLimit)
+    {
+        var hatch = MakeHatch("SOLID", HatchPatternType.Predefined);
+        hatch.IsSolid = true;
+        var drawing = Save(hatch);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            DXFLoader.Load(drawing, maxHatchPatternSegments: invalidLimit));
+    }
+
     private static List<(Vec3 Start, Vec3 End, uint Color)> HatchSegments(Scene scene, string? handle = null)
     {
         var result = new List<(Vec3, Vec3, uint)>();
