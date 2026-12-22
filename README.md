@@ -92,11 +92,12 @@ if (result.Status != DxfLoadStatus.Success)
 | ACIS/曲面模型 | `3DSOLID`、`REGION`、`BODY` 等（仅显示可用代理面/边；不计算精确 ACIS 曲面和材质） |
 | 文字与标注 | `TEXT`、`MTEXT`、`DIMENSION`（对齐、线性、径向、直径、三点角、两边角、弧长、坐标）、`LEADER`、`MULTILEADER`、`TOLERANCE` |
 | 块与填充 | `INSERT`、`HATCH`、`WIPEOUT` |
-| 外部资源 | `IMAGE`；`PDF UNDERLAY`（仅显示裁剪边界，不渲染 PDF 内容） |
+| 外部资源 | `IMAGE`；`PDF UNDERLAY`（渲染单页 PDF 内容，支持显示开关、裁剪、单色、对比度和淡化；资源缺失或渲染失败时显示裁剪边界并写入诊断） |
 
 支持边界：
 
 - `INSERT` 支持普通块参照，不支持动态块；`IMAGE` 需要可读取的外部图像文件，资源缺失时只显示位置轮廓。
+- `PDF UNDERLAY` 通过 PDFtoImage/PDFium 渲染单页内容；页面尺寸按 PDF 默认用户空间点值（72 点 = 1 图形单位）换算后再应用 underlay 缩放。显示标志、裁剪与几何变换依据 DXF UNDERLAY 组码和 PDF 页面单位实现，但尚未在 AutoCAD 中逐项对照单色/对比度/淡化曲线、非默认法向下的显示和裁剪边界细节；`AdjustForBackground` 以及深色绘图背景下的单色反相尚未实现，PDF 页面当前按白色背景栅格化。详见[验证边界](docs/autocad-entity-visual-styles.md#pdf-underlay-验证边界)。
 - `MTEXT` 的部分内嵌格式和分栏排版会近似处理；`MULTILEADER` 的自定义箭头块不渲染。
 - `HATCH` 图案与渐变的具体覆盖范围见下节；`DIMENSION` 缺少尺寸块时会降级为仅显示文字。
 - 未覆盖或未能转换的实体会写入 `DxfLoadResult.Issues`；请区分 `UnsupportedEntity`、`StyleDegraded` 和 `MissingExternalResource`，不要仅凭实体类型判断单张图纸的最终显示结果。
@@ -155,13 +156,14 @@ ACadSharp/            # submodule：DXF/DWG 解析
 docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
 
-`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf`、`image.jpg`（均为 MIT 样例）。未确认授权的图纸和额外的大型测试样例应放在仓库外的同级 `CADViewerControl-test-assets/`（或通过 `CADVIEWER_TEST_ASSETS` 指定）。详见 `Tests/Fixtures/README.md`。
+`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf` 及伴随资源 `image.jpg`、`sample.pdf`、`shape.shx`（均为 MIT 样例）。未确认授权的图纸和额外的大型测试样例应放在仓库外的同级 `CADViewerControl-test-assets/`（或通过 `CADVIEWER_TEST_ASSETS` 指定）。详见 `Tests/Fixtures/README.md`。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
 | [docs/CADViewer.md](docs/CADViewer.md) | Host API Reference、加载诊断、内部加载与渲染流程 |
+| [docs/dxf-compatibility-matrix.md](docs/dxf-compatibility-matrix.md) | 仓库内 48 份 DXF 样例的逐图加载结果与诊断基线 |
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |

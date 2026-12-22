@@ -129,6 +129,20 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 
 程序实现与 AutoCAD 仍可能存在差异的区域包括：材质模型、透明物体排序、交叉边、轮廓边、对象启用器代理、自定义对象、外部图像/底图、注释比例和复杂 Hatch 规则。这些区域应通过 AutoCAD 基准文件逐项比对，不能只凭单个截图调整几何或阈值。
 
+### PDF UNDERLAY 验证边界
+
+PDF underlay 的几何和显示参数依据 Autodesk [UNDERLAY (DXF)](https://help.autodesk.com/cloudhelp/2027/ENU/AutoCAD-DXF/files/GUID-3EC8FBCC-A85A-4B0B-93CD-C6C785959077.htm) 的组码表实现：`10/20/30` 插入点（OCS/ECS）、`41/42/43` 缩放、`50` 旋转、`210/220/230` 法向、`280` 显示标志（`1` 裁剪、`2` 显示、`4` 单色、`8` 背景适配、`16` 反向裁剪）、`281` 对比度、`282` 淡化、`11/21` 裁剪矩形或多边形。PDF 页面尺寸按其默认用户空间单位 `1/72` 英寸换算为图形单位，再应用 X/Y 缩放；仓库内 netDxf `sample.dxf` 的 underlay 缩放与 `sample.pdf` 页面尺寸可复现约 `56.56 × 79.99` 的图形单位范围，与样例图纸相邻几何一致，但该数值核对只用于单位推导，不替代 AutoCAD 运行时对照。
+
+尚未在 AutoCAD 中逐项对照的显示语义：
+
+- 单色（`280` bit 4）在深/浅绘图背景下的反相规则；当前固定按白色背景栅格化，未实现深色背景反相。
+- 对比度（`281`）和淡化（`282`）的精确传递曲线、取值边界以及与背景色的混合方式；当前为基于图像参数的分段线性近似。
+- `AdjustForBackground`（`280` bit 8）尚未实现。
+- 非默认拉伸方向/法向、复杂或自交裁剪多边形，以及带旋转页面框的精确显示。
+- 裁剪边界在资源缺失或渲染失败时降级为边界线并写入诊断，这是本 viewer 的降级行为，不代表 AutoCAD 的缺资源显示。
+
+`Tests/DxfLoaderTests.cs` 覆盖了显示开关、矩形/多边形/反向裁剪、缩放与旋转、单色/对比度/淡化参数和样例几何范围；这些测试验证当前实现与上述组码及单位推导一致，不等同于 AutoCAD 像素级一致性证明。
+
 ## 验证建议
 
 建立一份包含以下实体的 AutoCAD 基准 DWG/DXF：`LINE`、`ARC`、`LWPOLYLINE`、闭合多段线、`3DFACE`、四边形 Polyface Mesh、Polygon Mesh、`MESH`、`REGION`、`3DSOLID`、`HATCH`、`WIPEOUT`、`TEXT`、`MTEXT`、`DIMENSION`、带属性的 `INSERT`、Raster Image 和 underlay。分别在上述视觉样式下保存截图，并记录：

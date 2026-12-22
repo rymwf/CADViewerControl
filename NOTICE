@@ -11,7 +11,7 @@ dependencies are included in LICENSES/ in build and publish outputs and in
 the CADViewerControl NuGet package. Keep this directory with redistributed
 binaries. The .NET package notices below also cover the net8.0-windows target.
 
-Last reviewed: 2026-12-14
+Last reviewed: 2026-12-22
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
@@ -109,6 +109,46 @@ LICENSES/Microsoft.Win32.SystemEvents/LICENSE.TXT, and
 LICENSES/Microsoft.Win32.SystemEvents/THIRD-PARTY-NOTICES.TXT.
 
 -------------------------------------------------------------------------------
+PDFtoImage
+-------------------------------------------------------------------------------
+NuGet: PDFtoImage 5.4.0
+Upstream: https://github.com/sungaila/PDFtoImage
+License: MIT
+Copyright (c) 2021-2025 David Sungaila
+The full license text is LICENSES/PDFtoImage/LICENSE.txt.
+Used for: rendering PDF underlay pages into bitmaps.
+
+-------------------------------------------------------------------------------
+SkiaSharp and SkiaSharp.NativeAssets.*
+-------------------------------------------------------------------------------
+NuGet: SkiaSharp 4.150.1, SkiaSharp.NativeAssets.Win32 4.150.1
+      (transitive SkiaSharp.NativeAssets.Linux.NoDependencies and
+      SkiaSharp.NativeAssets.macOS packages also resolve)
+Upstream: https://github.com/mono/SkiaSharp
+License: MIT (managed wrapper); native Skia and bundled third-party
+components retain their own notices.
+Copyright (c) 2015-2016 Xamarin, Inc.
+Copyright (c) 2017-2018 Microsoft Corporation.
+The full wrapper license text is LICENSES/SkiaSharp/LICENSE.txt.
+The accompanying third-party notices are
+LICENSES/SkiaSharp/THIRD-PARTY-NOTICES.txt.
+Used for: rendering PDF pages to bitmaps.
+
+-------------------------------------------------------------------------------
+PDFium pre-compiled binaries (bblanchon.PDFium.*)
+-------------------------------------------------------------------------------
+NuGet: bblanchon.PDFium.Win32 152.0.7961
+      (transitive bblanchon.PDFium.Linux and bblanchon.PDFium.macOS packages
+      also resolve)
+Publisher: Benoit Blanchon
+Upstream: https://github.com/bblanchon/pdfium-binaries
+License: NuGet package metadata declares Apache-2.0; the upstream repository
+LICENSE at the pinned package commit is MIT:
+Copyright 2014-2025 Benoit Blanchon
+The upstream license text is LICENSES/PDFium/LICENSE.txt.
+Used for: native PDF rendering engine consumed by PDFtoImage.
+
+-------------------------------------------------------------------------------
 Test and CI dependencies
 -------------------------------------------------------------------------------
 The test project resolves these additional packages for net10.0-windows.
@@ -172,8 +212,10 @@ In-repo (redistributable with attribution):
     Retain the MIT copyright notice and license text when redistributing.
     Upstream: https://github.com/mozman/ezdxf
 
-  Tests/Fixtures/sample.dxf and Tests/Fixtures/image.jpg
-    Drawing and companion raster image from netDxf's TestDxfDocument samples.
+  Tests/Fixtures/sample.dxf, Tests/Fixtures/image.jpg, Tests/Fixtures/sample.pdf,
+  Tests/Fixtures/shape.shx, and Tests/Fixtures/sample binary.dxf
+    Drawing, companion raster image, PDF underlay resource, SHX shape resource,
+    and binary DXF sample from netDxf's TestDxfDocument samples.
     Upstream: https://github.com/haplokuon/netDxf/tree/6b4f0aeda2f69787b34b18b12b8fcc95efb0358d/TestDxfDocument
     License: MIT, Copyright (c) 2019-2022 Daniel Carvajal.
     Full license text: Tests/Fixtures/netDxf-MIT.txt

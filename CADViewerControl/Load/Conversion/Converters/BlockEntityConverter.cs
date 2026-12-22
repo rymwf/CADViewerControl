@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using DrawingPixelFormat = System.Drawing.Imaging.PixelFormat;
@@ -17,11 +18,18 @@ using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
 using CadViewer3D;
+using PDFtoImage;
+using SkiaSharp;
 
 namespace CadViewer3D.Load
 {
     internal sealed class BlockEntityConverter : IEntityConverter
     {
+        private const int PdfUnderlayMaximumRasterDimension = 2048;
+        // PDF page boxes use default user-space units (1/72 inch). Underlay scale factors
+        // apply to the unscaled page footprint in drawing units, with 72 points per unit.
+        private const double PdfPagePointsPerUnit = 72.0;
+
         public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
@@ -266,6 +274,15 @@ namespace CadViewer3D.Load
         private static ViewerImageTexture LoadImageTexture(string path, RasterImage image)
         {
             using var source = new Bitmap(path);
+            return CreateImageTexture(
+                source,
+                (image.Contrast + 50.0) / 100.0,
+                (image.Brightness - 50.0) * 2.55,
+                Math.Clamp(image.Fade / 100.0, 0.0, 1.0));
+        }
+
+        private static ViewerImageTexture CreateImageTexture(Bitmap source, double contrast, double brightness, double fade)
+        {
             using var bitmap = new Bitmap(source.Width, source.Height, DrawingPixelFormat.Format32bppArgb);
             using (var graphics = Graphics.FromImage(bitmap))
                 graphics.DrawImage(source, 0, 0, source.Width, source.Height);
@@ -277,9 +294,7 @@ namespace CadViewer3D.Load
                 var sourcePixels = new byte[Math.Abs(data.Stride) * data.Height];
                 Marshal.Copy(data.Scan0, sourcePixels, 0, sourcePixels.Length);
                 var rgba = new byte[bitmap.Width * bitmap.Height * 4];
-                var contrast = Math.Clamp((image.Contrast + 50.0) / 100.0, 0.0, 2.0);
-                var brightness = (image.Brightness - 50.0) * 2.55;
-                var fade = Math.Clamp(image.Fade / 100.0, 0.0, 1.0);
+                contrast = Math.Clamp(contrast, 0.0, 2.0);
                 for (var y = 0; y < bitmap.Height; y++)
                 {
                     var sourceY = data.Stride >= 0 ? y : bitmap.Height - 1 - y;
@@ -315,40 +330,252 @@ namespace CadViewer3D.Load
 
         private static bool ConvertPdfUnderlay(SceneGraph scene, PdfUnderlay underlay, LoadContext context)
         {
-            var resourcePath = underlay.Definition == null ? null : DXFLoader.ResolvePath(context.BaseDirectory, underlay.Definition.File);
-            if (string.IsNullOrWhiteSpace(resourcePath) || !File.Exists(resourcePath))
-                GeometryWriter.AddIssue(context, underlay, underlay, DxfLoadIssueKind.MissingExternalResource, $"Underlay resource '{underlay.Definition?.File}' was not found.");
+            if ((underlay.Flags & UnderlayDisplayFlags.ShowUnderlay) == 0)
+                return true;
 
-            var local = underlay.ClipBoundaryVertices;
-            if (local == null || local.Count < 2)
+            var layer = GeometryWriter.GetLayer(scene, underlay.Layer?.Name);
+            var clipContour = TryBuildPdfUnderlayClipContour(underlay);
+            var pagePath = underlay.Definition?.File;
+            var resourcePath = string.IsNullOrWhiteSpace(pagePath)
+                ? null
+                : DXFLoader.ResolvePath(context.BaseDirectory, pagePath);
+            if (string.IsNullOrWhiteSpace(resourcePath) || !File.Exists(resourcePath))
             {
-                GeometryWriter.AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
-                    "PDF underlay has no explicit clip boundary; placeholder geometry was omitted.");
-                return false;
+                GeometryWriter.AddIssue(
+                    context,
+                    underlay,
+                    underlay,
+                    DxfLoadIssueKind.MissingExternalResource,
+                    $"PDF underlay resource '{pagePath}' was not found.");
+                return DrawPdfUnderlayClipBoundary(scene, layer, underlay, context, clipContour);
             }
 
-            GeometryWriter.AddIssue(context, underlay, underlay, DxfLoadIssueKind.StyleDegraded,
-                "PDF underlay content is not rendered; its explicit clip boundary is shown.");
-            if (local.Count == 2)
+            try
             {
-                var lowerLeft = local[0];
-                var upperRight = local[1];
-                local =
+                var pageNumber = ParsePdfPageNumber(underlay.Definition?.Page);
+                var pageIndex = pageNumber - 1;
+                var pdfBytes = File.ReadAllBytes(resourcePath);
+                var pageSize = Conversion.GetPageSize(pdfBytes, Index.FromStart(pageIndex));
+                if (pageSize.Width <= 0 || pageSize.Height <= 0)
+                    throw new InvalidDataException($"PDF page {pageNumber} has an invalid page size.");
+
+                var pageWidth = pageSize.Width / PdfPagePointsPerUnit;
+                var pageHeight = pageSize.Height / PdfPagePointsPerUnit;
+                var texture = LoadPdfUnderlayTexture(pdfBytes, pageIndex, pageSize, underlay);
+                var uvTriangles = BuildPdfUnderlayTriangles(underlay, pageWidth, pageHeight, clipContour);
+                var loaded = uvTriangles.Count >= 3;
+                if (loaded)
+                {
+                    var textureIndex = scene.ImageTextures.Count;
+                    scene.ImageTextures.Add(texture);
+                    var mesh = GeometryWriter.BeginMesh(
+                        scene,
+                        layer,
+                        underlay,
+                        GeometryPrimitive.Triangles,
+                        Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(underlay.Layer, underlay.Transparency)));
+                    mesh.RenderState.TextureIndex = textureIndex;
+                    mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
+                    foreach (var (position, uv) in uvTriangles)
+                        scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));
+                    mesh.vertexCount = (uint)uvTriangles.Count;
+                }
+
+                return loaded;
+            }
+            catch (Exception exception)
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    underlay,
+                    underlay,
+                    DxfLoadIssueKind.ConversionFailed,
+                    $"PDF underlay resource '{resourcePath}' could not be rendered: {exception.Message}");
+                return DrawPdfUnderlayClipBoundary(scene, layer, underlay, context, clipContour);
+            }
+        }
+
+        private static int ParsePdfPageNumber(string? page)
+        {
+            if (!int.TryParse(page, NumberStyles.None, CultureInfo.InvariantCulture, out var pageNumber) || pageNumber < 1)
+                throw new InvalidDataException($"PDF page value '{page}' is not a positive page number.");
+            return pageNumber;
+        }
+
+        private static ViewerImageTexture LoadPdfUnderlayTexture(
+            byte[] pdfBytes,
+            int pageIndex,
+            SizeF pageSize,
+            PdfUnderlay underlay)
+        {
+            var useWidth = pageSize.Width >= pageSize.Height;
+            var renderOptions = new RenderOptions
+            {
+                Width = useWidth ? PdfUnderlayMaximumRasterDimension : null,
+                Height = useWidth ? null : PdfUnderlayMaximumRasterDimension,
+                WithAspectRatio = true,
+                BackgroundColor = SKColors.White,
+                Grayscale = (underlay.Flags & UnderlayDisplayFlags.Monochrome) != 0
+            };
+
+            using var pngStream = new MemoryStream();
+            Conversion.SavePng(pngStream, pdfBytes, Index.FromStart(pageIndex), null, renderOptions);
+            pngStream.Position = 0;
+            using var source = new Bitmap(pngStream);
+            return CreateImageTexture(
+                source,
+                underlay.Contrast / 100.0,
+                0,
+                Math.Clamp(underlay.Fade / 100.0, 0.0, 1.0));
+        }
+
+        private static List<PointF>? TryBuildPdfUnderlayClipContour(PdfUnderlay underlay)
+        {
+            if ((underlay.Flags & UnderlayDisplayFlags.ClippingOn) == 0 ||
+                underlay.ClipBoundaryVertices == null ||
+                underlay.ClipBoundaryVertices.Count < 2)
+                return null;
+
+            if (underlay.ClipBoundaryVertices.Count == 2)
+            {
+                var lowerLeft = underlay.ClipBoundaryVertices[0];
+                var upperRight = underlay.ClipBoundaryVertices[1];
+                return
                 [
-                    lowerLeft,
-                    new XY(upperRight.X, lowerLeft.Y),
-                    upperRight,
-                    new XY(lowerLeft.X, upperRight.Y)
+                    new PointF((float)lowerLeft.X, (float)lowerLeft.Y),
+                    new PointF((float)upperRight.X, (float)lowerLeft.Y),
+                    new PointF((float)upperRight.X, (float)upperRight.Y),
+                    new PointF((float)lowerLeft.X, (float)upperRight.Y)
                 ];
             }
 
-            var points = local.Select(point => DxfCoordinateMap.Map(DxfCoordinateMap.AddPlanarOffsetToWorld(
+            var contour = new List<PointF>(underlay.ClipBoundaryVertices.Count);
+            foreach (var vertex in underlay.ClipBoundaryVertices)
+            {
+                var mapped = new PointF((float)vertex.X, (float)vertex.Y);
+                if (contour.Count == 0 || !AreNearlyEqual(contour[^1], mapped))
+                    contour.Add(mapped);
+            }
+
+            if (contour.Count > 1 && AreNearlyEqual(contour[0], contour[^1]))
+                contour.RemoveAt(contour.Count - 1);
+            return contour.Count >= 3 ? contour : null;
+        }
+
+        private static List<(Vec3 Position, Vec2 Uv)> BuildPdfUnderlayTriangles(
+            PdfUnderlay underlay,
+            double pageWidth,
+            double pageHeight,
+            List<PointF>? clipContour)
+        {
+            var uvTriangles = new List<(Vec3 Position, Vec2 Uv)>();
+            var unitSquare = CreateUnitSquareContour();
+            if (clipContour == null)
+            {
+                AddFullPdfUnderlayTriangles(uvTriangles, underlay, pageWidth, pageHeight);
+                return uvTriangles;
+            }
+
+            var normalizedClip = clipContour
+                .Select(point => new PointF((float)(point.X / pageWidth), (float)(point.Y / pageHeight)))
+                .ToList();
+            var area = SignedArea(normalizedClip);
+            if (MathF.Abs(area) <= 1e-9f)
+            {
+                if ((underlay.Flags & UnderlayDisplayFlags.ClipInsideMode) != 0)
+                    AddFullPdfUnderlayTriangles(uvTriangles, underlay, pageWidth, pageHeight);
+                return uvTriangles;
+            }
+
+            var orientedClip = new List<PointF>(normalizedClip);
+            var windingRule = LibTessDotNet.WindingRule.AbsGeqTwo;
+            if ((underlay.Flags & UnderlayDisplayFlags.ClipInsideMode) != 0)
+            {
+                if (area > 0f)
+                    orientedClip.Reverse();
+                windingRule = LibTessDotNet.WindingRule.Positive;
+            }
+            else if (area < 0f)
+            {
+                orientedClip.Reverse();
+            }
+
+            try
+            {
+                Common.Triangulate([unitSquare, orientedClip], windingRule, out var tessellated);
+                foreach (var pair in tessellated.Chunk(2))
+                {
+                    if (pair.Length < 2)
+                        break;
+                    var uv = new Vec2(pair[0], pair[1]);
+                    uvTriangles.Add((PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv.X, uv.Y), uv));
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // A malformed clipping polygon does not prevent loading other drawing entities.
+            }
+
+            return uvTriangles;
+        }
+
+        private static void AddFullPdfUnderlayTriangles(
+            List<(Vec3 Position, Vec2 Uv)> uvTriangles,
+            PdfUnderlay underlay,
+            double pageWidth,
+            double pageHeight)
+        {
+            var uv00 = new Vec2(0, 0);
+            var uv10 = new Vec2(1, 0);
+            var uv11 = new Vec2(1, 1);
+            var uv01 = new Vec2(0, 1);
+            uvTriangles.AddRange([
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv00.X, uv00.Y), uv00),
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv10.X, uv10.Y), uv10),
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv11.X, uv11.Y), uv11),
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv00.X, uv00.Y), uv00),
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv11.X, uv11.Y), uv11),
+                (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv01.X, uv01.Y), uv01)
+            ]);
+        }
+
+        private static Vec3 PdfUnderlayPosition(PdfUnderlay underlay, double pageWidth, double pageHeight, float u, float v) =>
+            DxfCoordinateMap.Map(DxfCoordinateMap.AddPlanarOffsetToWorld(
                 underlay.InsertPoint,
-                point.X * underlay.XScale,
-                point.Y * underlay.YScale,
-                underlay.Rotation,
-                underlay.Normal))).ToList();
-            return GeometryWriter.AddLineStrip(scene, GeometryWriter.GetLayer(scene, underlay.Layer?.Name), points, underlay, true);
+                pageWidth * underlay.XScale * u,
+                pageHeight * underlay.YScale * v,
+                Common.Rad2Deg(underlay.Rotation),
+                underlay.Normal));
+
+        private static bool DrawPdfUnderlayClipBoundary(
+            SceneGraph scene,
+            ViewerLayer layer,
+            PdfUnderlay underlay,
+            LoadContext context,
+            List<PointF>? clipContour)
+        {
+            if (clipContour == null)
+                return false;
+
+            var points = clipContour
+                .Select(point => DxfCoordinateMap.Map(DxfCoordinateMap.AddPlanarOffsetToWorld(
+                    underlay.InsertPoint,
+                    point.X * underlay.XScale,
+                    point.Y * underlay.YScale,
+                    Common.Rad2Deg(underlay.Rotation),
+                    underlay.Normal)))
+                .ToList();
+            var loaded = GeometryWriter.AddLineStrip(scene, layer, points, underlay, true);
+            if (loaded)
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    underlay,
+                    underlay,
+                    DxfLoadIssueKind.StyleDegraded,
+                    "PDF underlay content could not be rendered; its clip boundary is shown.");
+            }
+            return loaded;
         }
     }
 }

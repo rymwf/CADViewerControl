@@ -41,6 +41,8 @@ namespace CADViewerControl.Tests;
 
 public sealed class DxfLoaderTests
 {
+    private const double PdfPagePointsPerUnit = 72.0;
+
     public static IEnumerable<object[]> AllPointStyleCases =>
         Enum.GetValues<PointShape>()
             .Distinct()
@@ -5695,6 +5697,460 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void PdfUnderlayRendersFullPageAndAppliesInsertionScaleAndRotation()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "UnderlayPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay,
+                InsertPoint = new XYZ(10, 20, 0),
+                Rotation = Math.PI / 2,
+                XScale = 2,
+                YScale = 3
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+            var texture = Assert.Single(scene.ImageTextures);
+            Assert.True(texture.Width > texture.Height);
+            Assert.Contains(Enumerable.Range(0, texture.Width * texture.Height), index =>
+            {
+                var pixelOffset = index * 4;
+                return texture.Pixels[pixelOffset] > 240 &&
+                       texture.Pixels[pixelOffset + 1] < 16 &&
+                       texture.Pixels[pixelOffset + 2] < 16;
+            });
+
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal((uint)6, mesh.vertexCount);
+            var positions = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.InRange(positions.Min(point => point.X), 7.8167f, 8.0167f);
+            Assert.InRange(positions.Max(point => point.X), 9.9f, 10.1f);
+            Assert.InRange(positions.Min(point => point.Y), 19.9f, 20.1f);
+            Assert.InRange(positions.Max(point => point.Y), 22.6777f, 22.8777f);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayAppliesMonochromeContrastAndFadeParameters()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var paths = new List<string>();
+        try
+        {
+            // Exercises the DXF flag/parameter mapping; exact transfer curves and
+            // dark-background monochrome behavior are not calibrated against AutoCAD.
+            (bool HasChromaticPixels, int MaximumChannelSpread, int MinimumNonRedChannel) Analyze(
+                UnderlayDisplayFlags flags,
+                byte contrast,
+                byte fade)
+            {
+                var path = Save(document =>
+                {
+                    var definition = new PdfUnderlayDefinition
+                    {
+                        Name = "UnderlayPage",
+                        File = Path.GetFileName(pdfPath),
+                        Page = "1"
+                    };
+                    document.PdfDefinitions.Add(definition);
+                    document.Entities.Add(new PdfUnderlay(definition)
+                    {
+                        Flags = flags,
+                        Contrast = contrast,
+                        Fade = fade
+                    });
+                });
+                paths.Add(path);
+
+                var outcome = DXFLoader.Load(path);
+                try
+                {
+                    var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+                    Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                    Assert.Empty(outcome.Result.Issues);
+                    var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                        candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                    var texture = scene.ImageTextures[mesh.RenderState.TextureIndex];
+                    var hasChromaticPixels = false;
+                    var maximumChannelSpread = 0;
+                    var minimumNonRedChannel = 255;
+                    for (var offset = 0; offset < texture.Pixels.Length; offset += 4)
+                    {
+                        var red = texture.Pixels[offset];
+                        var green = texture.Pixels[offset + 1];
+                        var blue = texture.Pixels[offset + 2];
+                        var maximum = Math.Max(red, Math.Max(green, blue));
+                        var minimum = Math.Min(red, Math.Min(green, blue));
+                        maximumChannelSpread = Math.Max(maximumChannelSpread, maximum - minimum);
+                        if (red > green + 20 && red > blue + 20)
+                        {
+                            hasChromaticPixels = true;
+                            minimumNonRedChannel = Math.Min(minimumNonRedChannel, Math.Min(green, blue));
+                        }
+                    }
+
+                    return (hasChromaticPixels, maximumChannelSpread, minimumNonRedChannel);
+                }
+                finally
+                {
+                    outcome.Scene?.Dispose();
+                }
+            }
+
+            var baseline = Analyze(UnderlayDisplayFlags.ShowUnderlay, 100, 0);
+            Assert.True(baseline.HasChromaticPixels);
+            Assert.True(baseline.MaximumChannelSpread > 200);
+
+            var monochrome = Analyze(UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.Monochrome, 100, 0);
+            Assert.True(monochrome.MaximumChannelSpread <= 2);
+
+            var lowContrast = Analyze(UnderlayDisplayFlags.ShowUnderlay, 20, 0);
+            Assert.True(lowContrast.HasChromaticPixels);
+            Assert.True(lowContrast.MaximumChannelSpread < baseline.MaximumChannelSpread);
+
+            var faded = Analyze(UnderlayDisplayFlags.ShowUnderlay, 100, 80);
+            Assert.True(faded.HasChromaticPixels);
+            Assert.True(faded.MinimumNonRedChannel > baseline.MinimumNonRedChannel + 100);
+        }
+        finally
+        {
+            foreach (var path in paths)
+                File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayClipsToRectangleWhenClippingIsEnabled()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "UnderlayPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.ClippingOn,
+                InsertPoint = new XYZ(10, 20, 0),
+                XScale = 2,
+                YScale = 3,
+                ClipBoundaryVertices =
+                [
+                    new XY(10 / PdfPagePointsPerUnit, 5 / PdfPagePointsPerUnit),
+                    new XY(50 / PdfPagePointsPerUnit, 25 / PdfPagePointsPerUnit)
+                ]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var reloadedDocument = DxfReader.Read(path);
+            var reloadedUnderlay = Assert.Single(reloadedDocument!.Entities.OfType<PdfUnderlay>());
+            Assert.Equal(UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.ClippingOn, reloadedUnderlay.Flags);
+            Assert.Equal(2, reloadedUnderlay.ClipBoundaryVertices.Count);
+
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var triangleMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            var positions = scene.Vertices.Skip(triangleMesh.vertexOffset).Take((int)triangleMesh.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.InRange(positions.Min(point => point.X), 10.1778f, 10.3778f);
+            Assert.InRange(positions.Max(point => point.X), 11.2889f, 11.4889f);
+            Assert.InRange(positions.Min(point => point.Y), 20.1083f, 20.3083f);
+            Assert.InRange(positions.Max(point => point.Y), 20.9417f, 21.1417f);
+            Assert.Empty(outcome.Result.Issues);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayClipsToPolygonWhenClippingIsEnabled()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "UnderlayPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.ClippingOn,
+                ClipBoundaryVertices =
+                [
+                    new XY(0, 0),
+                    new XY(100 / PdfPagePointsPerUnit, 0),
+                    new XY(0, 50 / PdfPagePointsPerUnit)
+                ]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var reloaded = DxfReader.Read(path);
+            var underlay = Assert.Single(reloaded!.Entities.OfType<PdfUnderlay>());
+            Assert.Equal(3, underlay.ClipBoundaryVertices.Count);
+
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            var triangles = Enumerable.Range(0, (int)mesh.vertexCount / 3)
+                .Select(index => (
+                    A: scene.Vertices[mesh.vertexOffset + index * 3].Position,
+                    B: scene.Vertices[mesh.vertexOffset + index * 3 + 1].Position,
+                    C: scene.Vertices[mesh.vertexOffset + index * 3 + 2].Position))
+                .ToArray();
+            Assert.NotEmpty(triangles);
+            Assert.DoesNotContain(triangles, triangle => PointInTriangle(
+                new Vec2((float)(75 / PdfPagePointsPerUnit), (float)(40 / PdfPagePointsPerUnit)),
+                triangle.A, triangle.B, triangle.C));
+            Assert.Contains(triangles, triangle => PointInTriangle(
+                new Vec2((float)(20 / PdfPagePointsPerUnit), (float)(10 / PdfPagePointsPerUnit)),
+                triangle.A, triangle.B, triangle.C));
+            Assert.Empty(outcome.Result.Issues);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayClipInsideModeKeepsAreaOutsideTheClipPolygon()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "UnderlayPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay |
+                        UnderlayDisplayFlags.ClippingOn |
+                        UnderlayDisplayFlags.ClipInsideMode,
+                ClipBoundaryVertices =
+                [
+                    new XY(25 / PdfPagePointsPerUnit, 10 / PdfPagePointsPerUnit),
+                    new XY(75 / PdfPagePointsPerUnit, 10 / PdfPagePointsPerUnit),
+                    new XY(75 / PdfPagePointsPerUnit, 40 / PdfPagePointsPerUnit),
+                    new XY(25 / PdfPagePointsPerUnit, 40 / PdfPagePointsPerUnit)
+                ]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            var triangles = Enumerable.Range(0, (int)mesh.vertexCount / 3)
+                .Select(index => (
+                    A: scene.Vertices[mesh.vertexOffset + index * 3].Position,
+                    B: scene.Vertices[mesh.vertexOffset + index * 3 + 1].Position,
+                    C: scene.Vertices[mesh.vertexOffset + index * 3 + 2].Position))
+                .ToArray();
+            Assert.NotEmpty(triangles);
+            Assert.DoesNotContain(triangles, triangle => PointInTriangle(
+                new Vec2((float)(50 / PdfPagePointsPerUnit), (float)(25 / PdfPagePointsPerUnit)),
+                triangle.A, triangle.B, triangle.C));
+            Assert.Contains(triangles, triangle => PointInTriangle(
+                new Vec2((float)(10 / PdfPagePointsPerUnit), (float)(10 / PdfPagePointsPerUnit)),
+                triangle.A, triangle.B, triangle.C));
+            Assert.Contains(triangles, triangle => PointInTriangle(
+                new Vec2((float)(90 / PdfPagePointsPerUnit), (float)(40 / PdfPagePointsPerUnit)),
+                triangle.A, triangle.B, triangle.C));
+            Assert.Empty(outcome.Result.Issues);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayIgnoresClipBoundaryWhenClippingIsDisabled()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "UnderlayPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay,
+                InsertPoint = new XYZ(10, 20, 0),
+                XScale = 2,
+                YScale = 3,
+                ClipBoundaryVertices =
+                [
+                    new XY(10 / PdfPagePointsPerUnit, 5 / PdfPagePointsPerUnit),
+                    new XY(50 / PdfPagePointsPerUnit, 25 / PdfPagePointsPerUnit)
+                ]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var triangleMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            var positions = scene.Vertices.Skip(triangleMesh.vertexOffset).Take((int)triangleMesh.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.InRange(positions.Min(point => point.X), 9.9f, 10.1f);
+            Assert.InRange(positions.Max(point => point.X), 12.6778f, 12.8778f);
+            Assert.InRange(positions.Min(point => point.Y), 19.9f, 20.1f);
+            Assert.InRange(positions.Max(point => point.Y), 21.9833f, 22.1833f);
+            Assert.Empty(outcome.Result.Issues);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayReportsMissingResourceAndShowsAvailableClipBoundary()
+    {
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "MissingUnderlay",
+                File = "missing-underlay.pdf",
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.ClippingOn,
+                ClipBoundaryVertices = [new XY(0, 0), new XY(20, 10)]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Contains(outcome.Result.Issues,
+                issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                         issue.Message.Contains("missing-underlay.pdf", StringComparison.Ordinal));
+            Assert.Collection(
+                outcome.Result.Issues,
+                issue => Assert.Equal(DxfLoadIssueKind.MissingExternalResource, issue.Kind),
+                issue => Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind));
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.LineStrip);
+            Assert.Empty(scene.ImageTextures);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PdfUnderlayDisplayFlagCanHideEntityWithoutLoadingExternalResource()
+    {
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "HiddenUnderlay",
+                File = "missing-hidden.pdf",
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ClippingOn,
+                ClipBoundaryVertices = [new XY(0, 0), new XY(20, 10)]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            Assert.Empty(scene.ImageTextures);
+            Assert.Empty(scene.Layers.SelectMany(layer => layer.Drawables));
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void WipeoutSkipsMaskFillWhenFillModeIsOffButStillDrawsFrame()
     {
         var wipeout = new Wipeout(new ClippingBoundary(new[]
@@ -8707,7 +9163,7 @@ public sealed class DxfLoaderTests
         var path = TestAssets.SampleDxfPath ?? string.Empty;
         Assert.True(File.Exists(path), $"Sample DXF was not found at {path}.");
 
-        var outcome = DXFLoader.Load(path);
+        var outcome = LoadSampleDrawingWithoutCompanions(path);
 
         Assert.NotNull(outcome.Scene);
         Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
@@ -8721,8 +9177,8 @@ public sealed class DxfLoaderTests
             issue.Message == "No SHAPEFILE SHX file was found for shape 'MYSHAPE' in the drawing directory or configured SHX search paths; SHAPE geometry was omitted.");
         Assert.Contains(outcome.Result.Issues, issue =>
             issue.EntityHandle == "622" &&
-            issue.Kind == DxfLoadIssueKind.StyleDegraded &&
-            issue.Message.Contains("placeholder geometry was omitted", StringComparison.Ordinal));
+            issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+            issue.Message.Contains("sample.pdf", StringComparison.Ordinal));
         Assert.Equal(3, outcome.Scene!.ImageTextures.Count); // one raster image and two HATCH gradient fills
         Assert.Contains(outcome.Scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.TextureIndex == 0 && mesh.vertexCount > 0);
         var rasterImage = Assert.Single(
@@ -8786,6 +9242,41 @@ public sealed class DxfLoaderTests
             issue.Message.Contains("text segments", StringComparison.OrdinalIgnoreCase));
 
         outcome.Scene.Dispose();
+    }
+
+    [Fact]
+    public void SampleDrawingRendersItsPdfUnderlayWhenTheCompanionResourceIsAvailable()
+    {
+        var fixtureDirectory = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var drawingPath = Path.Combine(fixtureDirectory, "sample.dxf");
+        var pdfPath = Path.Combine(fixtureDirectory, "sample.pdf");
+        Assert.True(File.Exists(drawingPath), $"Bundled sample DXF fixture was not copied to the test output: {drawingPath}.");
+        Assert.True(File.Exists(pdfPath), $"Bundled sample PDF fixture was not copied to the test output: {pdfPath}.");
+
+        var outcome = DXFLoader.Load(drawingPath);
+        try
+        {
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.EntityHandle == "622" && issue.Kind == DxfLoadIssueKind.MissingExternalResource);
+            var underlay = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "622"));
+            Assert.Equal(GeometryPrimitive.Triangles, underlay.primitiveType);
+            Assert.True(underlay.vertexCount >= 6);
+            Assert.True(underlay.RenderState.TextureIndex >= 0);
+            Assert.True(scene.ImageTextures[underlay.RenderState.TextureIndex].Width > 0);
+            var positions = scene.Vertices.Skip(underlay.vertexOffset).Take((int)underlay.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.InRange(positions.Min(point => point.X), 909.9f, 910.1f);
+            Assert.InRange(positions.Max(point => point.X), 966.45f, 966.65f);
+            Assert.InRange(positions.Min(point => point.Y), 9.9f, 10.1f);
+            Assert.InRange(positions.Max(point => point.Y), 89.8895f, 90.0895f);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
     }
 
     [Fact]
@@ -10310,6 +10801,58 @@ public sealed class DxfLoaderTests
         writerConfiguration.AddHeaderVariable("$FILLMODE");
         DxfWriter.Write(path, document, configuration: writerConfiguration);
         return path;
+    }
+
+    private static string WriteMinimalPdfFixture()
+    {
+        const string pageContent = "1 0 0 rg\n10 10 20 20 re f\n";
+        var objects = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 50] /Resources << >> /Contents 4 0 R >>",
+            $"<< /Length {Encoding.ASCII.GetByteCount(pageContent)} >>\nstream\n{pageContent}endstream"
+        };
+
+        using var stream = new MemoryStream();
+        void WriteAscii(string value) => stream.Write(Encoding.ASCII.GetBytes(value));
+
+        WriteAscii("%PDF-1.4\n");
+        var offsets = new long[objects.Length + 1];
+        for (var index = 0; index < objects.Length; index++)
+        {
+            offsets[index + 1] = stream.Position;
+            WriteAscii($"{index + 1} 0 obj\n{objects[index]}\nendobj\n");
+        }
+
+        var xrefOffset = stream.Position;
+        WriteAscii($"xref\n0 {offsets.Length}\n0000000000 65535 f \n");
+        for (var index = 1; index < offsets.Length; index++)
+            WriteAscii($"{offsets[index]:D10} 00000 n \n");
+        WriteAscii($"trailer\n<< /Size {offsets.Length} /Root 1 0 R >>\nstartxref\n{xrefOffset}\n%%EOF\n");
+
+        var path = Path.Combine(Path.GetTempPath(), $"cadviewer-underlay-{Guid.NewGuid():N}.pdf");
+        File.WriteAllBytes(path, stream.ToArray());
+        return path;
+    }
+
+    private static DxfLoadOutcome LoadSampleDrawingWithoutCompanions(string samplePath)
+    {
+        var imagePath = Path.Combine(Path.GetDirectoryName(samplePath)!, "image.jpg");
+        Assert.True(File.Exists(imagePath), $"Sample raster image was not found at {imagePath}.");
+        var directory = Path.Combine(Path.GetTempPath(), $"cadviewer-sample-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var drawingPath = Path.Combine(directory, "sample.dxf");
+            File.Copy(samplePath, drawingPath);
+            File.Copy(imagePath, Path.Combine(directory, "image.jpg"));
+            return DXFLoader.Load(drawingPath);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static void RemoveRawEntityGroups(
