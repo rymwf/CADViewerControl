@@ -156,14 +156,14 @@ ACadSharp/            # submodule：DXF/DWG 解析
 docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
 
-`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf` 及伴随资源 `image.jpg`、`sample.pdf`、`shape.shx`（均为 MIT 样例）。未确认授权的图纸和额外的大型测试样例应放在仓库外的同级 `CADViewerControl-test-assets/`（或通过 `CADVIEWER_TEST_ASSETS` 指定）。详见 `Tests/Fixtures/README.md`。
+`Tests/Fixtures/` 内随附 ezdxf 的 `examples_dxf` 和 netDxf 的 `sample.dxf`、`sample binary.dxf` 及伴随资源 `image.jpg`、`sample.pdf`、`shape.shx`（均为 MIT 样例）。未确认授权的图纸和额外的大型测试样例应放在仓库外的同级 `CADViewerControl-test-assets/`（或通过 `CADVIEWER_TEST_ASSETS` 指定）。详见 `Tests/Fixtures/README.md`。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
 | [docs/CADViewer.md](docs/CADViewer.md) | Host API Reference、加载诊断、内部加载与渲染流程 |
-| [docs/dxf-compatibility-matrix.md](docs/dxf-compatibility-matrix.md) | 仓库内 48 份 DXF 样例的逐图加载结果与诊断基线 |
+| [docs/dxf-compatibility-matrix.md](docs/dxf-compatibility-matrix.md) | 仓库内 49 份 DXF 样例的逐图加载结果与诊断基线 |
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
 | [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md) | HATCH 渐变公式 |
