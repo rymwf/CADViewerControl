@@ -823,11 +823,12 @@ namespace CadViewer3D.Load
             var hasShapeOrTextSegments = lineType?.Segments.Any(segment => segment.IsShape || segment.IsText) == true;
             if (hasShapeOrTextSegments)
             {
-                if (entity is Line && lineType!.Segments.Any(segment => segment.IsText))
+                var supportsComplexLinetype = entity is Line or Arc or Circle or Ellipse or Spline or LwPolyline or Polyline2D or Polyline3D or Insert;
+                if (supportsComplexLinetype && lineType!.Segments.Any(segment => segment.IsText))
                     return;
 
                 var shapeSegments = lineType!.Segments.Where(segment => segment.IsShape).ToArray();
-                var shapesRendered = entity is Line line && shapeSegments.Length > 0 &&
+                var shapesRendered = supportsComplexLinetype && shapeSegments.Length > 0 &&
                                      shapeSegments.All(segment => ComplexLinetypeGeometry.TryGetShapeStrokes(
                                          segment, context, lineType.Name, out _, out _));
                 if (shapesRendered && !lineType.Segments.Any(segment => segment.IsText))

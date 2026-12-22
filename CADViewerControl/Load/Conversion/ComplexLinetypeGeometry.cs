@@ -334,16 +334,37 @@ namespace CadViewer3D.Load
             LoadContext context,
             string lineTypeName,
             out IReadOnlyList<ShxShapeFile.Stroke> strokes,
+            out bool usedFallback) =>
+            TryGetShapeStrokes(
+                segment,
+                context,
+                lineTypeName,
+                Path.Combine(AppContext.BaseDirectory, "Fonts"),
+                out strokes,
+                out usedFallback);
+
+        internal static bool TryGetShapeStrokes(
+            ACadSharp.Tables.LineType.Segment segment,
+            LoadContext context,
+            string lineTypeName,
+            string applicationFontsDirectory,
+            out IReadOnlyList<ShxShapeFile.Stroke> strokes,
             out bool usedFallback)
         {
             usedFallback = false;
             var styleFilename = segment.Style?.Filename;
             if (!string.IsNullOrWhiteSpace(styleFilename))
             {
-                var resolvedPath = DXFLoader.ResolvePath(context.BaseDirectory, styleFilename);
-                if (File.Exists(resolvedPath) && ShxShapeFile.TryLoad(resolvedPath, out var externalShapeFile) &&
-                    externalShapeFile!.TryRender(segment.ShapeNumber, out strokes))
-                    return true;
+                foreach (var candidatePath in EnumerateShapeFileCandidates(
+                             styleFilename,
+                             context.BaseDirectory,
+                             context.Fonts.Options.SearchPaths,
+                             applicationFontsDirectory))
+                {
+                    if (TryLoadShapeFile(context, candidatePath, out var externalShapeFile) &&
+                        externalShapeFile!.TryRender(segment.ShapeNumber, out strokes))
+                        return true;
+                }
             }
 
             if ((string.IsNullOrWhiteSpace(styleFilename) ||
@@ -359,6 +380,117 @@ namespace CadViewer3D.Load
 
             strokes = [];
             return false;
+        }
+
+        internal static IReadOnlyList<string> EnumerateShapeFileCandidates(
+            string styleFilename,
+            string baseDirectory,
+            IReadOnlyList<string> searchPaths,
+            string applicationFontsDirectory)
+        {
+            var trimmed = styleFilename.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(trimmed))
+                return [];
+
+            var candidates = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void TryAdd(string path)
+            {
+                if (seen.Add(path))
+                    candidates.Add(path);
+            }
+
+            bool isRooted;
+            try
+            {
+                isRooted = Path.IsPathRooted(trimmed);
+                if (isRooted)
+                    TryAdd(Path.GetFullPath(trimmed));
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                isRooted = false;
+            }
+
+            var hasBaseDirectory = !string.IsNullOrWhiteSpace(baseDirectory);
+            var searchDirectories = new List<string>();
+            if (hasBaseDirectory)
+                searchDirectories.Add(baseDirectory);
+
+            foreach (var searchPath in searchPaths)
+            {
+                if (string.IsNullOrWhiteSpace(searchPath))
+                    continue;
+                try
+                {
+                    searchDirectories.Add(hasBaseDirectory
+                        ? Path.GetFullPath(searchPath, baseDirectory)
+                        : Path.GetFullPath(searchPath));
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    // FontCatalog reports invalid configured paths while resolving text styles.
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(applicationFontsDirectory))
+                searchDirectories.Add(applicationFontsDirectory);
+
+            string? fileNameOnly = null;
+            try
+            {
+                fileNameOnly = Path.GetFileName(trimmed);
+            }
+            catch (ArgumentException)
+            {
+                fileNameOnly = null;
+            }
+
+            var includeFileNameOnly = !string.IsNullOrWhiteSpace(fileNameOnly) &&
+                (isRooted || !string.Equals(fileNameOnly, trimmed, StringComparison.OrdinalIgnoreCase));
+
+            foreach (var directory in searchDirectories)
+            {
+                if (!isRooted)
+                {
+                    try
+                    {
+                        TryAdd(Path.GetFullPath(trimmed, directory));
+                    }
+                    catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                    }
+                }
+
+                if (includeFileNameOnly)
+                {
+                    try
+                    {
+                        TryAdd(Path.GetFullPath(fileNameOnly!, directory));
+                    }
+                    catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                    }
+                }
+            }
+
+            return candidates;
+        }
+
+        private static bool TryLoadShapeFile(
+            LoadContext context,
+            string path,
+            out ShxShapeFile? shapeFile)
+        {
+            if (context.LinetypeShapeFiles.TryGetValue(path, out shapeFile))
+                return shapeFile != null;
+
+            shapeFile = File.Exists(path) && ShxShapeFile.TryLoad(path, out var loaded)
+                ? loaded
+                : null;
+            context.LinetypeShapeFiles[path] = shapeFile;
+            return shapeFile != null;
         }
 
 

@@ -77,6 +77,7 @@ namespace CadViewer3D.Load
         internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
         internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
         internal Dictionary<HatchGradientTextureKey, int> HatchGradientTextureIndexes { get; } = [];
+        internal Dictionary<string, ShxShapeFile?> LinetypeShapeFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>
         /// Continuous stroke paths deferred during block bake so INSERT-time inheritance can
         /// retessellate only those paths (not fills/topology edges).

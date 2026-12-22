@@ -5224,6 +5224,245 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void ComplexLinetypeShapeResolverFollowsDrawingSearchPathsAppFontsThenCxfFallback()
+    {
+        var root = Directory.CreateTempSubdirectory("cadviewer-ltype-priority-");
+        try
+        {
+            var drawingDir = Directory.CreateDirectory(Path.Combine(root.FullName, "drawing")).FullName;
+            var relativeSearchDir = Directory.CreateDirectory(Path.Combine(drawingDir, "rel-fonts")).FullName;
+            var absoluteSearchDir = Directory.CreateDirectory(Path.Combine(root.FullName, "abs-fonts")).FullName;
+            var appFontsDir = Directory.CreateDirectory(Path.Combine(root.FullName, "app-fonts")).FullName;
+
+            LoadContext CreateContext(FontOptions options)
+            {
+                var issues = new List<DxfLoadIssue>();
+                var fonts = new FontCatalog(drawingDir, options, issues);
+                return new LoadContext(
+                    drawingDir,
+                    issues,
+                    new HatchPatternCatalog(drawingDir, [], CancellationToken.None),
+                    fonts);
+            }
+
+            static LineType.Segment CreateSegment(string styleFilename) => new()
+            {
+                Flags = LineTypeShapeFlags.Shape,
+                ShapeNumber = 130,
+                Style = new TextStyle("TEST_TRACK_SHAPE") { Filename = styleFilename }
+            };
+
+            static Vec2 ResolveEndpoint(
+                LineType.Segment segment,
+                LoadContext context,
+                string appDir,
+                out bool usedFallback)
+            {
+                Assert.True(ComplexLinetypeGeometry.TryGetShapeStrokes(
+                    segment, context, "TEST_TRACKS_CXF", appDir, out var strokes, out usedFallback));
+                return Assert.Single(strokes).Points[^1];
+            }
+
+            var options = new FontOptions(searchPaths: ["rel-fonts", absoluteSearchDir]);
+            var ltypeSegment = CreateSegment("ltypeshp.shx");
+
+            // 1. Only app-fonts has ltypeshp.shx -> loads from app-fonts (no CXF fallback).
+            WriteMinimalShxShapeFile(Path.Combine(appFontsDir, "ltypeshp.shx"), 130, 0x10);
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(1, 0), ResolveEndpoint(ltypeSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 2. Absolute SearchPaths entry beats app-fonts.
+            WriteMinimalShxShapeFile(Path.Combine(absoluteSearchDir, "ltypeshp.shx"), 130, 0x20);
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(2, 0), ResolveEndpoint(ltypeSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 3. Earlier relative SearchPaths entry beats later absolute SearchPaths entry.
+            WriteMinimalShxShapeFile(Path.Combine(relativeSearchDir, "ltypeshp.shx"), 130, 0x30);
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(3, 0), ResolveEndpoint(ltypeSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 4. Drawing directory beats SearchPaths and app-fonts.
+            WriteMinimalShxShapeFile(Path.Combine(drawingDir, "ltypeshp.shx"), 130, 0x40);
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(4, 0), ResolveEndpoint(ltypeSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 5. Corrupt file in drawing directory falls through to next valid SearchPaths candidate.
+            File.WriteAllText(Path.Combine(drawingDir, "ltypeshp.shx"), "Not a shape file");
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(3, 0), ResolveEndpoint(ltypeSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 6. Missing rooted author path falls back to filename lookup in SearchPaths.
+            File.Delete(Path.Combine(drawingDir, "ltypeshp.shx"));
+            File.Delete(Path.Combine(relativeSearchDir, "ltypeshp.shx"));
+            var rootedSegment = CreateSegment(@"Z:\missing-author-dir\ltypeshp.shx");
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(2, 0), ResolveEndpoint(rootedSegment, ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+            }
+
+            // 7. Non-ltypeshp custom.shx resolves from SearchPaths and returns false when missing everywhere.
+            WriteMinimalShxShapeFile(Path.Combine(absoluteSearchDir, "custom.shx"), 130, 0x50);
+            using (var fonts = CreateContext(options).Fonts)
+            {
+                var ctx = new LoadContext(drawingDir, [], new HatchPatternCatalog(drawingDir, [], CancellationToken.None), fonts);
+                Assert.Equal(new Vec2(5, 0), ResolveEndpoint(CreateSegment("custom.shx"), ctx, appFontsDir, out var usedFallback));
+                Assert.False(usedFallback);
+                Assert.False(ComplexLinetypeGeometry.TryGetShapeStrokes(
+                    CreateSegment("nonexistent.shx"), ctx, "CUSTOM_LTYPE", appFontsDir, out _, out usedFallback));
+                Assert.False(usedFallback);
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("line")]
+    [InlineData("wide-by-layer")]
+    [InlineData("nested-by-block")]
+    public void ComplexLinetypeUsesCustomShxFromSearchPathsAcrossEntityBranches(string entityPath)
+    {
+        var root = Directory.CreateTempSubdirectory("cadviewer-ltype-searchpaths-");
+        string? generatedPath = null;
+        try
+        {
+            var drawingDir = Directory.CreateDirectory(Path.Combine(root.FullName, "drawing")).FullName;
+            var customFontsDir = Directory.CreateDirectory(Path.Combine(root.FullName, "custom-fonts")).FullName;
+            WriteMinimalShxShapeFile(Path.Combine(customFontsDir, "ltypeshp.shx"), 130, 0x30);
+
+            generatedPath = Save(document =>
+            {
+                var lineType = new DxfLineType("TEST_TRACKS_CUSTOM", Array.Empty<DxfTestLineTypeSegment>());
+                document.LineTypes.Add(lineType);
+                lineType.AddSegment(new LineType.Segment { Length = 2 });
+                lineType.AddSegment(new LineType.Segment
+                {
+                    Flags = LineTypeShapeFlags.Shape,
+                    Length = 4,
+                    ShapeNumber = 130,
+                    Offset = new XY(-1, 2),
+                    Rotation = Math.PI / 2,
+                    Scale = 2,
+                    Style = new TextStyle("LTYPESHP_STYLE") { Filename = "ltypeshp.shx" }
+                });
+                lineType.AddSegment(new LineType.Segment { Length = -2 });
+
+                if (entityPath == "wide-by-layer")
+                {
+                    var layer = new DxfLayer("TracksLayer") { LineType = lineType };
+                    document.Layers.Add(layer);
+                    var polyline = new LwPolyline { Layer = layer, LineType = document.LineTypes[LineType.ByLayerName] };
+                    polyline.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)) { StartWidth = 2, EndWidth = 2 });
+                    polyline.Vertices.Add(new LwPolyline.Vertex(new XY(16, 0)) { StartWidth = 2, EndWidth = 2 });
+                    document.Entities.Add(polyline);
+                }
+                else if (entityPath == "nested-by-block")
+                {
+                    var byBlock = document.LineTypes[LineType.ByBlockName];
+                    var inner = new DxfTestBlock("TrackInner");
+                    inner.Entities.Add(new Line(XYZ.Zero, new XYZ(16, 0, 0)) { LineType = byBlock });
+                    document.BlockRecords.Add(inner);
+                    var outer = new DxfTestBlock("TrackOuter");
+                    outer.Entities.Add(new DxfTestInsert(inner, XYZ.Zero) { LineType = byBlock });
+                    document.BlockRecords.Add(outer);
+                    document.Entities.Add(new DxfTestInsert(outer, XYZ.Zero) { LineType = lineType });
+                }
+                else
+                {
+                    document.Entities.Add(new Line(XYZ.Zero, new XYZ(16, 0, 0)) { LineType = lineType });
+                }
+            });
+
+            var drawingPath = Path.Combine(drawingDir, Path.GetFileName(generatedPath));
+            File.Move(generatedPath, drawingPath);
+            generatedPath = null;
+
+            // With FontOptions.SearchPaths, custom ltypeshp.shx wins over bundled ltypeshp.cxf.
+            var customOutcome = DXFLoader.Load(
+                drawingPath,
+                fontOptions: new FontOptions(searchPaths: [customFontsDir]));
+            using (var scene = Assert.IsType<SceneGraph>(customOutcome.Scene))
+            {
+                var issueSummary = string.Join(" | ", customOutcome.Result.Issues.Select(issue => $"{issue.Kind} {issue.EntityType}#{issue.EntityHandle}: {issue.Message}"));
+                Assert.True(customOutcome.Result.Status == DxfLoadStatus.Success,
+                    $"Expected Success, got {customOutcome.Result.Status}. Issues: {issueSummary}");
+                Assert.Empty(customOutcome.Result.Issues);
+
+                var points = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                    .SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+                var placed = points.Where(point => point.Y > 1.5f).ToArray();
+                Vec3[] expectedCustom = [new(5, 2, 0), new(5, 8, 0), new(13, 2, 0), new(13, 8, 0)];
+                Assert.Equal(expectedCustom.Length, placed.Length);
+                for (var index = 0; index < expectedCustom.Length; index++)
+                    Assert.InRange((placed[index] - expectedCustom[index]).Length, 0, 1e-4f);
+            }
+
+            // Without SearchPaths, bundled ltypeshp.cxf fallback is used and reported.
+            var fallbackOutcome = DXFLoader.Load(drawingPath);
+            using (var scene = Assert.IsType<SceneGraph>(fallbackOutcome.Scene))
+            {
+                Assert.Equal(DxfLoadStatus.PartialSuccess, fallbackOutcome.Result.Status);
+                Assert.Contains(fallbackOutcome.Result.Issues, issue =>
+                    issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                    issue.Message.Contains("ltypeshp.cxf", StringComparison.Ordinal));
+
+                var points = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                    .SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
+                var placed = points.Where(point => point.Y > 1.5f).ToArray();
+                Vec3[] expectedCxf = [new(7, 2, 0), new(3, 2, 0), new(15, 2, 0), new(11, 2, 0)];
+                Assert.Equal(expectedCxf.Length, placed.Length);
+                for (var index = 0; index < expectedCxf.Length; index++)
+                    Assert.InRange((placed[index] - expectedCxf[index]).Length, 0, 1e-4f);
+            }
+        }
+        finally
+        {
+            if (generatedPath != null)
+                File.Delete(generatedPath);
+            root.Delete(recursive: true);
+        }
+    }
+
+    private static void WriteMinimalShxShapeFile(string path, ushort shapeNumber, byte vectorCode)
+    {
+        using var writer = new BinaryWriter(File.Create(path), Encoding.ASCII);
+        writer.Write(Encoding.ASCII.GetBytes("AutoCAD-86 shapes 1.1\r\n\x1A"));
+        writer.Write(shapeNumber);
+        writer.Write(shapeNumber);
+        writer.Write((ushort)1);
+        writer.Write(shapeNumber);
+        byte[] record = [(byte)'T', 0, vectorCode, 0];
+        writer.Write((ushort)record.Length);
+        writer.Write(record);
+    }
+
+    [Fact]
     public void SplineFitPolygonMeshUsesFitVerticesAndSurfaceDensities()
     {
         var mesh = new ACadSharp.Entities.PolygonMesh

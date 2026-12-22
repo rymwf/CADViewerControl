@@ -144,7 +144,7 @@ await viewer.LoadDxfAsync(drawingPath);
 
 Relief SingleLine 的 SVG 和 Hei Stroke 的 PSF 字形数据均按 **SIL OFL 1.1** 随控件分发，版权声明及许可证见 [`LICENSES/`](LICENSES/)；固定上游版本见 [`NOTICE`](NOTICE)。Hei Stroke 来自 penplot 的独立 OFL 字体资源，不引入 penplot 代码。
 
-复杂线型优先使用 DXF 引用的外部 SHX 形状文件；对于原 `ltypeshp.shx` 支持的五种形状，原资源不可用时使用随控件分发的 QCAD 公有领域 [`ltypeshp.cxf`](CADViewerControl/Resources/Fonts/ltypeshp.cxf) 近似回退，并报告 `StyleDegraded`。DXF `LTYPE` 组码 75 的形状编号 `130–134` 对应 `TRACK1`、`ZIG`、`BOX`、`CIRC1`、`BAT`；回退保留 CXF 原始坐标及其起点 bulge、闭合规则，不调整 DXF 定义的站位、比例、旋转或偏移。回退外观未与 AutoCAD 做显示对照。原 `ltypeshp.shx` 不入库、不随 DLL 发布；如需原形状，可将有权使用的文件放在 DXF 引用的位置。
+复杂线型优先使用 DXF 引用的外部 SHX 形状文件；对于原 `ltypeshp.shx` 支持的五种形状，原资源不可用时使用随控件分发的 QCAD 公有领域 [`ltypeshp.cxf`](CADViewerControl/Resources/Fonts/ltypeshp.cxf) 近似回退，并报告 `StyleDegraded`。DXF `LTYPE` 组码 75 的形状编号 `130–134` 对应 `TRACK1`、`ZIG`、`BOX`、`CIRC1`、`BAT`；回退保留 CXF 原始坐标及其起点 bulge、闭合规则，不调整 DXF 定义的站位、比例、旋转或偏移。回退外观未与 AutoCAD 做显示对照。原 `ltypeshp.shx` 不入库、不随 DLL 发布；如需原形状，可将有权使用的文件放在图纸目录、`FontOptions.SearchPaths` 或应用程序基目录下的 `Fonts` 目录中。
 
 ## 仓库结构
 
