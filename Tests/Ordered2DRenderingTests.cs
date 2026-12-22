@@ -588,15 +588,7 @@ public sealed class Ordered2DRenderingTests
         DxfWriter.Write(drawing, document);
         var outcome = DXFLoader.Load(drawing);
         var scene = Assert.IsType<Scene>(outcome.Scene);
-        if (handle == "BD9")
-        {
-            var issue = Assert.Single(outcome.Result.Issues);
-            Assert.Contains("configured shift formula", issue.Message);
-        }
-        else
-        {
-            Assert.Empty(outcome.Result.Issues);
-        }
+        Assert.Empty(outcome.Result.Issues);
         using var gl = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(size, size);
         using var renderer = new RendererContext();

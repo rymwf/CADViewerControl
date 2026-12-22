@@ -3,18 +3,19 @@
 namespace CadViewer3D.Load
 {
     /// <summary>
-    /// Controls radial HATCH gradient placement and color-transition shaping.
+    /// Controls radial HATCH gradient placement and optional color-transition shaping.
     /// </summary>
     /// <remarks>
-    /// For group code 461 value <c>shift</c>, spherical gradients place the center at
-    /// <c>(CenteredPosition - MaximumOffsetFraction * shift, CenteredPosition + MaximumOffsetFraction * shift)</c>
-    /// and hemispherical gradients shift from <c>(CenteredPosition, 0)</c> by the same
-    /// <c>(-MaximumOffsetFraction * shift, +MaximumOffsetFraction * shift)</c> offset in the
-    /// gradient's rotated normalized bounding box. The default <c>MaximumOffsetFraction</c> is
-    /// <c>0.25</c>, matching the AutoCAD thumbnail of <c>sample.dxf</c> <c>#BD9</c>
-    /// (<c>INVSPHERICAL</c>, <c>shift = 1</c>); intermediate shift values and shifted
-    /// <c>HEMISPHERICAL</c> placement have not been verified against AutoCAD. Radial color
-    /// progress is mapped through a cubic Hermite curve using the configured start and end tangents.
+    /// Verified against AutoCAD 2026 across all 9 standard gradient profiles:
+    /// group code 461 (<c>shift</c>) switches between the unshifted (<c>shift &lt;= 1e-8</c>)
+    /// and shifted definitions; spherical gradients (<c>SPHERICAL</c>, <c>INVSPHERICAL</c>)
+    /// use an isotropic bounding square and shift from <c>(CenteredPosition, CenteredPosition)</c>
+    /// to <c>(CenteredPosition - MaximumOffsetFraction, CenteredPosition + MaximumOffsetFraction)</c>,
+    /// while hemispherical gradients (<c>HEMISPHERICAL</c>, <c>INVHEMISPHERICAL</c>) shift from
+    /// <c>(CenteredPosition, 0)</c> to <c>(0, 0)</c>. The default radial curve follows
+    /// <c>1 - cos(pi/2 * r)</c>. When custom non-default <see cref="RadialStartTangent"/> or
+    /// <see cref="RadialEndTangent"/> values are provided, they shape that radial progress
+    /// through a cubic Hermite curve.
     /// </remarks>
     public sealed class HatchGradientShiftOptions
     {

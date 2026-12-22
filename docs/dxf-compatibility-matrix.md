@@ -9,7 +9,7 @@
 | 图纸数 | 49 份，合计 6.07 MiB |
 | 加载状态 | `Success` 31，`PartialSuccess` 16，`Failed` 2 |
 | 顶层模型空间实体 | 已加载 5537，跳过 13 |
-| 诊断记录 | 69 条，其中 `UnsupportedEntity` 9，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 45 |
+| 诊断记录 | 67 条，其中 `UnsupportedEntity` 9，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 43 |
 | DXF 版本 | `AC1006` 1 份，`AC1015` 2 份，`AC1018` 1 份，`AC1021` 3 份，`AC1027` 26 份，`AC1032` 15 份，版本缺失 1 份 |
 
 `Loaded` 和 `Skipped` 是顶层模型空间实体的数量。`Success` 表示场景已提交且没有诊断记录，`PartialSuccess` 表示场景已提交但存在降级、跳过或缺失资源，`Failed` 表示没有提交新场景。
@@ -18,8 +18,8 @@
 
 | 图纸 | `$ACADVER` | 大小（KiB） | 状态 | 已加载 | 跳过 | 诊断 |
 | --- | --- | ---: | --- | ---: | --- | --- |
-| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 6 |
-| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 6 |
+| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 5 |
+| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 5 |
 | `3dface.dxf` | `AC1032` | 145.8 | `Success` | 71 | 0 | — |
 | `acad_table_simple.dxf` | `AC1027` | 104.2 | `Success` | 1 | 0 | — |
 | `acad_table_with_blk_ref.dxf` | `AC1032` | 175.3 | `Success` | 1 | 0 | — |
@@ -70,7 +70,7 @@
 
 ## 代表性观察
 
-- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 7 条诊断（1 条 `MissingExternalResource`、6 条 `StyleDegraded`），涉及 `STYLE`、`LINE`、`MTEXT`、`HATCH` 和 `VIEWPORT`。
+- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 6 条诊断（1 条 `MissingExternalResource`、5 条 `StyleDegraded`），涉及 `STYLE`、`LINE`、`MTEXT` 和 `VIEWPORT`。
 - `text_fonts.dxf` 加载 1,344 个顶层实体，8 条诊断都属于缺少外部字体资源。
 - 三份 MTEXT 分栏样例 `mtext_columns_R2000.dxf`、`mtext_columns_R2007.dxf` 和 `mtext_columns_R2018.dxf` 都产生部分成功结果，问题集中在 MTEXT 的降级或未支持分支。
 - `Minimal_DXF_AC1006.dxf` 因版本早于 AutoCAD 2000 被拒绝，`Minimal_DXF_AC1009.dxf` 因缺少 `$ACADVER` 标记被拒绝。

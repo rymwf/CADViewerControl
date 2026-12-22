@@ -115,7 +115,7 @@ await viewer.LoadDxfAsync(drawingPath);
 - 默认列表为空；无法解析的图案会写入 `DxfLoadResult.Issues`（含 hatch handle）
 - 请使用与图纸单位匹配的 PAT 库
 
-`HEMISPHERICAL` / `INVSPHERICAL` 渐变由颜色停靠点生成纹理。带偏移的渐变使用可配置的归一化中心公式（近似，尚未与 AutoCAD 对照验证；非零 shift 会报告 `StyleDegraded`）。其他渐变族回退为实体填充。
+全部 9 种 AutoCAD 标准渐变类型（`LINEAR`、`CYLINDER`、`INVCYLINDER`、`SPHERICAL`、`INVSPHERICAL`、`HEMISPHERICAL`、`INVHEMISPHERICAL`、`CURVED`、`INVCURVED`）已对照 AutoCAD 2026 实测像素实现并生成 256×256 纹理；未知类型或非法参数回退为实体填充并报告 `StyleDegraded`。
 
 公式与推导见 [docs/dxf-hatch-gradient-formulas.md](docs/dxf-hatch-gradient-formulas.md)。
 

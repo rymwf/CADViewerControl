@@ -6,7 +6,7 @@ namespace CadViewer3D.Load
         string Name,
         uint FirstColor,
         uint SecondColor,
-        double Shift,
+        bool Shifted,
         double CenteredPosition,
         double MaximumOffsetFraction,
         double RadialStartTangent,

@@ -88,15 +88,7 @@ namespace CadViewer3D.Load
             if (isGradient)
             {
                 var name = string.IsNullOrWhiteSpace(gradient.Name) ? "(unnamed)" : gradient.Name;
-                if (HatchConversion.TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
-                {
-                    if (Math.Abs(gradient.Shift) > Epsilon)
-                    {
-                        GeometryWriter.AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
-                            $"HATCH gradient '{name}' used the configured shift formula; its placement has not been verified against AutoCAD.");
-                    }
-                }
-                else
+                if (!HatchConversion.TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
                 {
                     var alpha = StyleResolver.GetAlpha(hatch.Layer, hatch.Transparency);
                     gradientFallbackColor = gradient.Colors.Count > 0
@@ -110,7 +102,6 @@ namespace CadViewer3D.Load
                         $"HATCH gradient '{name}' was rendered with a solid color because {unsupported}.");
                 }
             }
-
             var layer = GeometryWriter.GetLayer(scene, hatch.Layer?.Name);
             if (hatch.IsSolid || isGradient)
             {
@@ -138,7 +129,7 @@ namespace CadViewer3D.Load
                     .Select(point => DxfCoordinateMap.Map(point, hatch.Normal, hatch.Elevation))
                     .ToList();
                 var gradientUvs = gradientTextureIndex >= 0
-                    ? ProjectHatchGradientUvs(ocsPoints, gradient!.Angle)
+                    ? ProjectHatchGradientUvs(ocsPoints, gradient!.Angle, IsIsotropicGradientProfile(gradient.Name))
                     : null;
                 GeometryWriter.AddTriangles(
                     scene,
@@ -826,6 +817,10 @@ namespace CadViewer3D.Load
                 points.RemoveAt(points.Count - 1);
         }
 
+        private static bool IsIsotropicGradientProfile(string? name) =>
+            (name ?? string.Empty).Trim().ToUpperInvariant() is
+                "SPHERICAL" or "INVSPHERICAL" or "HEMISPHERICAL" or "INVHEMISPHERICAL";
+
         internal static bool TryGetHatchGradientTexture(
             SceneGraph scene,
             LoadContext context,
@@ -835,7 +830,12 @@ namespace CadViewer3D.Load
         {
             textureIndex = -1;
             var profile = (gradient.Name ?? string.Empty).Trim().ToUpperInvariant();
-            if (profile is not ("HEMISPHERICAL" or "INVSPHERICAL"))
+            if (profile is not (
+                "LINEAR" or
+                "CYLINDER" or "INVCYLINDER" or
+                "SPHERICAL" or "INVSPHERICAL" or
+                "HEMISPHERICAL" or "INVHEMISPHERICAL" or
+                "CURVED" or "INVCURVED"))
             {
                 unsupported = $"the '{profile}' profile is not supported";
                 return false;
@@ -844,13 +844,15 @@ namespace CadViewer3D.Load
             if (!double.IsFinite(gradient.Angle) || !double.IsFinite(gradient.Shift) ||
                 gradient.Shift < 0 || gradient.Shift > 1 ||
                 gradient.Colors.Count != 2 ||
-                gradient.Colors[0].Value != 0 ||
-                gradient.Colors[1].Value != 1)
+                !double.IsFinite(gradient.Colors[0].Value) || gradient.Colors[0].Value < 0 || gradient.Colors[0].Value > 1 ||
+                !double.IsFinite(gradient.Colors[1].Value) || gradient.Colors[1].Value < 0 || gradient.Colors[1].Value > 1)
             {
                 unsupported = "its angle, shift, or color stops are invalid";
                 return false;
             }
 
+            // AutoCAD 2026 treats non-zero group 461 values as the shifted definition across [0.01, 1.0].
+            var shifted = gradient.Shift > Epsilon;
             var first = PackRgb(gradient.Colors[0].Color);
             var second = PackRgb(gradient.Colors[1].Color);
             var shiftOptions = context.GradientShiftOptions;
@@ -858,7 +860,7 @@ namespace CadViewer3D.Load
                 profile,
                 first,
                 second,
-                gradient.Shift,
+                shifted,
                 shiftOptions.CenteredPosition,
                 shiftOptions.MaximumOffsetFraction,
                 shiftOptions.RadialStartTangent,
@@ -873,7 +875,7 @@ namespace CadViewer3D.Load
                 profile,
                 gradient.Colors[0].Color,
                 gradient.Colors[1].Color,
-                gradient.Shift,
+                shifted,
                 shiftOptions);
             textureIndex = scene.ImageTextures.Count;
             scene.ImageTextures.Add(new ViewerImageTexture(HatchGradientTextureSize, HatchGradientTextureSize, pixels));
@@ -885,7 +887,7 @@ namespace CadViewer3D.Load
         private static uint PackRgb(ACadSharp.Color color) =>
             (uint)(color.R << 16 | color.G << 8 | color.B);
 
-        private static Vec2[] ProjectHatchGradientUvs(IReadOnlyList<XY> ocsPoints, double angle)
+        private static Vec2[] ProjectHatchGradientUvs(IReadOnlyList<XY> ocsPoints, double angle, bool isotropic)
         {
             var result = new Vec2[ocsPoints.Count];
             if (ocsPoints.Count == 0)
@@ -905,7 +907,8 @@ namespace CadViewer3D.Load
             }
 
             // Rotate OCS vertices by -angle into gradient-local coordinates around the OCS
-            // midpoint, then normalize to the rotated bounding box [0, 1] x [0, 1].
+            // midpoint. Spherical/hemispherical families keep an isotropic square fitted to the
+            // larger span; linear/cylinder/curved families stretch to the rotated bounding box.
             var pivotX = (minX + maxX) * 0.5;
             var pivotY = (minY + maxY) * 0.5;
             var cos = Math.Cos(-angle);
@@ -935,6 +938,20 @@ namespace CadViewer3D.Load
             if (!double.IsFinite(spanX) || !double.IsFinite(spanY) || spanX <= Epsilon || spanY <= Epsilon)
                 return result;
 
+            if (isotropic)
+            {
+                var span = Math.Max(spanX, spanY);
+                var midRx = (minRx + maxRx) * 0.5;
+                var midRy = (minRy + maxRy) * 0.5;
+                for (var i = 0; i < ocsPoints.Count; i++)
+                {
+                    result[i] = new Vec2(
+                        (float)(0.5 + (rotatedX[i] - midRx) / span),
+                        (float)(0.5 + (rotatedY[i] - midRy) / span));
+                }
+                return result;
+            }
+
             for (var i = 0; i < ocsPoints.Count; i++)
             {
                 result[i] = new Vec2(
@@ -948,37 +965,66 @@ namespace CadViewer3D.Load
             string profile,
             ACadSharp.Color first,
             ACadSharp.Color second,
-            double shift,
+            bool shifted,
             HatchGradientShiftOptions shiftOptions)
         {
             var pixels = new byte[HatchGradientTextureSize * HatchGradientTextureSize * 4];
-            var isHemispherical = profile == "HEMISPHERICAL";
-            var shiftDistance = shiftOptions.MaximumOffsetFraction * shift;
-            // In the normalized rotated bounding box [0, 1]^2:
-            // - INVSPHERICAL is centered at (0.5, 0.5) with radius 0.5 and shifts up-left by shiftDistance.
-            // - HEMISPHERICAL is a half-sphere with pole at bottom-center (0.5, 0.0) and radius 1.0,
-            //   sweeping upward to the opposite edge (0.5, 1.0) at angle=0 (and rotating CCW with DXF 460).
-            var centerX = shiftOptions.CenteredPosition - shiftDistance;
-            var centerY = (isHemispherical ? 0.0 : shiftOptions.CenteredPosition) + shiftDistance;
-            var radius = isHemispherical ? 1.0 : 0.5;
-            var inverseRadius = 1.0 / radius;
+            var useCustomHermite =
+                Math.Abs(shiftOptions.RadialStartTangent - 2.25) > Epsilon ||
+                Math.Abs(shiftOptions.RadialEndTangent) > Epsilon;
+
+            static double CosQuarter(double r) =>
+                Math.Cos(Math.PI * 0.5 * Math.Clamp(r, 0.0, 1.0));
+
+            static double ShiftedLinearU(double u) =>
+                u <= 0.3 ? Math.Clamp(u / 0.6, 0.0, 1.0) : Math.Clamp(0.5 + (u - 0.3) / 1.4, 0.0, 1.0);
+
+            double RadialProgress(double r)
+            {
+                var progress = 1.0 - CosQuarter(r);
+                return useCustomHermite
+                    ? EvaluateRadialHermite(progress, shiftOptions.RadialStartTangent, shiftOptions.RadialEndTangent)
+                    : progress;
+            }
+
+            double EvaluateAmount(double u, double v)
+            {
+                var centerPos = shiftOptions.CenteredPosition;
+                var offset = shiftOptions.MaximumOffsetFraction;
+                return profile switch
+                {
+                    "LINEAR" => shifted ? ShiftedLinearU(u) : u,
+                    "CYLINDER" => Math.Sin(Math.PI * (shifted ? ShiftedLinearU(u) : u)),
+                    "INVCYLINDER" => 1.0 - Math.Sin(Math.PI * (shifted ? ShiftedLinearU(u) : u)),
+                    "SPHERICAL" => 1.0 - RadialProgress(
+                        Math.Sqrt(
+                            Math.Pow(u - (shifted ? centerPos - offset : centerPos), 2) +
+                            Math.Pow(v - (shifted ? centerPos + offset : centerPos), 2)) / 0.5),
+                    "INVSPHERICAL" => RadialProgress(
+                        Math.Sqrt(
+                            Math.Pow(u - (shifted ? centerPos - offset : centerPos), 2) +
+                            Math.Pow(v - (shifted ? centerPos + offset : centerPos), 2)) / 0.5),
+                    "HEMISPHERICAL" => 1.0 - RadialProgress(
+                        Math.Sqrt(Math.Pow(u - (shifted ? 0.0 : centerPos), 2) + v * v)),
+                    "INVHEMISPHERICAL" => RadialProgress(
+                        Math.Sqrt(Math.Pow(u - (shifted ? 0.0 : centerPos), 2) + v * v)),
+                    "CURVED" => CosQuarter(
+                        Math.Sqrt(
+                            Math.Pow((shifted ? 0.80 : 0.70) * (u - (shifted ? 0.25 : 0.5)), 2) + v * v)),
+                    "INVCURVED" => 1.0 - CosQuarter(
+                        Math.Sqrt(
+                            Math.Pow((shifted ? 0.80 : 0.70) * (u - (shifted ? 0.25 : 0.5)), 2) + v * v)),
+                    _ => 0.0
+                };
+            }
+
             for (var y = 0; y < HatchGradientTextureSize; y++)
             {
                 var v = (y + 0.5) / HatchGradientTextureSize;
-                var dy = (v - centerY) * inverseRadius;
                 for (var x = 0; x < HatchGradientTextureSize; x++)
                 {
                     var u = (x + 0.5) / HatchGradientTextureSize;
-                    var dx = (u - centerX) * inverseRadius;
-                    var squaredRadius = Math.Min(1.0, dx * dx + dy * dy);
-
-                    var surface = Math.Sqrt(1.0 - squaredRadius);
-                    var radialProgress = 1.0 - surface;
-                    var easedProgress = EvaluateRadialHermite(
-                        radialProgress,
-                        shiftOptions.RadialStartTangent,
-                        shiftOptions.RadialEndTangent);
-                    var amount = isHemispherical ? 1.0 - easedProgress : easedProgress;
+                    var amount = Math.Clamp(EvaluateAmount(u, v), 0.0, 1.0);
                     var offset = (y * HatchGradientTextureSize + x) * 4;
                     pixels[offset] = Interpolate(first.R, second.R, amount);
                     pixels[offset + 1] = Interpolate(first.G, second.G, amount);
@@ -989,7 +1035,6 @@ namespace CadViewer3D.Load
 
             return pixels;
         }
-
         private static double EvaluateRadialHermite(double progress, double startTangent, double endTangent)
         {
             var t = Math.Clamp(progress, 0, 1);
