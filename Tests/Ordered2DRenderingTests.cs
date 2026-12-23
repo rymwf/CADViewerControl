@@ -332,6 +332,72 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
+    public void PaperLayoutRendersWhiteSheetWithBoundaryOnWorkspaceBackground()
+    {
+        const int width = 120;
+        const int height = 80;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.PaperSpace.Layout.PaperWidth = 100;
+        document.PaperSpace.Layout.PaperHeight = 60;
+        document.PaperSpace.Layout.PaperRotation = ACadSharp.Objects.PlotRotation.NoRotation;
+        document.PaperSpace.Entities.Add(new Line(new XYZ(10, 10, 0), new XYZ(20, 10, 0)));
+
+        var path = Path.Combine(Path.GetTempPath(), $"paper-sheet-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                var layout = Assert.Single(layouts);
+                Assert.True(layout.Data.PaperSheet.IsValid);
+                Assert.Equal(0f, layout.Data.PaperSheet.Min.X, 3);
+                Assert.Equal(0f, layout.Data.PaperSheet.Min.Y, 3);
+                Assert.Equal(100f, layout.Data.PaperSheet.Max.X, 3);
+                Assert.Equal(60f, layout.Data.PaperSheet.Max.Y, 3);
+                Assert.NotNull(layout.PaperSheetRenderScene);
+
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+                GL.DepthFunc(DepthFunction.Lequal);
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+
+                AssertPixel(ReadPixel(4, 4), 255, 255, 255,
+                    "AutoCAD paper-space canvas outside the paper sheet is white.");
+                AssertPixel(ReadPixel(60, 40), 255, 255, 255,
+                    "The paper sheet interior must be white.");
+                AssertPixel(ReadPixel(12, 12), 255, 255, 255,
+                    "The paper sheet interior near the origin must be white.");
+                var boundaryFound = false;
+                for (var x = 8; x <= 12; x++)
+                {
+                    var pixel = ReadPixel(x, 40);
+                    boundaryFound |= pixel[0] == pixel[1] && pixel[1] == pixel[2] &&
+                                     pixel[0] < 220;
+                }
+                Assert.True(boundaryFound, "The white paper sheet must have a visible boundary.");
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PaperLayoutClipsTwoViewportsAndKeepsFrozenLayersLocal()
     {
         const int width = 128;
@@ -348,13 +414,13 @@ public sealed class Ordered2DRenderingTests
         });
         document.Entities.Add(new Solid(new XYZ(-45, -17, 0), new XYZ(45, -17, 0),
             new XYZ(-45, -13, 0), new XYZ(45, -13, 0)) { Color = new ACadSharp.Color(0, 255, 0) });
-        document.PaperSpace.Entities.Add(new Solid(new XYZ(-6, -6, 0), new XYZ(6, -6, 0),
-            new XYZ(-6, 6, 0), new XYZ(6, 6, 0)) { Color = new ACadSharp.Color(0, 0, 255) });
+        document.PaperSpace.Entities.Add(new Solid(new XYZ(58, 26, 0), new XYZ(70, 26, 0),
+            new XYZ(58, 38, 0), new XYZ(70, 38, 0)) { Color = new ACadSharp.Color(0, 0, 255) });
 
-        var left = CreateViewport(-32);
+        var left = CreateViewport(32);
         left.FrozenLayers.Add(viewportLayer);
         document.PaperSpace.Layout.AddViewport(left);
-        document.PaperSpace.Layout.AddViewport(CreateViewport(32));
+        document.PaperSpace.Layout.AddViewport(CreateViewport(96));
 
         var path = Path.Combine(Path.GetTempPath(), $"paper-viewports-{Guid.NewGuid():N}.dxf");
         using var context = new WglOffscreenContext();
@@ -372,7 +438,7 @@ public sealed class Ordered2DRenderingTests
                 var layout = Assert.Single(layouts);
                 Assert.Equal(2, layout.Viewports.Count);
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(64f, 32f, 1000f);
                 var modelLayer = Assert.Single(modelScene.Data.Layers, layer => layer.Name == viewportLayer.Name);
                 Assert.False(modelLayer.Frozen);
 
@@ -382,9 +448,8 @@ public sealed class Ordered2DRenderingTests
                 GL.DepthFunc(DepthFunction.Lequal);
                 ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
 
-                var background = ViewportBackground.DefaultColor;
-                AssertPixel(ReadPixel(32, 32), background.R, background.G, background.B,
-                    "The left viewport must hide its frozen model layer.");
+                AssertPixel(ReadPixel(32, 32), 255, 255, 255,
+                    "The left viewport must hide its frozen model layer on the white paper background.");
                 AssertPixel(ReadPixel(96, 32), 255, 0, 0, "The same layer must draw in the right viewport.");
                 AssertPixel(ReadPixel(32, 17), 0, 255, 0, "The left viewport must still draw unfrozen layers.");
                 AssertPixel(ReadPixel(96, 17), 0, 255, 0, "The right viewport must still draw unfrozen layers.");
@@ -404,7 +469,7 @@ public sealed class Ordered2DRenderingTests
 
         static Viewport CreateViewport(double centerX) => new()
         {
-            Center = new XYZ(centerX, 0, 0),
+            Center = new XYZ(centerX, 32, 0),
             Width = 40,
             Height = 40,
             ViewHeight = 40,

@@ -337,6 +337,7 @@ namespace CadViewer3D.Load
         {
             var result = new List<DxfLayoutSceneData>();
             SceneGraph? pendingPaperScene = null;
+            SceneGraph? pendingPaperSheetScene = null;
             SceneGraph? pendingBorderScene = null;
             try
             {
@@ -531,12 +532,17 @@ namespace CadViewer3D.Load
                 borderScene.UpdateAABB();
                 borderScene.BuildSpatialIndex();
 
-                var paperBounds = CreatePaperBounds(layout, paperScene, viewportData);
+                var paperSheet = CreatePaperSheet(layout);
+                var paperSheetScene = CreatePaperSheetScene(paperSheet);
+                pendingPaperSheetScene = paperSheetScene;
+                var paperBounds = CreatePaperBounds(layout, paperScene, viewportData, paperSheet);
                 if (entities.Length == 0 && viewportData.Count == 0)
                 {
                     paperScene.Dispose();
+                    paperSheetScene?.Dispose();
                     borderScene.Dispose();
                     pendingPaperScene = null;
+                    pendingPaperSheetScene = null;
                     pendingBorderScene = null;
                     continue;
                 }
@@ -546,16 +552,20 @@ namespace CadViewer3D.Load
                     layout.Name,
                     layout.TabOrder,
                     paperScene,
+                    paperSheetScene,
                     borderScene,
                     paperBounds,
+                    paperSheet,
                     viewportData.AsReadOnly()));
                 pendingPaperScene = null;
+                pendingPaperSheetScene = null;
                 pendingBorderScene = null;
             }
             }
             catch
             {
                 pendingPaperScene?.Dispose();
+                pendingPaperSheetScene?.Dispose();
                 pendingBorderScene?.Dispose();
                 DisposeLayouts(result);
                 throw;
@@ -591,14 +601,70 @@ namespace CadViewer3D.Load
             return scene;
         }
 
+        private static AABB CreatePaperSheet(Layout layout)
+        {
+            // DXF LAYOUT groups 44/45 give the paper dimensions in paper-space units;
+            // 90/270 degree plot rotation swaps the displayed width and height.
+            var width = layout.PaperWidth;
+            var height = layout.PaperHeight;
+            if (!double.IsFinite(width) || !double.IsFinite(height) ||
+                width <= Epsilon || height <= Epsilon ||
+                width > float.MaxValue || height > float.MaxValue)
+                return default;
+
+            if (layout.PaperRotation is PlotRotation.Degrees90 or PlotRotation.Degrees270)
+                (width, height) = (height, width);
+
+            var bounds = new AABB();
+            bounds.Merge(Vec3.Zero);
+            bounds.Merge(new Vec3((float)width, (float)height, 0f));
+            return bounds;
+        }
+
+        private static SceneGraph? CreatePaperSheetScene(AABB paperSheet)
+        {
+            if (!paperSheet.IsValid)
+                return null;
+
+            var scene = new SceneGraph();
+            var layer = GeometryWriter.GetLayer(scene, "PaperSheet");
+            var min = paperSheet.Min;
+            var max = paperSheet.Max;
+            var bottomLeft = new Vec3(min.X, min.Y, 0f);
+            var bottomRight = new Vec3(max.X, min.Y, 0f);
+            var topRight = new Vec3(max.X, max.Y, 0f);
+            var topLeft = new Vec3(min.X, max.Y, 0f);
+            var style = new Line(new XYZ(min.X, min.Y, 0), new XYZ(max.X, min.Y, 0));
+            GeometryWriter.AddTriangles(
+                scene,
+                layer,
+                [bottomLeft, bottomRight, topRight, bottomLeft, topRight, topLeft],
+                style,
+                color: 0xffffffffu,
+                generateMeshEdges: false);
+            var borderLayer = GeometryWriter.GetLayer(scene, "PaperSheetBorder");
+            GeometryWriter.AddLineStrip(
+                scene,
+                borderLayer,
+                [bottomLeft, bottomRight, topRight, topLeft],
+                style,
+                close: true,
+                color: 0xff252525u,
+                lineWidth: 1f);
+            return scene;
+        }
+
         private static AABB CreatePaperBounds(
             Layout layout,
             SceneGraph paperScene,
-            IReadOnlyList<DxfViewportData> viewports)
+            IReadOnlyList<DxfViewportData> viewports,
+            AABB paperSheet)
         {
             var bounds = new AABB();
             bounds.Reset();
             bounds.Merge(paperScene.AABB);
+            if (paperSheet.IsValid)
+                bounds.Merge(paperSheet);
             foreach (var viewport in viewports)
             {
                 var halfWidth = viewport.Width * 0.5f;
@@ -626,6 +692,7 @@ namespace CadViewer3D.Load
             foreach (var layout in layouts)
             {
                 layout.PaperScene.Dispose();
+                layout.PaperSheetScene?.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
         }

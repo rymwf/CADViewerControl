@@ -1263,6 +1263,7 @@ public sealed class DxfLoaderTests
             foreach (var paperLayout in outcome.Layouts!)
             {
                 paperLayout.PaperScene.Dispose();
+                paperLayout.PaperSheetScene?.Dispose();
                 paperLayout.ViewportBorderScene.Dispose();
             }
         }
@@ -5063,6 +5064,33 @@ public sealed class DxfLoaderTests
         finally
         {
             File.Delete(path);
+        }
+    }
+
+    [SkippableFact]
+    public void SampleLayoutPaperSheetUsesRotatedA4Dimensions()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        try
+        {
+            var layout = Assert.Single(outcome.Layouts!, candidate => candidate.Name == "Layout1");
+            Assert.True(layout.PaperSheet.IsValid);
+            Assert.Equal(0f, layout.PaperSheet.Min.X, 3);
+            Assert.Equal(0f, layout.PaperSheet.Min.Y, 3);
+            Assert.Equal(297f, layout.PaperSheet.Max.X, 3);
+            Assert.Equal(210f, layout.PaperSheet.Max.Y, 3);
+            Assert.NotNull(layout.PaperSheetScene);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+            foreach (var layout in outcome.Layouts ?? [])
+            {
+                layout.PaperScene.Dispose();
+                layout.PaperSheetScene?.Dispose();
+                layout.ViewportBorderScene.Dispose();
+            }
         }
     }
 
@@ -11120,6 +11148,7 @@ public sealed class DxfLoaderTests
         foreach (var layout in outcome?.Layouts ?? [])
         {
             layout.PaperScene.Dispose();
+            layout.PaperSheetScene?.Dispose();
             layout.ViewportBorderScene.Dispose();
         }
     }

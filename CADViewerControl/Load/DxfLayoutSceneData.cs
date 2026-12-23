@@ -45,7 +45,9 @@ namespace CadViewer3D.Load
         string Name,
         int TabOrder,
         CadViewer3D.Scene.Scene PaperScene,
+        CadViewer3D.Scene.Scene? PaperSheetScene,
         CadViewer3D.Scene.Scene ViewportBorderScene,
         AABB PaperBounds,
+        AABB PaperSheet,
         IReadOnlyList<DxfViewportData> Viewports);
 }

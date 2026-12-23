@@ -299,6 +299,7 @@ public sealed class FontResolutionTests : IDisposable
         foreach (var layout in outcome.Layouts ?? [])
         {
             layout.PaperScene.Dispose();
+            layout.PaperSheetScene?.Dispose();
             layout.ViewportBorderScene.Dispose();
         }
         return outcome.Result;

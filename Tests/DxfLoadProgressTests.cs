@@ -48,6 +48,7 @@ public sealed class DxfLoadProgressTests
             foreach (var layout in outcome.Layouts ?? [])
             {
                 layout.PaperScene.Dispose();
+                layout.PaperSheetScene?.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
         }

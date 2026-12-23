@@ -291,6 +291,7 @@ public sealed class CameraFitterTests
                 foreach (var layout in outcome.Layouts ?? [])
                 {
                     layout.PaperScene.Dispose();
+                    layout.PaperSheetScene?.Dispose();
                     layout.ViewportBorderScene.Dispose();
                 }
             }
@@ -373,6 +374,7 @@ public sealed class CameraFitterTests
                 foreach (var layout in outcome.Layouts ?? [])
                 {
                     layout.PaperScene.Dispose();
+                    layout.PaperSheetScene?.Dispose();
                     layout.ViewportBorderScene.Dispose();
                 }
             }
@@ -440,6 +442,7 @@ public sealed class CameraFitterTests
             foreach (var layout in outcome.Layouts ?? [])
             {
                 layout.PaperScene.Dispose();
+                layout.PaperSheetScene?.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
         }
@@ -511,6 +514,7 @@ public sealed class CameraFitterTests
                 foreach (var layout in outcome.Layouts ?? [])
                 {
                     layout.PaperScene.Dispose();
+                    layout.PaperSheetScene?.Dispose();
                     layout.ViewportBorderScene.Dispose();
                 }
             }

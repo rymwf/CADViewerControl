@@ -671,6 +671,7 @@ namespace CadViewer3D
         {
             var result = new List<LoadedLayout>(layoutData.Count);
             var uploadedPaperScenes = new HashSet<SceneType>();
+            var uploadedPaperSheetScenes = new HashSet<SceneType>();
             var uploadedBorderScenes = new HashSet<SceneType>();
             try
             {
@@ -678,9 +679,16 @@ namespace CadViewer3D
                 {
                     var paperScene = renderer.UploadScene(data.PaperScene);
                     uploadedPaperScenes.Add(data.PaperScene);
+                    RenderScene? paperSheetScene = null;
                     RenderScene? borderScene = null;
                     try
                     {
+                        if (data.PaperSheetScene != null)
+                        {
+                            paperSheetScene = renderer.UploadScene(data.PaperSheetScene);
+                            uploadedPaperSheetScenes.Add(data.PaperSheetScene);
+                        }
+
                         borderScene = renderer.UploadScene(data.ViewportBorderScene);
                         uploadedBorderScenes.Add(data.ViewportBorderScene);
 
@@ -705,6 +713,7 @@ namespace CadViewer3D
                         result.Add(new LoadedLayout(
                             data,
                             paperScene,
+                            paperSheetScene,
                             borderScene,
                             paperCamera,
                             paperController,
@@ -713,6 +722,7 @@ namespace CadViewer3D
                     catch
                     {
                         borderScene?.Dispose();
+                        paperSheetScene?.Dispose();
                         paperScene.Dispose();
                         throw;
                     }
@@ -727,6 +737,8 @@ namespace CadViewer3D
                 {
                     if (!uploadedPaperScenes.Contains(data.PaperScene))
                         data.PaperScene.Dispose();
+                    if (data.PaperSheetScene != null && !uploadedPaperSheetScenes.Contains(data.PaperSheetScene))
+                        data.PaperSheetScene.Dispose();
                     if (!uploadedBorderScenes.Contains(data.ViewportBorderScene))
                         data.ViewportBorderScene.Dispose();
                 }
@@ -739,6 +751,7 @@ namespace CadViewer3D
             foreach (var layout in layouts)
             {
                 layout.PaperRenderScene.Dispose();
+                layout.PaperSheetRenderScene?.Dispose();
                 layout.BorderRenderScene.Dispose();
                 DisposeCamera(layout.PaperCamera);
                 foreach (var viewport in layout.Viewports)
@@ -758,6 +771,7 @@ namespace CadViewer3D
             foreach (var layout in outcome.Layouts ?? [])
             {
                 layout.PaperScene.Dispose();
+                layout.PaperSheetScene?.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
         }
@@ -1666,13 +1680,34 @@ namespace CadViewer3D
             int? selectedEntityId = null,
             RenderScene? selectionScene = null)
         {
-            FrameRenderer.Render(
-                renderer,
-                layout.PaperCamera,
-                layout.PaperRenderScene,
-                VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
-                showGrid: false,
-                backgroundColor: Colors.White);
+            if (layout.PaperSheetRenderScene != null)
+            {
+                FrameRenderer.Render(
+                    renderer,
+                    layout.PaperCamera,
+                    layout.PaperSheetRenderScene,
+                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                    showGrid: false,
+                    backgroundColor: Colors.White);
+                FrameRenderer.Render(
+                    renderer,
+                    layout.PaperCamera,
+                    layout.PaperRenderScene,
+                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                    showGrid: false,
+                    backgroundColor: Colors.White,
+                    clear: false);
+            }
+            else
+            {
+                FrameRenderer.Render(
+                    renderer,
+                    layout.PaperCamera,
+                    layout.PaperRenderScene,
+                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                    showGrid: false,
+                    backgroundColor: Colors.White);
+            }
 
             foreach (var viewport in layout.Viewports)
             {
@@ -1699,7 +1734,7 @@ namespace CadViewer3D
                         modelScene,
                         VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data.RenderMode)),
                         showGrid: false,
-                        backgroundColor: ViewportBackground.DefaultColor,
+                        backgroundColor: Colors.White,
                         selectionScene: selectedEntityId is int entityId && IsEntityVisible(modelScene.Data, entityId)
                             ? selectionScene
                             : null,
@@ -1762,6 +1797,7 @@ namespace CadViewer3D
         internal sealed class LoadedLayout(
             DxfLayoutSceneData data,
             RenderScene paperRenderScene,
+            RenderScene? paperSheetRenderScene,
             RenderScene borderRenderScene,
             CameraType paperCamera,
             CameraController paperController,
@@ -1769,6 +1805,7 @@ namespace CadViewer3D
         {
             internal DxfLayoutSceneData Data { get; } = data;
             internal RenderScene PaperRenderScene { get; } = paperRenderScene;
+            internal RenderScene? PaperSheetRenderScene { get; } = paperSheetRenderScene;
             internal RenderScene BorderRenderScene { get; } = borderRenderScene;
             internal CameraType PaperCamera { get; } = paperCamera;
             internal CameraController PaperController { get; } = paperController;
