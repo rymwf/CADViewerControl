@@ -41,7 +41,9 @@ namespace CadViewer3D.Load
             Func<Vec3, Vec3>? transformPoint = null,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             bool isPlanar2D = false,
-            float? lineWidthOverride = null)
+            float? lineWidthOverride = null,
+            System.Drawing.FontStyle fontStyle = System.Drawing.FontStyle.Regular,
+            float tracking = 1f)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
@@ -53,7 +55,9 @@ namespace CadViewer3D.Load
                 fonts.GetCjkFontName(style),
                 (float)height,
                 vertical,
-                fonts);
+                fonts,
+                fontStyle,
+                tracking);
             if (geometry.OutlineTriangles.Length < 6 && geometry.ShapeLineSegments.Length < 4)
                 return false;
 

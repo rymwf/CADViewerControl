@@ -61,7 +61,7 @@ public sealed class ExampleDxfCorpusTests
             ["mtext_columns_R2000.dxf"] = new(DxfLoadStatus.PartialSuccess, 5, 4, 6),
             ["mtext_columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 5, 4, 6),
             ["mtext_columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 3, 0, 1),
-            ["mtext_complex_inline_codes.dxf"] = new(DxfLoadStatus.PartialSuccess, 12, 0, 8),
+            ["mtext_complex_inline_codes.dxf"] = new(DxfLoadStatus.Success, 12, 0, 0),
             ["multi_insert_with_attribs.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["text.dxf"] = new(DxfLoadStatus.PartialSuccess, 222, 0, 1),
             ["text_alignments.dxf"] = new(DxfLoadStatus.Success, 58, 0, 0),

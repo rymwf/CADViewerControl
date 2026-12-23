@@ -4862,6 +4862,223 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void MTextUnicodeEscapeDecodesWithoutDegradation()
+    {
+        var path = Save(document => document.Entities.Add(new MText(@"94\U+00B0", new XY(10, 20), 5)));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+            var decoded = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.Lines)
+                .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            Assert.Equal(LoadTextGeometry("94°", multiline: true), decoded);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextInlineObliqueTrackingBoldItalicAndDecorationsRenderWithoutDegradation()
+    {
+        static MText ArialMText(string value, MTextAttachmentPoint attachment = MTextAttachmentPoint.TopLeft) =>
+            new(value, new XY(0, 0), 10)
+            {
+                Style = new DxfTestTextStyle("ArialStyle", "arial.ttf"),
+                AttachmentPoint = attachment
+            };
+        var obliquePath = Save(document => document.Entities.Add(ArialMText(@"{\Q15;I}")));
+        var plainPath = Save(document => document.Entities.Add(ArialMText(@"{\Q0;I}")));
+        var trackedPath = Save(document => document.Entities.Add(ArialMText(@"{\T1.5;ABCD}")));
+        var untrackedPath = Save(document => document.Entities.Add(ArialMText(@"{\T1;ABCD}")));
+        var boldItalicPath = Save(document => document.Entities.Add(ArialMText(@"{\fArial|b1|i0;test} {\fArial|b0|i1;test}")));
+        var regularFontPath = Save(document => document.Entities.Add(ArialMText(@"{\fArial|b0|i0;test} {\fArial|b0|i0;test}")));
+        var decoPath = Save(document => document.Entities.Add(ArialMText(@"{\O\C3;AAA}\P{\K\C4;BBB}\P{\L\C5;CCC}", MTextAttachmentPoint.BottomLeft)));
+        try
+        {
+            static (DxfLoadOutcome Outcome, Vec3[] Vertices) LoadTriangles(string dxfPath)
+            {
+                var outcome = DXFLoader.Load(dxfPath);
+                var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+                var verts = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles)
+                    .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                    .Select(v => v.Position)
+                    .ToArray();
+                return (outcome, verts);
+            }
+
+            var (obliqueOut, obliqueVerts) = LoadTriangles(obliquePath);
+            var (plainOut, plainVerts) = LoadTriangles(plainPath);
+            using (obliqueOut.Scene)
+            using (plainOut.Scene)
+            {
+                Assert.Equal(DxfLoadStatus.Success, obliqueOut.Result.Status);
+                Assert.Empty(obliqueOut.Result.Issues);
+                var expectedShear = 10f * MathF.Tan(15f * MathF.PI / 180f);
+                Assert.True(obliqueVerts.Max(v => v.X) > plainVerts.Max(v => v.X) + expectedShear * 0.8f);
+            }
+
+            var (trackedOut, trackedVerts) = LoadTriangles(trackedPath);
+            var (untrackedOut, untrackedVerts) = LoadTriangles(untrackedPath);
+            using (trackedOut.Scene)
+            using (untrackedOut.Scene)
+            {
+                Assert.Equal(DxfLoadStatus.Success, trackedOut.Result.Status);
+                Assert.Empty(trackedOut.Result.Issues);
+                var trackedSpan = trackedVerts.Max(v => v.X) - trackedVerts.Min(v => v.X);
+                var untrackedSpan = untrackedVerts.Max(v => v.X) - untrackedVerts.Min(v => v.X);
+                Assert.True(trackedSpan > untrackedSpan * 1.25f);
+            }
+
+            var (boldItalicOut, boldItalicVerts) = LoadTriangles(boldItalicPath);
+            var (regularOut, regularVerts) = LoadTriangles(regularFontPath);
+            using (boldItalicOut.Scene)
+            using (regularOut.Scene)
+            {
+                Assert.Equal(DxfLoadStatus.Success, boldItalicOut.Result.Status);
+                Assert.Empty(boldItalicOut.Result.Issues);
+                Assert.NotEqual(regularVerts, boldItalicVerts);
+            }
+
+            var decoOut = DXFLoader.Load(decoPath);
+            using (var scene = Assert.IsType<SceneGraph>(decoOut.Scene))
+            {
+                Assert.Equal(DxfLoadStatus.Success, decoOut.Result.Status);
+                Assert.Empty(decoOut.Result.Issues);
+                var lineSegments = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                    .SelectMany(mesh =>
+                    {
+                        var color = scene.InstanceAttributes[(int)mesh.firstInstance].Color;
+                        var verts = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).ToArray();
+                        var segs = new List<(Vec3 A, Vec3 B, uint Color)>();
+                        for (var i = 0; i + 1 < verts.Length; i += 2)
+                            segs.Add((verts[i].Position, verts[i + 1].Position, color));
+                        return segs;
+                    })
+                    .ToArray();
+                Assert.Equal(3, lineSegments.Length);
+                uint PackAci(short index)
+                {
+                    var c = AciColor.FromCadIndex(index).ToColor();
+                    return 0xFF000000u | ((uint)c.B << 16) | ((uint)c.G << 8) | c.R;
+                }
+                var green = Assert.Single(lineSegments, s => s.Color == PackAci(3));
+                var cyan = Assert.Single(lineSegments, s => s.Color == PackAci(4));
+                var blue = Assert.Single(lineSegments, s => s.Color == PackAci(5));
+                var pitch = (float)DXFLoader.MeasureMTextLinePitch(10, 1);
+                var bottomDescent = FontLoader.GetBaselineDescent("CCC", "arial.ttf", "FangSong", 10f);
+                // BottomLeft: line 2 (CCC) baseline sits at y = bottomDescent so its cell descent touches y = 0.
+                Assert.InRange(Math.Abs(green.A.Y - (2 * pitch + bottomDescent + 12.5f)), 0, 1e-2f);
+                Assert.InRange(Math.Abs(cyan.A.Y - (pitch + bottomDescent + 5.0f)), 0, 1e-2f);
+                Assert.InRange(Math.Abs(blue.A.Y - (bottomDescent - 2.5f)), 0, 1e-2f);
+            }
+        }
+        finally
+        {
+            foreach (var p in new[] { obliquePath, plainPath, trackedPath, untrackedPath, boldItalicPath, regularFontPath, decoPath })
+                File.Delete(p);
+        }
+    }
+
+    [Fact]
+    public void MTextStackedFractionsRenderNumeratorDenominatorAndBars()
+    {
+        var path = Save(document =>
+        {
+            var style = new DxfTestTextStyle("ArialStyle", "arial.ttf");
+            document.Entities.Add(new MText(@"{\A1;\H0.7x;\S1/2;}", new XY(0, 0), 10) { Style = style, AttachmentPoint = MTextAttachmentPoint.BottomLeft });
+            document.Entities.Add(new MText(@"{\A1;\H0.7x;\S1#2;}", new XY(30, 0), 10) { Style = style, AttachmentPoint = MTextAttachmentPoint.BottomLeft });
+            document.Entities.Add(new MText(@"{\A1;\H0.7x;\S1^ 2;}", new XY(60, 0), 10) { Style = style, AttachmentPoint = MTextAttachmentPoint.BottomLeft });
+        });
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+
+            var segments = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines)
+                .SelectMany(mesh =>
+                {
+                    var verts = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).ToArray();
+                    var list = new List<(Vec3 A, Vec3 B)>();
+                    for (var i = 0; i + 1 < verts.Length; i += 2)
+                        list.Add((verts[i].Position, verts[i + 1].Position));
+                    return list;
+                })
+                .ToArray();
+
+            // Horizontal bar for '/' and diagonal slash for '#'; tolerance '^' has no bar.
+            Assert.Equal(2, segments.Length);
+            var horizontal = Assert.Single(segments, s => Math.Abs(s.A.Y - s.B.Y) < 1e-3f);
+            var diagonal = Assert.Single(segments, s => Math.Abs(s.A.Y - s.B.Y) > 1f);
+            Assert.True(horizontal.A.X < 20f);
+            Assert.True(diagonal.A.X > 20f && diagonal.A.X < 50f);
+            Assert.True(diagonal.B.X > diagonal.A.X && diagonal.B.Y > diagonal.A.Y);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MTextParagraphTabStopsAlignBulletItems()
+    {
+        var path = Save(document => document.Entities.Add(new MText(@"\pxi-3,l4t4;{\A1;•^Ifirst item}", new XY(0, 0), 10)
+        {
+            Style = new DxfTestTextStyle("ArialStyle", "arial.ttf"),
+            AttachmentPoint = MTextAttachmentPoint.TopLeft,
+            RectangleWidth = 200
+        }));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+            var wordBounds = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles && mesh.vertexCount > 0)
+                .Select(mesh =>
+                {
+                    var verts = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount).ToArray();
+                    return (MinX: verts.Min(v => v.Position.X), MaxX: verts.Max(v => v.Position.X));
+                })
+                .OrderBy(b => b.MinX)
+                .ToArray();
+            Assert.True(wordBounds.Length >= 2);
+            // Bullet starts near (4 - 3) * 10 = 10; "first" starts near tab stop 4 * 10 = 40.
+            Assert.InRange(wordBounds[0].MinX, 8f, 15f);
+            Assert.InRange(wordBounds[1].MinX, 38f, 45f);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [SkippableFact]
+    public void SampleDxfMTextInlineFormattingLoadsWithoutDegradation()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+        Assert.DoesNotContain(
+            outcome.Result.Issues,
+            issue => issue.EntityType.Equals("MTEXT", StringComparison.OrdinalIgnoreCase) &&
+                     issue.Kind == DxfLoadIssueKind.StyleDegraded);
+    }
+
+    [Fact]
     public void InfiniteEntitiesFollowTheCurrentViewFrustum()
     {
         var path = Save(document =>

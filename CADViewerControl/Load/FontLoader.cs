@@ -126,10 +126,12 @@ namespace CadViewer3D.Load
             string cjkFontName,
             float size,
             bool vertical = false,
-            FontCatalog? fonts = null)
+            FontCatalog? fonts = null,
+            FontStyle fontStyle = FontStyle.Regular,
+            float tracking = 1f)
         {
             using var shapePath = new GraphicsPath();
-            using var outlinePath = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical, shapePath, fonts);
+            using var outlinePath = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical, shapePath, fonts, fontStyle, tracking);
             return new FontGeometry(TriangulatePath(outlinePath), GetLineSegments(shapePath));
         }
 
@@ -222,32 +224,86 @@ namespace CadViewer3D.Load
             return MeasureWidth(text, fontName, "FangSong", size);
         }
 
-        public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null) =>
-            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: true, catalog);
+        public static float MeasureWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null, FontStyle fontStyle = FontStyle.Regular, float tracking = 1f) =>
+            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: true, catalog, fontStyle, tracking);
 
         internal static float MeasureAdvanceWidth(string text, string fontName, float size) =>
             MeasureAdvanceWidth(text, fontName, "FangSong", size);
 
-        internal static float MeasureAdvanceWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null) =>
-            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: false, catalog);
+        internal static float MeasureAdvanceWidth(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null, FontStyle fontStyle = FontStyle.Regular, float tracking = 1f) =>
+            MeasureHorizontalWidth(text, latinFontName, cjkFontName, size, includeInkEdge: false, catalog, fontStyle, tracking);
 
-        private static float MeasureHorizontalWidth(string text, string latinFontName, string cjkFontName, float size, bool includeInkEdge, FontCatalog? catalog)
+        private static float MeasureHorizontalWidth(string text, string latinFontName, string cjkFontName, float size, bool includeInkEdge, FontCatalog? catalog, FontStyle fontStyle = FontStyle.Regular, float tracking = 1f)
         {
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return 0;
 
+            var useTracking = Math.Abs(tracking - 1f) > 1e-6f;
             var strokeFonts = GetStrokeFonts(latinFontName, cjkFontName, catalog);
-            if (!includeInkEdge && strokeFonts.SingleFace(text) is { } face)
+            if (!includeInkEdge && !useTracking && strokeFonts.SingleFace(text) is { } face)
                 return face.MeasureAdvance(text, size);
 
             using var fonts = new InstalledFontCollection();
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
+            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+
+            if (useTracking)
+            {
+                var trackedAdvance = 0f;
+                var hasLastVisible = false;
+                var lastTrackedAdvance = 0f;
+                var lastInkRight = 0f;
+                foreach (var rune in text.EnumerateRunes())
+                {
+                    var isCjk = IsCjkRune(rune);
+                    var strokeFont = strokeFonts.Select(rune);
+                    var runeText = rune.ToString();
+                    float runeAdvance;
+                    float? runeInkRight = null;
+                    if (strokeFont != null)
+                    {
+                        using var runePath = strokeFont.CreatePath(runeText, size, out runeAdvance);
+                        if (!Rune.IsWhiteSpace(rune) && runePath.PointCount > 0)
+                            runeInkRight = runePath.GetBounds().Right;
+                    }
+                    else
+                    {
+                        var font = isCjk ? cjkFont : latinFont;
+                        runeAdvance = graphics.MeasureString(runeText, font, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                        if (!Rune.IsWhiteSpace(rune))
+                        {
+                            using var runePath = new GraphicsPath();
+                            runePath.AddString(runeText, font.FontFamily, (int)font.Style, font.Size, PointF.Empty, format);
+                            NormalizeToBaseline(runePath, font.FontFamily, font.Style, font.Size);
+                            if (runePath.PointCount > 0)
+                                runeInkRight = runePath.GetBounds().Right;
+                        }
+                    }
+
+                    var scaledAdvance = runeAdvance * tracking;
+                    trackedAdvance += scaledAdvance;
+                    if (runeInkRight.HasValue)
+                    {
+                        hasLastVisible = true;
+                        lastTrackedAdvance = scaledAdvance;
+                        lastInkRight = runeInkRight.Value;
+                    }
+                    else if (hasLastVisible)
+                    {
+                        lastTrackedAdvance += scaledAdvance;
+                    }
+                }
+
+                if (!includeInkEdge || !hasLastVisible)
+                    return trackedAdvance;
+
+                return trackedAdvance - lastTrackedAdvance + lastInkRight;
+            }
 
             var advanceWidth = 0f;
             var run = new StringBuilder();
@@ -361,7 +417,7 @@ namespace CadViewer3D.Load
         }
 
         internal static (float Ascent, float Descent) MeasureLineMetrics(
-            string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog)
+            string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog, FontStyle fontStyle = FontStyle.Regular)
         {
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return default;
@@ -390,14 +446,14 @@ namespace CadViewer3D.Load
                 ascent = Math.Max(ascent, size);
                 using var fonts = new InstalledFontCollection();
                 var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-                using var font = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
+                using var font = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
                 descent = Math.Max(descent, CellDescent(font));
             }
 
             if (usesCjkFont)
             {
                 using var fonts = new InstalledFontCollection();
-                using var font = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
+                using var font = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
                 ascent = Math.Max(ascent, GetFontBaselineAscent(font));
                 descent = Math.Max(descent, CellDescent(font));
             }
@@ -444,13 +500,13 @@ namespace CadViewer3D.Load
         // Distance from the baseline down to the font's descender line.
         // Shape fonts use the SHX header below. Outline fonts use the cell descent at the
         // em size used to draw the glyphs (Latin capitals scaled to the text height, CJK at one em).
-        public static float GetBaselineDescent(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null)
+        public static float GetBaselineDescent(string text, string latinFontName, string cjkFontName, float size, FontCatalog? catalog = null, FontStyle fontStyle = FontStyle.Regular)
         {
             if (size <= 0)
                 return 0;
 
             if (GetShapeFont(cjkFontName, catalog) != null)
-                return MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog).Descent;
+                return MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog, fontStyle).Descent;
 
             var shapeFont = GetShapeFont(latinFontName, catalog);
             if (shapeFont != null)
@@ -471,8 +527,8 @@ namespace CadViewer3D.Load
 
             using var fonts = new InstalledFontCollection();
             using var font = cjkOnly
-                ? CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName)
-                : CreateFont(fonts, latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName);
+                ? CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle)
+                : CreateFont(fonts, latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName, fontStyle: fontStyle);
             return CellDescent(font);
         }
 
@@ -530,15 +586,18 @@ namespace CadViewer3D.Load
             out float advanceWidth,
             bool vertical = false,
             GraphicsPath? shapePath = null,
-            FontCatalog? catalog = null)
+            FontCatalog? catalog = null,
+            FontStyle fontStyle = FontStyle.Regular,
+            float tracking = 1f)
         {
             var path = new GraphicsPath();
             advanceWidth = 0;
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return path;
 
+            var useTracking = Math.Abs(tracking - 1f) > 1e-6f;
             var strokeFonts = GetStrokeFonts(latinFontName, cjkFontName, catalog);
-            if (strokeFonts.SingleFace(text) is { } strokeFace)
+            if (!useTracking && strokeFonts.SingleFace(text) is { } strokeFace)
             {
                 using var stroke = strokeFace.CreatePath(text, size, out advanceWidth, vertical);
                 if (stroke.PointCount > 0)
@@ -548,12 +607,61 @@ namespace CadViewer3D.Load
 
             using var fonts = new InstalledFontCollection();
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName);
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName);
+            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
+            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
             format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+
+            if (useTracking)
+            {
+                var trackedOffsetX = 0f;
+                foreach (var rune in text.EnumerateRunes())
+                {
+                    var isCjk = IsCjkRune(rune);
+                    var strokeFont = strokeFonts.Select(rune);
+                    var runeText = rune.ToString();
+                    if (strokeFont != null)
+                    {
+                        using var strokeSegment = strokeFont.CreatePath(runeText, size, out var strokeAdvance, vertical);
+                        if (strokeSegment.PointCount > 0)
+                        {
+                            using var transform = new Matrix();
+                            transform.Translate(trackedOffsetX, 0);
+                            strokeSegment.Transform(transform);
+                            (shapePath ?? path).AddPath(strokeSegment, false);
+                        }
+                        trackedOffsetX += strokeAdvance * tracking;
+                        continue;
+                    }
+
+                    var trackedFont = isCjk ? cjkFont : latinFont;
+                    using var systemFontSegment = new GraphicsPath();
+                    systemFontSegment.AddString(
+                        runeText,
+                        trackedFont.FontFamily,
+                        (int)trackedFont.Style,
+                        trackedFont.Size,
+                        new PointF(trackedOffsetX, 0),
+                        format);
+                    NormalizeToBaseline(systemFontSegment, trackedFont.FontFamily, trackedFont.Style, trackedFont.Size);
+                    if (vertical)
+                    {
+                        var ascent = ReferenceEquals(trackedFont, cjkFont) ? GetFontBaselineAscent(trackedFont) : size;
+                        using var shift = new Matrix();
+                        shift.Translate(0, -ascent);
+                        systemFontSegment.Transform(shift);
+                    }
+
+                    if (systemFontSegment.PointCount > 0)
+                        path.AddPath(systemFontSegment, false);
+                    trackedOffsetX += graphics.MeasureString(runeText, trackedFont, PointF.Empty, format).Width * 72f / graphics.DpiX * tracking;
+                }
+
+                advanceWidth = trackedOffsetX;
+                return path;
+            }
 
             var run = new StringBuilder();
             Font? runFont = null;
@@ -639,16 +747,31 @@ namespace CadViewer3D.Load
             string fallbackFont,
             bool scaleToCapHeight,
             FontCatalog? catalog = null,
-            string? faceKey = null)
+            string? faceKey = null,
+            FontStyle fontStyle = FontStyle.Regular)
         {
             var family = FindFontFamily(fonts, fontName, catalog)
                 ?? FindFontFamily(fonts, fallbackFont, catalog)
                 ?? FindFontFamily(fonts, CjkFallback(catalog), catalog);
             if (family == null)
-                return new Font(FontFamily.GenericSansSerif, size);
+                return new Font(FontFamily.GenericSansSerif, size, ResolveAvailableFontStyle(FontFamily.GenericSansSerif, fontStyle));
 
             var emSize = scaleToCapHeight ? EmSizeForCapHeight(family, size, faceKey ?? fontName, catalog) : size;
-            return new Font(family, emSize);
+            var resolvedStyle = ResolveAvailableFontStyle(family, fontStyle);
+            if (!family.IsStyleAvailable(resolvedStyle))
+                return new Font(FontFamily.GenericSansSerif, size, ResolveAvailableFontStyle(FontFamily.GenericSansSerif, fontStyle));
+            return new Font(family, emSize, resolvedStyle);
+        }
+
+        private static FontStyle ResolveAvailableFontStyle(FontFamily family, FontStyle requested)
+        {
+            if (family.IsStyleAvailable(requested))
+                return requested;
+            if ((requested & FontStyle.Bold) != 0 && family.IsStyleAvailable(FontStyle.Bold))
+                return FontStyle.Bold;
+            if ((requested & FontStyle.Italic) != 0 && family.IsStyleAvailable(FontStyle.Italic))
+                return FontStyle.Italic;
+            return FontStyle.Regular;
         }
 
         // DXF text height is the capital height. GDI font size is the em square, so Latin
