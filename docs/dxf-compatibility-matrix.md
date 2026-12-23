@@ -1,25 +1,27 @@
 # DXF 真实图纸兼容性基线
 
-核验日期为 2026-12-22，基于 `3ee6c369`。表格由当前 `DXFLoader` 逐份加载仓库内的 47 份 `examples_dxf`、`Tests/Fixtures/sample.dxf` 和 `Tests/Fixtures/sample binary.dxf` 生成。
+核验日期为 2026-12-23，基于 `f7c43e3a` 及 MTEXT 分栏与富文本内联排版统一改动。表格由当前 `DXFLoader` 逐份加载仓库内的 47 份 `examples_dxf`、`Tests/Fixtures/sample.dxf` 和 `Tests/Fixtures/sample binary.dxf` 生成。
 
 ## 汇总
 
 | 项目 | 结果 |
 | --- | --- |
 | 图纸数 | 49 份，合计 6.07 MiB |
-| 加载状态 | `Success` 31，`PartialSuccess` 16，`Failed` 2 |
-| 顶层模型空间实体 | 已加载 5537，跳过 13 |
-| 诊断记录 | 67 条，其中 `UnsupportedEntity` 9，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 43 |
+| 加载状态 | `Success` 38，`PartialSuccess` 9，`Failed` 2 |
+| 顶层模型空间实体 | 已加载 5546，跳过 4 |
+| 诊断记录 | 29 条，其中 `UnsupportedEntity` 1，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 13 |
 | DXF 版本 | `AC1006` 1 份，`AC1015` 2 份，`AC1018` 1 份，`AC1021` 3 份，`AC1027` 26 份，`AC1032` 15 份，版本缺失 1 份 |
 
 `Loaded` 和 `Skipped` 是顶层模型空间实体的数量。`Success` 表示场景已提交且没有诊断记录，`PartialSuccess` 表示场景已提交但存在降级、跳过或缺失资源，`Failed` 表示没有提交新场景。
+
+较 2026-12-22 基线（`3ee6c369`）：`Success` 由 31 增至 **38**，`PartialSuccess` 由 16 降至 **9**；跳过实体由 13 降至 **4**；诊断总数由 67 降至 **29**（其中 `UnsupportedEntity` 9 → **1**，`StyleDegraded` 43 → **13**）。
 
 ## 详细结果
 
 | 图纸 | `$ACADVER` | 大小（KiB） | 状态 | 已加载 | 跳过 | 诊断 |
 | --- | --- | ---: | --- | ---: | --- | --- |
-| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 5 |
-| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 5 |
+| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 3 |
+| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 3 |
 | `3dface.dxf` | `AC1032` | 145.8 | `Success` | 71 | 0 | — |
 | `acad_table_simple.dxf` | `AC1027` | 104.2 | `Success` | 1 | 0 | — |
 | `acad_table_with_blk_ref.dxf` | `AC1032` | 175.3 | `Success` | 1 | 0 | — |
@@ -27,8 +29,8 @@
 | `circle_radius_le_0.dxf` | `AC1027` | 17.6 | `PartialSuccess` | 0 | 2 | ConversionFailed × 2 |
 | `clockwise_arcs_hatch.dxf` | `AC1027` | 22.2 | `Success` | 1 | 0 | — |
 | `colors.dxf` | `AC1032` | 163.4 | `Success` | 28 | 0 | — |
-| `columns_R2007.dxf` | `AC1021` | 215.6 | `PartialSuccess` | 68 | 1 | StyleDegraded × 7 |
-| `columns_R2018.dxf` | `AC1032` | 106.2 | `PartialSuccess` | 52 | 0 | StyleDegraded × 4 |
+| `columns_R2007.dxf` | `AC1021` | 215.6 | `Success` | 69 | 0 | — |
+| `columns_R2018.dxf` | `AC1032` | 106.2 | `Success` | 52 | 0 | — |
 | `dimension_in_block.dxf` | `AC1027` | 98.8 | `Success` | 4 | 0 | — |
 | `dimension_in_nested_blocks.dxf` | `AC1027` | 102.5 | `Success` | 4 | 0 | — |
 | `hatches_1.dxf` | `AC1032` | 142.7 | `Success` | 32 | 0 | — |
@@ -43,10 +45,10 @@
 | `Minimal_DXF_AC1006.dxf` | `AC1006` | 1.0 | `Failed` | 0 | 0 | DXF version AC1006 is older than AutoCAD 2000. |
 | `Minimal_DXF_AC1009.dxf` | — | <0.1 | `Failed` | 0 | 0 | DXF header does not contain an $ACADVER version marker. |
 | `Minimal_DXF_AC1021.dxf` | `AC1021` | 3.7 | `Success` | 0 | 0 | — |
-| `mtext_columns_R2000.dxf` | `AC1015` | 23.5 | `PartialSuccess` | 5 | 4 | UnsupportedEntity × 4<br>StyleDegraded × 2 |
-| `mtext_columns_R2007.dxf` | `AC1021` | 25.2 | `PartialSuccess` | 5 | 4 | UnsupportedEntity × 4<br>StyleDegraded × 2 |
-| `mtext_columns_R2018.dxf` | `AC1032` | 23.4 | `PartialSuccess` | 3 | 0 | StyleDegraded × 1 |
-| `mtext_complex_inline_codes.dxf` | `AC1027` | 176.9 | `PartialSuccess` | 12 | 0 | StyleDegraded × 8 |
+| `mtext_columns_R2000.dxf` | `AC1015` | 23.5 | `Success` | 9 | 0 | — |
+| `mtext_columns_R2007.dxf` | `AC1021` | 25.2 | `Success` | 9 | 0 | — |
+| `mtext_columns_R2018.dxf` | `AC1032` | 23.4 | `Success` | 3 | 0 | — |
+| `mtext_complex_inline_codes.dxf` | `AC1027` | 176.9 | `Success` | 12 | 0 | — |
 | `multi_insert_with_attribs.dxf` | `AC1027` | 20.3 | `Success` | 1 | 0 | — |
 | `text.dxf` | `AC1032` | 226.9 | `PartialSuccess` | 222 | 0 | MissingExternalResource × 1 |
 | `text_alignments.dxf` | `AC1018` | 25.3 | `Success` | 58 | 0 | — |
@@ -64,15 +66,16 @@
 | `viewport_frozen_layers.dxf` | `AC1027` | 84.1 | `Success` | 4 | 0 | — |
 | `visibility.dxf` | `AC1032` | 131.8 | `Success` | 6 | 0 | — |
 | `VP4.dxf` | `AC1027` | 88.0 | `Success` | 6 | 0 | — |
-| `wipeout_door.dxf` | `AC1032` | 197.5 | `PartialSuccess` | 149 | 0 | StyleDegraded × 2 |
+| `wipeout_door.dxf` | `AC1032` | 197.5 | `Success` | 149 | 0 | — |
 | `wipeout_random.dxf` | `AC1027` | 23.7 | `Success` | 31 | 0 | — |
 | `xclip.dxf` | `AC1027` | 107.6 | `Success` | 18 | 0 | — |
 
 ## 代表性观察
 
-- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 6 条诊断（1 条 `MissingExternalResource`、5 条 `StyleDegraded`），涉及 `STYLE`、`LINE`、`MTEXT` 和 `VIEWPORT`。
+- **MTEXT 内联控制码与分栏全部清零降级**：`mtext_complex_inline_codes.dxf`、`columns_R2007.dxf`、`columns_R2018.dxf`、`mtext_columns_R2000.dxf`、`mtext_columns_R2007.dxf`、`mtext_columns_R2018.dxf` 与 `wipeout_door.dxf` 均已转为 `Success`（0 诊断、0 跳过）。
+- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 4 条诊断（较旧基线消除 2 条 MTEXT 降级）：缺失 `simplex.shx`（1 条 `MissingExternalResource`）、`LINE#2AB` `BATTING` 复杂线型回退 `ltypeshp.cxf`、`LINE#1787` 不可见省略、`VIEWPORT#4A8` 布局视口未按视口重算共享 `RAY`/`XLINE`（3 条 `StyleDegraded`）。
 - `text_fonts.dxf` 加载 1,344 个顶层实体，8 条诊断都属于缺少外部字体资源。
-- 三份 MTEXT 分栏样例 `mtext_columns_R2000.dxf`、`mtext_columns_R2007.dxf` 和 `mtext_columns_R2018.dxf` 都产生部分成功结果，问题集中在 MTEXT 的降级或未支持分支。
+- `text_in_viewports.dxf` 保留 4 条 `VIEWPORT` 相关的 `StyleDegraded` 诊断。
 - `Minimal_DXF_AC1006.dxf` 因版本早于 AutoCAD 2000 被拒绝，`Minimal_DXF_AC1009.dxf` 因缺少 `$ACADVER` 标记被拒绝。
 - `uncommon.dxf` 和 `circle_radius_le_0.dxf` 保留了当前转换失败或跳过实体的诊断，表格没有把它们归入完整成功。
 
@@ -80,6 +83,6 @@
 
 本表的基线来自仓库内可再分发的 MIT 样例。`examples_dxf` 主要来自 mozman/ezdxf，`sample.dxf`、`sample binary.dxf` 及其伴随资源来自 netDxf 的 TestDxfDocument，来源和许可见 [NOTICE](../NOTICE) 与 [Tests/Fixtures/README.md](../Tests/Fixtures/README.md)。客户图纸、未确认授权的图纸和大型性能图纸没有纳入本表。
 
-尚未完成 AutoCAD 运行时逐图对照，因此本表只能说明加载状态与诊断，不能据此宣称像素或几何显示完全一致。
+本轮 MTEXT 复杂内联控制码与分栏行为已针对 `mtext_complex_inline_codes.dxf`（`acad_9A.png` + `exploded_9A.dxf`）和 `columns_R2018.dxf`（`cols_exploded.dxf`）与 AutoCAD 2026（`W.60.0.0`）进行对照验证；其余样图尚未完成 AutoCAD 运行时逐图对照，因此本表不能据此宣称全部样图在像素或几何显示上与 AutoCAD 完全一致。
 
 下一次加入图纸时，应同时记录来源和许可、`$ACADVER`、文件大小、加载状态、诊断记录，并补充 AutoCAD 对照结果。
