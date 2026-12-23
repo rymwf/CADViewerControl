@@ -9,19 +9,19 @@
 | 图纸数 | 49 份，合计 6.07 MiB |
 | 加载状态 | `Success` 38，`PartialSuccess` 9，`Failed` 2 |
 | 顶层模型空间实体 | 已加载 5546，跳过 4 |
-| 诊断记录 | 29 条，其中 `UnsupportedEntity` 1，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 13 |
+| 诊断记录 | 27 条，其中 `UnsupportedEntity` 1，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 11 |
 | DXF 版本 | `AC1006` 1 份，`AC1015` 2 份，`AC1018` 1 份，`AC1021` 3 份，`AC1027` 26 份，`AC1032` 15 份，版本缺失 1 份 |
 
 `Loaded` 和 `Skipped` 是顶层模型空间实体的数量。`Success` 表示场景已提交且没有诊断记录，`PartialSuccess` 表示场景已提交但存在降级、跳过或缺失资源，`Failed` 表示没有提交新场景。
 
-较 2026-12-22 基线（`3ee6c369`）：`Success` 由 31 增至 **38**，`PartialSuccess` 由 16 降至 **9**；跳过实体由 13 降至 **4**；诊断总数由 67 降至 **29**（其中 `UnsupportedEntity` 9 → **1**，`StyleDegraded` 43 → **13**）。
+较 2026-12-22 基线（`3ee6c369`）：`Success` 由 31 增至 **38**，`PartialSuccess` 由 16 降至 **9**；跳过实体由 13 降至 **4**；诊断总数由 67 降至 **27**（其中 `UnsupportedEntity` 9 → **1**，`StyleDegraded` 43 → **11**）。
 
 ## 详细结果
 
 | 图纸 | `$ACADVER` | 大小（KiB） | 状态 | 已加载 | 跳过 | 诊断 |
 | --- | --- | ---: | --- | ---: | --- | --- |
-| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 3 |
-| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 3 |
+| `sample.dxf` | `AC1032` | 467.6 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 2 |
+| `sample binary.dxf` | `AC1032` | 256.9 | `PartialSuccess` | 59 | 0 | MissingExternalResource × 1<br>StyleDegraded × 2 |
 | `3dface.dxf` | `AC1032` | 145.8 | `Success` | 71 | 0 | — |
 | `acad_table_simple.dxf` | `AC1027` | 104.2 | `Success` | 1 | 0 | — |
 | `acad_table_with_blk_ref.dxf` | `AC1032` | 175.3 | `Success` | 1 | 0 | — |
@@ -73,7 +73,7 @@
 ## 代表性观察
 
 - **MTEXT 内联控制码与分栏全部清零降级**：`mtext_complex_inline_codes.dxf`、`columns_R2007.dxf`、`columns_R2018.dxf`、`mtext_columns_R2000.dxf`、`mtext_columns_R2007.dxf`、`mtext_columns_R2018.dxf` 与 `wipeout_door.dxf` 均已转为 `Success`（0 诊断、0 跳过）。
-- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 4 条诊断（较旧基线消除 2 条 MTEXT 降级）：缺失 `simplex.shx`（1 条 `MissingExternalResource`）、`LINE#2AB` `BATTING` 复杂线型回退 `ltypeshp.cxf`、`LINE#1787` 不可见省略、`VIEWPORT#4A8` 布局视口未按视口重算共享 `RAY`/`XLINE`（3 条 `StyleDegraded`）。
+- `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 3 条诊断（较旧基线消除 2 条 MTEXT 降级，表格匿名块内的不可见 LINE 按 DXF 语义省略且不再计为诊断）：缺失 `simplex.shx`（1 条 `MissingExternalResource`）、`LINE#2AB` `BATTING` 复杂线型回退 `ltypeshp.cxf`、`VIEWPORT#4A8` 布局视口未按视口重算共享 `RAY`/`XLINE`（2 条 `StyleDegraded`）。
 - `text_fonts.dxf` 加载 1,344 个顶层实体，8 条诊断都属于缺少外部字体资源。
 - `text_in_viewports.dxf` 保留 4 条 `VIEWPORT` 相关的 `StyleDegraded` 诊断。
 - `Minimal_DXF_AC1006.dxf` 因版本早于 AutoCAD 2000 被拒绝，`Minimal_DXF_AC1009.dxf` 因缺少 `$ACADVER` 标记被拒绝。

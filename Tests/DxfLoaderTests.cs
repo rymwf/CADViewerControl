@@ -9201,6 +9201,35 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Fact]
+    public void InvisibleEntityIsOmittedWithoutDiagnostic()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)) { IsInvisible = true });
+            document.Entities.Add(new Line(new XYZ(0, 5, 0), new XYZ(10, 5, 0)));
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(1, outcome.Result.SkippedEntityCount);
+            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
+            Assert.Equal(2u, mesh.vertexCount);
+            Assert.All(scene.Vertices.Skip((int)mesh.vertexOffset).Take((int)mesh.vertexCount),
+                vertex => Assert.Equal(5f, vertex.Position.Y));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [SkippableTheory]
     [InlineData("mtext_columns_R2000.dxf", 1, 3, 20.0, 1.0)]
     [InlineData("mtext_columns_R2007.dxf", 2, 3, 20.0, 1.0)]

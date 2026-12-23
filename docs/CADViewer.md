@@ -182,7 +182,7 @@ flowchart TD
 
 单实体转换（`AddEntity` → `AddEntityCore`）：
 
-- 不可见 / 冻结图层实体记 `StyleDegraded` 并跳过。
+- 实体自身不可见（DXF 组码 60=1）时按 DXF 语义直接跳过，不记录诊断；不可见 / 冻结图层保留可见性状态交由渲染层处理。
 - 失败时 **回滚** 本实体写入的顶点、索引、实例、纹理与 mesh，避免脏数据。
 - 支持类型经 `EntityConverterRegistry` 分发到 `Load/Conversion/Converters/*`（曲线、网格、文字、块、无限线等）。
 - 不支持类型 → `UnsupportedEntity`；转换异常 → `ConversionFailed`。

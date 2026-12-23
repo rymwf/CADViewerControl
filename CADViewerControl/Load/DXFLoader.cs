@@ -751,12 +751,10 @@ namespace CadViewer3D.Load
 
             context.CurrentSourceEntity = sourceEntity;
 
+            // DXF group 60 = 1 marks an entity as intentionally invisible; AutoCAD does not display it,
+            // so omitting it is expected behavior rather than a style degradation.
             if (entity.IsInvisible)
-            {
-                AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.StyleDegraded,
-                    "Entity is invisible and was omitted.");
                 return false;
-            }
 
             var vertexCount = scene.Vertices.Count;
             var indexCount = scene.Indices.Count;
