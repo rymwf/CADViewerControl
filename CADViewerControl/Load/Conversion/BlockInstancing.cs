@@ -318,6 +318,7 @@ namespace CadViewer3D.Load
             bakeContext.GlobalLineTypeScale = context.GlobalLineTypeScale;
             bakeContext.AttributeVisibility = context.AttributeVisibility;
             bakeContext.CaptureBlockStyleInheritance = true;
+            bakeContext.MTextLinkedColumns = MTextEntityConverter.BuildLinkedColumnIndex(orderedEntities);
 
             // Share document layers by name; bake scene creates layers on demand via GetLayer.
             for (var entityIndex = 0; entityIndex < orderedEntities.Length; entityIndex++)

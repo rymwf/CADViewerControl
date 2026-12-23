@@ -53,6 +53,7 @@ namespace CadViewer3D.Load
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal ShxShapeCatalog ShapeFiles { get; }
         internal int MaxHatchPatternSegments { get; }
+        internal MTextLinkedColumnIndex MTextLinkedColumns { get; set; } = MTextLinkedColumnIndex.Empty;
         internal bool FillMode { get; set; } = true;
         /// <summary>
         /// Whether WIPEOUT frames are drawn. Mirrors <c>WIPEOUTVARIABLES</c> group 70 /
@@ -90,6 +91,37 @@ namespace CadViewer3D.Load
         internal string? CurrentEntityHandle { get; set; }
         internal int InsertTemplateInstantiations { get; set; }
         internal int InsertExplodeFallbacks { get; set; }
+    }
+
+    internal sealed class MTextLinkedColumnIndex
+    {
+        internal static MTextLinkedColumnIndex Empty { get; } = new(null, null);
+
+        private readonly Dictionary<ulong, string>? mergedValuesByPrimary;
+        private readonly HashSet<ulong>? linkedChildHandles;
+
+        internal MTextLinkedColumnIndex(
+            Dictionary<ulong, string>? mergedValuesByPrimary,
+            HashSet<ulong>? linkedChildHandles)
+        {
+            this.mergedValuesByPrimary = mergedValuesByPrimary;
+            this.linkedChildHandles = linkedChildHandles;
+        }
+
+        internal bool IsLinkedChild(ulong handle) =>
+            linkedChildHandles != null && linkedChildHandles.Contains(handle);
+
+        internal bool TryGetMergedValue(ulong handle, out string mergedValue)
+        {
+            if (mergedValuesByPrimary != null && mergedValuesByPrimary.TryGetValue(handle, out var value))
+            {
+                mergedValue = value;
+                return true;
+            }
+
+            mergedValue = string.Empty;
+            return false;
+        }
     }
 
     internal sealed class BlockTemplate

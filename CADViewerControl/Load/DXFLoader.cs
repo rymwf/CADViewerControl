@@ -175,6 +175,7 @@ namespace CadViewer3D.Load
                 context.DisplayXClipFrames = document.Header.ExternalReferenceClippingBoundaryType != XClipFrameType.None;
                 context.GlobalLineTypeScale = scene.GlobalLineTypeScale;
                 context.AttributeVisibility = document.Header.AttributeVisibility;
+                context.MTextLinkedColumns = MTextEntityConverter.BuildLinkedColumnIndex(modelSpaceEntities);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
                 stageWatch.Restart();
@@ -452,6 +453,7 @@ namespace CadViewer3D.Load
                         excludeAttributeDefinitions: false)
                     .Where(entity => entity is not AttributeEntity and not Seqend and not Viewport)
                     .ToArray();
+                context.MTextLinkedColumns = MTextEntityConverter.BuildLinkedColumnIndex(entities);
 
                 var layoutName = layout.Name;
                 ReportProgress(progress, file, DxfLoadProgressStage.ConvertingEntities, layoutName, 0, entities.Length);

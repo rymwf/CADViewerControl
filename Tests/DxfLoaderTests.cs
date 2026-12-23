@@ -9238,6 +9238,51 @@ public sealed class DxfLoaderTests
                 record.Value == "ACAD_MTEXT_COLUMN_INFO_BEGIN"));
     }
 
+    [SkippableFact]
+    public void LegacyLinkedColumnMTextMergesChildColumnsAndEliminatesUnsupportedPlaceholderEntities()
+    {
+        TestAssets.SkipUnlessAvailable();
+        var examples = TestAssets.ExamplesDxfDirectory!;
+
+        foreach (var fileName in new[] { "mtext_columns_R2000.dxf", "mtext_columns_R2007.dxf", "columns_R2007.dxf" })
+        {
+            var outcome = DXFLoader.Load(Path.Combine(examples, fileName));
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.DoesNotContain(outcome.Result.Issues, issue => issue.Kind == DxfLoadIssueKind.UnsupportedEntity);
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.Message.Contains("embedded column layout was unavailable", StringComparison.OrdinalIgnoreCase));
+
+            if (fileName == "mtext_columns_R2000.dxf")
+            {
+                var primaryStatic = Assert.Single(scene.Entities, entity => entity.Handle == "2D");
+                var staticVertices = scene.Layers.SelectMany(layer => layer.Drawables)
+                    .SelectMany(mesh => mesh.EntityRanges
+                        .Where(range => ReferenceEquals(range.Entity, primaryStatic))
+                        .SelectMany(range => scene.Vertices.Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                            .Take((int)range.VertexCount)
+                            .Select(vertex => vertex.Position)))
+                    .ToArray();
+                Assert.Contains(staticVertices, p => p.X >= 0f && p.X < 20f);
+                Assert.Contains(staticVertices, p => p.X >= 21f && p.X < 41f);
+                Assert.Contains(staticVertices, p => p.X >= 42f && p.X < 62f);
+                Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables)
+                    .SelectMany(mesh => mesh.EntityRanges),
+                    range => range.Entity.Handle is "2E" or "2F" or "31" or "32" or "34" or "35");
+            }
+        }
+
+        var col2007 = DXFLoader.Load(Path.Combine(examples, "columns_R2007.dxf"));
+        var col2018 = DXFLoader.Load(Path.Combine(examples, "columns_R2018.dxf"));
+        using (col2007.Scene)
+        using (col2018.Scene)
+        {
+            Assert.Equal(col2018.Result.Issues.Count, col2007.Result.Issues.Count);
+            Assert.Equal(0, col2007.Result.SkippedEntityCount);
+            Assert.Equal(0, col2018.Result.SkippedEntityCount);
+        }
+    }
+
     [Fact]
     public void MTextStaticAndAutoHeightColumnCountsRoundTripAndRespectLineCapacity()
     {

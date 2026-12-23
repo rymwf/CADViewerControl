@@ -28,6 +28,94 @@ namespace CadViewer3D.Load
             var spacingFactor = lineSpacingFactor > 0 ? lineSpacingFactor : 1.0;
             return textHeight * spacingFactor * MTextDefaultLinePitchScale;
         }
+
+        internal static MTextLinkedColumnIndex BuildLinkedColumnIndex(IEnumerable<Entity?> entities)
+        {
+            Dictionary<ulong, MText>? mtextsByHandle = null;
+            List<(MText Primary, List<ulong> ChildHandles)>? links = null;
+
+            foreach (var entity in entities)
+            {
+                if (entity is not MText mtext || mtext.Handle == 0)
+                    continue;
+
+                var childHandles = TryReadLegacyLinkedColumnHandles(mtext);
+                if (childHandles is { Count: > 0 })
+                {
+                    links ??= [];
+                    links.Add((mtext, childHandles));
+                }
+
+                mtextsByHandle ??= [];
+                mtextsByHandle.TryAdd(mtext.Handle, mtext);
+            }
+
+            if (links == null || mtextsByHandle == null)
+                return MTextLinkedColumnIndex.Empty;
+
+            var mergedByPrimary = new Dictionary<ulong, string>();
+            var claimedChildren = new HashSet<ulong>();
+
+            foreach (var (primary, childHandles) in links)
+            {
+                if (claimedChildren.Contains(primary.Handle))
+                    continue;
+
+                var seenForPrimary = new HashSet<ulong> { primary.Handle };
+                var builder = new StringBuilder(primary.Value ?? string.Empty);
+                var mergedAny = false;
+
+                foreach (var childHandle in childHandles)
+                {
+                    if (childHandle == 0 ||
+                        !seenForPrimary.Add(childHandle) ||
+                        claimedChildren.Contains(childHandle) ||
+                        !mtextsByHandle.TryGetValue(childHandle, out var childMText))
+                    {
+                        continue;
+                    }
+
+                    builder.Append(childMText.Value);
+                    claimedChildren.Add(childHandle);
+                    mergedAny = true;
+                }
+
+                if (mergedAny)
+                    mergedByPrimary[primary.Handle] = builder.ToString();
+            }
+
+            return mergedByPrimary.Count == 0
+                ? MTextLinkedColumnIndex.Empty
+                : new MTextLinkedColumnIndex(mergedByPrimary, claimedChildren);
+        }
+
+        private static List<ulong>? TryReadLegacyLinkedColumnHandles(MText mtext)
+        {
+            if (!mtext.ExtendedData.TryGet("ACAD", out var acadData))
+                return null;
+
+            var inColumns = false;
+            List<ulong>? handles = null;
+            foreach (var record in acadData.Records)
+            {
+                if (record is ExtendedDataString marker)
+                {
+                    if (marker.Value == "ACAD_MTEXT_COLUMNS_BEGIN")
+                        inColumns = true;
+                    else if (marker.Value == "ACAD_MTEXT_COLUMNS_END")
+                        inColumns = false;
+                    continue;
+                }
+
+                if (inColumns && record is ExtendedDataHandle handleRef && handleRef.Value != 0)
+                {
+                    handles ??= [];
+                    handles.Add(handleRef.Value);
+                }
+            }
+
+            return handles;
+        }
         private sealed record MTextColumnLayout(
             int ColumnCount,
             int ColumnType,
@@ -132,8 +220,14 @@ namespace CadViewer3D.Load
         }
         private bool ConvertMText(SceneGraph scene, MText mtext, LoadContext context)
         {
+            if (mtext.Handle != 0 && context.MTextLinkedColumns.IsLinkedChild(mtext.Handle))
+                return true;
+
+            var sourceValue = mtext.Handle != 0 && context.MTextLinkedColumns.TryGetMergedValue(mtext.Handle, out var mergedValue)
+                ? mergedValue
+                : mtext.Value;
             var layer = GeometryWriter.GetLayer(scene, mtext.Layer?.Name);
-            var plainTextSource = StripMTextVerticalAlignment(mtext.Value, out var hasMalformedAlignment);
+            var plainTextSource = StripMTextVerticalAlignment(sourceValue, out var hasMalformedAlignment);
             var unicodeDecodedSource = DecodeMTextUnicodeEscapes(plainTextSource);
             var columnValues = SplitMTextColumns(unicodeDecodedSource, out var hasColumnBreaks);
             var sourceColumnData = mtext.ColumnData;
@@ -180,7 +274,7 @@ namespace CadViewer3D.Load
             }
 
             if (hasMalformedAlignment || (!usedRawTextFallback && plainText.Length > 0 &&
-                HasUnsupportedMTextFormatting(mtext.Value, !isVertical && !usesColumnText)))
+                HasUnsupportedMTextFormatting(sourceValue, !isVertical && !usesColumnText)))
                 GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
             if (plainText.Length == 0)
                 return false;
@@ -204,7 +298,7 @@ namespace CadViewer3D.Load
 
             if (isVertical)
             {
-                if (!usesColumnText && HasRichMTextFormatting(mtext.Value))
+                if (!usesColumnText && HasRichMTextFormatting(sourceValue))
                     GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Inline formatting in vertical MTEXT uses the base text style.");
 
                 // Top-to-bottom MTEXT stacks characters in each paragraph; \P starts a new column.
@@ -232,8 +326,8 @@ namespace CadViewer3D.Load
                     fonts);
             }
 
-            if (!usesColumnText && HasRichMTextFormatting(mtext.Value))
-                return AddRichMText(scene, layer, mtext, fonts);
+            if (!usesColumnText && HasRichMTextFormatting(sourceValue))
+                return AddRichMText(scene, layer, mtext, sourceValue, fonts);
 
             var widthFactor = mtext.Style?.Width ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
@@ -627,10 +721,10 @@ namespace CadViewer3D.Load
             return characters.ToArray();
         }
 
-        private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext, FontCatalog fonts)
+        private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext, string sourceValue, FontCatalog fonts)
         {
             var baseColor = StyleResolver.GetEntityColor(mtext);
-            var paragraphs = ParseMTextInlineContent(mtext.Value, baseColor, fonts.GetFontName(mtext.Style), mtext, fonts);
+            var paragraphs = ParseMTextInlineContent(sourceValue, baseColor, fonts.GetFontName(mtext.Style), mtext, fonts);
             var cjkFontName = fonts.GetCjkFontName(mtext.Style);
             var baseWidthFactor = mtext.Style?.Width ?? 1.0;
             var rectangleWidth = (float)mtext.RectangleWidth;
