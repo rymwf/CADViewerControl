@@ -413,14 +413,6 @@ namespace CadViewer3D.Load
                             DxfLoadIssueKind.StyleDegraded,
                             $"Layout '{layout.Name}' viewport front/back clipping planes are not applied."));
                     }
-                    if (modelScene.HasInfiniteLines)
-                    {
-                        issues.Add(new DxfLoadIssue(
-                            "VIEWPORT",
-                            GeometryWriter.HandleOf(viewport),
-                            DxfLoadIssueKind.StyleDegraded,
-                            $"Layout '{layout.Name}' viewport does not recompute shared model-space RAY/XLINE geometry per viewport."));
-                    }
                 }
 
                 var paperScene = CreateLayoutScene(document, modelScene);

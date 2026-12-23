@@ -1451,6 +1451,41 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void LayoutViewportWithInfiniteLinesDoesNotReportRecomputeDegradation()
+    {
+        var path = Save(document =>
+        {
+            document.Entities.Add(new Ray(new XYZ(0, 0, 0), XYZ.AxisX));
+            document.Entities.Add(new XLine(new XYZ(0, 0, 0), XYZ.AxisY));
+            document.PaperSpace.Entities.Add(new Line(new XYZ(10, 10, 0), new XYZ(20, 10, 0)));
+            document.PaperSpace.Layout.AddViewport(new Viewport
+            {
+                Center = new XYZ(50, 40, 0),
+                Width = 80,
+                Height = 60,
+                ViewHeight = 120,
+                ViewTarget = XYZ.Zero,
+                ViewDirection = XYZ.AxisZ
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            Assert.NotNull(outcome.Scene);
+            Assert.DoesNotContain(outcome.Result.Issues, issue =>
+                issue.EntityType == "VIEWPORT" &&
+                issue.Message.Contains("RAY", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void NonRectangularViewportClippingProducesADegradationIssue()
     {
         var path = Save(document =>
