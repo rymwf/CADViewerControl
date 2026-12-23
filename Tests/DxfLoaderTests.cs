@@ -6659,10 +6659,8 @@ public sealed class DxfLoaderTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
-            Assert.Equal(2, outcome.Result.Issues.Count);
-            Assert.All(outcome.Result.Issues, issue =>
-                Assert.Equal("MTEXT", issue.EntityType, ignoreCase: true));
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
             Assert.DoesNotContain(outcome.Result.Issues, issue =>
                 issue.EntityType.Equals("WIPEOUT", StringComparison.OrdinalIgnoreCase));
             Assert.Contains(outcome.Scene!.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.RenderState.IsWipeout);
@@ -9284,6 +9282,75 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void MTextRichInlineFormattingWorksInsideMultiColumnLayout()
+    {
+        var path = Save(document =>
+        {
+            document.Header.Version = ACadVersion.AC1032;
+            var style = new DxfTestTextStyle("ArialStyle", "arial.ttf");
+            var mtext = new ACadSharp.Entities.MText(@"{\C1;\LFirst col\l}\N{\C5;Second col}")
+            {
+                Style = style,
+                InsertPoint = new XYZ(0, 30, 0),
+                Height = 2.5,
+                RectangleWidth = 45,
+                RectangleHeight = 30,
+                AttachmentPoint = ACadSharp.Entities.AttachmentPointType.TopLeft
+            };
+            mtext.ColumnData.ColumnType = ACadSharp.Entities.ColumnType.StaticColumns;
+            mtext.ColumnData.ColumnCount = 2;
+            mtext.ColumnData.Width = 20;
+            mtext.ColumnData.Gutter = 5;
+            document.Entities.Add(mtext);
+        });
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+
+            uint PackAci(short index)
+            {
+                var c = AciColor.FromCadIndex(index).ToColor();
+                return 0xFF000000u | ((uint)c.B << 16) | ((uint)c.G << 8) | c.R;
+            }
+            var red = PackAci(1);
+            var blue = PackAci(5);
+
+            var redTriangles = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
+                               scene.InstanceAttributes[(int)mesh.firstInstance].Color == red)
+                .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(v => v.Position)
+                .ToArray();
+            var blueTriangles = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
+                               scene.InstanceAttributes[(int)mesh.firstInstance].Color == blue)
+                .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(v => v.Position)
+                .ToArray();
+            var redUnderline = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines &&
+                               scene.InstanceAttributes[(int)mesh.firstInstance].Color == red)
+                .SelectMany(mesh => scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount))
+                .Select(v => v.Position)
+                .ToArray();
+
+            Assert.NotEmpty(redTriangles);
+            Assert.All(redTriangles, p => Assert.True(p.X < 20f));
+            Assert.Equal(2, redUnderline.Length);
+            Assert.All(redUnderline, p => Assert.True(p.X < 20f));
+            Assert.NotEmpty(blueTriangles);
+            Assert.All(blueTriangles, p => Assert.True(p.X >= 25f));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void MTextStaticAndAutoHeightColumnCountsRoundTripAndRespectLineCapacity()
     {
         var path = Save(document =>
@@ -9925,7 +9992,7 @@ public sealed class DxfLoaderTests
         var outcome = DXFLoader.Load(path);
         try
         {
-            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.NotNull(outcome.Scene);
             Assert.False(outcome.Scene!.DisplayLineWeight);
             Assert.All(outcome.Layouts!, layout =>

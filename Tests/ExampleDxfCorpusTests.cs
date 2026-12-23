@@ -42,8 +42,8 @@ public sealed class ExampleDxfCorpusTests
             ["circle_radius_le_0.dxf"] = new(DxfLoadStatus.PartialSuccess, 0, 2, 2),
             ["clockwise_arcs_hatch.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["colors.dxf"] = new(DxfLoadStatus.Success, 28, 0, 0),
-            ["columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 69, 0, 4),
-            ["columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 52, 0, 4),
+            ["columns_R2007.dxf"] = new(DxfLoadStatus.Success, 69, 0, 0),
+            ["columns_R2018.dxf"] = new(DxfLoadStatus.Success, 52, 0, 0),
             ["dimension_in_block.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["dimension_in_nested_blocks.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["hatches_1.dxf"] = new(DxfLoadStatus.Success, 32, 0, 0),
@@ -58,9 +58,9 @@ public sealed class ExampleDxfCorpusTests
             ["Minimal_DXF_AC1006.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "older than AutoCAD 2000"),
             ["Minimal_DXF_AC1009.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "$ACADVER"),
             ["Minimal_DXF_AC1021.dxf"] = new(DxfLoadStatus.Success, 0, 0, 0),
-            ["mtext_columns_R2000.dxf"] = new(DxfLoadStatus.PartialSuccess, 9, 0, 1),
-            ["mtext_columns_R2007.dxf"] = new(DxfLoadStatus.PartialSuccess, 9, 0, 1),
-            ["mtext_columns_R2018.dxf"] = new(DxfLoadStatus.PartialSuccess, 3, 0, 1),
+            ["mtext_columns_R2000.dxf"] = new(DxfLoadStatus.Success, 9, 0, 0),
+            ["mtext_columns_R2007.dxf"] = new(DxfLoadStatus.Success, 9, 0, 0),
+            ["mtext_columns_R2018.dxf"] = new(DxfLoadStatus.Success, 3, 0, 0),
             ["mtext_complex_inline_codes.dxf"] = new(DxfLoadStatus.Success, 12, 0, 0),
             ["multi_insert_with_attribs.dxf"] = new(DxfLoadStatus.Success, 1, 0, 0),
             ["text.dxf"] = new(DxfLoadStatus.PartialSuccess, 222, 0, 1),
@@ -79,7 +79,7 @@ public sealed class ExampleDxfCorpusTests
             ["viewport_frozen_layers.dxf"] = new(DxfLoadStatus.Success, 4, 0, 0),
             ["visibility.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
             ["VP4.dxf"] = new(DxfLoadStatus.Success, 6, 0, 0),
-            ["wipeout_door.dxf"] = new(DxfLoadStatus.PartialSuccess, 149, 0, 2),
+            ["wipeout_door.dxf"] = new(DxfLoadStatus.Success, 149, 0, 0),
             ["wipeout_random.dxf"] = new(DxfLoadStatus.Success, 31, 0, 0),
             ["xclip.dxf"] = new(DxfLoadStatus.Success, 18, 0, 0)
         };
@@ -1904,9 +1904,7 @@ public sealed class ExampleDxfCorpusTests
         try
         {
             Assert.NotNull(outcome.Scene);
-            Assert.Contains(
-                outcome.Result.Issues,
-                issue => issue.EntityHandle == "150" && issue.Kind == DxfLoadIssueKind.StyleDegraded);
+            Assert.Empty(outcome.Result.Issues);
 
             var lineMeshes = GetEntityTextMeshVertices(outcome.Scene!, "150");
             Assert.Equal(4, lineMeshes.Length);

@@ -264,17 +264,14 @@ namespace CadViewer3D.Load
                 plainText = TextEncoding.DecodeCaretEncoding(plainText);
             plainText = TextEncoding.RemoveNonPrintableCharacters(plainText, preserveLineBreaks: true);
 
-            if (hasColumnBreaks && plainText.Length > 0)
+            if (hasColumnBreaks && !hasUsableColumnLayout && plainText.Length > 0)
             {
-                var message = hasColumnLayout
-                    ? "MTEXT column positions use the DXF column layout; column wrapping and automatic height flow are approximated."
-                    : "MTEXT column breaks were preserved as line breaks because the embedded column layout was unavailable.";
                 GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded,
-                    message);
+                    "MTEXT column breaks were preserved as line breaks because the embedded column layout was unavailable.");
             }
 
             if (hasMalformedAlignment || (!usedRawTextFallback && plainText.Length > 0 &&
-                HasUnsupportedMTextFormatting(sourceValue, !isVertical && !usesColumnText)))
+                HasUnsupportedMTextFormatting(sourceValue, !isVertical)))
                 GeometryWriter.AddIssue(context, mtext, mtext, DxfLoadIssueKind.StyleDegraded, "Some MTEXT inline formatting is approximated by the viewer.");
             if (plainText.Length == 0)
                 return false;
@@ -326,8 +323,8 @@ namespace CadViewer3D.Load
                     fonts);
             }
 
-            if (!usesColumnText && HasRichMTextFormatting(sourceValue))
-                return AddRichMText(scene, layer, mtext, sourceValue, fonts);
+            if (HasRichMTextFormatting(sourceValue))
+                return AddRichMText(scene, layer, mtext, sourceValue, hasUsableColumnLayout ? columnLayout : null, fonts);
 
             var widthFactor = mtext.Style?.Width ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
@@ -721,64 +718,96 @@ namespace CadViewer3D.Load
             return characters.ToArray();
         }
 
-        private static bool AddRichMText(SceneGraph scene, ViewerLayer layer, MText mtext, string sourceValue, FontCatalog fonts)
+        private static bool AddRichMText(
+            SceneGraph scene,
+            ViewerLayer layer,
+            MText mtext,
+            string sourceValue,
+            MTextColumnLayout? columnLayout,
+            FontCatalog fonts)
         {
             var baseColor = StyleResolver.GetEntityColor(mtext);
-            var paragraphs = ParseMTextInlineContent(sourceValue, baseColor, fonts.GetFontName(mtext.Style), mtext, fonts);
+            var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > 1e-8 };
+            var sourceColumns = ParseMTextInlineContent(
+                sourceValue,
+                baseColor,
+                fonts.GetFontName(mtext.Style),
+                mtext,
+                fonts,
+                splitColumnsOnBreak: hasUsableColumnLayout);
             var cjkFontName = fonts.GetCjkFontName(mtext.Style);
             var baseWidthFactor = mtext.Style?.Width ?? 1.0;
-            var rectangleWidth = (float)mtext.RectangleWidth;
-            var linesByParagraph = paragraphs
-                .Select(paragraph => WrapMTextParagraph(paragraph, rectangleWidth, mtext.Height, baseWidthFactor, cjkFontName, fonts))
-                .ToList();
-            var lines = linesByParagraph.SelectMany(paragraphLines => paragraphLines).ToList();
-            for (var paragraphIndex = 0; paragraphIndex < linesByParagraph.Count; paragraphIndex++)
+            var alignmentWidth = hasUsableColumnLayout ? columnLayout!.ColumnWidth : mtext.RectangleWidth;
+            var wrapWidth = (float)alignmentWidth;
+            var wrappedSourceColumns = new List<List<MTextLayoutLine>>(sourceColumns.Count);
+            foreach (var sourceColumn in sourceColumns)
             {
-                if (linesByParagraph[paragraphIndex].Count > 0)
-                    linesByParagraph[paragraphIndex][^1].LastInParagraph = true;
+                var columnLines = new List<MTextLayoutLine>();
+                foreach (var paragraph in sourceColumn)
+                {
+                    var paragraphLines = WrapMTextParagraph(paragraph, wrapWidth, mtext.Height, baseWidthFactor, cjkFontName, fonts);
+                    if (paragraphLines.Count > 0)
+                        paragraphLines[^1].LastInParagraph = true;
+                    columnLines.AddRange(paragraphLines);
+                }
+                wrappedSourceColumns.Add(columnLines);
             }
 
-            if (lines.Count == 0)
-                return false;
-
             var defaultLinePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacing);
-            var lineMetrics = lines.Select(line => MeasureMTextLineMetrics(line, mtext.Height, cjkFontName, fonts)).ToArray();
-            var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
-                .Select(index => Math.Max(defaultLinePitch, Math.Max(lineMetrics[index].Height, lineMetrics[index + 1].Height)))
-                .ToArray();
-            var totalPitch = linePitch.Sum();
+            var columnsToRender = hasUsableColumnLayout
+                ? DistributeRichMTextColumnLines(wrappedSourceColumns, columnLayout!, mtext.Height, defaultLinePitch, cjkFontName, fonts)
+                : [wrappedSourceColumns.SelectMany(column => column).ToList()];
             var anchor = mtext.AttachmentPoint.ToString();
-            var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineMetrics[0].Top
-                : anchor.StartsWith("Middle", StringComparison.Ordinal)
-                    ? -(lineMetrics[0].Top + lineMetrics[^1].Bottom - totalPitch) / 2.0
-                    : totalPitch - lineMetrics[^1].Bottom;
-            var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -mtext.RectangleWidth / 2.0
-                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -mtext.RectangleWidth
+            var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -alignmentWidth / 2.0
+                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -alignmentWidth
                 : 0.0;
+            var columnPitch = hasUsableColumnLayout ? columnLayout!.ColumnWidth + columnLayout.GutterWidth : 0.0;
             var orientation = GetMTextPlanarOrientation(mtext);
             var loaded = false;
 
-            for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+            for (var columnIndex = 0; columnIndex < columnsToRender.Count; columnIndex++)
             {
-                var line = lines[lineIndex];
-                var lineWidth = MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName, fonts);
-                var leftIndent = line.LeftIndent * mtext.Height;
-                var rightIndent = line.RightIndent * mtext.Height;
-                var firstIndent = line.FirstInParagraph ? line.FirstLineIndent * mtext.Height : 0.0;
-                var availableWidth = Math.Max(0, mtext.RectangleWidth - leftIndent - rightIndent);
-                var paragraphOffset = line.Alignment switch
-                {
-                    MTextParagraphAlignment.Center => leftIndent + (availableWidth - lineWidth) / 2.0 + firstIndent,
-                    MTextParagraphAlignment.Right => mtext.RectangleWidth - rightIndent - lineWidth,
-                    _ => leftIndent + firstIndent
-                };
-                var spaces = line.Runs.Sum(run => run.Text.Count(character => character == ' '));
-                var justificationGap = line.Alignment == MTextParagraphAlignment.Justified && !line.LastInParagraph && spaces > 0
-                    ? Math.Max(0, availableWidth - lineWidth) / spaces
+                var lines = columnsToRender[columnIndex];
+                if (lines.Count == 0)
+                    continue;
+
+                var layoutColumn = hasUsableColumnLayout
+                    ? Math.Min(columnIndex, columnLayout!.ColumnCount - 1)
                     : 0;
-                var localY = verticalOffset - linePitch.Take(lineIndex).Sum();
-                var localX = horizontalAnchorOffset + paragraphOffset;
-                var cursorX = 0.0;
+                if (hasUsableColumnLayout && columnLayout!.ReversedColumnFlow)
+                    layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
+
+                var lineMetrics = lines.Select(line => MeasureMTextLineMetrics(line, mtext.Height, cjkFontName, fonts)).ToArray();
+                var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
+                    .Select(index => Math.Max(defaultLinePitch, Math.Max(lineMetrics[index].Height, lineMetrics[index + 1].Height)))
+                    .ToArray();
+                var totalPitch = linePitch.Sum();
+                var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineMetrics[0].Top
+                    : anchor.StartsWith("Middle", StringComparison.Ordinal)
+                        ? -(lineMetrics[0].Top + lineMetrics[^1].Bottom - totalPitch) / 2.0
+                        : totalPitch - lineMetrics[^1].Bottom;
+
+                for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
+                {
+                    var line = lines[lineIndex];
+                    var lineWidth = MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName, fonts);
+                    var leftIndent = line.LeftIndent * mtext.Height;
+                    var rightIndent = line.RightIndent * mtext.Height;
+                    var firstIndent = line.FirstInParagraph ? line.FirstLineIndent * mtext.Height : 0.0;
+                    var availableWidth = Math.Max(0, alignmentWidth - leftIndent - rightIndent);
+                    var paragraphOffset = line.Alignment switch
+                    {
+                        MTextParagraphAlignment.Center => leftIndent + (availableWidth - lineWidth) / 2.0 + firstIndent,
+                        MTextParagraphAlignment.Right => alignmentWidth - rightIndent - lineWidth,
+                        _ => leftIndent + firstIndent
+                    };
+                    var spaces = line.Runs.Sum(run => run.Text.Count(character => character == ' '));
+                    var justificationGap = line.Alignment == MTextParagraphAlignment.Justified && !line.LastInParagraph && spaces > 0
+                        ? Math.Max(0, availableWidth - lineWidth) / spaces
+                        : 0;
+                    var localY = verticalOffset - linePitch.Take(lineIndex).Sum();
+                    var localX = horizontalAnchorOffset + paragraphOffset + layoutColumn * columnPitch;
+                    var cursorX = 0.0;
 
                 var runOffsets = lineMetrics[lineIndex].RunVerticalOffsets;
                 for (var runIndex = 0; runIndex < line.Runs.Count; runIndex++)
@@ -874,9 +903,71 @@ namespace CadViewer3D.Load
                         }
                     }
                 }
+                }
             }
 
             return loaded;
+        }
+
+        private static List<List<MTextLayoutLine>> DistributeRichMTextColumnLines(
+            IReadOnlyList<List<MTextLayoutLine>> sourceColumns,
+            MTextColumnLayout layout,
+            double textHeight,
+            double defaultLinePitch,
+            string cjkFontName,
+            FontCatalog fonts)
+        {
+            var columns = Enumerable.Range(0, layout.ColumnCount)
+                .Select(_ => new List<MTextLayoutLine>())
+                .ToList();
+            var columnIndex = 0;
+            var currentSpan = 0.0;
+            var previousHeight = 0.0;
+
+            double GetColumnHeight(int index) =>
+                layout.ColumnType == 2 && !layout.AutomaticHeight &&
+                index < layout.ColumnHeights.Count && layout.ColumnHeights[index] > 0
+                    ? layout.ColumnHeights[index]
+                    : layout.DefinedHeight;
+
+            for (var sourceColumnIndex = 0; sourceColumnIndex < sourceColumns.Count; sourceColumnIndex++)
+            {
+                foreach (var line in sourceColumns[sourceColumnIndex])
+                {
+                    var metrics = MeasureMTextLineMetrics(line, textHeight, cjkFontName, fonts);
+                    var effectiveLineHeight = Math.Max(textHeight > 0 ? textHeight : 0.0, metrics.Height);
+                    var columnHeight = GetColumnHeight(columnIndex);
+                    if (columnIndex < layout.ColumnCount - 1 &&
+                        columnHeight > 0 &&
+                        columns[columnIndex].Count > 0)
+                    {
+                        var step = Math.Max(defaultLinePitch, Math.Max(previousHeight, metrics.Height));
+                        if (currentSpan + step > columnHeight + 1e-8)
+                        {
+                            columnIndex++;
+                            currentSpan = 0.0;
+                            previousHeight = 0.0;
+                        }
+                    }
+
+                    if (columns[columnIndex].Count == 0)
+                        currentSpan = effectiveLineHeight;
+                    else
+                        currentSpan += Math.Max(defaultLinePitch, Math.Max(previousHeight, metrics.Height));
+
+                    columns[columnIndex].Add(line);
+                    previousHeight = metrics.Height;
+                }
+
+                if (sourceColumnIndex + 1 < sourceColumns.Count && columnIndex < layout.ColumnCount - 1)
+                {
+                    columnIndex++;
+                    currentSpan = 0.0;
+                    previousHeight = 0.0;
+                }
+            }
+
+            return columns;
         }
 
         private static MTextLineMetrics MeasureMTextLineMetrics(MTextLayoutLine line, double textHeight, string cjkFontName, FontCatalog fonts)
@@ -1284,23 +1375,31 @@ namespace CadViewer3D.Load
             return MeasureMTextRunWidth(run, textHeight, baseWidthFactor, cjkFontName, fonts);
         }
 
-        private static List<MTextInlineParagraph> ParseMTextInlineContent(
+        private static List<List<MTextInlineParagraph>> ParseMTextInlineContent(
             string value,
             uint defaultColor,
             string defaultFontName,
             MText mtext,
-            FontCatalog fonts)
+            FontCatalog fonts,
+            bool splitColumnsOnBreak)
         {
             var style = new MTextInlineStyle(defaultColor, defaultFontName, 1, 1,
                 MTextInlineVerticalAlignment.Baseline, MTextParagraphAlignment.Left, 0, 0, 0,
                 System.Drawing.FontStyle.Regular, 0, 1, false, false, false, []);
             var stack = new Stack<MTextInlineStyle>();
             var paragraphs = new List<MTextInlineParagraph> { new(style) };
+            var sourceColumns = new List<List<MTextInlineParagraph>> { paragraphs };
             var index = 0;
 
             void BeginParagraph()
             {
                 paragraphs.Add(new MTextInlineParagraph(style));
+            }
+
+            void BeginColumn()
+            {
+                paragraphs = [new MTextInlineParagraph(style)];
+                sourceColumns.Add(paragraphs);
             }
 
             void SyncParagraphStyle(MTextInlineParagraph paragraph)
@@ -1396,8 +1495,13 @@ namespace CadViewer3D.Load
                         Append("\u00A0");
                         break;
                     case 'P':
-                    case 'N':
                         BeginParagraph();
+                        break;
+                    case 'N':
+                        if (splitColumnsOnBreak)
+                            BeginColumn();
+                        else
+                            BeginParagraph();
                         break;
                     case 'C':
                     case 'c':
@@ -1508,7 +1612,7 @@ namespace CadViewer3D.Load
                 }
             }
 
-            return paragraphs;
+            return sourceColumns;
         }
 
         private static bool HasRichMTextFormatting(string value)
