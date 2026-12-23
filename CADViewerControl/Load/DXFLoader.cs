@@ -385,7 +385,8 @@ namespace CadViewer3D.Load
                         isPerspective,
                         isClipped,
                         viewport.RenderMode,
-                        new HashSet<string>(viewport.FrozenLayers.Select(layer => layer.Name), StringComparer.OrdinalIgnoreCase)));
+                        new HashSet<string>(viewport.FrozenLayers.Select(layer => layer.Name), StringComparer.OrdinalIgnoreCase),
+                        ReadGridSettings(viewport)));
 
                     if (isClipped)
                     {
@@ -556,6 +557,7 @@ namespace CadViewer3D.Load
                     borderScene,
                     paperBounds,
                     paperSheet,
+                    ReadGridSettings(layout.PaperViewport),
                     viewportData.AsReadOnly()));
                 pendingPaperScene = null;
                 pendingPaperSheetScene = null;
@@ -599,6 +601,23 @@ namespace CadViewer3D.Load
                 });
             }
             return scene;
+        }
+
+        private static DxfGridSettings ReadGridSettings(Viewport? viewport)
+        {
+            if (viewport == null)
+                return default;
+
+            var status = viewport.Status;
+            var spacing = viewport.GridSpacing;
+            return new DxfGridSettings(
+                status.HasFlag(ViewportStatusFlags.GridMode),
+                double.IsFinite(spacing.X) ? (float)spacing.X : 0f,
+                double.IsFinite(spacing.Y) ? (float)spacing.Y : 0f,
+                viewport.MajorGridLineFrequency > 0 ? viewport.MajorGridLineFrequency : 5,
+                status.HasFlag(ViewportStatusFlags.AdaptiveGridDisplay),
+                status.HasFlag(ViewportStatusFlags.DisplayGridBeyondDrawingLimits),
+                status.HasFlag(ViewportStatusFlags.SubdivisionGridBelowSpacing));
         }
 
         private static AABB CreatePaperSheet(Layout layout)

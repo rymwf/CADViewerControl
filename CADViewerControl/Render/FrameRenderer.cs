@@ -28,7 +28,8 @@ namespace CadViewer3D.Render
             Rectangle? targetViewport = null,
             Rectangle? scissorRectangle = null,
             bool clear = true,
-            bool updateInfiniteLines = true)
+            bool updateInfiniteLines = true,
+            GridScale? gridScale = null)
         {
             if (targetViewport is Rectangle viewport)
             {
@@ -81,7 +82,7 @@ namespace CadViewer3D.Render
                 GL.DepthMask(false);
                 var grid = renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>();
                 grid.Bind(descriptor);
-                grid.ApplyGridStyle(GridScale.ForCamera(camera), GridPalette.ForBackground(backgroundColor));
+                grid.ApplyGridStyle(gridScale ?? GridScale.ForCamera(camera), GridPalette.ForBackground(backgroundColor));
                 GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
                 GL.DepthMask(true);
             }

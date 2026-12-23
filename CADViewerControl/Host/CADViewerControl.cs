@@ -1108,11 +1108,12 @@ namespace CadViewer3D
                         enteredViewportCamera,
                         testRenderScene,
                         VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(enteredViewport.Data.RenderMode)),
-                        showGrid: false,
-                        backgroundColor: ViewportBackgroundColor,
+                        showGrid: enteredViewport.Data.Grid.Enabled,
+                        backgroundColor: Colors.White,
                         selectionScene: selectionRenderScene,
                         dpiScaleX: (float)dpiScale.DpiScaleX,
-                        dpiScaleY: (float)dpiScale.DpiScaleY);
+                        dpiScaleY: (float)dpiScale.DpiScaleY,
+                        gridScale: GridScaleFor(enteredViewportCamera, enteredViewport.Data.Grid));
                 }
                 finally
                 {
@@ -1680,6 +1681,8 @@ namespace CadViewer3D
             int? selectedEntityId = null,
             RenderScene? selectionScene = null)
         {
+            var paperGrid = layout.Data.PaperGrid;
+            var paperGridScale = GridScaleFor(layout.PaperCamera, paperGrid);
             if (layout.PaperSheetRenderScene != null)
             {
                 FrameRenderer.Render(
@@ -1694,9 +1697,10 @@ namespace CadViewer3D
                     layout.PaperCamera,
                     layout.PaperRenderScene,
                     VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
-                    showGrid: false,
+                    showGrid: paperGrid.Enabled,
                     backgroundColor: Colors.White,
-                    clear: false);
+                    clear: false,
+                    gridScale: paperGridScale);
             }
             else
             {
@@ -1705,8 +1709,9 @@ namespace CadViewer3D
                     layout.PaperCamera,
                     layout.PaperRenderScene,
                     VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
-                    showGrid: false,
-                    backgroundColor: Colors.White);
+                    showGrid: paperGrid.Enabled,
+                    backgroundColor: Colors.White,
+                    gridScale: paperGridScale);
             }
 
             foreach (var viewport in layout.Viewports)
@@ -1733,7 +1738,7 @@ namespace CadViewer3D
                         camera,
                         modelScene,
                         VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data.RenderMode)),
-                        showGrid: false,
+                        showGrid: viewport.Data.Grid.Enabled,
                         backgroundColor: Colors.White,
                         selectionScene: selectedEntityId is int entityId && IsEntityVisible(modelScene.Data, entityId)
                             ? selectionScene
@@ -1742,7 +1747,8 @@ namespace CadViewer3D
                         dpiScaleY: (float)dpiScale.DpiScaleY,
                         targetViewport: rectangle,
                         scissorRectangle: scissor,
-                        updateInfiniteLines: false);
+                        updateInfiniteLines: false,
+                        gridScale: GridScaleFor(camera, viewport.Data.Grid));
                 }
                 finally
                 {
@@ -1762,6 +1768,9 @@ namespace CadViewer3D
                 backgroundColor: Colors.White,
                 clear: false);
         }
+
+        private static GridScale GridScaleFor(CameraType camera, DxfGridSettings grid) =>
+            GridScale.ForCamera(camera, grid.SpacingX, grid.SpacingY, grid.MajorFrequency, grid.Adaptive);
 
         private void SyncLayoutLayerVisibility()
         {

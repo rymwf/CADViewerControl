@@ -4,6 +4,15 @@ using CadViewer3D.Scene;
 
 namespace CadViewer3D.Load
 {
+    internal readonly record struct DxfGridSettings(
+        bool Enabled,
+        float SpacingX,
+        float SpacingY,
+        int MajorFrequency,
+        bool Adaptive,
+        bool DisplayBeyondLimits,
+        bool Subdivide);
+
     internal sealed record DxfActiveViewportData(
         float ViewCenterX,
         float ViewCenterY,
@@ -39,7 +48,8 @@ namespace CadViewer3D.Load
         bool IsPerspective,
         bool IsClipped,
         ACadSharp.RenderMode RenderMode,
-        IReadOnlySet<string> FrozenLayers);
+        IReadOnlySet<string> FrozenLayers,
+        DxfGridSettings Grid = default);
 
     internal sealed record DxfLayoutSceneData(
         string Name,
@@ -49,5 +59,6 @@ namespace CadViewer3D.Load
         CadViewer3D.Scene.Scene ViewportBorderScene,
         AABB PaperBounds,
         AABB PaperSheet,
+        DxfGridSettings PaperGrid,
         IReadOnlyList<DxfViewportData> Viewports);
 }

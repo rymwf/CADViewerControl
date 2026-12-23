@@ -15,12 +15,30 @@ internal readonly record struct GridScale(float MinorStep, float MajorStep)
     public const float MajorSubdivisions = 5f;
     private const float TargetMinorPixels = 12f;
 
-    public static GridScale ForCamera(CameraType camera)
+    public static GridScale ForCamera(CameraType camera) =>
+        ForCamera(camera, 0f, 0f, (int)MajorSubdivisions, adaptive: true);
+
+    public static GridScale ForCamera(
+        CameraType camera,
+        float spacingX,
+        float spacingY,
+        int majorFrequency,
+        bool adaptive)
     {
+        var major = Math.Max(majorFrequency, 1);
+        var spacing = spacingX > 0f && float.IsFinite(spacingX)
+            ? spacingX
+            : spacingY > 0f && float.IsFinite(spacingY)
+                ? spacingY
+                : 0f;
+        if (!adaptive && spacing > 0f)
+            return new GridScale(spacing, spacing * major);
+
         var worldUnitsPerPixel = camera.IsOrtho
             ? camera.OrthoScale
             : PerspectiveWorldUnitsPerPixel(camera);
-        return FromWorldUnitsPerPixel(worldUnitsPerPixel);
+        var scale = FromWorldUnitsPerPixel(worldUnitsPerPixel);
+        return new GridScale(scale.MinorStep, scale.MinorStep * major);
     }
 
     public static GridScale FromWorldUnitsPerPixel(float worldUnitsPerPixel)

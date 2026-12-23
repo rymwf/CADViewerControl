@@ -57,6 +57,16 @@ public sealed class GridScaleTests
     }
 
     [Fact]
+    public void FixedGridSpacingUsesViewportGridUnits()
+    {
+        var camera = new Camera { IsOrtho = true, OrthoScale = 1f };
+        var scale = GridScale.ForCamera(camera, 10f, 10f, 5, adaptive: false);
+
+        Assert.Equal(10f, scale.MinorStep);
+        Assert.Equal(50f, scale.MajorStep);
+    }
+
+    [Fact]
     public void PerspectiveGridSpacingTracksDistanceToTheWcsPlane()
     {
         var camera = new Camera { Height = 400, IsOrtho = false, Fovy = 60f };

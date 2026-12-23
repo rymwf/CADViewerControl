@@ -39,7 +39,8 @@ namespace CadViewer3D.Camera
                 IsPerspective: viewport.IsPerspective,
                 IsClipped: false,
                 RenderMode: viewport.RenderMode,
-                FrozenLayers: EmptyFrozenLayers);
+                FrozenLayers: EmptyFrozenLayers,
+                Grid: default);
             Configure(camera, adapted, safeWidth, safeHeight);
             return CameraFitter.ConfigureClipPlanesForBounds(camera, sceneBounds);
         }

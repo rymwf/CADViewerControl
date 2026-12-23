@@ -398,6 +398,144 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
+    public void PaperGridRendersWhenPaperViewportGridFlagIsOn()
+    {
+        const int width = 120;
+        const int height = 80;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.PaperSpace.Layout.PaperWidth = 100;
+        document.PaperSpace.Layout.PaperHeight = 60;
+        document.PaperSpace.Layout.PaperRotation = ACadSharp.Objects.PlotRotation.NoRotation;
+        document.PaperSpace.Entities.Add(new Line(new XYZ(10, 10, 0), new XYZ(20, 10, 0)));
+        var paperViewport = document.PaperSpace.Layout.PaperViewport ??
+                            new Viewport { Center = new XYZ(50, 30, 0), Width = 100, Height = 60 };
+        paperViewport.Status = ViewportStatusFlags.GridMode | ViewportStatusFlags.AdaptiveGridDisplay;
+        paperViewport.GridSpacing = new XY(10, 10);
+        if (document.PaperSpace.Layout.PaperViewport == null)
+            document.PaperSpace.Layout.AddViewport(paperViewport);
+
+        var path = Path.Combine(Path.GetTempPath(), $"paper-grid-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                var layout = Assert.Single(layouts);
+                Assert.True(layout.Data.PaperGrid.Enabled);
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+                GL.DepthFunc(DepthFunction.Lequal);
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+
+                var gridPainted = false;
+                for (var y = 25; y <= 60 && !gridPainted; y++)
+                for (var x = 30; x <= 100; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    if (pixel[0] != 255 || pixel[1] != 255 || pixel[2] != 255)
+                    {
+                        gridPainted = true;
+                        break;
+                    }
+                }
+                Assert.True(gridPainted, "Enabled paper space grid must render on the white sheet.");
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ViewportGridRendersInsideViewportWithoutPaperGrid()
+    {
+        const int width = 120;
+        const int height = 80;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.PaperSpace.Layout.PaperWidth = 100;
+        document.PaperSpace.Layout.PaperHeight = 60;
+        document.PaperSpace.Layout.PaperRotation = ACadSharp.Objects.PlotRotation.NoRotation;
+        document.PaperSpace.Entities.Add(new Line(new XYZ(10, 10, 0), new XYZ(20, 10, 0)));
+        var viewport = new Viewport
+        {
+            Center = new XYZ(50, 30, 0),
+            Width = 80,
+            Height = 50,
+            ViewHeight = 50,
+            ViewDirection = XYZ.AxisZ,
+            GridSpacing = new XY(10, 10),
+            MajorGridLineFrequency = 5,
+            Status = ViewportStatusFlags.GridMode | ViewportStatusFlags.AdaptiveGridDisplay |
+                     ViewportStatusFlags.DisplayGridBeyondDrawingLimits,
+        };
+        document.PaperSpace.Layout.AddViewport(viewport);
+
+        var path = Path.Combine(Path.GetTempPath(), $"viewport-grid-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                var layout = Assert.Single(layouts);
+                Assert.False(layout.Data.PaperGrid.Enabled);
+                var loadedViewport = Assert.Single(layout.Viewports);
+                Assert.True(loadedViewport.Data.Grid.Enabled);
+
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+                GL.DepthFunc(DepthFunction.Lequal);
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+
+                AssertPixel(ReadPixel(14, 40), 255, 255, 255,
+                    "Paper space grid must stay off when the paper viewport grid flag is off.");
+                var gridPainted = false;
+                for (var y = 20; y <= 60 && !gridPainted; y++)
+                for (var x = 25; x <= 95; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    if (pixel[0] != 255 || pixel[1] != 255 || pixel[2] != 255)
+                    {
+                        gridPainted = true;
+                        break;
+                    }
+                }
+                Assert.True(gridPainted, "Enabled viewport grid must render inside the viewport.");
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void PaperLayoutClipsTwoViewportsAndKeepsFrozenLayersLocal()
     {
         const int width = 128;

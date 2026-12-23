@@ -5081,6 +5081,13 @@ public sealed class DxfLoaderTests
             Assert.Equal(297f, layout.PaperSheet.Max.X, 3);
             Assert.Equal(210f, layout.PaperSheet.Max.Y, 3);
             Assert.NotNull(layout.PaperSheetScene);
+            Assert.False(layout.PaperGrid.Enabled);
+            var viewport = Assert.Single(layout.Viewports);
+            Assert.True(viewport.Grid.Enabled);
+            Assert.Equal(10f, viewport.Grid.SpacingX, 3);
+            Assert.Equal(10f, viewport.Grid.SpacingY, 3);
+            Assert.Equal(5, viewport.Grid.MajorFrequency);
+            Assert.True(viewport.Grid.Adaptive);
         }
         finally
         {
@@ -5091,6 +5098,49 @@ public sealed class DxfLoaderTests
                 layout.PaperSheetScene?.Dispose();
                 layout.ViewportBorderScene.Dispose();
             }
+        }
+    }
+
+    [Fact]
+    public void LayoutPaperGridReadsPaperViewportStatusAndSpacing()
+    {
+        var path = Save(document =>
+        {
+            document.PaperSpace.Layout.PaperWidth = 100;
+            document.PaperSpace.Layout.PaperHeight = 60;
+            document.PaperSpace.Entities.Add(new Line(new XYZ(10, 10, 0), new XYZ(20, 10, 0)));
+            var paperViewport = document.PaperSpace.Layout.PaperViewport ??
+                                new Viewport { Center = new XYZ(50, 30, 0), Width = 100, Height = 60 };
+            paperViewport.Status = ViewportStatusFlags.GridMode | ViewportStatusFlags.AdaptiveGridDisplay;
+            paperViewport.GridSpacing = new XY(5, 7);
+            if (document.PaperSpace.Layout.PaperViewport == null)
+                document.PaperSpace.Layout.AddViewport(paperViewport);
+        });
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            try
+            {
+                var layout = Assert.Single(outcome.Layouts!);
+                Assert.True(layout.PaperGrid.Enabled);
+                Assert.Equal(5f, layout.PaperGrid.SpacingX, 3);
+                Assert.Equal(7f, layout.PaperGrid.SpacingY, 3);
+                Assert.True(layout.PaperGrid.Adaptive);
+            }
+            finally
+            {
+                outcome.Scene?.Dispose();
+                foreach (var layout in outcome.Layouts ?? [])
+                {
+                    layout.PaperScene.Dispose();
+                    layout.PaperSheetScene?.Dispose();
+                    layout.ViewportBorderScene.Dispose();
+                }
+            }
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 
