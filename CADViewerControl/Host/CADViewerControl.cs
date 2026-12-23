@@ -103,8 +103,12 @@ namespace CadViewer3D
         public string? LastLoadedPath { get; private set; }
 
         /// <summary>
-        /// Ordered PAT files used when a predefined or custom DXF hatch has no embedded line definitions.
-        /// Relative paths are resolved from the drawing directory. The setting applies to subsequent loads.
+        /// Ordered PAT files or directories used when a predefined or custom DXF hatch has no embedded
+        /// line definitions. Directory entries load top-level <c>*.pat</c> files sorted by file name
+        /// (case-insensitive). Relative paths are resolved from the drawing directory. Top-level
+        /// <c>*.pat</c> files under the application's <c>Patterns</c> directory
+        /// (<c>AppContext.BaseDirectory\Patterns</c>) are also loaded automatically after these entries.
+        /// The setting applies to subsequent loads.
         /// </summary>
         public IReadOnlyList<string> HatchPatternFiles
         {

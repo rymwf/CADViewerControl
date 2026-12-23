@@ -107,12 +107,12 @@ if (result.Status != DxfLoadStatus.Success)
 HATCH 优先使用实体内嵌线定义。若预定义/自定义图案无内嵌定义，可在加载前设置 `HatchPatternFiles`：
 
 ```csharp
-viewer.HatchPatternFiles = [@"C:\CadSupport\acadiso.pat", "project-patterns.pat"];
+viewer.HatchPatternFiles = [@"C:\CadSupport\acadiso.pat", @"C:\CadSupport\Patterns", "project-patterns.pat"];
 await viewer.LoadDxfAsync(drawingPath);
 ```
 
-- 按配置顺序、不区分大小写匹配图案名；相对路径相对 DXF 所在目录
-- 默认列表为空；无法解析的图案会写入 `DxfLoadResult.Issues`（含 hatch handle）
+- 查找顺序为：DXF 实体内嵌线定义 → `HatchPatternFiles`（支持 `.pat` 文件或目录；目录仅扫描顶层 `*.pat` 并按文件名不区分大小写排序；相对路径相对 DXF 所在目录）→ 应用程序基目录下的 `Patterns\` 顶层 `*.pat`（不递归、按文件名不区分大小写排序）；同名图案先匹配者胜出（不区分大小写）
+- 默认列表为空；使用 Demo 时，可将 `.pat` 放入仓库的 `Demo/Patterns/`（构建时复制且已被 `.gitignore` 忽略）或直接放入 `Demo.exe` 同级的 `Patterns\` 后重新打开图纸；无法解析的图案会写入 `DxfLoadResult.Issues`（含 hatch handle）
 - 请使用与图纸单位匹配的 PAT 库
 - 单个图案 `HATCH` 的线段与点生成上限可通过 `MaxHatchPatternSegments` 配置（默认 `100,000`，范围 `100`–`10,000,000`，对齐 AutoCAD `MAXHATCH`）；超限时会截断并报告 `StyleDegraded`
 
@@ -135,7 +135,7 @@ viewer.FontOptions = new FontOptions(
 await viewer.LoadDxfAsync(drawingPath);
 ```
 
-- 先应用 `Substitutions`，再按图纸目录、`SearchPaths`、应用程序基目录下的 `Fonts` 顺序查找文件，不递归。没有扩展名的字体名会先尝试同名 `.shx` 文件，找到后按 SHX 加载；未找到时再按系统字体族解析。`SearchPaths` 中的相对路径以图纸目录为准。使用 Demo 时，可在 `Demo.exe` 同级创建 `Fonts`，放入字体后重新打开图纸；源码目录里的字体不会自动复制到这里。
+- 先应用 `Substitutions`，再按图纸目录、`SearchPaths`、应用程序基目录下的 `Fonts` 顺序查找文件，不递归。没有扩展名的字体名会先尝试同名 `.shx` 文件，找到后按 SHX 加载；未找到时再按系统字体族解析。`SearchPaths` 中的相对路径以图纸目录为准。使用 Demo 时，可将字体放入仓库的 `Demo/Fonts/`（构建时复制且已被 `.gitignore` 忽略）或直接放入 `Demo.exe` 同级的 `Fonts\` 后重新打开图纸。
 - 轮廓字体还可从系统字体查找；`.ttf`、`.otf`、`.ttc` 按完整文件名匹配，字族名按字族查找。回退仅影响显示，不改写 DXF `STYLE`。
 - 替换键按完整名称、文件名、去扩展名名称依次匹配，命中后不继续串联替换。异步加载在首次进度通知前捕获 `FontOptions`；在回调中替换配置只影响后续加载。
 - 明确指定的轮廓字体文件或替换目标未找到时报告 `MissingExternalResource`；文件无法加载或系统中存在多个同名文件时报告 `StyleDegraded`。诊断会注明采用的字体。没有匹配 SHX 文件的无扩展名旧式名称仍保留原回退行为，不视为缺失的轮廓文件。

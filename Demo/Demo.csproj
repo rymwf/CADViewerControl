@@ -17,4 +17,9 @@
     <ProjectReference Include="..\CADViewerControl\CADViewerControl.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Fonts\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Patterns\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

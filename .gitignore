@@ -17,3 +17,10 @@ TestResults/
 # Python scripts
 __pycache__/
 *.py[cod]
+
+# Local user-mounted PAT libraries
+Demo/Patterns/*.pat
+
+# Local user-mounted font/shape files
+Demo/Fonts/*
+!Demo/Fonts/README.md

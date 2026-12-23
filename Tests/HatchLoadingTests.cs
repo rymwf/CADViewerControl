@@ -878,6 +878,164 @@ public sealed class HatchLoadingTests : IDisposable
             DXFLoader.Load(drawing, maxHatchPatternSegments: invalidLimit));
     }
 
+    [Theory]
+    [InlineData(HatchPatternType.Predefined)]
+    [InlineData(HatchPatternType.Custom)]
+    public void RuntimePatternsDirectoryProvidesPatternsAfterConfiguredFiles(HatchPatternType type)
+    {
+        var patternName = $"RUNTIME_PAT_{Guid.NewGuid():N}";
+        var fileName = $"cadviewer-runtime-{Guid.NewGuid():N}.pat";
+        var hatch = MakeHatch(patternName, type);
+        var inner = new BlockRecord($"RuntimePatBlock_{Guid.NewGuid():N}");
+        inner.Entities.Add(MakeHatch(patternName, type));
+        var insert = new Insert(inner) { InsertPoint = new XYZ(30, 0, 0) };
+        var drawing = Save(hatch, insert);
+        var overrideFile = Path.Combine(directory, $"override-{Guid.NewGuid():N}.pat");
+        File.WriteAllText(overrideFile, $"*{patternName}\n0,0,0,0,10\n");
+
+        WithRuntimePattern(fileName, runtimePattern =>
+        {
+            File.WriteAllText(runtimePattern, $"*{patternName}\n0,0,0,0,5\n");
+
+            var fromRuntime = DXFLoader.Load(drawing);
+            using (var scene = Assert.IsType<Scene>(fromRuntime.Scene))
+            {
+                Assert.Equal(DxfLoadStatus.Success, fromRuntime.Result.Status);
+                Assert.Empty(fromRuntime.Result.Issues);
+                var segments = HatchSegments(scene);
+                Assert.Contains(segments, s => SegmentMatches(s, 0, 5, 20, 5));
+                Assert.Contains(segments, s => SegmentMatches(s, 30, 5, 50, 5));
+            }
+
+            var overridden = DXFLoader.Load(drawing, hatchPatternFiles: [overrideFile]);
+            using (var scene = Assert.IsType<Scene>(overridden.Scene))
+            {
+                Assert.Equal(DxfLoadStatus.Success, overridden.Result.Status);
+                Assert.Empty(overridden.Result.Issues);
+                var segments = HatchSegments(scene);
+                Assert.Contains(segments, s => SegmentMatches(s, 0, 10, 20, 10));
+                Assert.DoesNotContain(segments, s => SegmentMatches(s, 0, 5, 20, 5));
+            }
+
+            File.Delete(runtimePattern);
+            var missing = DXFLoader.Load(drawing);
+            using (var scene = Assert.IsType<Scene>(missing.Scene))
+            {
+                Assert.Equal(DxfLoadStatus.PartialSuccess, missing.Result.Status);
+                Assert.All(missing.Result.Issues, issue =>
+                {
+                    Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+                    Assert.Contains("Patterns directory", issue.Message);
+                });
+                Assert.Empty(scene.Vertices);
+            }
+        });
+    }
+
+    [Fact]
+    public void PatternsDirectoryLoadsFilesInDeterministicOrderIsNonRecursiveAndIsolatesInvalidFiles()
+    {
+        var appPatterns = Path.Combine(directory, "app-patterns");
+        var nested = Path.Combine(appPatterns, "nested");
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(appPatterns, "00-broken.pat"), "*BROKEN\n0,0,NaN,0,5\n");
+        var firstPath = Path.Combine(appPatterns, "01-first.pat");
+        File.WriteAllText(firstPath, "*SHARED\n0,0,0,0,5\n*FIRST_ONLY\n0,0,0,0,7\n");
+        File.WriteAllText(Path.Combine(appPatterns, "02-second.pat"), "*SHARED\n0,0,0,0,20\n*SECOND_ONLY\n0,0,0,0,9\n");
+        File.WriteAllText(Path.Combine(nested, "sub.pat"), "*NESTED_ONLY\n0,0,0,0,3\n");
+
+        var catalog = new HatchPatternCatalog(directory, [firstPath], CancellationToken.None, appPatterns);
+
+        Assert.True(catalog.TryGetPattern("SHARED", out var shared, out var sharedIssue));
+        Assert.Null(sharedIssue);
+        Assert.Equal(5, Assert.Single(shared.Lines).Offset.Y, 6);
+
+        Assert.True(catalog.TryGetPattern("FIRST_ONLY", out var firstOnly, out var firstIssue));
+        Assert.Null(firstIssue);
+        Assert.Equal(7, Assert.Single(firstOnly.Lines).Offset.Y, 6);
+
+        Assert.True(catalog.TryGetPattern("SECOND_ONLY", out var secondOnly, out var secondIssue));
+        Assert.Null(secondIssue);
+        Assert.Equal(9, Assert.Single(secondOnly.Lines).Offset.Y, 6);
+
+        Assert.False(catalog.TryGetPattern("NESTED_ONLY", out _, out var missingIssue));
+        Assert.NotNull(missingIssue);
+        Assert.Contains("Patterns directory", missingIssue);
+        Assert.Contains("00-broken.pat", missingIssue);
+    }
+
+    [Fact]
+    public void HatchPatternFilesAcceptsDirectoriesAndRespectsOrderOverRuntimePatterns()
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var fileWins = $"FILE_WINS_{suffix}";
+        var dirShared = $"DIR_SHARED_{suffix}";
+        var dirOnly = $"DIR_ONLY_{suffix}";
+        var dirWinsOverRuntime = $"DIR_OVER_RT_{suffix}";
+        var runtimeFallback = $"RT_FALLBACK_{suffix}";
+        var nestedOnly = $"NESTED_ONLY_{suffix}";
+
+        var configuredDir = Path.Combine(directory, "configured-patterns");
+        var nestedDir = Path.Combine(configuredDir, "nested");
+        Directory.CreateDirectory(nestedDir);
+
+        File.WriteAllText(Path.Combine(directory, "priority.pat"), $"*{fileWins}\n0,0,0,0,4\n");
+        File.WriteAllText(Path.Combine(configuredDir, "00-bad.pat"), "*BAD\n0,0,NaN,0,5\n");
+        File.WriteAllText(
+            Path.Combine(configuredDir, "01-a.pat"),
+            $"*{fileWins}\n0,0,0,0,15\n*{dirShared}\n0,0,0,0,5\n*{dirOnly}\n0,0,0,0,6\n*{dirWinsOverRuntime}\n0,0,0,0,12\n");
+        File.WriteAllText(Path.Combine(configuredDir, "02-b.pat"), $"*{dirShared}\n0,0,0,0,20\n");
+        File.WriteAllText(Path.Combine(nestedDir, "sub.pat"), $"*{nestedOnly}\n0,0,0,0,3\n");
+
+        var hatchFileWins = MakeHatch(fileWins, HatchPatternType.Custom);
+        var hatchDirShared = MakeHatch(dirShared, HatchPatternType.Custom);
+        var hatchDirOnly = MakeHatch(dirOnly, HatchPatternType.Custom);
+        var hatchDirOverRt = MakeHatch(dirWinsOverRuntime, HatchPatternType.Custom);
+        var hatchRtFallback = MakeHatch(runtimeFallback, HatchPatternType.Custom);
+        var hatchNested = MakeHatch(nestedOnly, HatchPatternType.Custom);
+        var drawing = Save(hatchFileWins, hatchDirShared, hatchDirOnly, hatchDirOverRt, hatchRtFallback, hatchNested);
+
+        WithRuntimePattern($"cadviewer-dir-rt-{suffix}.pat", runtimePattern =>
+        {
+            File.WriteAllText(runtimePattern, $"*{dirWinsOverRuntime}\n0,0,0,0,30\n*{runtimeFallback}\n0,0,0,0,8\n");
+
+            var outcome = DXFLoader.Load(drawing, hatchPatternFiles: ["priority.pat", "configured-patterns"]);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+
+            Assert.Contains(HatchSegments(scene, hatchFileWins.Handle.ToString("X")), s => SegmentMatches(s, 0, 4, 20, 4));
+            Assert.Contains(HatchSegments(scene, hatchDirShared.Handle.ToString("X")), s => SegmentMatches(s, 0, 5, 20, 5));
+            Assert.Contains(HatchSegments(scene, hatchDirOnly.Handle.ToString("X")), s => SegmentMatches(s, 0, 6, 20, 6));
+            Assert.Contains(HatchSegments(scene, hatchDirOverRt.Handle.ToString("X")), s => SegmentMatches(s, 0, 12, 20, 12));
+            Assert.Contains(HatchSegments(scene, hatchRtFallback.Handle.ToString("X")), s => SegmentMatches(s, 0, 8, 20, 8));
+            Assert.Empty(HatchSegments(scene, hatchNested.Handle.ToString("X")));
+
+            var issue = Assert.Single(outcome.Result.Issues);
+            Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind);
+            Assert.Equal(hatchNested.Handle.ToString("X"), issue.EntityHandle);
+            Assert.Contains("00-bad.pat", issue.Message);
+        });
+    }
+
+    private static void WithRuntimePattern(string fileName, Action<string> usePattern)
+    {
+        var patternsDirectory = Path.Combine(AppContext.BaseDirectory, "Patterns");
+        var createdDirectory = !Directory.Exists(patternsDirectory);
+        Directory.CreateDirectory(patternsDirectory);
+        var patternPath = Path.Combine(patternsDirectory, fileName);
+        try
+        {
+            usePattern(patternPath);
+        }
+        finally
+        {
+            if (File.Exists(patternPath))
+                File.Delete(patternPath);
+            if (createdDirectory && Directory.Exists(patternsDirectory) && !Directory.EnumerateFileSystemEntries(patternsDirectory).Any())
+                Directory.Delete(patternsDirectory);
+        }
+    }
+
     private static List<(Vec3 Start, Vec3 End, uint Color)> HatchSegments(Scene scene, string? handle = null)
     {
         var result = new List<(Vec3, Vec3, uint)>();
@@ -903,8 +1061,7 @@ public sealed class HatchLoadingTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var file in Directory.EnumerateFiles(directory))
-            File.Delete(file);
-        Directory.Delete(directory);
+        if (Directory.Exists(directory))
+            Directory.Delete(directory, recursive: true);
     }
 }
