@@ -1862,7 +1862,7 @@ public sealed class Ordered2DRenderingTests
             if (style == VisualStyle.Grayscale)
                 AssertPixel(pixel, 117, 117, 117, $"Grayscale must gray the wide polyline fill (planar={planar}).");
             else if (style == VisualStyle.XRay)
-                AssertPixel(pixel, 21, 96, 31,
+                AssertPixel(pixel, 17, 120, 24,
                     $"X-Ray must blend the wide polyline fill with background using face opacity (planar={planar}).");
             else
                 AssertPixel(pixel, 0, 200, 0, $"{style} must display wide polyline ribbon fills (planar={planar}).");
@@ -2029,7 +2029,7 @@ public sealed class Ordered2DRenderingTests
                         }
                         else if (style == VisualStyle.XRay)
                         {
-                            const float opacity = 0.35f;
+                            const float opacity = 0.5f;
                             AssertColorNear(
                                 samplePixel,
                                 (byte)MathF.Round(entityR * opacity + backgroundR * (1f - opacity)),
@@ -2111,6 +2111,18 @@ public sealed class Ordered2DRenderingTests
         // Sample inside one triangle, away from the quad boundary and shared diagonal edge.
         var pixel = RenderRoleQuad(VisualStyle.Sketchy, GeometryRenderRole.Standard, planar: false, sampleX: 28, sampleY: 36);
         AssertPixel(pixel, 33, 40, 48, "Sketchy has no face style and must not fill model faces.");
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Shaded, 15, 167, 15)]
+    [InlineData(VisualStyle.Realistic, 20, 160, 20)]
+    [InlineData(VisualStyle.Conceptual, 192, 213, 78)]
+    [InlineData(VisualStyle.Grayscale, 79, 79, 79)]
+    [InlineData(VisualStyle.XRay, 17, 90, 24)]
+    public void DefaultLightingCalibrationMatchesAutoCadSample(VisualStyle style, int red, int green, int blue)
+    {
+        var pixel = RenderRoleQuad(style, GeometryRenderRole.Standard, planar: false, sampleX: 28, sampleY: 36);
+        AssertColorNear(pixel, (byte)red, (byte)green, (byte)blue, 4);
     }
 
     private static byte[] RenderRoleLine(
@@ -2220,8 +2232,8 @@ public sealed class Ordered2DRenderingTests
         {
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Shaded),
                 showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
-            // Shaded uses the VISUALSTYLE Phong/Lambert face model; the top-facing quad is lit.
-            AssertPixel(ReadPixel(32, 32), 0, 168, 0,
+            // Shaded uses the calibrated AutoCAD default two-light Phong model.
+            AssertPixel(ReadPixel(32, 32), 15, 167, 15,
                 "Shaded without edges must not draw model-edge geometry as a native line.");
 
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.ShadedWithEdges),
@@ -2281,7 +2293,7 @@ public sealed class Ordered2DRenderingTests
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
             Assert.Equal(0, renderScene.Resources.LightingBufferUpdateCount);
-            AssertPixel(ReadPixel(32, 32), 0, 168, 0, "Non-Realistic shading must keep entity color and ignore material textures.");
+            AssertPixel(ReadPixel(32, 32), 15, 167, 15, "Non-Realistic shading must keep entity color and ignore material textures.");
 
             FrameRenderer.Render(
                 renderer,
@@ -2291,7 +2303,7 @@ public sealed class Ordered2DRenderingTests
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
             var realistic = ReadPixel(32, 32);
-            Assert.True(realistic[0] < 5 && realistic[1] < 5 && realistic[2] > 180,
+            Assert.True(realistic[0] < 5 && realistic[1] < 5 && realistic[2] > 150,
                 $"Realistic must use the diffuse map. Expected a blue pixel, got ({realistic[0]}, {realistic[1]}, {realistic[2]}).");
             Assert.Equal(1, renderScene.Resources.LightingBufferUpdateCount);
 
@@ -2320,8 +2332,7 @@ public sealed class Ordered2DRenderingTests
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
             var transparent = ReadPixel(32, 32);
-            Assert.True(transparent[0] is >= 80 and <= 90 && transparent[1] < 5 && transparent[2] is >= 97 and <= 105,
-                $"Material opacity should reveal and blend with geometry behind it. Got ({transparent[0]}, {transparent[1]}, {transparent[2]}).");
+            AssertColorNear(transparent, 79, 10, 94, 6);
 
             camera.ParentTransform.Rotation = OpenTK.Mathematics.Quaternion.FromAxisAngle(Vector3.UnitZ, MathF.PI / 6f);
             FrameRenderer.Render(

@@ -246,8 +246,8 @@ namespace CadViewer3D.Render
                 pipeline.ApplyMaterial(
                     hasMaterial,
                     batch.Key.RenderKey.MaterialColor,
-                    batch.Key.RenderKey.MaterialSpecularColor,
-                    batch.Key.RenderKey.MaterialGloss);
+                    hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
+                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
@@ -328,8 +328,8 @@ namespace CadViewer3D.Render
                 pipeline.ApplyMaterial(
                     hasMaterial,
                     batch.Key.RenderKey.MaterialColor,
-                    batch.Key.RenderKey.MaterialSpecularColor,
-                    batch.Key.RenderKey.MaterialGloss);
+                    hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
+                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);

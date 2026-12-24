@@ -200,6 +200,12 @@ namespace CadViewer3D.Render
         protected int vao = GL.GenVertexArray();
         protected List<VertexInputAttributeDescription> vertexInputAttributes = [];
         private int _lightingModelLocation = int.MinValue;
+        private int _lightingAmbientLocation = int.MinValue;
+        private int _lightingDiffusePrimaryLocation = int.MinValue;
+        private int _lightingDiffuseSecondaryLocation = int.MinValue;
+        private int _specularExponentLocation = int.MinValue;
+        private int _specularPrimaryLocation = int.MinValue;
+        private int _specularSecondaryLocation = int.MinValue;
         private int _colorModeLocation = int.MinValue;
         private int _faceOpacityLocation = int.MinValue;
         private int _sketchyAmountLocation = int.MinValue;
@@ -240,6 +246,12 @@ namespace CadViewer3D.Render
             if (_lightingModelLocation == int.MinValue)
             {
                 _lightingModelLocation = GL.GetUniformLocation(Program, "uLightingModel");
+                _lightingAmbientLocation = GL.GetUniformLocation(Program, "uLightingAmbient");
+                _lightingDiffusePrimaryLocation = GL.GetUniformLocation(Program, "uLightingDiffusePrimary");
+                _lightingDiffuseSecondaryLocation = GL.GetUniformLocation(Program, "uLightingDiffuseSecondary");
+                _specularExponentLocation = GL.GetUniformLocation(Program, "uSpecularExponent");
+                _specularPrimaryLocation = GL.GetUniformLocation(Program, "uSpecularPrimary");
+                _specularSecondaryLocation = GL.GetUniformLocation(Program, "uSpecularSecondary");
                 _colorModeLocation = GL.GetUniformLocation(Program, "uColorMode");
                 _faceOpacityLocation = GL.GetUniformLocation(Program, "uFaceOpacity");
                 _sketchyAmountLocation = GL.GetUniformLocation(Program, "uSketchyAmount");
@@ -249,9 +261,27 @@ namespace CadViewer3D.Render
             var colorMode = descriptor != null ? (int)descriptor.ColorMode : (int)ColorMode.Object;
             var opacity = descriptor?.FaceOpacity ?? 1f;
             var sketchy = descriptor is { SketchyEnabled: true } ? descriptor.SketchyAmount : 0f;
+            var lightingAmbient = descriptor?.LightingAmbient ?? 0.35f;
+            var lightingDiffusePrimary = descriptor?.LightingDiffusePrimary ?? 0.65f;
+            var lightingDiffuseSecondary = descriptor?.LightingDiffuseSecondary ?? 0f;
+            var specularExponent = descriptor?.SpecularExponent ?? 24f;
+            var specularPrimary = descriptor?.SpecularPrimary ?? 0f;
+            var specularSecondary = descriptor?.SpecularSecondary ?? 0f;
 
             if (_lightingModelLocation >= 0)
                 GL.Uniform1(_lightingModelLocation, lighting);
+            if (_lightingAmbientLocation >= 0)
+                GL.Uniform1(_lightingAmbientLocation, lightingAmbient);
+            if (_lightingDiffusePrimaryLocation >= 0)
+                GL.Uniform1(_lightingDiffusePrimaryLocation, lightingDiffusePrimary);
+            if (_lightingDiffuseSecondaryLocation >= 0)
+                GL.Uniform1(_lightingDiffuseSecondaryLocation, lightingDiffuseSecondary);
+            if (_specularExponentLocation >= 0)
+                GL.Uniform1(_specularExponentLocation, specularExponent);
+            if (_specularPrimaryLocation >= 0)
+                GL.Uniform1(_specularPrimaryLocation, specularPrimary);
+            if (_specularSecondaryLocation >= 0)
+                GL.Uniform1(_specularSecondaryLocation, specularSecondary);
             if (_colorModeLocation >= 0)
                 GL.Uniform1(_colorModeLocation, colorMode);
             if (_faceOpacityLocation >= 0)
@@ -368,6 +398,12 @@ layout(binding=0) uniform UBOCamera
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 
 uniform float uSketchyAmount;
@@ -431,9 +467,21 @@ layout(binding=0) uniform UBOCamera
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 
 uniform int uLightingModel;
+uniform float uLightingAmbient;
+uniform float uLightingDiffusePrimary;
+uniform float uLightingDiffuseSecondary;
+uniform float uSpecularExponent;
+uniform float uSpecularPrimary;
+uniform float uSpecularSecondary;
 uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
@@ -451,10 +499,8 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         return color;
 
     vec3 N = normal / nLen;
-    vec3 V = normalize(eyePos - position);
-    vec3 specularColor = uHasMaterial != 0
-        ? unpackUnorm4x8(uMaterialSpecularColor).rgb
-        : vec3(0.0);
+    vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+    vec3 specularColor = unpackUnorm4x8(uMaterialSpecularColor).rgb;
     float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
     vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
     int lightCount = int(lighting.lightingMetadata.x);
@@ -531,24 +577,52 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
     return result;
 }
 
-vec3 applyLighting(vec3 color, vec3 normal)
+const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
+const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+
+vec3 defaultLightDirection(vec3 viewDirection)
+{
+    return normalize(cameraRight.xyz * viewDirection.x +
+                     cameraUp.xyz * viewDirection.y +
+                     cameraBack.xyz * viewDirection.z);
+}
+
+vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
 {
     float nLen = length(normal);
     if (nLen <= 1e-4)
         return color;
     vec3 N = normal / nLen;
-    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel != 4 && !gl_FrontFacing)
+        N = -N;
+    vec3 L1 = defaultLightDirection(DefaultViewLight1);
+    vec3 L2 = defaultLightDirection(DefaultViewLight2);
+    float nl1 = max(dot(N, L1), 0.0);
+    float nl2 = max(dot(N, L2), 0.0);
     if (uLightingModel == 4) // Material
-        return applyMaterialLighting(color, normal, vsPosition);
-    if (uLightingModel == 2) // Lambert
-        return color * (0.35 + 0.65 * ndotl);
+        return applyMaterialLighting(color, normal, position);
+    if (uLightingModel == 2) // Phong/Lambert default lighting
+    {
+        vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
+        if (uSpecularPrimary > 0.0 || uSpecularSecondary > 0.0)
+        {
+            vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+            float specular = 0.0;
+            if (nl1 > 0.0)
+                specular += pow(max(dot(N, normalize(L1 + V)), 0.0), uSpecularExponent) * uSpecularPrimary;
+            if (nl2 > 0.0)
+                specular += pow(max(dot(N, normalize(L2 + V)), 0.0), uSpecularExponent) * uSpecularSecondary;
+            lit += vec3(specular);
+        }
+        return lit;
+    }
     if (uLightingModel == 3) // Conceptual (Gooch)
     {
-        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
-        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
-        float t = ndotl * 0.5 + 0.5;
-        return mix(cool, warm, t);
+        float d = dot(N, L1);
+        float t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+        vec3 warmTone = vec3(0.900, 0.900, 0.211);
+        vec3 coolTone = vec3(0.082, 0.081, 0.733);
+        return color * 0.102 + mix(coolTone, warmTone, t);
     }
     return color; // Off / Flat
 }
@@ -567,7 +641,7 @@ void main()
         oColor = vec4(overrideRgb, overrideColor.a);
         return;
     }
-    vec3 color = uEdgeRole != 0 ? baseColor.rgb : applyLighting(baseColor.rgb, vsNormal);
+    vec3 color = uEdgeRole != 0 ? baseColor.rgb : applyLighting(baseColor.rgb, vsNormal, vsPosition);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
@@ -634,6 +708,12 @@ void main()
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 ";
 
@@ -924,6 +1004,12 @@ layout(binding=0) uniform UBOCamera
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 
 uniform float uSketchyAmount;
@@ -989,9 +1075,21 @@ layout(binding=0) uniform UBOCamera
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 
 uniform int uLightingModel;
+uniform float uLightingAmbient;
+uniform float uLightingDiffusePrimary;
+uniform float uLightingDiffuseSecondary;
+uniform float uSpecularExponent;
+uniform float uSpecularPrimary;
+uniform float uSpecularSecondary;
 uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
@@ -1006,10 +1104,8 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         return color;
 
     vec3 N = normal / nLen;
-    vec3 V = normalize(eyePos - position);
-    vec3 specularColor = uHasMaterial != 0
-        ? unpackUnorm4x8(uMaterialSpecularColor).rgb
-        : vec3(0.0);
+    vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+    vec3 specularColor = unpackUnorm4x8(uMaterialSpecularColor).rgb;
     float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
     vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
     int lightCount = int(lighting.lightingMetadata.x);
@@ -1086,24 +1182,52 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
     return result;
 }
 
-vec3 applyLighting(vec3 color, vec3 normal)
+const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
+const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+
+vec3 defaultLightDirection(vec3 viewDirection)
+{
+    return normalize(cameraRight.xyz * viewDirection.x +
+                     cameraUp.xyz * viewDirection.y +
+                     cameraBack.xyz * viewDirection.z);
+}
+
+vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
 {
     float nLen = length(normal);
     if (nLen <= 1e-4)
         return color;
     vec3 N = normal / nLen;
-    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-    float ndotl = max(dot(N, L), 0.0);
+    if (uLightingModel != 4 && !gl_FrontFacing)
+        N = -N;
+    vec3 L1 = defaultLightDirection(DefaultViewLight1);
+    vec3 L2 = defaultLightDirection(DefaultViewLight2);
+    float nl1 = max(dot(N, L1), 0.0);
+    float nl2 = max(dot(N, L2), 0.0);
     if (uLightingModel == 4)
-        return applyMaterialLighting(color, normal, vsPosition);
+        return applyMaterialLighting(color, normal, position);
     if (uLightingModel == 2)
-        return color * (0.35 + 0.65 * ndotl);
+    {
+        vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
+        if (uSpecularPrimary > 0.0 || uSpecularSecondary > 0.0)
+        {
+            vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+            float specular = 0.0;
+            if (nl1 > 0.0)
+                specular += pow(max(dot(N, normalize(L1 + V)), 0.0), uSpecularExponent) * uSpecularPrimary;
+            if (nl2 > 0.0)
+                specular += pow(max(dot(N, normalize(L2 + V)), 0.0), uSpecularExponent) * uSpecularSecondary;
+            lit += vec3(specular);
+        }
+        return lit;
+    }
     if (uLightingModel == 3)
     {
-        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
-        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
-        float t = ndotl * 0.5 + 0.5;
-        return mix(cool, warm, t);
+        float d = dot(N, L1);
+        float t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+        vec3 warmTone = vec3(0.900, 0.900, 0.211);
+        vec3 coolTone = vec3(0.082, 0.081, 0.733);
+        return color * 0.102 + mix(coolTone, warmTone, t);
     }
     return color;
 }
@@ -1114,7 +1238,7 @@ void main()
     vec4 color = texture(imageTexture, vsTexCoord) * baseColor;
     if (color.a <= 0.001)
         discard;
-    color.rgb = applyLighting(color.rgb, vsNormal);
+    color.rgb = applyLighting(color.rgb, vsNormal, vsPosition);
     if (uColorMode == 1)
     {
         float g = dot(color.rgb, vec3(0.299, 0.587, 0.114));
@@ -1321,6 +1445,12 @@ void main()
     int isOrtho;
     float orthoScale;
     float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
 };
 ";
 

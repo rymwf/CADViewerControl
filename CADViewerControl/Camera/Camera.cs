@@ -26,6 +26,14 @@ namespace CadViewer3D.Camera
         /// </summary>
         public float viewportHeight;
 
+        // std140 pads the next vec4 to a 16-byte boundary after viewportHeight.
+        public float cameraPad0;
+        public float cameraPad1;
+        public float cameraPad2;
+        public Vector4 cameraRight;
+        public Vector4 cameraUp;
+        public Vector4 cameraBack;
+
         public UBOCameraData() { }
     };
 
@@ -132,6 +140,12 @@ namespace CadViewer3D.Camera
 
             uboCameraData.eyePos = cameraWorld.Row3.Xyz;
             EyePosition = new Vec3(uboCameraData.eyePos.X, uboCameraData.eyePos.Y, uboCameraData.eyePos.Z);
+            var right = NormalizeOrUnit(cameraWorld.Row0.Xyz, Vector3.UnitX);
+            var up = NormalizeOrUnit(cameraWorld.Row1.Xyz, Vector3.UnitY);
+            var back = NormalizeOrUnit(cameraWorld.Row2.Xyz, Vector3.UnitZ);
+            uboCameraData.cameraRight = new Vector4(right, 0f);
+            uboCameraData.cameraUp = new Vector4(up, 0f);
+            uboCameraData.cameraBack = new Vector4(back, 0f);
             var forward = Vector3.TransformNormal(new Vector3(0f, 0f, -1f), cameraWorld);
             if (forward.LengthSquared > 1e-12f)
                 forward = Vector3.Normalize(forward);
@@ -146,6 +160,9 @@ namespace CadViewer3D.Camera
 
             GPUBuffer.Update(uboCameraData);
         }
+
+        private static Vector3 NormalizeOrUnit(Vector3 value, Vector3 fallback) =>
+            value.LengthSquared > 1e-12f ? Vector3.Normalize(value) : fallback;
 
         internal void CreatePickRay(float pixelX, float pixelY, out Vector3 origin, out Vector3 direction)
         {

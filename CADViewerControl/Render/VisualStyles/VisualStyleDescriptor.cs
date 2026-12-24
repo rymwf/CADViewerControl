@@ -54,6 +54,21 @@ namespace CadViewer3D.Render.VisualStyles
         public float EdgeCreaseAngleDegrees { get; init; } = DefaultFacetCreaseAngleDegrees;
         public bool ShowSilhouetteEdges { get; init; } = true;
         public float FaceOpacity { get; init; } = 1f;
+
+        /// <summary>
+        /// Default-light face shading weights calibrated against AutoCAD 2026's two
+        /// camera-following distant lights (VISUALSTYLE FaceLightingModel=Phong).
+        /// </summary>
+        public float LightingAmbient { get; init; } = 0.35f;
+        public float LightingDiffusePrimary { get; init; } = 0.65f;
+        public float LightingDiffuseSecondary { get; init; } = 0f;
+        public float SpecularExponent { get; init; } = 24f;
+        public float SpecularPrimary { get; init; } = 0f;
+        public float SpecularSecondary { get; init; } = 0f;
+
+        /// <summary>Fallback material specular used by Realistic when the entity has no explicit material.</summary>
+        public uint DefaultMaterialSpecularColor { get; init; } = 0;
+        public float DefaultMaterialGloss { get; init; } = 0.5f;
         public bool ShowFace3DFill { get; init; } = true;
         public bool ShowSurfaceMeshFill { get; init; } = true;
 

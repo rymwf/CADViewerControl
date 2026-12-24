@@ -35,6 +35,15 @@ internal readonly record struct SceneLight(
 /// <summary>DXF viewport lighting and standard LIGHT entities for Realistic shading.</summary>
 internal sealed class SceneLighting
 {
+    // AutoCAD 2026 default "Two distant lights" follow the camera. Directions are in
+    // camera space (+X right, +Y up, +Z toward viewer) and were calibrated from the
+    // sample.dxf sphere screenshot with the two-light Phong model.
+    private static readonly Vec3 DefaultLight1CameraSpace = new(-0.582899f, 0.496914f, 0.642888f);
+    private static readonly Vec3 DefaultLight2CameraSpace = new(0.872680f, -0.347271f, 0.343268f);
+    private const float DefaultLight1Intensity = 0.582f;
+    private const float DefaultLight2Intensity = 0.356f;
+    private const float DefaultAmbientColorFallback = 0.2f;
+
     private Vector4[] gpuData = [];
     private Matrix4 lastCameraWorld;
     private bool hasGpuData;
@@ -54,8 +63,9 @@ internal sealed class SceneLighting
             return gpuData;
 
         var defaultCount = DefaultLightingEnabled ? (UseTwoDefaultLights ? 2 : 1) : 0;
-        var ambientColor = AmbientColor == Vec3.Zero ? Vec3.One : AmbientColor;
-        var ambientIntensity = DefaultLightingEnabled ? 0.35f : AmbientColor == Vec3.Zero ? 0f : 0.15f;
+        var hasAmbientColor = AmbientColor != Vec3.Zero;
+        var ambientColor = hasAmbientColor ? AmbientColor : new Vec3(DefaultAmbientColorFallback);
+        var ambientIntensity = DefaultLightingEnabled ? 1.0f : hasAmbientColor ? 0.15f : 0f;
         var sceneLightCount = Lights.Count;
         gpuData = new Vector4[2 + (defaultCount + sceneLightCount) * 4];
         gpuData[0] = new Vector4(OpenTkAdapter.ToOpenTk(ambientColor), ambientIntensity);
@@ -65,9 +75,15 @@ internal sealed class SceneLighting
         var index = 2;
         if (DefaultLightingEnabled)
         {
-            AddDistantLight(ref index, TransformDirection(new Vec3(0.35f, 0.55f, 0.75f), cameraWorld), 0.65f / defaultCount);
             if (UseTwoDefaultLights)
-                AddDistantLight(ref index, TransformDirection(new Vec3(-0.35f, 0.55f, 0.75f), cameraWorld), 0.65f / defaultCount);
+            {
+                AddDistantLight(ref index, TransformDirection(DefaultLight1CameraSpace, cameraWorld), DefaultLight1Intensity);
+                AddDistantLight(ref index, TransformDirection(DefaultLight2CameraSpace, cameraWorld), DefaultLight2Intensity);
+            }
+            else
+            {
+                AddDistantLight(ref index, TransformDirection(DefaultLight1CameraSpace, cameraWorld), 0.65f);
+            }
         }
 
         for (var lightIndex = 0; lightIndex < sceneLightCount; lightIndex++)

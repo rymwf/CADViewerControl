@@ -82,13 +82,15 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 | X-Ray | 是 | 是 |
 | Sketchy | 否 | 是 |
 
-样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。AutoCAD 运行时 `VSEDGES` 对应 `EdgeStyleModel`（`0/1/2`），`VSEDGECOLOR` 对 Grayscale/X-Ray/Sketchy 为 `7`、其余为 `BYENTITY`（Conceptual 运行时也报告 `7`，但样例截图轮廓仍为对象绿色，因此按截图保留实体色）；X-Ray 的 `VSFACEOPACITY` 为 `50`，且填充还叠加面光照，因此纯透明度数值不能单独复现暗绿色像素。
+样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。AutoCAD 运行时 `VSEDGES` 对应 `EdgeStyleModel`（`0/1/2`），`VSEDGECOLOR` 对 Grayscale/X-Ray/Sketchy 为 `7`、其余为 `BYENTITY`（Conceptual 运行时也报告 `7`，但样例截图轮廓仍为对象绿色，因此按截图保留实体色）；X-Ray 的 `VSFACEOPACITY` 为 `50`，且面填充还叠加默认光照，因此需同时校准透明度与光照才能复现 `1A66` 与 `504` 的暗棕色像素。
 
-当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；Sketchy 轮廓沿用模型边的 Sketchy 线宽分支；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（预设 `0.35`）与背景混合，而不是注释填充的不透明绘制。X-Ray 填充的精确 `VSFACEOPACITY=50` 与面光照、以及其他面着色颜色仍属于近似范围，未宣称与 AutoCAD 像素级一致。
+当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；Sketchy 轮廓沿用模型边的 Sketchy 线宽分支；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（样例 `FaceOpacityLevel=0.5`）与背景混合，而不是注释填充的不透明绘制。
 
 曲面网格边在加载时由 `MeshEdgeBuilder` 按源拓扑分类（不使用三角化对角线）：`SurfaceMeshIsoline` 为全部源拓扑边，`SurfaceMeshFacetEdge` 为相邻面片二面角达到 `40°` crease angle 的折边，`SurfaceMeshSilhouetteEdge` 保存轮廓候选拓扑的固定容量索引范围。`SurfaceMeshFacetEdge` 在加载时按示例样式 `40°` 阈值计算；`Scene.UpdateSurfaceSilhouetteGeometry` 在相机方向或透视视点变化时刷新轮廓边索引范围：开放边界边始终保留，内部边按相邻两面法线相对视线的正负翻转判定；视口不变时缓存命中，不重复执行 CPU 轮廓遍历或上传索引缓冲。`StyleRenderPlan` 根据样式的 `EdgeStyleModel` 过滤三类边角色；`FacePass` 对写入深度的面应用 polygon offset，使贴面模型边在 `Hidden` 深度预填和带边着色样式下不因深度精度丢失。
 
-面光照映射方面，`Shaded`、`ShadedWithEdges`、`Grayscale`、`X-Ray` 当前使用 `LightingModel.Lambert` 的漫反射近似（`Grayscale` 再转灰度，`X-Ray` 再叠加 `FaceOpacity` 近似），`Conceptual` 保持 Gooch 公式，`Realistic` 使用材质光照。该近似只覆盖样例实体/图层颜色的明暗关系；AutoCAD 默认灯光的高光强度、Gooch 冷暖色、轮廓曲线平滑度（`MESH 504` 当前轮廓来自 12 段源边而非更平滑曲线）以及 X-Ray 精确透明度仍未逐像素校准，属于后续细化范围。
+面光照按样例 `VISUALSTYLE` 的 `FaceLightingModel` 与 AutoCAD 2026 截图校准：样例 `VPORT` 为默认照明开启且 `TwoDistantLights`。由 `504` 球体、`1A66` 和 `3DFACE 23B` 的截图反推出两条跟随相机视点的默认光方向（相机空间 `+X` 右、`+Y` 上、`+Z` 朝向观察者）约 `(-0.583, 0.497, 0.643)` 和 `(0.873, -0.347, 0.343)`；当前实现将该相机基与方向传入 shader，`Shaded`/`ShadedWithEdges` 使用校准的环境/漫反射/高光权重与 `FaceSpecularLevel=30` 对应的高光指数近似，`Grayscale` 使用无高光的漫反射权重后进行灰度转换，`X-Ray` 使用 `FaceOpacity=0.5`、无高光漫反射权重并对透明背面翻转法线做双面照明，`Conceptual` 使用基于主光方向 `N·L1` 的 Gooch 线性冷暖色调映射（对象颜色保留约 `10%`，其余为暖色/冷色 tone），`Realistic` 通过 `SceneLighting` 的两条校准默认光和默认材质高光运行时参数进入材质 shader（实体显式材质仍优先使用自身漫反射/贴图/高光/透明度）。
+
+`3DFACE 23B` 的平面基准色在五种样式下与 AutoCAD 截图仅差数级以内（例如 Shaded `(208,160,15)` 对 `(215,166,20)`、Conceptual `(218,212,78)` 对 `(219,212,77)`、Grayscale 约 `127` 对 `(127,129,127)`、X-Ray `(105,87,24)` 附近），`504` 球体的平均色与高光位置、`1A66` 的明暗分布也已对齐截图。剩余差异主要是精确颜色管理、非默认用户灯光/太阳下的非材质样式、`MESH 504` 轮廓曲线平滑度（当前轮廓来自 12 段源边而非更平滑曲线）以及未逐像素校验的局部高光细节。
 
 ## 视觉样式定义
 
@@ -173,7 +175,7 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 
 当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE` 和宽多段线；块模板沿用同一图形级设置。`WIPEOUT` 遮罩填充也在加载时按该值决定是否生成填充三角形；边框则独立读取 `ACAD_WIPEOUT_VARS` 中 `WIPEOUTVARIABLES` 组码 `70`（缺失时默认显示）。本 viewer 没有打印路径，因此不能覆盖 `WIPEOUTFRAME=1` 与 `2` 的打印差异。Autodesk 的 `FILLMODE` 定义未单独列出 `WIPEOUT`；支持案例中的 “masked objects” 指被遮罩的底层图形，不能据此推断遮罩填充自身受该变量控制。因此，本程序在 `FILLMODE=0` 时隐藏 WIPEOUT 填充是当前实现行为，尚未证实与 AutoCAD 屏幕行为一致；需要 AutoCAD 对照才能定论。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
 
-宽多段线使用语义角色 `WidePolylineFill`（带状面填充）和 `WidePolylineOutline`（带状面边界）分别参与样式与绘制过滤：`ShowWidePolylineFill = ShowFill2D && DrawModelFaces`，`ShowWidePolylineOutline = DrawModelEdges`。填充与轮廓在加载时分开生成，轮廓由带宽度的每个采样段边界组成，不把三角化内部对角线当作轮廓；块内延期的 ByBlock/ByLayer 宽多段线在重新镶嵌后保留这两个角色。`Conceptual`、`Grayscale`、`X-Ray` 的 `EdgeMode` 按样例 `VISUALSTYLE` 的 `EdgeStyleModel` 校正为显示模型边/轮廓；`Shaded` 与 `Realistic` 保持 `EdgeMode.Off`，因此隐藏宽多段线轮廓而保留填充。视觉样式计划提供 `WidePolylineFillDescriptor`（继承样式 `FaceOpacity`）与独立的非平面填充过滤，`WipeoutPass`/`FacePass` 对宽多段线填充和轮廓分别应用样式状态；`EdgeColorOverride` 同时作用于模型边与宽多段线轮廓角色。缺失资源降级逻辑与宽多段线无关；剩余差异主要是 X-Ray 精确透明度/光照以及其他面着色细节，需继续以 AutoCAD 基准逐项比对。
+宽多段线使用语义角色 `WidePolylineFill`（带状面填充）和 `WidePolylineOutline`（带状面边界）分别参与样式与绘制过滤：`ShowWidePolylineFill = ShowFill2D && DrawModelFaces`，`ShowWidePolylineOutline = DrawModelEdges`。填充与轮廓在加载时分开生成，轮廓由带宽度的每个采样段边界组成，不把三角化内部对角线当作轮廓；块内延期的 ByBlock/ByLayer 宽多段线在重新镶嵌后保留这两个角色。`Conceptual`、`Grayscale`、`X-Ray` 的 `EdgeMode` 按样例 `VISUALSTYLE` 的 `EdgeStyleModel` 校正为显示模型边/轮廓；`Shaded` 与 `Realistic` 保持 `EdgeMode.Off`，因此隐藏宽多段线轮廓而保留填充。视觉样式计划提供 `WidePolylineFillDescriptor`（继承样式 `FaceOpacity`）与独立的非平面填充过滤，`WipeoutPass`/`FacePass` 对宽多段线填充和轮廓分别应用样式状态；`EdgeColorOverride` 同时作用于模型边与宽多段线轮廓角色。缺失资源降级逻辑与宽多段线无关；X-Ray 宽填充现已切换为样例 `FaceOpacity=0.5` 并配合校准默认双光，剩余差异主要是精确颜色管理、非默认用户灯光下的非材质样式以及其他局部面着色细节，需继续以 AutoCAD 基准逐项比对。
 
 程序实现与 AutoCAD 仍可能存在差异的区域包括：材质模型、透明物体排序、交叉边、轮廓边、对象启用器代理、自定义对象、外部图像/底图、注释比例和复杂 Hatch 规则。这些区域应通过 AutoCAD 基准文件逐项比对，不能只凭单个截图调整几何或阈值。
 

@@ -285,13 +285,15 @@ DXF 加载与每帧绘制分离：
 | TwoDWireframe | Solid（无光照，保留实体色；3DFACE 与 Mesh/PolyfaceMesh/PolygonMesh 面不填充） | MeshEdges（Isolines） | 网格面仅显示源边；普通二维填充保留；关闭 UCS/罗盘 |
 | Wireframe | None（只画原生线） | MeshEdges（Isolines） | 3D 线框，可显示 UCS/罗盘 |
 | Hidden | None + 深度预填 | HiddenLines（FacetEdges 40° + silhouette） | 深度测试隐藏背面边 |
-| Shaded | Solid + Lambert 近似 | Off（None） | 平滑面光照，无模型边 |
-| ShadedWithEdges | Solid + Lambert 近似 | MeshEdges（Isolines） | 平滑面光照 + 完整网格边 |
-| Realistic | Solid + Material | Off（None） | 材质光照，无模型边 |
-| Conceptual | Solid + Gooch | MeshEdges（FacetEdges 40° + silhouette） | 概念光照，仅折边/轮廓 |
-| Grayscale | Solid + Lambert 近似 + 灰度 | MeshEdges（FacetEdges 40° + silhouette） | 白色轮廓 |
-| XRay | Solid + Lambert 近似 + `FaceOpacity` | MeshEdges（Isolines） | FacePass 关闭 depth write，白色网格边 |
+| Shaded | Solid + Phong 近似（双默认光 + 高光） | Off（None） | 平滑面光照，无模型边 |
+| ShadedWithEdges | Solid + Phong 近似（双默认光 + 高光） | MeshEdges（Isolines） | 平滑面光照 + 完整网格边 |
+| Realistic | Solid + Material（校准默认双光/默认高光回退） | Off（None） | 材质光照，无模型边 |
+| Conceptual | Solid + Gooch（样例截图校准 tone） | MeshEdges（FacetEdges 40° + silhouette） | 概念光照，仅折边/轮廓 |
+| Grayscale | Solid + Phong 漫反射近似 + 灰度（无高光） | MeshEdges（FacetEdges 40° + silhouette） | 白色轮廓 |
+| XRay | Solid + Phong 漫反射近似 + `FaceOpacity=0.5` | MeshEdges（Isolines） | FacePass 关闭 depth write，双面照明，白色网格边 |
 | Sketchy | None（不填充模型面） | MeshEdges（FacetEdges 40° + silhouette） | Sketchy 加大边抖动，白色轮廓 |
+
+默认照明按样例 VPORT（默认照明开启、`TwoDistantLights`）与 AutoCAD 2026 截图校准为两条跟随相机的远距光；非材质样式在相机 UBO 中提供相机基与相机空间光照权重/高光参数，`Realistic` 通过 `SceneLighting` 使用同一对默认光与强度，缺少显式材质时使用样式默认高光回退。
 
 Realistic 使用 DXF 实体/图层材质的漫反射颜色、diffuse map、材质透明度与 opacity map；缺少贴图时保留材质颜色并写入加载诊断。非 Realistic 样式继续使用实体/图层颜色，DXF RasterImage 贴图仍按其自身图像通道绘制。
 

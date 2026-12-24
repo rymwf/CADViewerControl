@@ -44,6 +44,29 @@ public sealed class SceneLightingTests
     }
 
     [Fact]
+    public void TwoDefaultLightsMatchTheCalibratedAutoCadCameraSpaceDirections()
+    {
+        var lighting = new SceneLighting
+        {
+            DefaultLightingEnabled = true,
+            UseTwoDefaultLights = true,
+        };
+
+        var data = lighting.GetGpuData(Matrix4.Identity).ToArray();
+
+        Assert.Equal(0.2f, data[0].X, 5);
+        Assert.Equal(1.0f, data[0].W, 5);
+        Assert.Equal(-0.582899f, data[2].X, 5);
+        Assert.Equal(0.496914f, data[2].Y, 5);
+        Assert.Equal(0.642888f, data[2].Z, 5);
+        Assert.Equal(0.582f, data[3].W, 5);
+        Assert.Equal(0.872680f, data[6].X, 5);
+        Assert.Equal(-0.347271f, data[6].Y, 5);
+        Assert.Equal(0.343268f, data[6].Z, 5);
+        Assert.Equal(0.356f, data[7].W, 5);
+    }
+
+    [Fact]
     public void SceneLightsRemainInWorldCoordinatesWhenDefaultLightsAreDisabled()
     {
         var expectedPosition = new Vec3(2f, 3f, 4f);
