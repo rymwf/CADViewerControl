@@ -196,6 +196,31 @@ public sealed class VisualStyleTests
         Assert.Equal(descriptor.EdgeColorOverride, plan.CreateSketchyEdgeDescriptor().EdgeColorOverride);
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, false)]
+    [InlineData(VisualStyle.Wireframe, false)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, true)]
+    [InlineData(VisualStyle.ShadedWithEdges, true)]
+    [InlineData(VisualStyle.Realistic, true)]
+    [InlineData(VisualStyle.Conceptual, true)]
+    [InlineData(VisualStyle.Grayscale, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, false)]
+    public void PdfUnderlayPlaceholderAndFrameFollowVisualStyle(VisualStyle style, bool placeholderVisible)
+    {
+        var plan = StyleRenderPlan.From(VisualStyleCatalog.Get(style));
+        var placeholder = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.PdfUnderlayPlaceholder);
+        var frame = CreateBatch(GeometryPrimitive.Lines, role: GeometryRenderRole.PdfUnderlayFrame);
+
+        Assert.Equal(placeholderVisible, plan.ShowPdfUnderlayPlaceholder);
+        Assert.Equal(placeholderVisible, plan.FaceFilter(false).Accepts(placeholder));
+        Assert.False(plan.FilledAnnotationsFilter.Accepts(placeholder));
+        Assert.True(plan.ShowPdfUnderlayFrame);
+        Assert.True(plan.FaceFilter(false).Accepts(frame));
+        Assert.True(plan.NativeLinesFilter.Accepts(frame));
+    }
+
     [Fact]
     public void AllNonTwoDDrawingStylesHidePdfUnderlayContent()
     {

@@ -35,6 +35,8 @@ namespace CadViewer3D.Render.VisualStyles
         /// </summary>
         internal bool ShowWidePolylineOutline => DrawModelEdges;
         internal bool ShowPdfUnderlayContent => Descriptor.ShowPdfUnderlayContent;
+        internal bool ShowPdfUnderlayPlaceholder => !ShowPdfUnderlayContent && DrawModelFaces;
+        internal bool ShowPdfUnderlayFrame => true;
         internal bool ShowRasterImages => true;
         internal bool IsSketchy => Descriptor.SketchyEnabled;
 
@@ -73,7 +75,8 @@ namespace CadViewer3D.Render.VisualStyles
                 ExcludeSurfaceMeshFill = !ShowSurfaceMeshFill,
                 ExcludeMaterialFaces = excludeMaterialFaces,
                 ExcludeAnnotationFill = true,
-                ExcludeWidePolylineOutline = !ShowWidePolylineOutline
+                ExcludeWidePolylineOutline = !ShowWidePolylineOutline,
+                ExcludePdfUnderlayPlaceholder = !ShowPdfUnderlayPlaceholder
             };
 
         /// <summary>Whether an annotation/2D role batch should be drawn as part of the ordered annotation run.</summary>

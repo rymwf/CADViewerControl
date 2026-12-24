@@ -50,7 +50,7 @@ namespace CadViewer3D.Render.VisualStyles
 
         /// <summary>
         /// PDF underlay page content is viewable only in the 2D Wireframe visual style;
-        /// other styles omit the underlay content.
+        /// other styles replace the content with a frame/placeholder according to their face mode.
         /// </summary>
         public bool ShowPdfUnderlayContent { get; init; } = true;
 

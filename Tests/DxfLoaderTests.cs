@@ -6306,7 +6306,8 @@ public sealed class DxfLoaderTests
             });
 
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             Assert.Equal((uint)6, mesh.vertexCount);
             var positions = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position)
@@ -6363,7 +6364,8 @@ public sealed class DxfLoaderTests
                     Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
                     Assert.Empty(outcome.Result.Issues);
                     var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                        candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                        candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
                     var texture = scene.ImageTextures[mesh.RenderState.TextureIndex];
                     var hasChromaticPixels = false;
                     var maximumChannelSpread = 0;
@@ -6452,7 +6454,8 @@ public sealed class DxfLoaderTests
             outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var triangleMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             var positions = scene.Vertices.Skip(triangleMesh.vertexOffset).Take((int)triangleMesh.vertexCount)
                 .Select(vertex => vertex.Position)
                 .ToArray();
@@ -6505,7 +6508,8 @@ public sealed class DxfLoaderTests
             outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             var triangles = Enumerable.Range(0, (int)mesh.vertexCount / 3)
                 .Select(index => (
                     A: scene.Vertices[mesh.vertexOffset + index * 3].Position,
@@ -6563,7 +6567,8 @@ public sealed class DxfLoaderTests
             outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             var triangles = Enumerable.Range(0, (int)mesh.vertexCount / 3)
                 .Select(index => (
                     A: scene.Vertices[mesh.vertexOffset + index * 3].Position,
@@ -6623,7 +6628,8 @@ public sealed class DxfLoaderTests
             outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var triangleMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+                candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             var positions = scene.Vertices.Skip(triangleMesh.vertexOffset).Take((int)triangleMesh.vertexCount)
                 .Select(vertex => vertex.Position)
                 .ToArray();
@@ -9985,7 +9991,14 @@ public sealed class DxfLoaderTests
                     geometry.EntityRanges.Any(range => range.Entity.Handle == handle)).RenderState.Role;
 
             Assert.Equal(GeometryRenderRole.RasterImage, RoleOf("249", GeometryPrimitive.Triangles));
-            Assert.Equal(GeometryRenderRole.PdfUnderlay, RoleOf("622", GeometryPrimitive.Triangles));
+            var pdfUnderlayRoles = drawables
+                .Where(geometry => geometry.primitiveType == GeometryPrimitive.Triangles &&
+                                   geometry.EntityRanges.Any(range => range.Entity.Handle == "622"))
+                .Select(geometry => geometry.RenderState.Role)
+                .ToArray();
+            Assert.Contains(GeometryRenderRole.PdfUnderlay, pdfUnderlayRoles);
+            Assert.Contains(GeometryRenderRole.PdfUnderlayPlaceholder, pdfUnderlayRoles);
+            Assert.Equal(GeometryRenderRole.PdfUnderlayFrame, RoleOf("622", GeometryPrimitive.Lines));
             Assert.Equal(GeometryRenderRole.Fill2D, RoleOf("28D", GeometryPrimitive.Triangles));
             Assert.Equal(GeometryRenderRole.WidePolylineFill, RoleOf("23C", GeometryPrimitive.Triangles));
             Assert.Equal(GeometryRenderRole.WidePolylineOutline, RoleOf("23C", GeometryPrimitive.Lines));
@@ -10015,10 +10028,19 @@ public sealed class DxfLoaderTests
             Assert.DoesNotContain(outcome.Result.Issues, issue =>
                 issue.EntityHandle == "622" && issue.Kind == DxfLoadIssueKind.MissingExternalResource);
             var underlay = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "622"));
+                mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "622") &&
+                        mesh.RenderState.Role == GeometryRenderRole.PdfUnderlay);
             Assert.Equal(GeometryPrimitive.Triangles, underlay.primitiveType);
             Assert.True(underlay.vertexCount >= 6);
             Assert.True(underlay.RenderState.TextureIndex >= 0);
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.EntityRanges.Any(range => range.Entity.Handle == "622") &&
+                mesh.RenderState.Role == GeometryRenderRole.PdfUnderlayPlaceholder &&
+                mesh.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables), mesh =>
+                mesh.EntityRanges.Any(range => range.Entity.Handle == "622") &&
+                mesh.RenderState.Role == GeometryRenderRole.PdfUnderlayFrame &&
+                mesh.primitiveType == GeometryPrimitive.Lines);
             Assert.True(scene.ImageTextures[underlay.RenderState.TextureIndex].Width > 0);
             var positions = scene.Vertices.Skip(underlay.vertexOffset).Take((int)underlay.vertexCount)
                 .Select(vertex => vertex.Position)

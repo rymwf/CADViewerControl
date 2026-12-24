@@ -367,6 +367,11 @@ namespace CadViewer3D.Load
                 var loaded = uvTriangles.Count >= 3;
                 if (loaded)
                 {
+                    // Placeholder and frame are created before the page so the opaque page
+                    // content covers them in 2D Wireframe while the frame stays visible when
+                    // the content is hidden by other visual styles.
+                    AddPdfUnderlayPlaceholder(scene, layer, underlay, uvTriangles);
+                    AddPdfUnderlayFrame(scene, layer, underlay, pageWidth, pageHeight, clipContour);
                     var textureIndex = scene.ImageTextures.Count;
                     scene.ImageTextures.Add(texture);
                     var mesh = GeometryWriter.BeginMesh(
@@ -539,6 +544,54 @@ namespace CadViewer3D.Load
                 (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv11.X, uv11.Y), uv11),
                 (PdfUnderlayPosition(underlay, pageWidth, pageHeight, uv01.X, uv01.Y), uv01)
             ]);
+        }
+
+        private static void AddPdfUnderlayPlaceholder(
+            SceneGraph scene,
+            ViewerLayer layer,
+            PdfUnderlay underlay,
+            IReadOnlyList<(Vec3 Position, Vec2 Uv)> uvTriangles)
+        {
+            if (uvTriangles.Count < 3)
+                return;
+
+            var mesh = GeometryWriter.BeginMesh(scene, layer, underlay, GeometryPrimitive.Triangles);
+            mesh.RenderState.Role = GeometryRenderRole.PdfUnderlayPlaceholder;
+            mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
+            foreach (var (position, _) in uvTriangles)
+                scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ));
+            mesh.vertexCount = (uint)uvTriangles.Count;
+        }
+
+        private static void AddPdfUnderlayFrame(
+            SceneGraph scene,
+            ViewerLayer layer,
+            PdfUnderlay underlay,
+            double pageWidth,
+            double pageHeight,
+            List<PointF>? clipContour)
+        {
+            var contour = clipContour == null
+                ? CreateUnitSquareContour()
+                : clipContour
+                    .Select(point => new PointF((float)(point.X / pageWidth), (float)(point.Y / pageHeight)))
+                    .ToList();
+            if (contour.Count < 2)
+                return;
+
+            var segments = new List<Vec3>(contour.Count * 2);
+            for (var index = 0; index < contour.Count; index++)
+            {
+                var start = contour[index];
+                var end = contour[(index + 1) % contour.Count];
+                if (AreNearlyEqual(start, end))
+                    continue;
+                segments.Add(PdfUnderlayPosition(underlay, pageWidth, pageHeight, start.X, start.Y));
+                segments.Add(PdfUnderlayPosition(underlay, pageWidth, pageHeight, end.X, end.Y));
+            }
+
+            if (segments.Count >= 2)
+                GeometryWriter.AddLineSegments(scene, layer, segments, underlay, GeometryRenderRole.PdfUnderlayFrame);
         }
 
         private static Vec3 PdfUnderlayPosition(PdfUnderlay underlay, double pageWidth, double pageHeight, float u, float v) =>

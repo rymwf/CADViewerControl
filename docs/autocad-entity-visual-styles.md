@@ -173,6 +173,8 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 
 PDF underlay 的几何和显示参数依据 Autodesk [UNDERLAY (DXF)](https://help.autodesk.com/cloudhelp/2027/ENU/AutoCAD-DXF/files/GUID-3EC8FBCC-A85A-4B0B-93CD-C6C785959077.htm) 的组码表实现：`10/20/30` 插入点（OCS/ECS）、`41/42/43` 缩放、`50` 旋转、`210/220/230` 法向、`280` 显示标志（`1` 裁剪、`2` 显示、`4` 单色、`8` 背景适配、`16` 反向裁剪）、`281` 对比度、`282` 淡化、`11/21` 裁剪矩形或多边形。PDF 页面尺寸按其默认用户空间单位 `1/72` 英寸换算为图形单位，再应用 X/Y 缩放；仓库内 netDxf `sample.dxf` 的 underlay 缩放与 `sample.pdf` 页面尺寸可复现约 `56.56 × 79.99` 的图形单位范围，与样例图纸相邻几何一致，但该数值核对只用于单位推导，不替代 AutoCAD 运行时对照。
 
+样式可见性依据 Autodesk [About Attaching Files as Underlays](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-LT/files/GUID-7D42F81C-1007-4D3C-83CE-88D2AF49918E.htm) 的说明：“You can view DWF and PDF underlays only in the 2D Wireframe visual style.” AutoCAD 2026 打开 `sample.dxf` 的截图进一步确认：2D Wireframe 显示 PDF 页面内容；Wireframe、Hidden、Sketchy 不显示页面内容，但仍显示图层色边框和提示文字；Shaded、Shaded with Edges、Realistic、Conceptual、Grayscale、X-Ray 等在页面对应位置显示按视觉样式着色/混合的图层色矩形占位及提示文字。当前 viewer 将内容纹理、边框和占位拆成 `PdfUnderlay`、`PdfUnderlayFrame`、`PdfUnderlayPlaceholder` 语义角色：内容仅在 2D Wireframe 绘制；边框在所有样式保留；占位面只在非 2D Wireframe 且样式有面显示时绘制（按样式参与光照/颜色模式和 X-Ray 透明混合）。AutoCAD 的本地化提示文字和 `PDFFRAME`/`FRAME` 0/1/2 的完整运行时开关尚未复刻，当前边框默认常显（对应 AutoCAD 初始 `PDFFRAME=1` 的可见性行为）。
+
 尚未在 AutoCAD 中逐项对照的显示语义：
 
 - 单色（`280` bit 4）在深/浅绘图背景下的反相规则；当前固定按白色背景栅格化，未实现深色背景反相。

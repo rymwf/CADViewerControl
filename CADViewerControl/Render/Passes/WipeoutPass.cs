@@ -148,6 +148,7 @@ namespace CadViewer3D.Render.Passes
             Annotation = 4,
             WidePolylineFill = 5,
             WidePolylineOutline = 6,
+            PdfUnderlayPlaceholder = 7,
         }
 
         private static bool TryClassifyBatch(
@@ -201,6 +202,18 @@ namespace CadViewer3D.Render.Passes
                 }
 
                 kind = OrderedRunKind.WidePolylineOutline;
+                return true;
+            }
+
+            if (role == GeometryRenderRole.PdfUnderlayPlaceholder)
+            {
+                if (!plan.ShowPdfUnderlayPlaceholder)
+                {
+                    kind = default;
+                    return false;
+                }
+
+                kind = OrderedRunKind.PdfUnderlayPlaceholder;
                 return true;
             }
 
@@ -292,6 +305,28 @@ namespace CadViewer3D.Render.Passes
                 case OrderedRunKind.WidePolylineFill:
                     renderer.Pipelines.ApplyDescriptor(wideFillDescriptor);
                     if (wideFillDescriptor.FaceOpacity < 0.999f || scene.Data.HasTransparentInstances)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
+                    break;
+
+                case OrderedRunKind.PdfUnderlayPlaceholder:
+                    renderer.Pipelines.ApplyDescriptor(descriptor);
+                    if (descriptor.FaceOpacity < 0.999f || scene.Data.HasTransparentInstances)
                     {
                         GL.BlendFuncSeparate(
                             BlendingFactorSrc.SrcAlpha,

@@ -948,6 +948,7 @@ namespace CadViewer3D.Scene
             public bool ExcludeWidePolylineFill { get; init; }
             public bool ExcludeWidePolylineOutline { get; init; }
             public bool ExcludePdfUnderlay { get; init; }
+            public bool ExcludePdfUnderlayPlaceholder { get; init; }
             /// <summary>Restricts FilledAnnotationsOnly-style passes to the wide polyline ribbon fill.</summary>
             public bool OnlyWidePolylineFill { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
@@ -1057,6 +1058,8 @@ namespace CadViewer3D.Scene
                 if (ExcludeWidePolylineOutline && role == GeometryRenderRole.WidePolylineOutline)
                     return false;
                 if (ExcludePdfUnderlay && role == GeometryRenderRole.PdfUnderlay)
+                    return false;
+                if (ExcludePdfUnderlayPlaceholder && role == GeometryRenderRole.PdfUnderlayPlaceholder)
                     return false;
                 if (ExcludeAnnotationFill && IsAnnotationFamilyRole(role))
                     return false;

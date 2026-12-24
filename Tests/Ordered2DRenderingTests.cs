@@ -1665,6 +1665,56 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, false)]
+    [InlineData(VisualStyle.Wireframe, false)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, true)]
+    [InlineData(VisualStyle.ShadedWithEdges, true)]
+    [InlineData(VisualStyle.Realistic, true)]
+    [InlineData(VisualStyle.Conceptual, true)]
+    [InlineData(VisualStyle.Grayscale, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, false)]
+    public void PdfUnderlayPlaceholderVisibilityFollowsVisualStyle(VisualStyle style, bool visible)
+    {
+        foreach (var planar in new[] { true, false })
+        {
+            var pixel = RenderRoleQuad(style, GeometryRenderRole.PdfUnderlayPlaceholder, planar);
+            var isBackground = pixel[0] == 33 && pixel[1] == 40 && pixel[2] == 48;
+            Assert.True(isBackground == !visible,
+                $"{style} placeholder visible={visible} planar={planar} pixel=({pixel[0]},{pixel[1]},{pixel[2]})");
+        }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe)]
+    [InlineData(VisualStyle.Wireframe)]
+    [InlineData(VisualStyle.Hidden)]
+    [InlineData(VisualStyle.Shaded)]
+    [InlineData(VisualStyle.ShadedWithEdges)]
+    [InlineData(VisualStyle.Realistic)]
+    [InlineData(VisualStyle.Conceptual)]
+    [InlineData(VisualStyle.Grayscale)]
+    [InlineData(VisualStyle.XRay)]
+    [InlineData(VisualStyle.Sketchy)]
+    public void PdfUnderlayFrameRemainsVisibleAcrossVisualStyles(VisualStyle style)
+    {
+        foreach (var planar in new[] { true, false })
+        {
+            var pixels = RenderRoleLine(style, GeometryRenderRole.PdfUnderlayFrame, planar);
+            var backgroundOnly = true;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i] == 33 && pixels[i + 1] == 40 && pixels[i + 2] == 48)
+                    continue;
+                backgroundOnly = false;
+                break;
+            }
+            Assert.False(backgroundOnly, $"{style} must keep the PDF underlay frame visible (planar={planar}).");
+        }
+    }
+
+    [Theory]
     [InlineData(VisualStyle.Wireframe)]
     [InlineData(VisualStyle.Hidden)]
     [InlineData(VisualStyle.Shaded)]

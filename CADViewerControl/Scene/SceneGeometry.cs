@@ -72,6 +72,10 @@ namespace CadViewer3D.Scene
         WidePolylineFill = 10,
         /// <summary>Wide polyline ribbon boundary; follows the visual style's edge display setting.</summary>
         WidePolylineOutline = 11,
+        /// <summary>Filled layer-color placeholder replacing PDF underlay content in non-2D styles.</summary>
+        PdfUnderlayPlaceholder = 12,
+        /// <summary>PDF underlay frame; visible when the page content is not rendered.</summary>
+        PdfUnderlayFrame = 13,
     }
 
     internal enum PointMarkerStyle : byte
@@ -122,6 +126,8 @@ namespace CadViewer3D.Scene
         internal bool IsPdfUnderlay => Role == GeometryRenderRole.PdfUnderlay;
         internal bool IsWidePolylineFill => Role == GeometryRenderRole.WidePolylineFill;
         internal bool IsWidePolylineOutline => Role == GeometryRenderRole.WidePolylineOutline;
+        internal bool IsPdfUnderlayPlaceholder => Role == GeometryRenderRole.PdfUnderlayPlaceholder;
+        internal bool IsPdfUnderlayFrame => Role == GeometryRenderRole.PdfUnderlayFrame;
 
         internal bool IsAnnotationFamily => Role is GeometryRenderRole.AnnotationFill or
             GeometryRenderRole.AnnotationLine or GeometryRenderRole.Fill2D or
@@ -129,7 +135,7 @@ namespace CadViewer3D.Scene
             GeometryRenderRole.WidePolylineFill;
 
         /// <summary>Fill/annotation roles have no source-topology mesh edges of their own.</summary>
-        internal bool SuppressesMeshEdges => IsWipeout || IsFace3DFill || IsAnnotationFamily;
+        internal bool SuppressesMeshEdges => IsWipeout || IsFace3DFill || IsAnnotationFamily || IsPdfUnderlayPlaceholder;
 
         internal LineType ResolveLineType(Layer layer) =>
             AssignedLineType == LineType.ByLayer ? layer.LineType : AssignedLineType;
