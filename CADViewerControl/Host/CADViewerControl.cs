@@ -640,6 +640,8 @@ namespace CadViewer3D
             testRenderScene = candidate;
             loadedLayouts = candidateLayouts;
             loadedActiveViewport = outcome.ActiveViewport;
+            if (outcome.ActiveViewport?.VisualStyle is { } loadedVisualStyle)
+                visualStyle = loadedVisualStyle;
             pendingInitialCameraFit = cameraInitialized && !hasRenderSize;
             activeLayout = null;
             foreach (var layout in loadedLayouts)
@@ -1107,7 +1109,7 @@ namespace CadViewer3D
                         rendererContext,
                         enteredViewportCamera,
                         testRenderScene,
-                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(enteredViewport.Data.RenderMode)),
+                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(enteredViewport.Data)),
                         showGrid: enteredViewport.Data.Grid.Enabled,
                         backgroundColor: Colors.White,
                         selectionScene: selectionRenderScene,
@@ -1737,7 +1739,7 @@ namespace CadViewer3D
                         renderer,
                         camera,
                         modelScene,
-                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data.RenderMode)),
+                        VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data)),
                         showGrid: viewport.Data.Grid.Enabled,
                         backgroundColor: Colors.White,
                         selectionScene: selectedEntityId is int entityId && IsEntityVisible(modelScene.Data, entityId)

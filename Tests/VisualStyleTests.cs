@@ -1,10 +1,12 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using CadViewer3D;
+using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using Demo.Presenters;
+using DxfVisualStyle = ACadSharp.Objects.VisualStyle;
 using System.Globalization;
 using OpenTK.Graphics.OpenGL;
 using System.Runtime.ExceptionServices;
@@ -59,6 +61,65 @@ public sealed class VisualStyleTests
         Assert.True(filter.Accepts(ordinaryFace));
         Assert.True(filter.Accepts(face3DEdge));
         Assert.True(Scene.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations.Accepts(face3DFill));
+    }
+
+    [Theory]
+    [InlineData(4, VisualStyle.TwoDWireframe)]
+    [InlineData(5, VisualStyle.Wireframe)]
+    [InlineData(6, VisualStyle.Hidden)]
+    [InlineData(8, VisualStyle.Realistic)]
+    [InlineData(9, VisualStyle.Conceptual)]
+    [InlineData(23, VisualStyle.Grayscale)]
+    [InlineData(24, VisualStyle.Sketchy)]
+    [InlineData(25, VisualStyle.XRay)]
+    [InlineData(26, VisualStyle.ShadedWithEdges)]
+    [InlineData(27, VisualStyle.Shaded)]
+    public void DxfVisualStyleTypesMapToViewerPresets(int type, VisualStyle expected)
+    {
+        var style = new DxfVisualStyle("test") { Type = type };
+
+        Assert.Equal(expected, DxfVisualStyleResolver.Resolve(style));
+    }
+
+    [Fact]
+    public void DxfVisualStyleNamesAreUsedWhenTypeIsNotABuiltInPreset()
+    {
+        Assert.Equal(VisualStyle.Conceptual,
+            DxfVisualStyleResolver.Resolve(new DxfVisualStyle("Conceptual") { Type = 10 }));
+        Assert.Null(DxfVisualStyleResolver.Resolve(new DxfVisualStyle("Conceptual with edges") { Type = 10 }));
+        Assert.Null(DxfVisualStyleResolver.Resolve(new DxfVisualStyle("custom") { Type = 10 }));
+    }
+
+    [Fact]
+    public void StyleRenderPlanSeparatesModelEdgesAnnotationsAndDepthPrepass()
+    {
+        var shaded = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Shaded));
+        var hidden = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Hidden));
+        var annotation = CreateBatch(GeometryPrimitive.Triangles, isAnnotationFill: true);
+
+        Assert.True(shaded.DrawModelFaces);
+        Assert.False(shaded.DrawModelEdges);
+        Assert.False(shaded.DrawHiddenLineDepthPrepass);
+        Assert.False(shaded.FaceFilter(false).Accepts(annotation));
+        Assert.True(shaded.FilledAnnotationsFilter.Accepts(annotation));
+
+        Assert.False(hidden.DrawModelFaces);
+        Assert.True(hidden.DrawHiddenLineDepthPrepass);
+        Assert.False(hidden.DepthPrepassFilter.Accepts(annotation));
+    }
+
+    [Fact]
+    public void DepthPrepassExcludesAnnotationFills()
+    {
+        var filter = Scene.SceneDrawFilter.SolidFacesOnly with { ExcludeAnnotationFill = true };
+        var annotation = CreateBatch(GeometryPrimitive.Triangles, isAnnotationFill: true);
+        var annotationLine = CreateBatch(GeometryPrimitive.Lines, isAnnotationLine: true);
+        var modelFace = CreateBatch(GeometryPrimitive.Triangles, isFace3DFill: true);
+
+        Assert.False(filter.Accepts(annotation));
+        Assert.False(filter.Accepts(annotationLine));
+        Assert.True(Scene.SceneDrawFilter.FilledAnnotationsOnly.Accepts(annotationLine));
+        Assert.True(filter.Accepts(modelFace));
     }
 
     [Fact]
@@ -146,7 +207,9 @@ public sealed class VisualStyleTests
         GeometryPrimitive primitiveType,
         DrawBatchKind kind = DrawBatchKind.Geometry,
         bool isWipeout = false,
-        bool isFace3DFill = false) => new()
+        bool isFace3DFill = false,
+        bool isAnnotationFill = false,
+        bool isAnnotationLine = false) => new()
     {
         Chunk = new SpatialChunk(),
         Layer = new Layer("test"),
@@ -156,7 +219,9 @@ public sealed class VisualStyleTests
                 LineType.ByLayer,
                 -1,
                 isWipeout ? GeometryRenderRole.Wipeout :
-                isFace3DFill ? GeometryRenderRole.Face3DFill : GeometryRenderRole.Standard,
+                isFace3DFill ? GeometryRenderRole.Face3DFill :
+                isAnnotationFill ? GeometryRenderRole.AnnotationFill :
+                isAnnotationLine ? GeometryRenderRole.AnnotationLine : GeometryRenderRole.Standard,
                 PointMarkerStyle.Native),
             primitiveType,
             UsesIndices: kind == DrawBatchKind.MeshEdges,

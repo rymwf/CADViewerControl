@@ -294,7 +294,7 @@ namespace CadViewer3D.Load
                 System.Diagnostics.Trace.WriteLine(profile.FormatSummary());
 
                 var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
-                var activeViewport = TryReadActiveViewport(document);
+                var activeViewport = TryReadActiveViewport(document, file, cancellationToken);
                 return new DxfLoadOutcome(
                     scene,
                     new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues),
@@ -386,7 +386,8 @@ namespace CadViewer3D.Load
                         isClipped,
                         viewport.RenderMode,
                         new HashSet<string>(viewport.FrozenLayers.Select(layer => layer.Name), StringComparer.OrdinalIgnoreCase),
-                        ReadGridSettings(viewport)));
+                        ReadGridSettings(viewport),
+                        DxfVisualStyleResolver.Resolve(viewport.VisualStyle)));
 
                     if (isClipped)
                     {
@@ -708,7 +709,10 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static DxfActiveViewportData? TryReadActiveViewport(CadDocument document)
+        private static DxfActiveViewportData? TryReadActiveViewport(
+            CadDocument document,
+            string file,
+            CancellationToken cancellationToken)
         {
             var vport = document.VPorts.FirstOrDefault(candidate =>
                 candidate.Name.Equals(ACadSharp.Tables.VPort.DefaultName, StringComparison.OrdinalIgnoreCase));
@@ -736,7 +740,8 @@ namespace CadViewer3D.Load
                 (float)vport.TwistAngle,
                 lensLength,
                 isPerspective,
-                vport.RenderMode);
+                vport.RenderMode,
+                DxfVisualStyleResolver.Resolve(document, file, cancellationToken));
         }
 
         private static bool IsUsableActiveViewport(ACadSharp.Tables.VPort vport)

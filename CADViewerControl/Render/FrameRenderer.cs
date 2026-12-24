@@ -69,11 +69,12 @@ namespace CadViewer3D.Render
                 scene.UpdateInfiniteLineGeometry(frustum);
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
-            if (descriptor.EdgeMode == EdgeMode.HiddenLines)
-                FacePass.Execute(renderer, scene, frustum, descriptor, depthOnly: true);
+            var plan = StyleRenderPlan.From(descriptor);
+            if (plan.DrawHiddenLineDepthPrepass)
+                FacePass.Execute(renderer, scene, frustum, plan, depthOnly: true);
 
-            FacePass.Execute(renderer, scene, frustum, descriptor, depthOnly: false);
-            EdgePass.Execute(renderer, scene, frustum, descriptor);
+            FacePass.Execute(renderer, scene, frustum, plan, depthOnly: false);
+            EdgePass.Execute(renderer, scene, frustum, plan);
 
             // After scene geometry: depth-test so solids occlude the grid, but never write
             // depth — otherwise coplanar 2D entities on z=0 lose to grid FragDepth.
@@ -91,7 +92,7 @@ namespace CadViewer3D.Render
                 renderer,
                 scene,
                 frustum,
-                descriptor,
+                plan,
                 ViewportBackground.PackColor(backgroundColor));
 
             OverlayPass.Execute(

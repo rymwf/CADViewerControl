@@ -52,7 +52,7 @@ namespace CadViewer3D.Load
             AddVisibleEdge(InvisibleEdgeFlags.Second, vertices[1], vertices[2]);
             AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[3]);
             AddVisibleEdge(InvisibleEdgeFlags.Fourth, vertices[3], vertices[0]);
-            GeometryWriter.AddLineSegments(scene, layer, visibleEdges, face);
+            GeometryWriter.AddLineSegments(scene, layer, visibleEdges, face, GeometryRenderRole.SurfaceMeshEdge);
 
             if (visiblePoints != null)
             {
@@ -132,6 +132,7 @@ namespace CadViewer3D.Load
                     layer,
                     triangles,
                     solid,
+                    keepFilledInWireframe: true,
                     generateMeshEdges: false,
                     context: context);
             }
@@ -141,7 +142,7 @@ namespace CadViewer3D.Load
             AddBoundaryEdge(second, fourth);
             AddBoundaryEdge(fourth, third);
             AddBoundaryEdge(third, first);
-            loaded |= GeometryWriter.AddLineSegments(scene, layer, perimeter, solid);
+            loaded |= GeometryWriter.AddLineSegments(scene, layer, perimeter, solid, GeometryRenderRole.SurfaceMeshEdge);
             return loaded;
 
             void AddBoundaryEdge(Vec3 start, Vec3 end)

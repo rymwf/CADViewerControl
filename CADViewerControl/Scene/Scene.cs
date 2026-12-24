@@ -48,6 +48,7 @@ namespace CadViewer3D.Scene
         private ViewFrustum? lastInfiniteLineFrustum;
         private int nextGeometryId;
         private bool hasTransparentMaterials;
+        private bool hasTransparentInstances;
         private bool hasWipeouts;
 
         internal IReadOnlyDictionary<int, SceneEntity> EntityMappings => entitiesById;
@@ -62,6 +63,7 @@ namespace CadViewer3D.Scene
             }
         }
         internal bool HasTransparentMaterials => hasTransparentMaterials;
+        internal bool HasTransparentInstances => hasTransparentInstances;
         internal bool HasWipeouts => hasWipeouts;
         internal bool HasOrderedPlanarEntities => spatialIndex?.HasOrderedPlanarEntities == true;
         internal int LastVisibleChunkCount { get; private set; }
@@ -238,6 +240,7 @@ namespace CadViewer3D.Scene
             LastVisitedSpatialNodeCount = 0;
             LastSubmittedBatchCount = 0;
             hasTransparentMaterials = false;
+            hasTransparentInstances = false;
             hasWipeouts = false;
         }
 
@@ -396,12 +399,17 @@ namespace CadViewer3D.Scene
         internal void RefreshRenderFeatureFlags()
         {
             hasTransparentMaterials = false;
+            hasTransparentInstances = false;
             hasWipeouts = false;
             foreach (var geometry in Layers.SelectMany(layer => layer.Drawables))
             {
                 hasTransparentMaterials |= geometry.RenderState.MaterialHasTransparency;
                 hasWipeouts |= geometry.RenderState.IsWipeout;
-                if (hasTransparentMaterials && hasWipeouts)
+            }
+            foreach (var instance in InstanceAttributes)
+            {
+                hasTransparentInstances |= ((instance.Color >> 24) & 0xFF) < 255;
+                if (hasTransparentInstances)
                     break;
             }
         }
@@ -935,6 +943,7 @@ namespace CadViewer3D.Scene
             public bool ExcludeFace3DFill { get; init; }
             public bool ExcludeSurfaceMeshFill { get; init; }
             public bool ExcludeMaterialFaces { get; init; }
+            public bool ExcludeAnnotationFill { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -1033,6 +1042,10 @@ namespace CadViewer3D.Scene
                     return false;
                 if (ExcludeSurfaceMeshFill && role == GeometryRenderRole.SurfaceMeshFill)
                     return false;
+                if (ExcludeAnnotationFill && role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine)
+                    return false;
+                if (role == GeometryRenderRole.AnnotationLine)
+                    return IncludeFilledAnnotations;
 
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
                     return IncludeMeshEdges;

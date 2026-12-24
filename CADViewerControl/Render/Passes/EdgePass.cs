@@ -9,9 +9,10 @@ namespace CadViewer3D.Render.Passes
 {
     internal static class EdgePass
     {
-        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, VisualStyleDescriptor descriptor)
+        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, StyleRenderPlan plan)
         {
-            if (descriptor.EdgeMode == EdgeMode.Off)
+            var descriptor = plan.Descriptor;
+            if (!plan.DrawModelEdges)
                 return;
 
             // Shown DXF weights are expanded to quads. Hardware width remains for styles
@@ -36,22 +37,9 @@ namespace CadViewer3D.Render.Passes
                 GL.Enable(EnableCap.DepthTest);
 
             // Sketchy: exaggerate edge jitter / overhang relative to faces.
-            if (descriptor.SketchyEnabled)
+            if (plan.IsSketchy)
             {
-                renderer.Pipelines.ApplyDescriptor(new VisualStyleDescriptor
-                {
-                    FaceMode = descriptor.FaceMode,
-                    LightingModel = descriptor.LightingModel,
-                    EdgeMode = descriptor.EdgeMode,
-                    FaceOpacity = descriptor.FaceOpacity,
-                    ShowFace3DFill = descriptor.ShowFace3DFill,
-                    ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
-                    ColorMode = descriptor.ColorMode,
-                    SketchyEnabled = true,
-                    SketchyAmount = descriptor.SketchyAmount * 2.2f,
-                    ShowUcsIcon = descriptor.ShowUcsIcon,
-                    ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
-                });
+                renderer.Pipelines.ApplyDescriptor(plan.CreateSketchyEdgeDescriptor());
             }
 
             // Opaque wireframe/edges: avoid SrcAlpha blend darkening into black clear.
@@ -60,15 +48,15 @@ namespace CadViewer3D.Render.Passes
             {
                 LineRasterState.DrawWithLequalDepth(() =>
                     LineRasterState.DrawOpaque(() =>
-                        scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly)));
+                        scene.Draw(renderer, frustum, plan.MeshEdgesFilter)));
             }
             else
             {
                 LineRasterState.DrawWithLequalDepth(() =>
-                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.MeshEdgesOnly));
+                    scene.Draw(renderer, frustum, plan.MeshEdgesFilter));
             }
 
-            if (descriptor.SketchyEnabled)
+            if (plan.IsSketchy)
                 renderer.Pipelines.ApplyDescriptor(descriptor);
 
             if (offsetFill || offsetLine)

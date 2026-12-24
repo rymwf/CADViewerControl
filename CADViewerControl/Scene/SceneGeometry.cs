@@ -61,6 +61,7 @@ namespace CadViewer3D.Scene
         Wipeout = 3,
         SurfaceMeshFill = 4,
         SurfaceMeshEdge = 5,
+        AnnotationLine = 6,
     }
 
     internal enum PointMarkerStyle : byte
@@ -103,6 +104,7 @@ namespace CadViewer3D.Scene
         internal GeometryEdgePolicy EdgePolicy { get; set; } = GeometryEdgePolicy.Generate;
 
         internal bool IsAnnotationFill => Role == GeometryRenderRole.AnnotationFill;
+        internal bool IsAnnotationLine => Role == GeometryRenderRole.AnnotationLine;
         internal bool IsFace3DFill => Role == GeometryRenderRole.Face3DFill;
         internal bool IsWipeout => Role == GeometryRenderRole.Wipeout;
 

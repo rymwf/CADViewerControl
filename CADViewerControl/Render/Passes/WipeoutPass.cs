@@ -14,9 +14,10 @@ namespace CadViewer3D.Render.Passes
             RendererContext renderer,
             RenderScene scene,
             ViewFrustum frustum,
-            VisualStyleDescriptor descriptor,
+            StyleRenderPlan plan,
             uint maskColor)
         {
+            var descriptor = plan.Descriptor;
             if (!scene.Data.HasWipeouts && !scene.HasOrderedPlanarEntities)
                 return;
 
@@ -60,6 +61,7 @@ namespace CadViewer3D.Render.Passes
                     SketchyEnabled = false,
                     ShowUcsIcon = false,
                 };
+                var annotationDescriptor = plan.AnnotationDescriptor;
 
                 var hasTransparentMaterials = scene.Data.HasTransparentMaterials;
                 for (var start = 0; start < orderedBatches.Count;)
@@ -86,6 +88,7 @@ namespace CadViewer3D.Render.Passes
                         scene,
                         descriptor,
                         maskDescriptor,
+                        annotationDescriptor,
                         leadKind,
                         blendWasEnabled,
                         previousBlendSourceRgb,
@@ -140,6 +143,7 @@ namespace CadViewer3D.Render.Passes
             Wipeout = 1,
             MeshEdges = 2,
             MaterialBlend = 3,
+            Annotation = 4,
         }
 
         private static bool TryClassifyBatch(
@@ -169,6 +173,12 @@ namespace CadViewer3D.Render.Passes
                 return true;
             }
 
+            if (batch.Key.RenderKey.Role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine)
+            {
+                kind = OrderedRunKind.Annotation;
+                return true;
+            }
+
             if (descriptor.FaceMode == FaceMode.None &&
                 (batch.Key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan) &&
                 batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
@@ -190,6 +200,7 @@ namespace CadViewer3D.Render.Passes
             RenderScene scene,
             VisualStyleDescriptor descriptor,
             VisualStyleDescriptor maskDescriptor,
+            VisualStyleDescriptor annotationDescriptor,
             OrderedRunKind kind,
             bool blendWasEnabled,
             int previousBlendSourceRgb,
@@ -231,14 +242,48 @@ namespace CadViewer3D.Render.Passes
                     }
                     break;
 
+                case OrderedRunKind.Annotation:
+                    renderer.Pipelines.ApplyDescriptor(annotationDescriptor);
+                    if (scene.Data.HasTransparentInstances)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
+                    break;
+
                 default:
                     renderer.Pipelines.ApplyDescriptor(descriptor);
-                    RestoreBlend(
-                        blendWasEnabled,
-                        previousBlendSourceRgb,
-                        previousBlendDestinationRgb,
-                        previousBlendSourceAlpha,
-                        previousBlendDestinationAlpha);
+                    if (scene.Data.HasTransparentInstances)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
                     break;
             }
         }

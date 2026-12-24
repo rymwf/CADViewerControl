@@ -34,11 +34,5 @@ namespace CadViewer3D
 
         /// <summary>Partial face transparency so the whole scene is see-through.</summary>
         XRay,
-
-        /// <summary>Gooch cool/warm shading with visible surface mesh edges.</summary>
-        ConceptualWithEdges,
-
-        /// <summary>Monochrome gray faces with visible surface mesh edges.</summary>
-        GrayscaleWithEdges,
     }
 }

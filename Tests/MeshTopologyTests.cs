@@ -40,18 +40,6 @@ public sealed class MeshTopologyTests
     }
 
     [Fact]
-    public void ConceptualAndGrayscaleWithEdgesCombineTheirFaceAndEdgeModes()
-    {
-        var conceptual = VisualStyleCatalog.Get(VisualStyle.ConceptualWithEdges);
-        var grayscale = VisualStyleCatalog.Get(VisualStyle.GrayscaleWithEdges);
-
-        Assert.Equal(LightingModel.Conceptual, conceptual.LightingModel);
-        Assert.Equal(EdgeMode.MeshEdges, conceptual.EdgeMode);
-        Assert.Equal(ColorMode.Grayscale, grayscale.ColorMode);
-        Assert.Equal(EdgeMode.MeshEdges, grayscale.EdgeMode);
-    }
-
-    [Fact]
     public void IndexedQuadUsesSourcePerimeterWithoutDrawingItsTriangulationDiagonal()
     {
         var mesh = new ACadSharp.Entities.Mesh();

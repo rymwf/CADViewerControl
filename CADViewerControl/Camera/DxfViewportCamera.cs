@@ -40,7 +40,8 @@ namespace CadViewer3D.Camera
                 IsClipped: false,
                 RenderMode: viewport.RenderMode,
                 FrozenLayers: EmptyFrozenLayers,
-                Grid: default);
+                Grid: default,
+                VisualStyle: viewport.VisualStyle);
             Configure(camera, adapted, safeWidth, safeHeight);
             return CameraFitter.ConfigureClipPlanesForBounds(camera, sceneBounds);
         }
@@ -127,6 +128,9 @@ namespace CadViewer3D.Camera
             camera.ZNear = 0.01f;
             camera.ZFar = 1_000_000f;
         }
+
+        internal static VisualStyle ToVisualStyle(DxfViewportData viewport) =>
+            viewport.VisualStyle ?? ToVisualStyle(viewport.RenderMode);
 
         internal static VisualStyle ToVisualStyle(ACadSharp.RenderMode mode) => mode switch
         {

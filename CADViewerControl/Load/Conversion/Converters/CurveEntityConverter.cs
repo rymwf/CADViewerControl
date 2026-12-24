@@ -314,7 +314,7 @@ namespace CadViewer3D.Load
                     side = side.Normalized();
                     var size = (float)(leader.Style?.ArrowSize ?? 1.0);
                     if (size > 1e-6f)
-                        GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, context: context);
+                        GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, keepFilledInWireframe: true, context: context);
                 }
             }
 
@@ -377,6 +377,7 @@ namespace CadViewer3D.Load
                                 [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
                                 multiLeader,
                                 color,
+                                keepFilledInWireframe: true,
                                 context: context);
                         }
                     }

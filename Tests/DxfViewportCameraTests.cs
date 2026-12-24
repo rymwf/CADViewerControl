@@ -1,14 +1,25 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using OpenTK.Mathematics;
+using CadViewer3D;
 using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using Xunit;
+using CadVisualStyle = CadViewer3D.VisualStyle;
 
 namespace CADViewerControl.Tests;
 
 public sealed class DxfViewportCameraTests
 {
+    [Fact]
+    public void SavedViewportVisualStyleOverridesRenderModeFallback()
+    {
+        var viewport = CreateViewport();
+        Assert.Equal(CadVisualStyle.TwoDWireframe, DxfViewportCamera.ToVisualStyle(viewport));
+        Assert.Equal(CadVisualStyle.Hidden,
+            DxfViewportCamera.ToVisualStyle(viewport with { VisualStyle = CadVisualStyle.Hidden }));
+    }
+
     [Fact]
     public void TopViewportMapsDcsCenterAndViewHeightToCamera()
     {

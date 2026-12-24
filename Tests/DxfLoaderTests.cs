@@ -9954,6 +9954,49 @@ public sealed class DxfLoaderTests
         outcome.Scene.Dispose();
     }
 
+    [SkippableFact]
+    public void SampleActiveViewportResolvesItsSavedVisualStyle()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        try
+        {
+            Assert.NotNull(outcome.ActiveViewport);
+            Assert.Equal(CadViewer3D.VisualStyle.TwoDWireframe, outcome.ActiveViewport!.VisualStyle);
+        }
+        finally
+        {
+            outcome.Scene?.Dispose();
+        }
+    }
+
+    [SkippableFact]
+    public void SampleAnnotationExternalAndFaceEntitiesUseStableRenderRoles()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+        try
+        {
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            GeometryRenderRole RoleOf(string handle, GeometryPrimitive primitive) =>
+                Assert.Single(drawables, geometry =>
+                    geometry.primitiveType == primitive &&
+                    geometry.EntityRanges.Any(range => range.Entity.Handle == handle)).RenderState.Role;
+
+            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("249", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("622", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("28D", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, RoleOf("28D", GeometryPrimitive.Lines));
+            Assert.Equal(GeometryRenderRole.Face3DFill, RoleOf("23B", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, RoleOf("23B", GeometryPrimitive.Lines));
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
     [Fact]
     public void SampleDrawingRendersItsPdfUnderlayWhenTheCompanionResourceIsAvailable()
     {
@@ -10250,7 +10293,9 @@ public sealed class DxfLoaderTests
             {
                 Assert.Equal(6u, fills[0].vertexCount);
                 Assert.Equal(GeometryEdgePolicy.Suppress, fills[0].RenderState.EdgePolicy);
+                Assert.Equal(GeometryRenderRole.AnnotationFill, fills[0].RenderState.Role);
             }
+            Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, lines.RenderState.Role);
 
             var points = MeshPoints(scene, lines);
             Assert.True(ContainsSegment(points, 0, 0, 10, 0));

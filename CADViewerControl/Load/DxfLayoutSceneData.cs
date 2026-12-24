@@ -27,7 +27,8 @@ namespace CadViewer3D.Load
         float TwistAngle,
         float LensLength,
         bool IsPerspective,
-        ACadSharp.RenderMode RenderMode);
+        ACadSharp.RenderMode RenderMode,
+        VisualStyle? VisualStyle = null);
 
     internal sealed record DxfViewportData(
         float CenterX,
@@ -49,7 +50,8 @@ namespace CadViewer3D.Load
         bool IsClipped,
         ACadSharp.RenderMode RenderMode,
         IReadOnlySet<string> FrozenLayers,
-        DxfGridSettings Grid = default);
+        DxfGridSettings Grid = default,
+        VisualStyle? VisualStyle = null);
 
     internal sealed record DxfLayoutSceneData(
         string Name,

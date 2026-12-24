@@ -287,7 +287,6 @@ DXF 加载与每帧绘制分离：
 | Hidden | None + 深度预填 | HiddenLines | 深度测试隐藏背面边 |
 | Shaded / Realistic / Conceptual / Grayscale | Solid | Off | 光照模型不同 |
 | ShadedWithEdges / Sketchy | Solid | MeshEdges | Sketchy 加大边抖动 |
-| ConceptualWithEdges / GrayscaleWithEdges | Solid | MeshEdges | 分别组合概念光照或灰度与网格边 |
 | XRay | Solid + 低透明度 | Off | FacePass 关闭 depth write |
 
 Realistic 使用 DXF 实体/图层材质的漫反射颜色、diffuse map、材质透明度与 opacity map；缺少贴图时保留材质颜色并写入加载诊断。非 Realistic 样式继续使用实体/图层颜色，DXF RasterImage 贴图仍按其自身图像通道绘制。

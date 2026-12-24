@@ -137,6 +137,7 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = GeometryWriter.BeginMesh(scene, layer, styleEntity ?? new Line(), GeometryPrimitive.Lines, color, lineWidthOverride);
+            mesh.RenderState.Role = GeometryRenderRole.AnnotationLine;
             if (forceContinuousLineType)
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             mesh.DrawOrderKey = drawOrderKey;

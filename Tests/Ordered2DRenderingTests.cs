@@ -1552,6 +1552,129 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe)]
+    [InlineData(VisualStyle.Wireframe)]
+    [InlineData(VisualStyle.Hidden)]
+    [InlineData(VisualStyle.Shaded)]
+    [InlineData(VisualStyle.Realistic)]
+    [InlineData(VisualStyle.Conceptual)]
+    public void AnnotationFillStaysUnlitAndVisibleAcrossStyles(VisualStyle style)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "annotation", -1f, -1f, 1f, 1f, 0f, 0xFF00C800u, true,
+            new EntityDrawOrderKey(0), GeometryRenderRole.AnnotationFill);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            AssertPixel(ReadPixel(32, 32), 0, 200, 0,
+                $"{style} must draw annotation fills with their entity color and no model lighting.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void TransparentAnnotationFillBlendsWithTheViewportBackground()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "transparent-solid", -1f, -1f, 1f, 1f, 0f, 0x6600C800u, true,
+            new EntityDrawOrderKey(0), GeometryRenderRole.AnnotationFill);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            // 0x66 alpha (~40%) over RGB(33, 40, 48): R=20, G=104, B=29.
+            AssertColorNear(ReadPixel(32, 32), 20, 104, 29, 4);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void ModelEdgeLinesFollowTheVisualStyleEdgeMode()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "model-face", -1f, -1f, 1f, 1f, 0f, 0xFF00C800u, false, null);
+        AddLine(scene, layer, "model-edge", -1f, 0.0625f, 1f, 0.0625f, 0f, 0xFF0000FFu,
+            new EntityDrawOrderKey(0), role: GeometryRenderRole.SurfaceMeshEdge);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Shaded),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            AssertPixel(ReadPixel(32, 32), 0, 200, 0,
+                "Shaded without edges must not draw model-edge geometry as a native line.");
+
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.ShadedWithEdges),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            AssertPixel(ReadPixel(32, 32), 255, 0, 0,
+                "Shaded with edges must draw model-edge geometry over the shaded face.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
     [Fact]
     public void RealisticUsesMaterialTextureWhileShadedUsesEntityColor()
     {
@@ -1792,7 +1915,8 @@ public sealed class Ordered2DRenderingTests
         float z,
         uint color,
         EntityDrawOrderKey drawOrderKey,
-        float lineWidth = 1f)
+        float lineWidth = 1f,
+        GeometryRenderRole role = GeometryRenderRole.Standard)
     {
         var entityId = scene.RegisterSceneEntity(handle, "LINE");
         Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
@@ -1801,7 +1925,7 @@ public sealed class Ordered2DRenderingTests
             vertexOffset = scene.Vertices.Count,
             firstInstance = (uint)scene.InstanceAttributes.Count,
             primitiveType = GeometryPrimitive.Lines,
-            RenderState = new GeometryRenderState(),
+            RenderState = new GeometryRenderState { Role = role },
             DrawOrderKey = drawOrderKey,
             IsPlanar2D = true,
         };

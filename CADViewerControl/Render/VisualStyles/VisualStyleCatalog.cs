@@ -79,22 +79,24 @@ namespace CadViewer3D.Render.VisualStyles
                 EdgeMode = EdgeMode.Off,
                 FaceOpacity = 0.35f,
             },
-            [VisualStyle.ConceptualWithEdges] = new VisualStyleDescriptor
-            {
-                FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Conceptual,
-                EdgeMode = EdgeMode.MeshEdges,
-            },
-            [VisualStyle.GrayscaleWithEdges] = new VisualStyleDescriptor
-            {
-                FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Flat,
-                EdgeMode = EdgeMode.MeshEdges,
-                ColorMode = ColorMode.Grayscale,
-            },
         };
 
         public static VisualStyleDescriptor Get(VisualStyle style) =>
             Presets.TryGetValue(style, out var descriptor) ? descriptor : ShadedPreset;
+
+        internal static VisualStyleDescriptor ForAnnotations(VisualStyleDescriptor descriptor) => new()
+        {
+            FaceMode = FaceMode.Solid,
+            LightingModel = LightingModel.Off,
+            EdgeMode = EdgeMode.Off,
+            FaceOpacity = 1f,
+            ShowFace3DFill = true,
+            ShowSurfaceMeshFill = true,
+            ColorMode = descriptor.ColorMode,
+            SketchyEnabled = false,
+            SketchyAmount = 0f,
+            ShowUcsIcon = descriptor.ShowUcsIcon,
+            ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
+        };
     }
 }

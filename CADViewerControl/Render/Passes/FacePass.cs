@@ -9,21 +9,18 @@ namespace CadViewer3D.Render.Passes
 {
     internal static class FacePass
     {
-        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, VisualStyleDescriptor descriptor, bool depthOnly)
+        public static void Execute(RendererContext renderer, RenderScene scene, ViewFrustum frustum, StyleRenderPlan plan, bool depthOnly)
         {
+            var descriptor = plan.Descriptor;
             if (depthOnly)
             {
                 GL.ColorMask(false, false, false, false);
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.SolidFacesOnly with
-                {
-                    ExcludeFace3DFill = !descriptor.ShowFace3DFill,
-                    ExcludeSurfaceMeshFill = !descriptor.ShowSurfaceMeshFill
-                });
+                scene.Draw(renderer, frustum, plan.DepthPrepassFilter);
                 GL.ColorMask(true, true, true, true);
                 return;
             }
 
-            if (descriptor.FaceMode == FaceMode.None)
+            if (!plan.DrawModelFaces)
             {
                 // Wireframe / Hidden: non-planar CAD curves as native lines. Planar ordered
                 // geometry is submitted only by WipeoutPass so draw order stays intact.
@@ -31,18 +28,19 @@ namespace CadViewer3D.Render.Passes
                 LineRasterState.SetWidth(1f);
                 LineRasterState.DrawWithLequalDepth(() =>
                     LineRasterState.DrawOpaque(() =>
-                        scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly)));
+                        scene.Draw(renderer, frustum, plan.NativeLinesFilter)));
                 LineRasterState.SetWidth(1f);
 
                 // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
                 // Planar annotation fills are omitted from chunk batches and drawn by WipeoutPass;
                 // this pass still covers any non-planar annotation geometry.
-                DrawFilledAnnotations(renderer, scene, frustum, descriptor);
+                DrawFilledAnnotations(renderer, scene, frustum, plan);
                 return;
             }
 
             var xray = descriptor.FaceOpacity < 0.999f;
             var materialTransparency = descriptor.LightingModel == LightingModel.Material && scene.Data.HasTransparentMaterials;
+            var entityTransparency = scene.Data.HasTransparentInstances;
             var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
             GL.GetBoolean(GetPName.DepthWritemask, out var previousDepthWriteMask);
             GL.GetInteger(GetPName.BlendSrcRgb, out var previousBlendSourceRgb);
@@ -52,6 +50,9 @@ namespace CadViewer3D.Render.Passes
             if (xray || materialTransparency)
             {
                 GL.DepthMask(false);
+            }
+            if (xray || materialTransparency || entityTransparency)
+            {
                 GL.Enable(EnableCap.Blend);
                 GL.BlendFuncSeparate(
                     BlendingFactorSrc.SrcAlpha,
@@ -63,16 +64,14 @@ namespace CadViewer3D.Render.Passes
             // Style-affected geometry only; annotation fills are drawn stably below.
             // Planar ordered ranges are omitted from chunk batches and drawn solely by WipeoutPass.
             LineRasterState.DrawWithLequalDepth(() =>
-                scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
-                {
-                    ExcludeFace3DFill = !descriptor.ShowFace3DFill,
-                    ExcludeSurfaceMeshFill = !descriptor.ShowSurfaceMeshFill,
-                    ExcludeMaterialFaces = materialTransparency && scene.Data.HasWipeouts
-                }));
+                scene.Draw(renderer, frustum, plan.FaceFilter(materialTransparency && scene.Data.HasWipeouts)));
 
             if (xray || materialTransparency)
             {
                 GL.DepthMask(previousDepthWriteMask);
+            }
+            if (xray || materialTransparency || entityTransparency)
+            {
                 GL.BlendFuncSeparate(
                     (BlendingFactorSrc)previousBlendSourceRgb,
                     (BlendingFactorDest)previousBlendDestinationRgb,
@@ -84,7 +83,7 @@ namespace CadViewer3D.Render.Passes
 
             LineRasterState.SetWidth(1f);
 
-            DrawFilledAnnotations(renderer, scene, frustum, descriptor);
+            DrawFilledAnnotations(renderer, scene, frustum, plan);
         }
 
         /// <summary>
@@ -96,29 +95,17 @@ namespace CadViewer3D.Render.Passes
             RendererContext renderer,
             RenderScene scene,
             ViewFrustum frustum,
-            VisualStyleDescriptor descriptor)
+            StyleRenderPlan plan)
         {
-            renderer.Pipelines.ApplyDescriptor(new VisualStyleDescriptor
-            {
-                FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Off,
-                EdgeMode = EdgeMode.Off,
-                FaceOpacity = 1f,
-                ShowFace3DFill = true,
-                ShowSurfaceMeshFill = true,
-                ColorMode = descriptor.ColorMode,
-                SketchyEnabled = false,
-                SketchyAmount = 0f,
-                ShowUcsIcon = descriptor.ShowUcsIcon,
-                ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
-            });
+            var descriptor = plan.Descriptor;
+            renderer.Pipelines.ApplyDescriptor(plan.AnnotationDescriptor);
 
             GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
             GL.DepthFunc(DepthFunction.Lequal);
             try
             {
                 LineRasterState.DrawOpaque(() =>
-                    scene.Draw(renderer, frustum, SceneData.SceneDrawFilter.FilledAnnotationsOnly));
+                    scene.Draw(renderer, frustum, plan.FilledAnnotationsFilter));
             }
             finally
             {
