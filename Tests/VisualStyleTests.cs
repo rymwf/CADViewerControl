@@ -221,6 +221,80 @@ public sealed class VisualStyleTests
         Assert.True(plan.NativeLinesFilter.Accepts(frame));
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, (int)EdgeStyleModel.Isolines)]
+    [InlineData(VisualStyle.Wireframe, (int)EdgeStyleModel.Isolines)]
+    [InlineData(VisualStyle.Hidden, (int)EdgeStyleModel.FacetEdges)]
+    [InlineData(VisualStyle.Shaded, (int)EdgeStyleModel.None)]
+    [InlineData(VisualStyle.ShadedWithEdges, (int)EdgeStyleModel.Isolines)]
+    [InlineData(VisualStyle.Realistic, (int)EdgeStyleModel.None)]
+    [InlineData(VisualStyle.Conceptual, (int)EdgeStyleModel.FacetEdges)]
+    [InlineData(VisualStyle.Grayscale, (int)EdgeStyleModel.FacetEdges)]
+    [InlineData(VisualStyle.XRay, (int)EdgeStyleModel.Isolines)]
+    [InlineData(VisualStyle.Sketchy, (int)EdgeStyleModel.FacetEdges)]
+    public void SurfaceEdgeStyleFollowsAutoCadVisualStyle(VisualStyle style, int expectedValue)
+    {
+        var expected = (EdgeStyleModel)expectedValue;
+        var descriptor = VisualStyleCatalog.Get(style);
+        var plan = StyleRenderPlan.From(descriptor);
+        var isoline = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshIsoline);
+        var facet = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshFacetEdge);
+        var silhouette = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshSilhouetteEdge);
+
+        Assert.Equal(expected, descriptor.EdgeStyleModel);
+        Assert.Equal(expected == EdgeStyleModel.Isolines, plan.MeshEdgesFilter.Accepts(isoline));
+        Assert.Equal(expected == EdgeStyleModel.FacetEdges, plan.MeshEdgesFilter.Accepts(facet));
+        Assert.Equal(expected == EdgeStyleModel.FacetEdges, plan.MeshEdgesFilter.Accepts(silhouette));
+        if (expected == EdgeStyleModel.FacetEdges)
+        {
+            Assert.True(descriptor.ShowSilhouetteEdges);
+            Assert.Equal(VisualStyleDescriptor.DefaultFacetCreaseAngleDegrees, descriptor.EdgeCreaseAngleDegrees);
+        }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true, false, false)]
+    [InlineData(VisualStyle.Hidden, false, true, true)]
+    [InlineData(VisualStyle.Conceptual, false, true, true)]
+    [InlineData(VisualStyle.Grayscale, false, true, true)]
+    [InlineData(VisualStyle.XRay, true, false, false)]
+    [InlineData(VisualStyle.Sketchy, false, true, true)]
+    public void FacetEdgeStylesKeepSilhouettesButHideSmoothIsolines(
+        VisualStyle style,
+        bool showIsolines,
+        bool showFacetEdges,
+        bool showSilhouettes)
+    {
+        var plan = StyleRenderPlan.From(VisualStyleCatalog.Get(style));
+        var nativeEdge = CreateBatch(GeometryPrimitive.Lines, role: GeometryRenderRole.SurfaceMeshEdge);
+        var isoline = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshIsoline);
+        var facet = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshFacetEdge);
+        var silhouette = CreateBatch(GeometryPrimitive.Lines, DrawBatchKind.MeshEdges,
+            role: GeometryRenderRole.SurfaceMeshSilhouetteEdge);
+
+        Assert.True(plan.MeshEdgesFilter.Accepts(nativeEdge));
+        Assert.Equal(showIsolines, plan.MeshEdgesFilter.Accepts(isoline));
+        Assert.Equal(showFacetEdges, plan.MeshEdgesFilter.Accepts(facet));
+        Assert.Equal(showSilhouettes, plan.MeshEdgesFilter.Accepts(silhouette));
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Shaded, (int)LightingModel.Lambert)]
+    [InlineData(VisualStyle.ShadedWithEdges, (int)LightingModel.Lambert)]
+    [InlineData(VisualStyle.Grayscale, (int)LightingModel.Lambert)]
+    [InlineData(VisualStyle.XRay, (int)LightingModel.Lambert)]
+    [InlineData(VisualStyle.Conceptual, (int)LightingModel.Conceptual)]
+    [InlineData(VisualStyle.Realistic, (int)LightingModel.Material)]
+    public void FaceLightingModelFollowsAutoCadVisualStyle(VisualStyle style, int expectedValue)
+    {
+        Assert.Equal((LightingModel)expectedValue, VisualStyleCatalog.Get(style).LightingModel);
+    }
+
     [Fact]
     public void AllNonTwoDDrawingStylesHidePdfUnderlayContent()
     {

@@ -258,8 +258,8 @@ DXF 加载与每帧绘制分离：
 | --- | --- | --- |
 | 解析 / 几何化 | `Load/DXFLoader` | DXF → `Scene`（顶点、索引、图层、纹理） |
 | 合并细碎线网 | `MeshCoalescer` | 把大量小线段打成更少 mesh，便于空间索引与 MultiDraw |
-| 提取网格边 | `MeshEdgeBuilder`（CPU 加载阶段） | 优先使用实体原始拓扑边；只有没有拓扑数据的普通三角面才从三角形推导，避免四边形三角化对角线出现在网格线框中 |
-| 空间索引 | `Scene.BuildSpatialIndex` | CPU 侧按 AABB 分块，并按 `LineType` / 图元 / 纹理 / 边种类生成批次和间接命令数据 |
+| 提取网格边 | `MeshEdgeBuilder`（CPU 加载阶段） | 优先使用实体原始拓扑边；只有没有拓扑数据的普通三角面才从三角形推导，避免四边形三角化对角线出现在网格线框中；对 `SurfaceMeshFill` 计算 isoline、crease facet 与 silhouette 候选边 |
+| 空间索引 | `Scene.BuildSpatialIndex` | CPU 侧按 AABB 分块，并按 `LineType` / 图元 / 纹理 / 边种类生成批次和间接命令数据；曲面边按三种语义角色拆分批次 |
 | 上传 | `RendererContext` / `SceneGpuResources` | 为当前 GL 上下文创建 VBO / IBO / 纹理 / 间接命令缓冲 |
 
 加载路径：`LoadDxf` / `LoadDxfAsync` → CPU `Scene` → `RendererContext.UploadScene` → `RenderScene` → 按 AABB 适配正交相机。
@@ -282,12 +282,16 @@ DXF 加载与每帧绘制分离：
 
 | 样式 | Face | Edge | 备注 |
 | --- | --- | --- | --- |
-| TwoDWireframe | Solid（无光照，保留实体色；3DFACE 与 Mesh/PolyfaceMesh/PolygonMesh 面不填充） | MeshEdges | 网格面仅显示源边；普通二维填充保留；关闭 UCS/罗盘 |
-| Wireframe | None（只画原生线） | MeshEdges | 3D 线框，可显示 UCS/罗盘 |
-| Hidden | None + 深度预填 | HiddenLines | 深度测试隐藏背面边 |
-| Shaded / Realistic / Conceptual / Grayscale | Solid | Off | 光照模型不同 |
-| ShadedWithEdges / Sketchy | Solid | MeshEdges | Sketchy 加大边抖动 |
-| XRay | Solid + 低透明度 | Off | FacePass 关闭 depth write |
+| TwoDWireframe | Solid（无光照，保留实体色；3DFACE 与 Mesh/PolyfaceMesh/PolygonMesh 面不填充） | MeshEdges（Isolines） | 网格面仅显示源边；普通二维填充保留；关闭 UCS/罗盘 |
+| Wireframe | None（只画原生线） | MeshEdges（Isolines） | 3D 线框，可显示 UCS/罗盘 |
+| Hidden | None + 深度预填 | HiddenLines（FacetEdges 40° + silhouette） | 深度测试隐藏背面边 |
+| Shaded | Solid + Lambert 近似 | Off（None） | 平滑面光照，无模型边 |
+| ShadedWithEdges | Solid + Lambert 近似 | MeshEdges（Isolines） | 平滑面光照 + 完整网格边 |
+| Realistic | Solid + Material | Off（None） | 材质光照，无模型边 |
+| Conceptual | Solid + Gooch | MeshEdges（FacetEdges 40° + silhouette） | 概念光照，仅折边/轮廓 |
+| Grayscale | Solid + Lambert 近似 + 灰度 | MeshEdges（FacetEdges 40° + silhouette） | 白色轮廓 |
+| XRay | Solid + Lambert 近似 + `FaceOpacity` | MeshEdges（Isolines） | FacePass 关闭 depth write，白色网格边 |
+| Sketchy | None（不填充模型面） | MeshEdges（FacetEdges 40° + silhouette） | Sketchy 加大边抖动，白色轮廓 |
 
 Realistic 使用 DXF 实体/图层材质的漫反射颜色、diffuse map、材质透明度与 opacity map；缺少贴图时保留材质颜色并写入加载诊断。非 Realistic 样式继续使用实体/图层颜色，DXF RasterImage 贴图仍按其自身图像通道绘制。
 

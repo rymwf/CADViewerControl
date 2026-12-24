@@ -63,6 +63,10 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 
 轮廓可见性与 `VISUALSTYLE` 的 `EdgeStyleModel`（DXF 组码 `74`：`0=No edges`、`1=Isolines`、`2=Facet edges`）一致：样例中 `2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray` 为 `1`，`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 为 `2`，`Shaded`、`Realistic` 为 `0`。因此宽多段线轮廓应跟随视觉样式的边显示开关，而填充要同时满足二维填充显示和面显示；使用 `DrawModelEdges` 或简单全开/全关都会在 Conceptual、Shades of Gray、X-Ray 或 Shaded/Realistic 上得到错误结果。
 
+`EdgeStyleModel` 同时决定曲面/网格实体的网格边显示方式：`Isolines` 显示网格线（`2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray`）；`Facet edges` 只显示超过样式 crease angle 的折边，并叠加轮廓边（`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy`）；`None` 不显示模型边（`Shaded`、`Realistic`）。样例 `VISUALSTYLE` 记录中 `Facet edges` 样式的 crease angle 为 `40` 度。AutoCAD 2026 截图核对结果：`PolygonMesh 1A66` 的平滑拟合网格内部二面角最大约 `33.3°`，`MESH 504` 的 UV 球内部二面角最大约 `30.5°`，均小于 `40°`，所以两者在 `Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 下只显示轮廓（`1A66` 为矩形外边界，`504` 为赤道轮廓环）；在 `Isolines` 样式下则显示完整网格线。
+
+样例 `VISUALSTYLE` 记录的 `FaceLightingModel` 为：`Shaded`、`Shaded with edges`、`Shades of Gray`、`X-Ray` 是 `2`（Phong，逐顶点），`Conceptual` 是 `3`（Gooch），`Realistic` 使用材质；因此这些样式不应按无光照平面色绘制。
+
 宽多段线填充和轮廓的可见性覆盖矩阵（以样例截图为准）：
 
 | 样式 | 填充 | 轮廓 |
@@ -81,6 +85,10 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。AutoCAD 运行时 `VSEDGES` 对应 `EdgeStyleModel`（`0/1/2`），`VSEDGECOLOR` 对 Grayscale/X-Ray/Sketchy 为 `7`、其余为 `BYENTITY`（Conceptual 运行时也报告 `7`，但样例截图轮廓仍为对象绿色，因此按截图保留实体色）；X-Ray 的 `VSFACEOPACITY` 为 `50`，且填充还叠加面光照，因此纯透明度数值不能单独复现暗绿色像素。
 
 当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；Sketchy 轮廓沿用模型边的 Sketchy 线宽分支；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（预设 `0.35`）与背景混合，而不是注释填充的不透明绘制。X-Ray 填充的精确 `VSFACEOPACITY=50` 与面光照、以及其他面着色颜色仍属于近似范围，未宣称与 AutoCAD 像素级一致。
+
+曲面网格边在加载时由 `MeshEdgeBuilder` 按源拓扑分类（不使用三角化对角线）：`SurfaceMeshIsoline` 为全部源拓扑边，`SurfaceMeshFacetEdge` 为相邻面片二面角达到 `40°` crease angle 的折边，`SurfaceMeshSilhouetteEdge` 保存轮廓候选拓扑的固定容量索引范围。`SurfaceMeshFacetEdge` 在加载时按示例样式 `40°` 阈值计算；`Scene.UpdateSurfaceSilhouetteGeometry` 在相机方向或透视视点变化时刷新轮廓边索引范围：开放边界边始终保留，内部边按相邻两面法线相对视线的正负翻转判定；视口不变时缓存命中，不重复执行 CPU 轮廓遍历或上传索引缓冲。`StyleRenderPlan` 根据样式的 `EdgeStyleModel` 过滤三类边角色；`FacePass` 对写入深度的面应用 polygon offset，使贴面模型边在 `Hidden` 深度预填和带边着色样式下不因深度精度丢失。
+
+面光照映射方面，`Shaded`、`ShadedWithEdges`、`Grayscale`、`X-Ray` 当前使用 `LightingModel.Lambert` 的漫反射近似（`Grayscale` 再转灰度，`X-Ray` 再叠加 `FaceOpacity` 近似），`Conceptual` 保持 Gooch 公式，`Realistic` 使用材质光照。该近似只覆盖样例实体/图层颜色的明暗关系；AutoCAD 默认灯光的高光强度、Gooch 冷暖色、轮廓曲线平滑度（`MESH 504` 当前轮廓来自 12 段源边而非更平滑曲线）以及 X-Ray 精确透明度仍未逐像素校准，属于后续细化范围。
 
 ## 视觉样式定义
 

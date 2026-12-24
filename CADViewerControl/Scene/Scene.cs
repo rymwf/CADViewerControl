@@ -46,6 +46,13 @@ namespace CadViewer3D.Scene
         private Layer[]? indexedInfiniteLineLayers;
         private int[]? indexedInfiniteLineDrawableCounts;
         private ViewFrustum? lastInfiniteLineFrustum;
+        private readonly List<SceneGeometry> silhouetteGeometries = [];
+        private Layer[]? indexedSilhouetteLayers;
+        private int[]? indexedSilhouetteDrawableCounts;
+        private bool hasLastSilhouetteView;
+        private Vec3 lastSilhouetteEye;
+        private Vec3 lastSilhouetteViewDirection;
+        private bool lastSilhouetteIsOrtho;
         private int nextGeometryId;
         private bool hasTransparentMaterials;
         private bool hasTransparentInstances;
@@ -62,6 +69,14 @@ namespace CadViewer3D.Scene
                 return infiniteLineGeometries.Count > 0;
             }
         }
+        internal bool HasSurfaceSilhouettes
+        {
+            get
+            {
+                EnsureSilhouetteGeometryIndex();
+                return silhouetteGeometries.Count > 0;
+            }
+        }
         internal bool HasTransparentMaterials => hasTransparentMaterials;
         internal bool HasTransparentInstances => hasTransparentInstances;
         internal bool HasWipeouts => hasWipeouts;
@@ -71,6 +86,7 @@ namespace CadViewer3D.Scene
         internal int LastVisitedSpatialNodeCount { get; private set; }
         internal int LastSubmittedBatchCount { get; private set; }
         internal int InfiniteLineClipPassCount { get; private set; }
+        internal int SurfaceSilhouetteUpdatePassCount { get; private set; }
 
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
@@ -242,6 +258,8 @@ namespace CadViewer3D.Scene
             hasTransparentMaterials = false;
             hasTransparentInstances = false;
             hasWipeouts = false;
+            ResetSurfaceSilhouetteCache();
+            SurfaceSilhouetteUpdatePassCount = 0;
         }
 
         public Layer GetLayer(string name)
@@ -390,10 +408,19 @@ namespace CadViewer3D.Scene
             RefreshRenderFeatureFlags();
             if (spatialIndex == null || NeedsMeshEdgeRebuild())
             {
+                ResetSurfaceSilhouetteCache();
                 UpdateAABB();
                 MeshEdgeBuilder.BuildAll(this);
                 BuildSpatialIndex();
             }
+        }
+
+        private void ResetSurfaceSilhouetteCache()
+        {
+            silhouetteGeometries.Clear();
+            indexedSilhouetteLayers = null;
+            indexedSilhouetteDrawableCounts = null;
+            hasLastSilhouetteView = false;
         }
 
         internal void RefreshRenderFeatureFlags()
@@ -603,6 +630,142 @@ namespace CadViewer3D.Scene
             lastInfiniteLineFrustum = allGeometryUpdated ? frustum : null;
 
             return new InfiniteLineUpdateResult(capacityGrew, drawCommandsChanged);
+        }
+
+        /// <summary>
+        /// Selects the active silhouette edges for the current view. The candidate
+        /// topology is fixed at load; only the silhouette index range is refilled when
+        /// the camera direction (or perspective eye) changes.
+        /// </summary>
+        internal void UpdateSurfaceSilhouetteGeometry(
+            Vec3 eyePosition,
+            Vec3 viewDirection,
+            bool isOrtho,
+            List<SceneGeometry> changedGeometry)
+        {
+            changedGeometry.Clear();
+            EnsureSilhouetteGeometryIndex();
+            if (silhouetteGeometries.Count == 0 || viewDirection.LengthSquared <= 1e-20f)
+                return;
+
+            var direction = viewDirection.Normalized();
+            if (hasLastSilhouetteView &&
+                lastSilhouetteIsOrtho == isOrtho &&
+                SameVector(lastSilhouetteViewDirection, direction) &&
+                (isOrtho || SameVector(lastSilhouetteEye, eyePosition)))
+                return;
+
+            SurfaceSilhouetteUpdatePassCount++;
+            var orthoToEye = new Vec3(-direction.X, -direction.Y, -direction.Z);
+            foreach (var geometry in silhouetteGeometries)
+            {
+                if (geometry.SurfaceSilhouette is not { } topology ||
+                    geometry.silhouetteEdgeIndexCount < 2 ||
+                    geometry.vertexOffset < 0)
+                    continue;
+
+                var firstIndex = (int)geometry.silhouetteEdgeFirstIndex;
+                var indexCount = (int)geometry.silhouetteEdgeIndexCount;
+                if (firstIndex < 0 || indexCount < 2 || firstIndex + indexCount > Indices.Count)
+                    continue;
+
+                var changed = false;
+                for (var edge = 0; edge < topology.EdgeCount; edge++)
+                {
+                    var a = topology.VertexIndices[edge * 2];
+                    var b = topology.VertexIndices[edge * 2 + 1];
+                    var secondNormal = topology.FaceNormals[edge * 2 + 1];
+                    bool active;
+                    if (secondNormal.LengthSquared <= 1e-12f)
+                    {
+                        active = true;
+                    }
+                    else
+                    {
+                        Vec3 toEye;
+                        if (isOrtho)
+                        {
+                            toEye = orthoToEye;
+                        }
+                        else
+                        {
+                            var firstPosition = Vertices[geometry.vertexOffset + a].Position;
+                            var secondPosition = Vertices[geometry.vertexOffset + b].Position;
+                            var midpoint = new Vec3(
+                                (firstPosition.X + secondPosition.X) * 0.5f,
+                                (firstPosition.Y + secondPosition.Y) * 0.5f,
+                                (firstPosition.Z + secondPosition.Z) * 0.5f);
+                            toEye = (eyePosition - midpoint).Normalized();
+                        }
+
+                        var firstFacing = Vec3.Dot(topology.FaceNormals[edge * 2], toEye);
+                        var secondFacing = Vec3.Dot(secondNormal, toEye);
+                        active = firstFacing * secondFacing <= 0f;
+                    }
+
+                    var writeSecond = active ? b : a;
+                    var slot = firstIndex + edge * 2;
+                    if (Indices[slot] != a)
+                    {
+                        Indices[slot] = a;
+                        changed = true;
+                    }
+                    if (Indices[slot + 1] != writeSecond)
+                    {
+                        Indices[slot + 1] = writeSecond;
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                    changedGeometry.Add(geometry);
+            }
+
+            hasLastSilhouetteView = true;
+            lastSilhouetteEye = eyePosition;
+            lastSilhouetteViewDirection = direction;
+            lastSilhouetteIsOrtho = isOrtho;
+        }
+
+        private static bool SameVector(Vec3 left, Vec3 right) =>
+            left.X == right.X && left.Y == right.Y && left.Z == right.Z;
+
+        private void EnsureSilhouetteGeometryIndex()
+        {
+            if (indexedSilhouetteLayers is { } indexedLayers &&
+                indexedSilhouetteDrawableCounts is { } indexedCounts &&
+                indexedLayers.Length == Layers.Count)
+            {
+                var unchanged = true;
+                for (var i = 0; i < indexedLayers.Length; i++)
+                {
+                    if (!ReferenceEquals(indexedLayers[i], Layers[i]) ||
+                        indexedCounts[i] != Layers[i].Drawables.Count)
+                    {
+                        unchanged = false;
+                        break;
+                    }
+                }
+
+                if (unchanged)
+                    return;
+            }
+
+            silhouetteGeometries.Clear();
+            indexedSilhouetteLayers = Layers.ToArray();
+            indexedSilhouetteDrawableCounts = new int[indexedSilhouetteLayers.Length];
+            for (var i = 0; i < indexedSilhouetteLayers.Length; i++)
+            {
+                var layer = indexedSilhouetteLayers[i];
+                indexedSilhouetteDrawableCounts[i] = layer.Drawables.Count;
+                foreach (var geometry in layer.Drawables)
+                {
+                    if (geometry.SurfaceSilhouette != null)
+                        silhouetteGeometries.Add(geometry);
+                }
+            }
+
+            hasLastSilhouetteView = false;
         }
 
         private void EnsureInfiniteLineGeometryIndex()
@@ -940,6 +1103,9 @@ namespace CadViewer3D.Scene
             public bool IncludeSolidFaces { get; init; }
             public bool IncludeNativeLines { get; init; }
             public bool IncludeMeshEdges { get; init; }
+            public bool IncludeSurfaceMeshIsolines { get; init; }
+            public bool IncludeSurfaceMeshFacetEdges { get; init; }
+            public bool IncludeSurfaceMeshSilhouettes { get; init; }
             public bool ExcludeFace3DFill { get; init; }
             public bool ExcludeSurfaceMeshFill { get; init; }
             public bool ExcludeMaterialFaces { get; init; }
@@ -1016,6 +1182,9 @@ namespace CadViewer3D.Scene
                 IncludeSolidFaces = false,
                 IncludeNativeLines = false,
                 IncludeMeshEdges = true,
+                IncludeSurfaceMeshIsolines = true,
+                IncludeSurfaceMeshFacetEdges = true,
+                IncludeSurfaceMeshSilhouettes = true,
                 IncludeFilledAnnotations = false,
                 WipeoutFilter = false,
             };
@@ -1067,7 +1236,12 @@ namespace CadViewer3D.Scene
                     return IncludeFilledAnnotations;
 
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
-                    return IncludeMeshEdges;
+                    return IncludeMeshEdges && IsSurfaceEdgeRoleIncluded(role);
+
+                if (role is GeometryRenderRole.SurfaceMeshIsoline or
+                    GeometryRenderRole.SurfaceMeshFacetEdge or
+                    GeometryRenderRole.SurfaceMeshSilhouetteEdge)
+                    return IncludeMeshEdges && IsSurfaceEdgeRoleIncluded(role);
 
                 if (role == GeometryRenderRole.SurfaceMeshEdge)
                     return IncludeMeshEdges;
@@ -1080,6 +1254,14 @@ namespace CadViewer3D.Scene
 
                 return IncludeSolidFaces;
             }
+
+            private bool IsSurfaceEdgeRoleIncluded(GeometryRenderRole role) => role switch
+            {
+                GeometryRenderRole.SurfaceMeshIsoline => IncludeSurfaceMeshIsolines,
+                GeometryRenderRole.SurfaceMeshFacetEdge => IncludeSurfaceMeshFacetEdges,
+                GeometryRenderRole.SurfaceMeshSilhouetteEdge => IncludeSurfaceMeshSilhouettes,
+                _ => true
+            };
 
             internal static bool IsAnnotationFamilyRole(GeometryRenderRole role) =>
                 role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine or

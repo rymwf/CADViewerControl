@@ -1552,6 +1552,117 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [SkippableFact]
+    public void SurfaceMeshFacetEdgeStylesHideCoplanarInteriorEdges()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entityId = scene.RegisterSceneEntity("mesh", "MESH");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
+        var geometry = new SceneGeometry
+        {
+            vertexOffset = scene.Vertices.Count,
+            firstIndex = (uint)scene.Indices.Count,
+            firstInstance = (uint)scene.InstanceAttributes.Count,
+            primitiveType = GeometryPrimitive.Triangles,
+            RenderState = new GeometryRenderState
+            {
+                Role = GeometryRenderRole.SurfaceMeshFill,
+                EdgePolicy = GeometryEdgePolicy.Generate,
+            },
+            HasExplicitEdgeTopology = true,
+            ExplicitEdgeIndices = [0, 1, 1, 2, 3, 4, 4, 5, 0, 3, 1, 4, 2, 5],
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-1, -1, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(0, -1, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(1, -1, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-1, 1, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(0, 1, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(1, 1, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4]);
+        geometry.vertexCount = 6;
+        geometry.indexCount = 12;
+        scene.InstanceAttributes.Add(new InstanceAttribute
+        {
+            Color = 0xFFFFFFFFu,
+            primitiveType = (int)GeometryPrimitive.Triangles,
+        });
+        geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 6, 0, 12, isPlanar2D: false));
+        layer.Drawables.Add(geometry);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+        try
+        {
+            var background = System.Windows.Media.Color.FromRgb(0, 0, 0);
+            var isolines = new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.None,
+                LightingModel = LightingModel.Off,
+                EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.Isolines,
+                ShowSurfaceMeshFill = false,
+                ShowFill2D = false,
+            };
+            FrameRenderer.Render(renderer, camera, renderScene, isolines, showGrid: false, background);
+            var indexUploads = renderScene.Resources.IndexUploadCount;
+            var centerPainted = false;
+            for (var y = 30; y <= 34; y++)
+                for (var x = 30; x <= 34; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    centerPainted |= pixel[0] > 0 || pixel[1] > 0 || pixel[2] > 0;
+                }
+            Assert.True(centerPainted,
+                "Isolines must draw the interior grid edge at the center of the mesh.");
+
+            var facet = new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.None,
+                LightingModel = LightingModel.Off,
+                EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.FacetEdges,
+                ShowSurfaceMeshFill = false,
+                ShowFill2D = false,
+            };
+            FrameRenderer.Render(renderer, camera, renderScene, facet, showGrid: false, background);
+            Assert.Equal(indexUploads, renderScene.Resources.IndexUploadCount);
+            for (var y = 30; y <= 34; y++)
+                for (var x = 30; x <= 34; x++)
+                {
+                    var pixel = ReadPixel(x, y);
+                    Assert.True(pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0,
+                        $"FacetEdges must suppress coplanar interior edges at ({x},{y}).");
+                }
+            var boundaryPainted = false;
+            for (var x = 22; x <= 26; x++)
+            {
+                var pixel = ReadPixel(x, 32);
+                boundaryPainted |= pixel[0] > 0 || pixel[1] > 0 || pixel[2] > 0;
+            }
+            Assert.True(boundaryPainted, "FacetEdges must keep the open-mesh silhouette boundary visible.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
     [Theory]
     [InlineData(VisualStyle.TwoDWireframe)]
     [InlineData(VisualStyle.Wireframe)]
@@ -2109,7 +2220,8 @@ public sealed class Ordered2DRenderingTests
         {
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Shaded),
                 showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
-            AssertPixel(ReadPixel(32, 32), 0, 200, 0,
+            // Shaded uses the VISUALSTYLE Phong/Lambert face model; the top-facing quad is lit.
+            AssertPixel(ReadPixel(32, 32), 0, 168, 0,
                 "Shaded without edges must not draw model-edge geometry as a native line.");
 
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.ShadedWithEdges),
@@ -2169,7 +2281,7 @@ public sealed class Ordered2DRenderingTests
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
             Assert.Equal(0, renderScene.Resources.LightingBufferUpdateCount);
-            AssertPixel(ReadPixel(32, 32), 0, 200, 0, "Non-Realistic shading must keep entity color and ignore material textures.");
+            AssertPixel(ReadPixel(32, 32), 0, 168, 0, "Non-Realistic shading must keep entity color and ignore material textures.");
 
             FrameRenderer.Render(
                 renderer,

@@ -24,6 +24,18 @@ namespace CadViewer3D.Render.VisualStyles
         HiddenLines,
     }
 
+    /// <summary>
+    /// AutoCAD VISUALSTYLE EdgeStyleModel (DXF group 74) for surface mesh edges.
+    /// Isolines shows the mesh grid; FacetEdges suppresses smooth facet edges below
+    /// the crease angle and keeps silhouette edges; None draws no model edges.
+    /// </summary>
+    internal enum EdgeStyleModel
+    {
+        None = 0,
+        Isolines = 1,
+        FacetEdges = 2,
+    }
+
     internal enum ColorMode
     {
         Object = 0,
@@ -33,9 +45,14 @@ namespace CadViewer3D.Render.VisualStyles
     /// <summary>Orthogonal rendering features composing an AutoCAD-like visual style.</summary>
     internal sealed class VisualStyleDescriptor
     {
+        internal const float DefaultFacetCreaseAngleDegrees = 40f;
+
         public required FaceMode FaceMode { get; init; }
         public required LightingModel LightingModel { get; init; }
         public required EdgeMode EdgeMode { get; init; }
+        public EdgeStyleModel EdgeStyleModel { get; init; } = EdgeStyleModel.Isolines;
+        public float EdgeCreaseAngleDegrees { get; init; } = DefaultFacetCreaseAngleDegrees;
+        public bool ShowSilhouetteEdges { get; init; } = true;
         public float FaceOpacity { get; init; } = 1f;
         public bool ShowFace3DFill { get; init; } = true;
         public bool ShowSurfaceMeshFill { get; init; } = true;

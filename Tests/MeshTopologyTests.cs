@@ -157,6 +157,87 @@ public sealed class MeshTopologyTests
         }
     }
 
+    [Theory]
+    [InlineData(90.0, 2u)]
+    [InlineData(10.0, 0u)]
+    public void SurfaceMeshFacetEdgesFollowTheCreaseAngle(double foldAngleDegrees, uint expectedFacetIndexCount)
+    {
+        var radians = foldAngleDegrees * Math.PI / 180.0;
+        var mesh = new ACadSharp.Entities.Mesh();
+        mesh.Vertices.AddRange([
+            new XYZ(0, 0, 0),
+            new XYZ(10, 0, 0),
+            new XYZ(0, 10, 0),
+            new XYZ(0, 10 * Math.Cos(radians), 10 * Math.Sin(radians))
+        ]);
+        mesh.Faces.Add([0, 1, 2]);
+        mesh.Faces.Add([1, 3, 0]);
+        var path = Save(document => document.Entities.Add(mesh));
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(expectedFacetIndexCount, geometry.facetEdgeIndexCount);
+            Assert.True(geometry.silhouetteEdgeIndexCount >= 8);
+            var changed = new List<SceneGeometry>();
+            scene.UpdateSurfaceSilhouetteGeometry(new Vec3(0, 0, 1000), new Vec3(0, 0, -1), true, changed);
+            Assert.Single(changed);
+            Assert.Equal(4, CountActiveSilhouetteEdges(scene, geometry));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SampleSmoothMeshesUseAutoCadFacetEdgeAndSilhouetteSemantics()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        var polygonMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            item => item.EntityRanges.Any(range => range.Entity.Handle == "1A66") &&
+                    item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+        var sphereMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            item => item.EntityRanges.Any(range => range.Entity.Handle == "504") &&
+                    item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+        // Both smooth surfaces have interior fold angles below the sample VISUALSTYLE
+        // FacetEdges crease angle (40 degrees), so AutoCAD shows only silhouettes.
+        Assert.Equal(0u, polygonMesh.facetEdgeIndexCount);
+        Assert.Equal(0u, sphereMesh.facetEdgeIndexCount);
+        Assert.True(polygonMesh.silhouetteEdgeIndexCount > 0);
+        Assert.True(sphereMesh.silhouetteEdgeIndexCount > 0);
+
+        var changed = new List<SceneGeometry>();
+        scene.UpdateSurfaceSilhouetteGeometry(new Vec3(0, 0, 1000), new Vec3(0, 0, -1), true, changed);
+        Assert.Contains(polygonMesh, changed);
+        Assert.Contains(sphereMesh, changed);
+        Assert.Equal(56, CountActiveSilhouetteEdges(scene, polygonMesh));
+        Assert.Equal(12, CountActiveSilhouetteEdges(scene, sphereMesh));
+
+        var passes = scene.SurfaceSilhouetteUpdatePassCount;
+        changed.Clear();
+        scene.UpdateSurfaceSilhouetteGeometry(new Vec3(0, 0, 1000), new Vec3(0, 0, -1), true, changed);
+        Assert.Equal(passes, scene.SurfaceSilhouetteUpdatePassCount);
+        Assert.Empty(changed);
+
+        scene.UpdateSurfaceSilhouetteGeometry(new Vec3(1000, 0, 0), new Vec3(-1, 0, 0), true, changed);
+        Assert.Equal(passes + 1, scene.SurfaceSilhouetteUpdatePassCount);
+        Assert.Contains(sphereMesh, changed);
+
+        // A rotated side view changes which edges are silhouettes, but a closed
+        // sphere still has the equator ring selected for the view direction.
+        Assert.Equal(12, CountActiveSilhouetteEdges(scene, sphereMesh));
+        Assert.True(CountActiveSilhouetteEdges(scene, polygonMesh) > 0);
+    }
+
     [Fact]
     public void ProxyModelerProviderConvertsSolidShellFacesAndWires()
     {
@@ -359,6 +440,19 @@ public sealed class MeshTopologyTests
                 UsesIndices: kind == DrawBatchKind.MeshEdges,
                 kind)
         };
+    }
+
+    private static int CountActiveSilhouetteEdges(Scene scene, SceneGeometry geometry)
+    {
+        var count = 0;
+        for (var index = 0u; index + 1 < geometry.silhouetteEdgeIndexCount; index += 2)
+        {
+            var first = scene.Indices[(int)geometry.silhouetteEdgeFirstIndex + (int)index];
+            var second = scene.Indices[(int)geometry.silhouetteEdgeFirstIndex + (int)index + 1];
+            if (first != second)
+                count++;
+        }
+        return count;
     }
 
     private static IEnumerable<(Vec3 Start, Vec3 End)> ReadMeshEdges(

@@ -39,6 +39,20 @@ namespace CadViewer3D.Render.VisualStyles
         internal bool ShowPdfUnderlayFrame => true;
         internal bool ShowRasterImages => true;
         internal bool IsSketchy => Descriptor.SketchyEnabled;
+        internal bool ShowSurfaceMeshIsolines =>
+            DrawModelEdges && Descriptor.EdgeStyleModel == EdgeStyleModel.Isolines;
+        internal bool ShowSurfaceMeshFacetEdges =>
+            DrawModelEdges && Descriptor.EdgeStyleModel == EdgeStyleModel.FacetEdges;
+        internal bool ShowSurfaceMeshSilhouettes =>
+            ShowSurfaceMeshFacetEdges && Descriptor.ShowSilhouetteEdges;
+
+        internal bool IsMeshEdgeRoleVisible(GeometryRenderRole role) => role switch
+        {
+            GeometryRenderRole.SurfaceMeshIsoline => ShowSurfaceMeshIsolines,
+            GeometryRenderRole.SurfaceMeshFacetEdge => ShowSurfaceMeshFacetEdges,
+            GeometryRenderRole.SurfaceMeshSilhouetteEdge => ShowSurfaceMeshSilhouettes,
+            _ => DrawModelEdges,
+        };
 
         internal SceneData.SceneDrawFilter DepthPrepassFilter =>
             SceneData.SceneDrawFilter.SolidFacesOnly with
@@ -66,7 +80,12 @@ namespace CadViewer3D.Render.VisualStyles
                 OnlyWidePolylineFill = true,
                 ExcludeWidePolylineFill = !ShowWidePolylineFill
             };
-        internal SceneData.SceneDrawFilter MeshEdgesFilter => SceneData.SceneDrawFilter.MeshEdgesOnly;
+        internal SceneData.SceneDrawFilter MeshEdgesFilter => SceneData.SceneDrawFilter.MeshEdgesOnly with
+            {
+                IncludeSurfaceMeshIsolines = ShowSurfaceMeshIsolines,
+                IncludeSurfaceMeshFacetEdges = ShowSurfaceMeshFacetEdges,
+                IncludeSurfaceMeshSilhouettes = ShowSurfaceMeshSilhouettes,
+            };
 
         internal SceneData.SceneDrawFilter FaceFilter(bool excludeMaterialFaces) =>
             SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
@@ -99,6 +118,9 @@ namespace CadViewer3D.Render.VisualStyles
             ShowSurfaceMeshFill = Descriptor.ShowSurfaceMeshFill,
             ShowFill2D = Descriptor.ShowFill2D,
             ShowPdfUnderlayContent = Descriptor.ShowPdfUnderlayContent,
+            EdgeStyleModel = Descriptor.EdgeStyleModel,
+            EdgeCreaseAngleDegrees = Descriptor.EdgeCreaseAngleDegrees,
+            ShowSilhouetteEdges = Descriptor.ShowSilhouetteEdges,
             EdgeColorOverride = Descriptor.EdgeColorOverride,
             ColorMode = Descriptor.ColorMode,
             SketchyEnabled = true,

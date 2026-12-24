@@ -37,6 +37,8 @@ namespace CadViewer3D.Camera
 
         internal ViewFrustum Frustum { get; private set; }
         internal Matrix4 ViewProjection => uboCameraData.viewProj;
+        internal Vec3 EyePosition { get; private set; }
+        internal Vec3 ForwardDirection { get; private set; } = new(0, 0, -1);
 
         public Transform ParentTransform = Transform.Identity;
         public Transform LocalTransform = Transform.Identity;
@@ -129,6 +131,11 @@ namespace CadViewer3D.Camera
             uboCameraData.viewProjInv = Matrix4.Invert(uboCameraData.viewProj);
 
             uboCameraData.eyePos = cameraWorld.Row3.Xyz;
+            EyePosition = new Vec3(uboCameraData.eyePos.X, uboCameraData.eyePos.Y, uboCameraData.eyePos.Z);
+            var forward = Vector3.TransformNormal(new Vector3(0f, 0f, -1f), cameraWorld);
+            if (forward.LengthSquared > 1e-12f)
+                forward = Vector3.Normalize(forward);
+            ForwardDirection = new Vec3(forward.X, forward.Y, forward.Z);
             uboCameraData.viewportWidth = Width;
             uboCameraData.viewportHeight = Height;
             uboCameraData.zNear = ZNear;

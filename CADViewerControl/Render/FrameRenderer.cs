@@ -67,6 +67,7 @@ namespace CadViewer3D.Render
             var frustum = camera.Frustum;
             if (updateInfiniteLines)
                 scene.UpdateInfiniteLineGeometry(frustum);
+            scene.UpdateSurfaceSilhouetteGeometry(camera);
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
             var plan = StyleRenderPlan.From(descriptor);

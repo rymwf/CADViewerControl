@@ -74,6 +74,7 @@ namespace CadViewer3D.Render
     {
         private readonly List<ChunkDrawBatch> visibleBatches = [];
         private readonly List<SceneGeometry> changedInfiniteLines = [];
+        private readonly List<SceneGeometry> changedSilhouettes = [];
         private readonly List<OrderedDrawBatch> orderedDrawBatches = [];
         private readonly List<ChunkDrawArraysCommand> orderedArrayCommands = [];
         private readonly List<ChunkDrawElementsCommand> orderedElementCommands = [];
@@ -149,6 +150,20 @@ namespace CadViewer3D.Render
                 Data.RebuildDrawBatches();
                 Resources.UploadDrawCommands(Data);
             }
+        }
+
+        internal void UpdateSurfaceSilhouetteGeometry(CameraType camera)
+        {
+            if (!Data.HasSurfaceSilhouettes)
+                return;
+
+            Data.UpdateSurfaceSilhouetteGeometry(
+                camera.EyePosition,
+                camera.ForwardDirection,
+                camera.IsOrtho,
+                changedSilhouettes);
+            if (changedSilhouettes.Count > 0)
+                Resources.UpdateIndexRanges(Data, changedSilhouettes);
         }
 
         internal void RecordSubmittedBatchCount(int count) => Data.RecordSubmittedBatchCount(count);
@@ -357,7 +372,10 @@ namespace CadViewer3D.Render
         {
             var isEdgeRole = key.Kind == DrawBatchKind.MeshEdges ||
                              key.RenderKey.Role is GeometryRenderRole.WidePolylineOutline or
-                                 GeometryRenderRole.SurfaceMeshEdge;
+                                 GeometryRenderRole.SurfaceMeshEdge or
+                                 GeometryRenderRole.SurfaceMeshIsoline or
+                                 GeometryRenderRole.SurfaceMeshFacetEdge or
+                                 GeometryRenderRole.SurfaceMeshSilhouetteEdge;
             return isEdgeRole
                 ? (true, descriptor?.EdgeColorOverride)
                 : (false, null);

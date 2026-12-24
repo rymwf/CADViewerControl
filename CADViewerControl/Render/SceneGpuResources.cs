@@ -21,6 +21,7 @@ namespace CadViewer3D.Render
         private int lastLightingRevision = -1;
         private bool hasLightingCamera;
         private Vertex[] vertexUploadScratch = [];
+        private ushort[] indexUploadScratch = [];
         private readonly GpuBuffer orderedDrawCommandBuffer = new();
         private readonly int[] textureHandles;
         private readonly Dictionary<int, GpuBuffer> indirectCommandBuffers = [];
@@ -56,6 +57,7 @@ namespace CadViewer3D.Render
         internal int OrderedDrawCommandBuffer => orderedDrawCommandBuffer.Handle;
         internal int DrawCommandUploadCount { get; private set; }
         internal int VertexUploadCount { get; private set; }
+        internal int IndexUploadCount { get; private set; }
 
         internal int GetTextureHandle(int textureIndex) =>
             textureIndex >= 0 && textureIndex < textureHandles.Length ? textureHandles[textureIndex] : 0;
@@ -199,6 +201,57 @@ namespace CadViewer3D.Render
 
             UploadArrayBuffer(vertexBuffer, scene.Vertices);
             VertexUploadCount++;
+        }
+
+        internal void UpdateIndexRanges(SceneData scene, IReadOnlyList<SceneGeometry> geometries)
+        {
+            if (disposed || indexBuffer == 0 || geometries.Count == 0)
+                return;
+
+            GL.BindBuffer(BufferTarget.ElementArrayBuffer, indexBuffer);
+            try
+            {
+                foreach (var geometry in geometries)
+                {
+                    var count = (int)geometry.silhouetteEdgeIndexCount;
+                    var first = (int)geometry.silhouetteEdgeFirstIndex;
+                    if (count <= 0 || first < 0 || first + count > scene.Indices.Count)
+                        continue;
+
+                    EnsureIndexUploadScratch(count);
+                    scene.Indices.CopyTo(first, indexUploadScratch, 0, count);
+                    GL.BufferSubData(
+                        BufferTarget.ElementArrayBuffer,
+                        (IntPtr)(first * sizeof(ushort)),
+                        count * sizeof(ushort),
+                        indexUploadScratch);
+                    IndexUploadCount++;
+                }
+            }
+            finally
+            {
+                GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+            }
+        }
+
+        private void EnsureIndexUploadScratch(int count)
+        {
+            if (indexUploadScratch.Length >= count)
+                return;
+            if (count <= 0 || count > Array.MaxLength)
+                throw new ArgumentOutOfRangeException(nameof(count));
+
+            var size = indexUploadScratch.Length == 0 ? 64 : indexUploadScratch.Length;
+            while (size < count)
+            {
+                if (size > Array.MaxLength / 2)
+                {
+                    size = count;
+                    break;
+                }
+                size *= 2;
+            }
+            indexUploadScratch = new ushort[size];
         }
 
         private void EnsureVertexUploadScratch(int count)

@@ -76,6 +76,24 @@ namespace CadViewer3D.Scene
         PdfUnderlayPlaceholder = 12,
         /// <summary>PDF underlay frame; visible when the page content is not rendered.</summary>
         PdfUnderlayFrame = 13,
+        /// <summary>All source-topology edges of a surface mesh (AutoCAD Isolines edge style).</summary>
+        SurfaceMeshIsoline = 14,
+        /// <summary>Surface mesh edges sharper than the facet crease angle.</summary>
+        SurfaceMeshFacetEdge = 15,
+        /// <summary>View-dependent silhouette edges of a surface mesh.</summary>
+        SurfaceMeshSilhouetteEdge = 16,
+    }
+
+    /// <summary>
+    /// Source edge endpoints and adjacent face normals for a surface mesh, used to
+    /// select view-dependent silhouette edges without rebuilding the mesh topology.
+    /// Boundary edges store a zero second normal and remain active in every view.
+    /// </summary>
+    internal sealed class SurfaceSilhouetteTopology
+    {
+        internal required ushort[] VertexIndices { get; init; }
+        internal required Vec3[] FaceNormals { get; init; }
+        internal int EdgeCount => VertexIndices.Length / 2;
     }
 
     internal enum PointMarkerStyle : byte
@@ -240,9 +258,18 @@ namespace CadViewer3D.Scene
         /// <summary>Number of indices for mesh edges (2 per line segment).</summary>
         public UInt32 edgeIndexCount = 0;
 
+        /// <summary>Index range for facet edges sharper than the surface crease angle.</summary>
+        internal UInt32 facetEdgeFirstIndex = 0;
+        internal UInt32 facetEdgeIndexCount = 0;
+
+        /// <summary>Fixed-capacity index range refilled with the active silhouette edges for the view.</summary>
+        internal UInt32 silhouetteEdgeFirstIndex = 0;
+        internal UInt32 silhouetteEdgeIndexCount = 0;
+
         /// <summary>Source-topology edge pairs, indexed relative to this geometry's vertices.</summary>
         internal List<ushort>? ExplicitEdgeIndices { get; set; }
         internal bool HasExplicitEdgeTopology { get; set; }
+        internal SurfaceSilhouetteTopology? SurfaceSilhouette { get; set; }
 
         public UInt32 firstInstance = 0;
         public UInt32 instanceCount = 1;
@@ -261,6 +288,8 @@ namespace CadViewer3D.Scene
         public AABB AABB = new AABB();
 
         internal bool HasMeshEdges => edgeIndexCount >= 2;
+        internal bool HasFacetEdges => facetEdgeIndexCount >= 2;
+        internal bool HasSilhouetteEdges => silhouetteEdgeIndexCount >= 2;
         internal bool IsVisible => EntityRanges.Count == 0 || EntityRanges.Any(range => range.IsVisible);
     }
 }

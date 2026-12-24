@@ -245,11 +245,14 @@ namespace CadViewer3D.Scene
                     if (geometry.EntityRanges.Count > 0 &&
                         !geometry.EntityRanges.Any(range => range.IsVisible && !range.IsPlanar2D))
                         continue;
+                    var (firstIndex, indexCount) = EdgeRangeFor(geometry, key.RenderKey.Role);
+                    if (indexCount < 2)
+                        continue;
                     ElementCommands.Add(new ChunkDrawElementsCommand
                     {
-                        IndexCount = geometry.edgeIndexCount,
+                        IndexCount = indexCount,
                         InstanceCount = geometry.instanceCount,
-                        FirstIndex = geometry.edgeFirstIndex,
+                        FirstIndex = firstIndex,
                         VertexOffset = geometry.vertexOffset,
                         FirstInstance = geometry.firstInstance
                     });
@@ -317,6 +320,16 @@ namespace CadViewer3D.Scene
             if (Batches[^1].CommandCount == 0)
                 Batches.RemoveAt(Batches.Count - 1);
         }
+
+        private static (uint FirstIndex, uint IndexCount) EdgeRangeFor(
+            SceneGeometry geometry,
+            GeometryRenderRole role) => role switch
+        {
+            GeometryRenderRole.SurfaceMeshIsoline => (geometry.edgeFirstIndex, geometry.edgeIndexCount),
+            GeometryRenderRole.SurfaceMeshFacetEdge => (geometry.facetEdgeFirstIndex, geometry.facetEdgeIndexCount),
+            GeometryRenderRole.SurfaceMeshSilhouetteEdge => (geometry.silhouetteEdgeFirstIndex, geometry.silhouetteEdgeIndexCount),
+            _ => (geometry.edgeFirstIndex, geometry.edgeIndexCount),
+        };
 
     }
 
@@ -886,9 +899,14 @@ namespace CadViewer3D.Scene
                     if (!usesIndices)
                         continue;
 
-                    var edgeGroups = layerGeometry
-                        .Where(geometry => geometry.HasMeshEdges && geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Generate)
-                        .GroupBy(geometry => new DrawBatchKey(
+                    var edgeCandidates = new List<(DrawBatchKey Key, SceneGeometry Geometry)>();
+                    foreach (var geometry in layerGeometry)
+                    {
+                        if (!geometry.HasMeshEdges ||
+                            geometry.RenderState.EdgePolicy != GeometryEdgePolicy.Generate)
+                            continue;
+
+                        var baseKey = new DrawBatchKey(
                             geometry.RenderState.CreateBatchKey(layer) with
                             {
                                 TextureIndex = -1,
@@ -902,10 +920,36 @@ namespace CadViewer3D.Scene
                             },
                             GeometryPrimitive.Lines,
                             true,
-                            DrawBatchKind.MeshEdges))
-                        .OrderBy(group => group.Key.RenderKey.LineType);
+                            DrawBatchKind.MeshEdges);
+                        if (geometry.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
+                        {
+                            AddSurfaceEdgeCandidate(geometry, GeometryRenderRole.SurfaceMeshIsoline, geometry.edgeIndexCount);
+                            AddSurfaceEdgeCandidate(geometry, GeometryRenderRole.SurfaceMeshFacetEdge, geometry.facetEdgeIndexCount);
+                            AddSurfaceEdgeCandidate(geometry, GeometryRenderRole.SurfaceMeshSilhouetteEdge, geometry.silhouetteEdgeIndexCount);
+                        }
+                        else
+                        {
+                            edgeCandidates.Add((baseKey, geometry));
+                        }
+
+                        void AddSurfaceEdgeCandidate(SceneGeometry mesh, GeometryRenderRole role, uint indexCount)
+                        {
+                            if (indexCount < 2)
+                                return;
+                            var key = baseKey with
+                            {
+                                RenderKey = baseKey.RenderKey with { Role = role }
+                            };
+                            edgeCandidates.Add((key, mesh));
+                        }
+                    }
+
+                    var edgeGroups = edgeCandidates
+                        .GroupBy(item => item.Key)
+                        .OrderBy(group => group.Key.RenderKey.LineType)
+                        .ThenBy(group => group.Key.RenderKey.Role);
                     foreach (var group in edgeGroups)
-                        chunk.AddBatch(layer, layerOrder, group.Key, group);
+                        chunk.AddBatch(layer, layerOrder, group.Key, group.Select(item => item.Geometry));
                 }
             }
         }

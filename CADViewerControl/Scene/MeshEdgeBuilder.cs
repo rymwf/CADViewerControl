@@ -1,5 +1,7 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
+using CadViewer3D.Mathematics;
+using CadViewer3D.Render.VisualStyles;
 
 namespace CadViewer3D.Scene
 {
@@ -13,6 +15,11 @@ namespace CadViewer3D.Scene
             {
                 geometry.edgeFirstIndex = 0;
                 geometry.edgeIndexCount = 0;
+                geometry.facetEdgeFirstIndex = 0;
+                geometry.facetEdgeIndexCount = 0;
+                geometry.silhouetteEdgeFirstIndex = 0;
+                geometry.silhouetteEdgeIndexCount = 0;
+                geometry.SurfaceSilhouette = null;
                 // Annotation fills (TEXT/MTEXT) stay shaded in wireframe; skip edge extraction.
                 if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
                     geometry.RenderState.SuppressesMeshEdges ||
@@ -32,7 +39,135 @@ namespace CadViewer3D.Scene
                     scene.Indices.Add(b);
                 }
                 geometry.edgeIndexCount = (uint)(edges.Count * 2);
+
+                // Surface meshes distinguish isolines, crease-angle facet edges, and
+                // view-dependent silhouettes for visual styles using EdgeStyleModel.
+                if (geometry.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
+                    BuildSurfaceEdgeGroups(scene, geometry, edges);
             }
+        }
+
+        private static void BuildSurfaceEdgeGroups(
+            Scene scene,
+            SceneGeometry geometry,
+            IReadOnlyList<(ushort A, ushort B)> edges)
+        {
+            var faceNormals = CollectTriangleEdgeNormals(scene, geometry);
+            var facetEdges = new List<(ushort A, ushort B)>();
+            var silhouetteEndpoints = new List<ushort>();
+            var silhouetteNormals = new List<Vec3>();
+            var creaseCosine = MathF.Cos(VisualStyleDescriptor.DefaultFacetCreaseAngleDegrees * MathF.PI / 180f);
+
+            foreach (var (a, b) in edges)
+            {
+                if (faceNormals.TryGetValue(EdgeKey(a, b), out var info) && info.Count >= 2)
+                {
+                    var dot = Math.Clamp(Vec3.Dot(info.First, info.Second), -1f, 1f);
+                    if (dot <= creaseCosine)
+                        facetEdges.Add((a, b));
+
+                    // Coplanar neighbors never form a silhouette. Every other internal
+                    // edge is a silhouette candidate selected from the current view.
+                    if (dot < 1f - 1e-5f)
+                    {
+                        silhouetteEndpoints.Add(a);
+                        silhouetteEndpoints.Add(b);
+                        silhouetteNormals.Add(info.First);
+                        silhouetteNormals.Add(info.Second);
+                    }
+                }
+                else
+                {
+                    // An open mesh boundary (or an explicit edge outside the triangulation)
+                    // remains a silhouette in every view.
+                    silhouetteEndpoints.Add(a);
+                    silhouetteEndpoints.Add(b);
+                    silhouetteNormals.Add(info.Count == 1 ? info.First : Vec3.UnitZ);
+                    silhouetteNormals.Add(Vec3.Zero);
+                }
+            }
+
+            if (facetEdges.Count > 0)
+            {
+                geometry.facetEdgeFirstIndex = (uint)scene.Indices.Count;
+                foreach (var (a, b) in facetEdges)
+                {
+                    scene.Indices.Add(a);
+                    scene.Indices.Add(b);
+                }
+                geometry.facetEdgeIndexCount = (uint)(facetEdges.Count * 2);
+            }
+
+            if (silhouetteEndpoints.Count > 0)
+            {
+                geometry.silhouetteEdgeFirstIndex = (uint)scene.Indices.Count;
+                // Fixed-capacity range: inactive slots use a degenerate (a, a) pair so
+                // the draw command stays stable while the camera view changes.
+                for (var index = 0; index < silhouetteEndpoints.Count; index += 2)
+                {
+                    var first = silhouetteEndpoints[index];
+                    scene.Indices.Add(first);
+                    scene.Indices.Add(first);
+                }
+                geometry.silhouetteEdgeIndexCount = (uint)silhouetteEndpoints.Count;
+                geometry.SurfaceSilhouette = new SurfaceSilhouetteTopology
+                {
+                    VertexIndices = silhouetteEndpoints.ToArray(),
+                    FaceNormals = silhouetteNormals.ToArray(),
+                };
+            }
+        }
+
+        private static Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> CollectTriangleEdgeNormals(
+            Scene scene,
+            SceneGeometry geometry)
+        {
+            var result = new Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)>();
+            if (geometry.primitiveType != GeometryPrimitive.Triangles || geometry.indexCount < 3)
+                return result;
+
+            var start = (int)geometry.firstIndex;
+            var count = (int)geometry.indexCount;
+            var vertexOffset = geometry.vertexOffset;
+            for (var index = 0; index + 2 < count; index += 3)
+            {
+                var first = scene.Indices[start + index];
+                var second = scene.Indices[start + index + 1];
+                var third = scene.Indices[start + index + 2];
+                var firstPosition = scene.Vertices[vertexOffset + first].Position;
+                var secondPosition = scene.Vertices[vertexOffset + second].Position;
+                var thirdPosition = scene.Vertices[vertexOffset + third].Position;
+                var normal = Vec3.Cross(secondPosition - firstPosition, thirdPosition - firstPosition);
+                if (normal.LengthSquared <= 1e-12f)
+                    continue;
+
+                normal = normal.Normalized();
+                AddFaceNormal(first, second, normal);
+                AddFaceNormal(second, third, normal);
+                AddFaceNormal(third, first, normal);
+            }
+
+            return result;
+
+            void AddFaceNormal(ushort a, ushort b, Vec3 normal)
+            {
+                var key = EdgeKey(a, b);
+                if (!result.TryGetValue(key, out var info))
+                {
+                    result[key] = (normal, default, 1);
+                    return;
+                }
+
+                if (info.Count == 1)
+                    result[key] = (info.First, normal, 2);
+            }
+        }
+
+        private static ulong EdgeKey(ushort a, ushort b)
+        {
+            var low = a < b ? a : b;
+            var high = a < b ? b : a;
+            return ((ulong)low << 16) | high;
         }
 
         private static List<(ushort A, ushort B)> CollectExplicitEdges(IReadOnlyList<ushort> indices)
@@ -59,7 +194,7 @@ namespace CadViewer3D.Scene
         private static List<(ushort A, ushort B)> CollectEdges(Scene scene, SceneGeometry geometry)
         {
             var unique = new HashSet<ulong>();
-            var result = new List<(ushort, ushort)>();
+            var result = new List<(ushort A, ushort B)>();
 
             void AddEdge(ushort a, ushort b)
             {

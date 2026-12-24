@@ -19,6 +19,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.Isolines,
                 ShowFace3DFill = false,
                 ShowSurfaceMeshFill = false,
                 ShowFill2D = true,
@@ -31,6 +32,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.Isolines,
                 ShowPdfUnderlayContent = false,
                 ShowUcsIcon = true,
                 ShowLineweightAndLinetype = true,
@@ -40,6 +42,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.HiddenLines,
+                EdgeStyleModel = EdgeStyleModel.FacetEdges,
                 ShowFill2D = false,
                 ShowPdfUnderlayContent = false,
                 ShowUcsIcon = true,
@@ -49,6 +52,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Material,
                 EdgeMode = EdgeMode.Off,
+                EdgeStyleModel = EdgeStyleModel.None,
                 ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Conceptual] = new VisualStyleDescriptor
@@ -58,28 +62,32 @@ namespace CadViewer3D.Render.VisualStyles
                 // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); AutoCAD 2026 keeps Conceptual
                 // wide-polyline outlines in entity color despite VISUALSTYLE EdgeColor=7.
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.FacetEdges,
                 ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Shaded] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Flat,
+                LightingModel = LightingModel.Lambert,
                 EdgeMode = EdgeMode.Off,
+                EdgeStyleModel = EdgeStyleModel.None,
                 ShowPdfUnderlayContent = false,
             },
             [VisualStyle.ShadedWithEdges] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Flat,
+                LightingModel = LightingModel.Lambert,
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.Isolines,
                 ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Grayscale] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Flat,
+                LightingModel = LightingModel.Lambert,
                 // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); EdgeColor=7 (white).
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.FacetEdges,
                 EdgeColorOverride = 0xFFFFFFFFu,
                 ColorMode = ColorMode.Grayscale,
                 ShowPdfUnderlayContent = false,
@@ -89,6 +97,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.FacetEdges,
                 EdgeColorOverride = 0xFFFFFFFFu,
                 ShowFill2D = false,
                 ShowPdfUnderlayContent = false,
@@ -98,9 +107,10 @@ namespace CadViewer3D.Render.VisualStyles
             [VisualStyle.XRay] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
-                LightingModel = LightingModel.Flat,
+                LightingModel = LightingModel.Lambert,
                 // Drawing VISUALSTYLE EdgeStyleModel=1 (Isolines); EdgeColor=7 (white).
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeStyleModel = EdgeStyleModel.Isolines,
                 EdgeColorOverride = 0xFFFFFFFFu,
                 FaceOpacity = 0.35f,
                 ShowPdfUnderlayContent = false,

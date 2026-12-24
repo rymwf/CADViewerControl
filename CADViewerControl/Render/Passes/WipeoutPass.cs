@@ -160,10 +160,13 @@ namespace CadViewer3D.Render.Passes
             var descriptor = plan.Descriptor;
             var role = batch.Key.RenderKey.Role;
             var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges ||
-                              role == GeometryRenderRole.SurfaceMeshEdge;
+                              role is GeometryRenderRole.SurfaceMeshEdge or
+                                  GeometryRenderRole.SurfaceMeshIsoline or
+                                  GeometryRenderRole.SurfaceMeshFacetEdge or
+                                  GeometryRenderRole.SurfaceMeshSilhouetteEdge;
             if (isMeshEdges)
             {
-                if (!plan.DrawModelEdges)
+                if (!plan.IsMeshEdgeRoleVisible(role))
                 {
                     kind = default;
                     return false;

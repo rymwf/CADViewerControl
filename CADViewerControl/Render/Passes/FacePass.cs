@@ -15,8 +15,20 @@ namespace CadViewer3D.Render.Passes
             if (depthOnly)
             {
                 GL.ColorMask(false, false, false, false);
-                scene.Draw(renderer, frustum, plan.DepthPrepassFilter);
-                GL.ColorMask(true, true, true, true);
+                // Push face depth slightly away from the view so source edges lying on
+                // the surface survive the hidden-line depth test instead of z-fighting.
+                GL.Enable(EnableCap.PolygonOffsetFill);
+                GL.PolygonOffset(1f, 1f);
+                try
+                {
+                    scene.Draw(renderer, frustum, plan.DepthPrepassFilter);
+                }
+                finally
+                {
+                    GL.PolygonOffset(0f, 0f);
+                    GL.Disable(EnableCap.PolygonOffsetFill);
+                    GL.ColorMask(true, true, true, true);
+                }
                 return;
             }
 
@@ -64,8 +76,27 @@ namespace CadViewer3D.Render.Passes
 
             // Style-affected geometry only; annotation fills are drawn stably below.
             // Planar ordered ranges are omitted from chunk batches and drawn solely by WipeoutPass.
-            LineRasterState.DrawWithLequalDepth(() =>
-                scene.Draw(renderer, frustum, plan.FaceFilter(materialTransparency && scene.Data.HasWipeouts)));
+            // When model edges are overlaid, push face depth slightly away so edges lying on
+            // the surface survive the depth test instead of z-fighting.
+            var offsetFacesForEdges = plan.DrawModelEdges;
+            if (offsetFacesForEdges)
+            {
+                GL.Enable(EnableCap.PolygonOffsetFill);
+                GL.PolygonOffset(1f, 1f);
+            }
+            try
+            {
+                LineRasterState.DrawWithLequalDepth(() =>
+                    scene.Draw(renderer, frustum, plan.FaceFilter(materialTransparency && scene.Data.HasWipeouts)));
+            }
+            finally
+            {
+                if (offsetFacesForEdges)
+                {
+                    GL.PolygonOffset(0f, 0f);
+                    GL.Disable(EnableCap.PolygonOffsetFill);
+                }
+            }
 
             if (xray || materialTransparency)
             {
