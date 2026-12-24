@@ -161,6 +161,9 @@ public sealed class VisualStyleTests
         Assert.Equal(fillVisible, plan.ShowWidePolylineFill);
         Assert.Equal(fillVisible, plan.IsAnnotationRoleVisible(GeometryRenderRole.WidePolylineFill));
         Assert.Equal(fillVisible, plan.FilledAnnotationsFilter.Accepts(fill));
+        Assert.Equal(fillVisible, plan.WidePolylineFillFilter.Accepts(fill));
+        Assert.Equal(VisualStyleCatalog.Get(style).FaceOpacity, plan.WidePolylineFillDescriptor.FaceOpacity);
+        Assert.False(plan.WidePolylineFillFilter.Accepts(outline));
         Assert.False(plan.FaceFilter(false).Accepts(fill));
 
         Assert.Equal(outlineVisible, plan.ShowWidePolylineOutline);
@@ -168,6 +171,29 @@ public sealed class VisualStyleTests
         Assert.Equal(outlineVisible, plan.FaceFilter(false).Accepts(outline));
         Assert.Equal(outlineVisible, plan.NativeLinesFilter.Accepts(outline));
         Assert.False(plan.FilledAnnotationsFilter.Accepts(outline));
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, false)]
+    [InlineData(VisualStyle.Wireframe, false)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, false)]
+    [InlineData(VisualStyle.ShadedWithEdges, false)]
+    [InlineData(VisualStyle.Realistic, false)]
+    [InlineData(VisualStyle.Conceptual, false)]
+    [InlineData(VisualStyle.Grayscale, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, true)]
+    public void WidePolylineEdgeColorOverrideMatchesAutoCad2026(VisualStyle style, bool whiteOverride)
+    {
+        var descriptor = VisualStyleCatalog.Get(style);
+        var plan = StyleRenderPlan.From(descriptor);
+
+        if (whiteOverride)
+            Assert.Equal(0xFFFFFFFFu, descriptor.EdgeColorOverride);
+        else
+            Assert.Null(descriptor.EdgeColorOverride);
+        Assert.Equal(descriptor.EdgeColorOverride, plan.CreateSketchyEdgeDescriptor().EdgeColorOverride);
     }
 
     [Fact]

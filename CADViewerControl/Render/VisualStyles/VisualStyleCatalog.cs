@@ -55,7 +55,8 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Conceptual,
-                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges).
+                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); AutoCAD 2026 keeps Conceptual
+                // wide-polyline outlines in entity color despite VISUALSTYLE EdgeColor=7.
                 EdgeMode = EdgeMode.MeshEdges,
                 ShowPdfUnderlayContent = false,
             },
@@ -77,8 +78,9 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Flat,
-                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges).
+                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); EdgeColor=7 (white).
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeColorOverride = 0xFFFFFFFFu,
                 ColorMode = ColorMode.Grayscale,
                 ShowPdfUnderlayContent = false,
             },
@@ -87,6 +89,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeColorOverride = 0xFFFFFFFFu,
                 ShowFill2D = false,
                 ShowPdfUnderlayContent = false,
                 SketchyEnabled = true,
@@ -96,8 +99,9 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Flat,
-                // Drawing VISUALSTYLE EdgeStyleModel=1 (Isolines).
+                // Drawing VISUALSTYLE EdgeStyleModel=1 (Isolines); EdgeColor=7 (white).
                 EdgeMode = EdgeMode.MeshEdges,
+                EdgeColorOverride = 0xFFFFFFFFu,
                 FaceOpacity = 0.35f,
                 ShowPdfUnderlayContent = false,
             },
@@ -112,6 +116,23 @@ namespace CadViewer3D.Render.VisualStyles
             LightingModel = LightingModel.Off,
             EdgeMode = EdgeMode.Off,
             FaceOpacity = 1f,
+            ShowFace3DFill = true,
+            ShowSurfaceMeshFill = true,
+            ShowFill2D = descriptor.ShowFill2D,
+            ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,
+            ColorMode = descriptor.ColorMode,
+            SketchyEnabled = false,
+            SketchyAmount = 0f,
+            ShowUcsIcon = descriptor.ShowUcsIcon,
+            ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
+        };
+
+        internal static VisualStyleDescriptor ForWidePolylineFill(VisualStyleDescriptor descriptor) => new()
+        {
+            FaceMode = FaceMode.Solid,
+            LightingModel = LightingModel.Off,
+            EdgeMode = EdgeMode.Off,
+            FaceOpacity = descriptor.FaceOpacity,
             ShowFace3DFill = true,
             ShowSurfaceMeshFill = true,
             ShowFill2D = descriptor.ShowFill2D,

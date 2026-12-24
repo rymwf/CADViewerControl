@@ -25,7 +25,8 @@ namespace CadViewer3D.Render.Passes
                 // Wireframe / Hidden: non-planar CAD curves as native lines. Planar ordered
                 // geometry is submitted only by WipeoutPass so draw order stays intact.
                 // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
-                LineRasterState.SetWidth(1f);
+                var nativeLineWidth = plan.IsSketchy ? 2f : 1f;
+                LineRasterState.SetWidth(nativeLineWidth);
                 LineRasterState.DrawWithLequalDepth(() =>
                     LineRasterState.DrawOpaque(() =>
                         scene.Draw(renderer, frustum, plan.NativeLinesFilter)));
@@ -90,6 +91,7 @@ namespace CadViewer3D.Render.Passes
         /// Glyph fills keep entity color across visual styles: no lighting, wireframe
         /// edges, sketchy jitter, or x-ray opacity. Drawn opaque so SrcAlpha blend
         /// into the transparent/black clear does not darken ACI colors.
+        /// Wide polyline ribbon fills follow the style face opacity instead.
         /// </summary>
         private static void DrawFilledAnnotations(
             RendererContext renderer,
@@ -98,21 +100,75 @@ namespace CadViewer3D.Render.Passes
             StyleRenderPlan plan)
         {
             var descriptor = plan.Descriptor;
-            renderer.Pipelines.ApplyDescriptor(plan.AnnotationDescriptor);
-
             GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
             GL.DepthFunc(DepthFunction.Lequal);
             try
             {
-                LineRasterState.DrawOpaque(() =>
-                    scene.Draw(renderer, frustum, plan.FilledAnnotationsFilter));
+                DrawFilledAnnotationFilter(
+                    renderer,
+                    scene,
+                    frustum,
+                    plan.AnnotationDescriptor,
+                    plan.FilledAnnotationsFilter with { ExcludeWidePolylineFill = true });
+                if (plan.ShowWidePolylineFill)
+                {
+                    DrawFilledAnnotationFilter(
+                        renderer,
+                        scene,
+                        frustum,
+                        plan.WidePolylineFillDescriptor,
+                        plan.WidePolylineFillFilter);
+                }
             }
             finally
             {
                 GL.DepthFunc((DepthFunction)previousDepthFunction);
+                renderer.Pipelines.ApplyDescriptor(descriptor);
+            }
+        }
+
+        private static void DrawFilledAnnotationFilter(
+            RendererContext renderer,
+            RenderScene scene,
+            ViewFrustum frustum,
+            VisualStyleDescriptor passDescriptor,
+            SceneData.SceneDrawFilter filter)
+        {
+            renderer.Pipelines.ApplyDescriptor(passDescriptor);
+            if (passDescriptor.FaceOpacity >= 0.999f)
+            {
+                LineRasterState.DrawOpaque(() => scene.Draw(renderer, frustum, filter));
+                return;
             }
 
-            renderer.Pipelines.ApplyDescriptor(descriptor);
+            var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
+            GL.GetBoolean(GetPName.DepthWritemask, out var previousDepthWriteMask);
+            GL.GetInteger(GetPName.BlendSrcRgb, out var previousBlendSourceRgb);
+            GL.GetInteger(GetPName.BlendDstRgb, out var previousBlendDestinationRgb);
+            GL.GetInteger(GetPName.BlendSrcAlpha, out var previousBlendSourceAlpha);
+            GL.GetInteger(GetPName.BlendDstAlpha, out var previousBlendDestinationAlpha);
+            try
+            {
+                GL.DepthMask(false);
+                GL.Enable(EnableCap.Blend);
+                GL.BlendFuncSeparate(
+                    BlendingFactorSrc.SrcAlpha,
+                    BlendingFactorDest.OneMinusSrcAlpha,
+                    BlendingFactorSrc.One,
+                    BlendingFactorDest.OneMinusSrcAlpha);
+                scene.Draw(renderer, frustum, filter);
+            }
+            finally
+            {
+                GL.DepthMask(previousDepthWriteMask);
+                GL.BlendFuncSeparate(
+                    (BlendingFactorSrc)previousBlendSourceRgb,
+                    (BlendingFactorDest)previousBlendDestinationRgb,
+                    (BlendingFactorSrc)previousBlendSourceAlpha,
+                    (BlendingFactorDest)previousBlendDestinationAlpha);
+                if (!blendWasEnabled)
+                    GL.Disable(EnableCap.Blend);
+            }
         }
     }
 }

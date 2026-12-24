@@ -209,6 +209,9 @@ namespace CadViewer3D.Render
         private int _materialGlossLocation = int.MinValue;
         private int _pointModeLocation = int.MinValue;
         private int _pointSizeLocation = int.MinValue;
+        private int _hasColorOverrideLocation = int.MinValue;
+        private int _colorOverrideLocation = int.MinValue;
+        private int _edgeRoleLocation = int.MinValue;
 
         public override void Dispose()
         {
@@ -275,6 +278,26 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_materialSpecularColorLocation, materialSpecularColor);
             if (_materialGlossLocation >= 0)
                 GL.Uniform1(_materialGlossLocation, materialGloss);
+        }
+
+        /// <summary>
+        /// Edge roles bypass face lighting; an optional ARGB override supplies the style edge color.
+        /// </summary>
+        public void ApplyEdgeStyle(bool isEdgeRole, uint? color)
+        {
+            if (_hasColorOverrideLocation == int.MinValue)
+            {
+                _hasColorOverrideLocation = GL.GetUniformLocation(Program, "uHasColorOverride");
+                _colorOverrideLocation = GL.GetUniformLocation(Program, "uColorOverride");
+                _edgeRoleLocation = GL.GetUniformLocation(Program, "uEdgeRole");
+            }
+
+            if (_edgeRoleLocation >= 0)
+                GL.Uniform1(_edgeRoleLocation, isEdgeRole ? 1 : 0);
+            if (_hasColorOverrideLocation >= 0)
+                GL.Uniform1(_hasColorOverrideLocation, color.HasValue ? 1 : 0);
+            if (_colorOverrideLocation >= 0)
+                GL.Uniform1(_colorOverrideLocation, color ?? 0u);
         }
 
         /// <summary>Updates the AutoCAD point marker settings for the currently bound program.</summary>
@@ -417,6 +440,9 @@ uniform uint uMaterialColor;
 uniform int uHasMaterial;
 uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
+uniform int uHasColorOverride;
+uniform uint uColorOverride;
+uniform int uEdgeRole;
 
 vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 {
@@ -532,7 +558,16 @@ void main()
     // DXF/ACI colors are display-space; GLWpfControl's DXGI target is not sRGB-capable,
     // so write them directly (FramebufferSrgb would be a no-op here).
     vec4 baseColor = uHasMaterial != 0 ? unpackUnorm4x8(uMaterialColor) : vsColor;
-    vec3 color = applyLighting(baseColor.rgb, vsNormal);
+    if (uHasColorOverride != 0)
+    {
+        vec4 overrideColor = unpackUnorm4x8(uColorOverride);
+        vec3 overrideRgb = overrideColor.rgb;
+        if (uColorMode == 1)
+            overrideRgb = vec3(dot(overrideRgb, vec3(0.299, 0.587, 0.114)));
+        oColor = vec4(overrideRgb, overrideColor.a);
+        return;
+    }
+    vec3 color = uEdgeRole != 0 ? baseColor.rgb : applyLighting(baseColor.rgb, vsNormal);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
@@ -1387,6 +1422,9 @@ layout(location=1) in vec3 gsNormal;
 uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
+uniform int uHasColorOverride;
+uniform uint uColorOverride;
+uniform int uEdgeRole;
 
 vec3 applyLighting(vec3 color, vec3 normal)
 {
@@ -1410,7 +1448,16 @@ vec3 applyLighting(vec3 color, vec3 normal)
 
 void main()
 {
-    vec3 color = applyLighting(gsColor.rgb, gsNormal);
+    if (uHasColorOverride != 0)
+    {
+        vec4 overrideColor = unpackUnorm4x8(uColorOverride);
+        vec3 overrideRgb = overrideColor.rgb;
+        if (uColorMode == 1)
+            overrideRgb = vec3(dot(overrideRgb, vec3(0.299, 0.587, 0.114)));
+        oColor = vec4(overrideRgb, overrideColor.a);
+        return;
+    }
+        vec3 color = uEdgeRole != 0 ? gsColor.rgb : applyLighting(gsColor.rgb, gsNormal);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));

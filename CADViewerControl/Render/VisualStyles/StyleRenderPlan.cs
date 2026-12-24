@@ -15,10 +15,12 @@ namespace CadViewer3D.Render.VisualStyles
         {
             Descriptor = descriptor;
             AnnotationDescriptor = VisualStyleCatalog.ForAnnotations(descriptor);
+            WidePolylineFillDescriptor = VisualStyleCatalog.ForWidePolylineFill(descriptor);
         }
 
         internal VisualStyleDescriptor Descriptor { get; }
         internal VisualStyleDescriptor AnnotationDescriptor { get; }
+        internal VisualStyleDescriptor WidePolylineFillDescriptor { get; }
 
         internal bool DrawModelFaces => Descriptor.FaceMode == FaceMode.Solid;
         internal bool DrawModelEdges => Descriptor.EdgeMode != EdgeMode.Off;
@@ -56,6 +58,12 @@ namespace CadViewer3D.Render.VisualStyles
                 ExcludeWidePolylineFill = !ShowWidePolylineFill,
                 ExcludePdfUnderlay = !ShowPdfUnderlayContent
             };
+        internal SceneData.SceneDrawFilter WidePolylineFillFilter =>
+            SceneData.SceneDrawFilter.FilledAnnotationsOnly with
+            {
+                OnlyWidePolylineFill = true,
+                ExcludeWidePolylineFill = !ShowWidePolylineFill
+            };
         internal SceneData.SceneDrawFilter MeshEdgesFilter => SceneData.SceneDrawFilter.MeshEdgesOnly;
 
         internal SceneData.SceneDrawFilter FaceFilter(bool excludeMaterialFaces) =>
@@ -88,6 +96,7 @@ namespace CadViewer3D.Render.VisualStyles
             ShowSurfaceMeshFill = Descriptor.ShowSurfaceMeshFill,
             ShowFill2D = Descriptor.ShowFill2D,
             ShowPdfUnderlayContent = Descriptor.ShowPdfUnderlayContent,
+            EdgeColorOverride = Descriptor.EdgeColorOverride,
             ColorMode = Descriptor.ColorMode,
             SketchyEnabled = true,
             SketchyAmount = Descriptor.SketchyAmount * 2.2f,

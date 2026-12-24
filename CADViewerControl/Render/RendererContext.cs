@@ -189,6 +189,7 @@ namespace CadViewer3D.Render
             var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
+            (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
             var submitted = 0;
             var widenLines = AllowWideLines(
                 pipelines.ActiveDescriptor,
@@ -212,10 +213,18 @@ namespace CadViewer3D.Render
                     textureHandle != 0,
                     widenLines,
                     batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+                var roleStyle = RoleStyleFor(pipelines.ActiveDescriptor, batch.Key);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    activeRoleStyle = roleStyle;
+                }
+                else if (roleStyle != activeRoleStyle)
+                {
+                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    activeRoleStyle = roleStyle;
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
@@ -264,6 +273,7 @@ namespace CadViewer3D.Render
             var pipelines = renderer.Pipelines;
             var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
             GraphicsPipeline? boundPipeline = null;
+            (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
             var submitted = 0;
             var widenLines = AllowWideLines(
                 pipelines.ActiveDescriptor,
@@ -285,10 +295,18 @@ namespace CadViewer3D.Render
                     textureHandle != 0,
                     widenLines,
                     batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+                var roleStyle = RoleStyleFor(pipelines.ActiveDescriptor, batch.Key);
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    activeRoleStyle = roleStyle;
+                }
+                else if (roleStyle != activeRoleStyle)
+                {
+                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    activeRoleStyle = roleStyle;
                 }
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
@@ -332,6 +350,18 @@ namespace CadViewer3D.Render
             descriptor?.ShowLineweightAndLinetype == true &&
             displayLineWeight &&
             orderedCommandCount <= WideLineCommandBudget;
+
+        private static (bool IsEdgeRole, uint? ColorOverride) RoleStyleFor(
+            VisualStyleDescriptor? descriptor,
+            DrawBatchKey key)
+        {
+            var isEdgeRole = key.Kind == DrawBatchKind.MeshEdges ||
+                             key.RenderKey.Role is GeometryRenderRole.WidePolylineOutline or
+                                 GeometryRenderRole.SurfaceMeshEdge;
+            return isEdgeRole
+                ? (true, descriptor?.EdgeColorOverride)
+                : (false, null);
+        }
 
         private static bool IsMaterialBatch(DrawBatchKey key, VisualStyleDescriptor? descriptor) =>
             key.Kind == DrawBatchKind.Geometry &&

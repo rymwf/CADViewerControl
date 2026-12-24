@@ -948,6 +948,8 @@ namespace CadViewer3D.Scene
             public bool ExcludeWidePolylineFill { get; init; }
             public bool ExcludeWidePolylineOutline { get; init; }
             public bool ExcludePdfUnderlay { get; init; }
+            /// <summary>Restricts FilledAnnotationsOnly-style passes to the wide polyline ribbon fill.</summary>
+            public bool OnlyWidePolylineFill { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -1036,6 +1038,8 @@ namespace CadViewer3D.Scene
             public bool Accepts(ChunkDrawBatch batch)
             {
                 var role = batch.Key.RenderKey.Role;
+                if (OnlyWidePolylineFill && role != GeometryRenderRole.WidePolylineFill)
+                    return false;
                 if (ExcludeMaterialFaces && batch.Key.RenderKey.HasMaterial)
                     return false;
                 if (WipeoutFilter is bool wipeoutOnly && (role == GeometryRenderRole.Wipeout) != wipeoutOnly)

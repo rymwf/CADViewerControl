@@ -136,6 +136,7 @@ namespace CadViewer3D.Render.Passes
             FaceOpacity = descriptor.FaceOpacity,
             ShowFace3DFill = descriptor.ShowFace3DFill,
             ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
+            EdgeColorOverride = descriptor.EdgeColorOverride,
             ColorMode = descriptor.ColorMode,
             SketchyEnabled = descriptor.SketchyEnabled,
             SketchyAmount = descriptor.SketchyAmount,

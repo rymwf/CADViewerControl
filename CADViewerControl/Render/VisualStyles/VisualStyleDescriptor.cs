@@ -53,6 +53,12 @@ namespace CadViewer3D.Render.VisualStyles
         /// other styles omit the underlay content.
         /// </summary>
         public bool ShowPdfUnderlayContent { get; init; } = true;
+
+        /// <summary>
+        /// Optional ARGB color for model/edge roles when the visual style overrides entity color.
+        /// Null keeps the entity color (ByEntity).
+        /// </summary>
+        public uint? EdgeColorOverride { get; init; }
         public ColorMode ColorMode { get; init; } = ColorMode.Object;
         public bool SketchyEnabled { get; init; }
 

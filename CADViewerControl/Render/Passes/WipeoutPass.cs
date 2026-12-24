@@ -62,6 +62,7 @@ namespace CadViewer3D.Render.Passes
                     ShowUcsIcon = false,
                 };
                 var annotationDescriptor = plan.AnnotationDescriptor;
+                var wideFillDescriptor = plan.WidePolylineFillDescriptor;
 
                 var hasTransparentMaterials = scene.Data.HasTransparentMaterials;
                 for (var start = 0; start < orderedBatches.Count;)
@@ -89,6 +90,7 @@ namespace CadViewer3D.Render.Passes
                         descriptor,
                         maskDescriptor,
                         annotationDescriptor,
+                        wideFillDescriptor,
                         leadKind,
                         blendWasEnabled,
                         previousBlendSourceRgb,
@@ -96,7 +98,7 @@ namespace CadViewer3D.Render.Passes
                         previousBlendSourceAlpha,
                         previousBlendDestinationAlpha);
 
-                    if (leadKind == OrderedRunKind.MeshEdges)
+                    if (leadKind is OrderedRunKind.MeshEdges or OrderedRunKind.WidePolylineOutline)
                     {
                         var width = descriptor.ShowLineweightAndLinetype ? 1f : descriptor.SketchyEnabled ? 2f : 1f;
                         LineRasterState.SetWidth(width);
@@ -144,6 +146,8 @@ namespace CadViewer3D.Render.Passes
             MeshEdges = 2,
             MaterialBlend = 3,
             Annotation = 4,
+            WidePolylineFill = 5,
+            WidePolylineOutline = 6,
         }
 
         private static bool TryClassifyBatch(
@@ -182,7 +186,9 @@ namespace CadViewer3D.Render.Passes
                     return false;
                 }
 
-                kind = OrderedRunKind.Annotation;
+                kind = role == GeometryRenderRole.WidePolylineFill
+                    ? OrderedRunKind.WidePolylineFill
+                    : OrderedRunKind.Annotation;
                 return true;
             }
 
@@ -194,7 +200,7 @@ namespace CadViewer3D.Render.Passes
                     return false;
                 }
 
-                kind = OrderedRunKind.Geometry;
+                kind = OrderedRunKind.WidePolylineOutline;
                 return true;
             }
 
@@ -219,6 +225,7 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor descriptor,
             VisualStyleDescriptor maskDescriptor,
             VisualStyleDescriptor annotationDescriptor,
+            VisualStyleDescriptor wideFillDescriptor,
             OrderedRunKind kind,
             bool blendWasEnabled,
             int previousBlendSourceRgb,
@@ -263,6 +270,28 @@ namespace CadViewer3D.Render.Passes
                 case OrderedRunKind.Annotation:
                     renderer.Pipelines.ApplyDescriptor(annotationDescriptor);
                     if (scene.Data.HasTransparentInstances)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
+                    break;
+
+                case OrderedRunKind.WidePolylineFill:
+                    renderer.Pipelines.ApplyDescriptor(wideFillDescriptor);
+                    if (wideFillDescriptor.FaceOpacity < 0.999f || scene.Data.HasTransparentInstances)
                     {
                         GL.BlendFuncSeparate(
                             BlendingFactorSrc.SrcAlpha,

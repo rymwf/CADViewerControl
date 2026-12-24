@@ -1689,17 +1689,23 @@ public sealed class Ordered2DRenderingTests
     [InlineData(VisualStyle.Sketchy, false)]
     public void WidePolylineFillVisibilityFollowsVisualStyle(VisualStyle style, bool visible)
     {
-        var pixel = RenderRoleQuad(style, GeometryRenderRole.WidePolylineFill);
-        if (!visible)
+        foreach (var planar in new[] { true, false })
         {
-            AssertPixel(pixel, 33, 40, 48, $"{style} must hide wide polyline ribbon fills.");
-            return;
-        }
+            var pixel = RenderRoleQuad(style, GeometryRenderRole.WidePolylineFill, planar);
+            if (!visible)
+            {
+                AssertPixel(pixel, 33, 40, 48, $"{style} must hide wide polyline ribbon fills (planar={planar}).");
+                continue;
+            }
 
-        if (style == VisualStyle.Grayscale)
-            AssertPixel(pixel, 117, 117, 117, "Grayscale must gray the wide polyline fill.");
-        else
-            AssertPixel(pixel, 0, 200, 0, $"{style} must display wide polyline ribbon fills.");
+            if (style == VisualStyle.Grayscale)
+                AssertPixel(pixel, 117, 117, 117, $"Grayscale must gray the wide polyline fill (planar={planar}).");
+            else if (style == VisualStyle.XRay)
+                AssertPixel(pixel, 21, 96, 31,
+                    $"X-Ray must blend the wide polyline fill with background using face opacity (planar={planar}).");
+            else
+                AssertPixel(pixel, 0, 200, 0, $"{style} must display wide polyline ribbon fills (planar={planar}).");
+        }
     }
 
     [Theory]
@@ -1734,6 +1740,210 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, 0, 200, 0)]
+    [InlineData(VisualStyle.Wireframe, 0, 200, 0)]
+    [InlineData(VisualStyle.Hidden, 0, 200, 0)]
+    [InlineData(VisualStyle.ShadedWithEdges, 0, 200, 0)]
+    [InlineData(VisualStyle.Conceptual, 0, 200, 0)]
+    [InlineData(VisualStyle.Grayscale, 255, 255, 255)]
+    [InlineData(VisualStyle.XRay, 255, 255, 255)]
+    [InlineData(VisualStyle.Sketchy, 255, 255, 255)]
+    public void WidePolylineOutlineColorFollowsVisualStyle(
+        VisualStyle style,
+        byte red,
+        byte green,
+        byte blue)
+    {
+        foreach (var planar in new[] { true, false })
+        {
+            var pixels = RenderRoleLine(style, GeometryRenderRole.WidePolylineOutline, planar);
+            var found = false;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i] == red && pixels[i + 1] == green && pixels[i + 2] == blue)
+                {
+                    found = true;
+                    break;
+                }
+            }
+
+            Assert.True(found, $"{style} must draw the wide polyline outline in RGB ({red}, {green}, {blue}) (planar={planar}).");
+        }
+    }
+
+    [SkippableFact]
+    public void SampleWidePolylineRendersAutoCadStyleFillAndOutlineRoles()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath ?? string.Empty);
+        var scene = Assert.IsType<Scene>(outcome.Scene);
+        try
+        {
+            const string handle = "23C";
+            foreach (var layer in scene.Layers)
+                layer.Drawables.RemoveAll(geometry =>
+                    !geometry.EntityRanges.Any(range => range.Entity.Handle == handle));
+            scene.UpdateAABB();
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var fill = Assert.Single(drawables, geometry => geometry.RenderState.Role == GeometryRenderRole.WidePolylineFill);
+            Assert.Contains(drawables, geometry => geometry.RenderState.Role == GeometryRenderRole.WidePolylineOutline);
+
+            var entityColor = scene.InstanceAttributes[(int)fill.firstInstance].Color;
+            var entityR = (byte)entityColor;
+            var entityG = (byte)(entityColor >> 8);
+            var entityB = (byte)(entityColor >> 16);
+
+            // The largest fill triangle contains a robust interior sample.
+            var triangleVertices = scene.Vertices
+                .Skip(fill.vertexOffset)
+                .Take((int)fill.vertexCount)
+                .Select(vertex => vertex.Position)
+                .ToArray();
+            var bestArea = 0f;
+            var fillSample = Vec3.Zero;
+            for (var index = 0; index + 2 < triangleVertices.Length; index += 3)
+            {
+                var a = triangleVertices[index];
+                var b = triangleVertices[index + 1];
+                var c = triangleVertices[index + 2];
+                var area = Vec3.Cross(b - a, c - a).Length;
+                if (area <= bestArea)
+                    continue;
+                bestArea = area;
+                fillSample = (a + b + c) / 3f;
+            }
+            Assert.True(bestArea > 0f);
+
+            const int size = 320;
+            const byte backgroundR = 33;
+            const byte backgroundG = 40;
+            const byte backgroundB = 48;
+            var bounds = scene.AABB;
+            var center = bounds.Center();
+            var camera = new Camera
+            {
+                Width = size,
+                Height = size,
+                IsOrtho = true,
+                OrthoScale = MathF.Max(bounds.Size().X, bounds.Size().Y) * 1.1f / size,
+            };
+            camera.LocalTransform.Translation = new Vector3(center.X, center.Y, 10f);
+            var sampleX = (int)MathF.Floor(size * 0.5f + (fillSample.X - center.X) / camera.OrthoScale);
+            var sampleY = (int)MathF.Floor(size * 0.5f + (fillSample.Y - center.Y) / camera.OrthoScale);
+
+            using var gl = new WglOffscreenContext();
+            using var framebuffer = new OffscreenFramebuffer(size, size);
+            using var renderer = new RendererContext();
+            using var renderScene = renderer.UploadScene(scene);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+            GL.Viewport(0, 0, size, size);
+            GL.Disable(EnableCap.Blend);
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthMask(true);
+            GL.DepthFunc(DepthFunction.Lequal);
+            try
+            {
+                foreach (var style in Enum.GetValues<VisualStyle>())
+                {
+                    FrameRenderer.Render(
+                        renderer,
+                        camera,
+                        renderScene,
+                        VisualStyleCatalog.Get(style),
+                        showGrid: false,
+                        System.Windows.Media.Color.FromRgb(backgroundR, backgroundG, backgroundB));
+                    var pixels = ReadPixels(size);
+                    var fillVisible = style is not (VisualStyle.Wireframe or VisualStyle.Hidden or VisualStyle.Sketchy);
+                    var outlineVisible = style is not (VisualStyle.Shaded or VisualStyle.Realistic);
+                    var whiteOutline = style is VisualStyle.Grayscale or VisualStyle.XRay or VisualStyle.Sketchy;
+
+                    if (fillVisible)
+                    {
+                        var samplePixel = ReadPixel(sampleX, sampleY);
+                        if (style == VisualStyle.Grayscale)
+                        {
+                            var gray = (byte)MathF.Round(entityR * 0.299f + entityG * 0.587f + entityB * 0.114f);
+                            AssertColorNear(samplePixel, gray, gray, gray, 4);
+                        }
+                        else if (style == VisualStyle.XRay)
+                        {
+                            const float opacity = 0.35f;
+                            AssertColorNear(
+                                samplePixel,
+                                (byte)MathF.Round(entityR * opacity + backgroundR * (1f - opacity)),
+                                (byte)MathF.Round(entityG * opacity + backgroundG * (1f - opacity)),
+                                (byte)MathF.Round(entityB * opacity + backgroundB * (1f - opacity)),
+                                4);
+                        }
+                        else
+                        {
+                            AssertColorNear(samplePixel, entityR, entityG, entityB, 4);
+                        }
+                    }
+                    else
+                    {
+                        AssertPixel(ReadPixel(sampleX, sampleY), backgroundR, backgroundG, backgroundB,
+                            $"{style} must hide the sample wide polyline fill.");
+                    }
+
+                    var whiteCount = CountPixelsNear(pixels, 255, 255, 255, 0);
+                    var entityCount = CountPixelsNear(pixels, entityR, entityG, entityB, 0);
+                    if (!whiteOutline)
+                    {
+                        Assert.Equal(0, whiteCount);
+                        Assert.True(entityCount > 0,
+                            $"{style} must keep the wide polyline outline/fill in entity color ({entityR},{entityG},{entityB}).");
+                    }
+                    else if (outlineVisible)
+                    {
+                        Assert.True(whiteCount > 0, $"{style} must render the wide polyline outline white.");
+                        Assert.Equal(0, entityCount);
+                    }
+                }
+            }
+            finally
+            {
+                camera.GPUBuffer?.Dispose();
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            }
+        }
+        finally
+        {
+            scene.Dispose();
+        }
+    }
+
+    [Fact]
+    public void WidePolylineEdgeColorOverrideAppliesToWideLinePipeline()
+    {
+        var descriptor = new VisualStyleDescriptor
+        {
+            FaceMode = FaceMode.Solid,
+            LightingModel = LightingModel.Off,
+            EdgeMode = EdgeMode.MeshEdges,
+            ShowLineweightAndLinetype = true,
+            EdgeColorOverride = 0xFFFFFFFFu,
+        };
+        var pixels = RenderRoleLine(
+            VisualStyle.TwoDWireframe,
+            GeometryRenderRole.WidePolylineOutline,
+            planar: true,
+            descriptor);
+        Assert.True(CountPixelsNear(pixels, 255, 255, 255, 0) > 0,
+            "The style edge color override must apply when lineweight display selects the wide-line pipeline.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void VisualStyleEdgeColorOverrideAppliesToSurfaceMeshEdges(bool planar)
+    {
+        var pixels = RenderRoleLine(VisualStyle.Grayscale, GeometryRenderRole.SurfaceMeshEdge, planar);
+        Assert.True(CountPixelsNear(pixels, 255, 255, 255, 0) > 0,
+            $"Grayscale must render style-colored model edges white (planar={planar}).");
+    }
+
     [Fact]
     public void SketchyDoesNotFillModelFaces()
     {
@@ -1742,7 +1952,11 @@ public sealed class Ordered2DRenderingTests
         AssertPixel(pixel, 33, 40, 48, "Sketchy has no face style and must not fill model faces.");
     }
 
-    private static byte[] RenderRoleLine(VisualStyle style, GeometryRenderRole role, bool planar)
+    private static byte[] RenderRoleLine(
+        VisualStyle style,
+        GeometryRenderRole role,
+        bool planar,
+        VisualStyleDescriptor? descriptor = null)
     {
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(64, 64);
@@ -1765,7 +1979,7 @@ public sealed class Ordered2DRenderingTests
         GL.DepthFunc(DepthFunction.Lequal);
         try
         {
-            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+            FrameRenderer.Render(renderer, camera, renderScene, descriptor ?? VisualStyleCatalog.Get(style),
                 showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
             var pixels = new byte[64 * 64 * 4];
             GL.ReadPixels(0, 0, 64, 64, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
@@ -2133,6 +2347,27 @@ public sealed class Ordered2DRenderingTests
         var pixel = new byte[4];
         GL.ReadPixels(x, y, 1, 1, PixelFormat.Rgba, PixelType.UnsignedByte, pixel);
         return pixel;
+    }
+
+    private static byte[] ReadPixels(int size)
+    {
+        var pixels = new byte[size * size * 4];
+        GL.ReadPixels(0, 0, size, size, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
+        return pixels;
+    }
+
+    private static int CountPixelsNear(byte[] pixels, byte red, byte green, byte blue, int tolerance)
+    {
+        var count = 0;
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            if (Math.Abs(pixels[i] - red) <= tolerance &&
+                Math.Abs(pixels[i + 1] - green) <= tolerance &&
+                Math.Abs(pixels[i + 2] - blue) <= tolerance)
+                count++;
+        }
+
+        return count;
     }
 
     private static void AssertPixel(byte[] actual, byte red, byte green, byte blue, string message)
