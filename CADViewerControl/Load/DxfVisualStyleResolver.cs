@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using ACadSharp;
-using ACadSharp.Objects;
 using CadVisualStyle = CadViewer3D.VisualStyle;
 using DxfVisualStyle = ACadSharp.Objects.VisualStyle;
 
@@ -74,7 +73,7 @@ namespace CadViewer3D.Load
         }
 
         /// <summary>
-        /// ACadSharp does not currently copy the VPORT group 348 style handle onto VPort.CadVisualStyle.
+        /// ACadSharp does not currently copy the VPORT group 348 style handle onto VPort.VisualStyle.
         /// Read the active VPORT handle from text DXF until that template path is fixed.
         /// </summary>
         private static ulong? TryReadActiveViewportStyleHandle(string file, CancellationToken cancellationToken)

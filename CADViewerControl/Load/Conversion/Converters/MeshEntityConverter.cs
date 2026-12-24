@@ -133,6 +133,7 @@ namespace CadViewer3D.Load
                     triangles,
                     solid,
                     keepFilledInWireframe: true,
+                    fill2D: true,
                     generateMeshEdges: false,
                     context: context);
             }

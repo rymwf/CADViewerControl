@@ -42,6 +42,44 @@ AutoCAD 的视觉样式改变的是绘制方式，不会改变 DXF 中的实体�
 
 对任意二维 `SOLID`/`TRACE`，应先读取所在图形的 `$FILLMODE` 决定是否绘制平面填充，再按实体边界绘制轮廓。四边形为填充而拆成三角形只是渲染实现细节，共享对角线不是 DXF 实体边界，不应显示。
 
+### 宽多段线的填充与轮廓分开控制
+
+带宽度的 `LWPOLYLINE` / 2D `POLYLINE` 在几何上是“中心路径 + 宽度”的带状面：填充是带状面本身，轮廓是带状面的边界线。两者不是同一个显示开关，不能把“显示填充”理解成“轮廓也随填充一起隐藏”，也不能把“隐藏填充”理解成“整条多段线消失”。
+
+AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，句柄 `23C` 为 `Layer2` 上的绿色闭合四顶点宽多段线，四段起止宽度交替 `0/5`）逐样式截图核对结果：
+
+| 视觉样式 | 宽多段线填充 | 宽多段线轮廓 | 说明 |
+| --- | --- | --- | --- |
+| 2D Wireframe | 显示 | 显示（与同色填充边界重合） | 绿色填充覆盖带状区域与边界，像素上无法单独分离同色轮廓。 |
+| Wireframe | 隐藏 | 显示 | 只保留绿色轮廓，轮廓比着色样式的边更细。 |
+| Hidden | 隐藏 | 显示 | 绿色轮廓；遮挡边按深度关系处理。 |
+| Shaded | 显示 | 隐藏 | 只有带状面填充。 |
+| Shaded with Edges | 显示 | 显示 | 带状面填充 + 绿色轮廓。 |
+| Realistic | 显示 | 隐藏 | 只有带状面填充。 |
+| Conceptual | 显示 | 显示 | 带状面填充 + 绿色轮廓；轮廓掩码与 Shaded with Edges 一致。 |
+| Shades of Gray | 显示 | 显示 | 灰度填充 + 白色轮廓（当前 viewer 仅保证可见性，颜色差异见下文）。 |
+| X-Ray | 显示 | 显示 | 半透明暗绿色填充 + 白色轮廓。 |
+| Sketchy | 隐藏 | 显示 | 无填充，白色草图化轮廓。 |
+
+轮廓可见性与 `VISUALSTYLE` 的 `EdgeStyleModel`（DXF 组码 `74`：`0=No edges`、`1=Isolines`、`2=Facet edges`）一致：样例中 `2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray` 为 `1`，`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 为 `2`，`Shaded`、`Realistic` 为 `0`。因此宽多段线轮廓应跟随视觉样式的边显示开关，而填充要同时满足二维填充显示和面显示；使用 `DrawModelEdges` 或简单全开/全关都会在 Conceptual、Shades of Gray、X-Ray 或 Shaded/Realistic 上得到错误结果。
+
+宽多段线填充和轮廓的可见性覆盖矩阵（以样例截图为准）：
+
+| 样式 | 填充 | 轮廓 |
+| --- | --- | --- |
+| 2D Wireframe | 是 | 是 |
+| Wireframe | 否 | 是 |
+| Hidden | 否 | 是 |
+| Shaded | 是 | 否 |
+| Shaded with Edges | 是 | 是 |
+| Realistic | 是 | 否 |
+| Conceptual | 是 | 是 |
+| Shades of Gray | 是 | 是 |
+| X-Ray | 是 | 是 |
+| Sketchy | 否 | 是 |
+
+样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽也明显大于其他样式；X-Ray 的填充还带透明度混合。当前实现尚未复刻各视觉样式的边颜色覆盖、Sketchy 线宽差异和 X-Ray 填充透明度，只保证填充/轮廓的显示与隐藏角色正确；这批颜色、线宽与透明度差异属于后续以 AutoCAD 像素对照补齐的范围。
+
 ## 视觉样式定义
 
 | 视觉样式 | 面 | 模型边 | 遮挡关系 | 光照、材质和纹理 | 典型用途 |
@@ -52,10 +90,10 @@ AutoCAD 的视觉样式改变的是绘制方式，不会改变 DXF 中的实体�
 | Shaded | 平滑着色 | 默认不叠加全部模型边 | 面参与深度测试 | 使用基础光照；材质/纹理效果有限 | 快速查看体量和曲面 |
 | Shaded with Edges | 平滑着色 | 在着色面上叠加模型边 | 被遮挡边仍受深度测试 | 使用基础光照 | 检查形体同时保留轮廓 |
 | Realistic | 按面着色 | 默认不叠加全部模型边 | 按深度处理 | 使用材质、贴图、透明度和更完整的光照设置 | 接近材质效果的预览 |
-| Conceptual | 使用概念着色 | 默认不叠加全部模型边 | 按深度处理 | 使用概念光照和颜色过渡，强调形体 | 方案展示和体块判断 |
-| Shades of Gray | 灰度着色 | 默认不叠加全部模型边 | 按深度处理 | 以灰度表现面 | 弱化颜色、突出明暗 |
-| X-Ray | 半透明面 | 默认不叠加全部模型边 | 透明面仍参与特定深度关系，具体效果受透明度设置影响 | 使用简化着色 | 从外部观察内部结构 |
-| Sketchy | 基于相应面样式 | 线条带草图化抖动或延伸效果 | 仍受基础深度规则影响 | 取决于所基于的面样式 | 概念草图表达 |
+| Conceptual | 使用概念着色 | 预设显示面/模型边（样例 `EdgeStyleModel=2` Facet edges） | 按深度处理 | 使用概念光照和颜色过渡，强调形体 | 方案展示和体块判断 |
+| Shades of Gray | 灰度着色 | 预设显示面/模型边（样例 `EdgeStyleModel=2` Facet edges） | 按深度处理 | 以灰度表现面 | 弱化颜色、突出明暗 |
+| X-Ray | 半透明面 | 预设显示边（样例 `EdgeStyleModel=1` Isolines） | 透明面仍参与特定深度关系，具体效果受透明度设置影响 | 使用简化着色 | 从外部观察内部结构 |
+| Sketchy | 基于相应面样式 | 预设显示边（样例 `EdgeStyleModel=2` Facet edges），带草图化抖动或延伸效果 | 仍受基础深度规则影响 | 取决于所基于的面样式 | 概念草图表达 |
 
 “默认”表示视觉样式的常规预设。用户可以在 Visual Style Manager 中调整面、边、遮挡边、交叉边、材质模式、透明度和线宽，因此同名样式的像素结果不一定完全相同。
 
@@ -124,6 +162,8 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 - `3DSOLID`、`REGION` 和 `BODY`：如果没有 ACIS 求值能力，只能使用 ACadSharp 提供的代理 shell、mesh 或 wire 数据；这种情况下应记录降级，而不能把代理结果当作完整实体求值结果。
 
 当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE` 和宽多段线；块模板沿用同一图形级设置。`WIPEOUT` 遮罩填充也在加载时按该值决定是否生成填充三角形；边框则独立读取 `ACAD_WIPEOUT_VARS` 中 `WIPEOUTVARIABLES` 组码 `70`（缺失时默认显示）。本 viewer 没有打印路径，因此不能覆盖 `WIPEOUTFRAME=1` 与 `2` 的打印差异。Autodesk 的 `FILLMODE` 定义未单独列出 `WIPEOUT`；支持案例中的 “masked objects” 指被遮罩的底层图形，不能据此推断遮罩填充自身受该变量控制。因此，本程序在 `FILLMODE=0` 时隐藏 WIPEOUT 填充是当前实现行为，尚未证实与 AutoCAD 屏幕行为一致；需要 AutoCAD 对照才能定论。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
+
+宽多段线使用语义角色 `WidePolylineFill`（带状面填充）和 `WidePolylineOutline`（带状面边界）分别参与样式与绘制过滤：`ShowWidePolylineFill = ShowFill2D && DrawModelFaces`，`ShowWidePolylineOutline = DrawModelEdges`。填充与轮廓在加载时分开生成，轮廓由带宽度的每个采样段边界组成，不把三角化内部对角线当作轮廓；块内延期的 ByBlock/ByLayer 宽多段线在重新镶嵌后保留这两个角色。`Conceptual`、`Grayscale`、`X-Ray` 的 `EdgeMode` 按样例 `VISUALSTYLE` 的 `EdgeStyleModel` 校正为显示模型边/轮廓；`Shaded` 与 `Realistic` 保持 `EdgeMode.Off`，因此隐藏宽多段线轮廓而保留填充。缺失资源降级逻辑与宽多段线无关；轮廓颜色（例如 Grayscale/X-Ray/Sketchy 的白色边）和 Sketchy 线宽尚未按样式单独实现，文档上方的对照表是后续颜色/线宽工作的依据。
 
 程序实现与 AutoCAD 仍可能存在差异的区域包括：材质模型、透明物体排序、交叉边、轮廓边、对象启用器代理、自定义对象、外部图像/底图、注释比例和复杂 Hatch 规则。这些区域应通过 AutoCAD 基准文件逐项比对，不能只凭单个截图调整几何或阈值。
 

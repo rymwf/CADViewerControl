@@ -87,7 +87,7 @@ namespace CadViewer3D.Load
                         ? Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(image.Layer, image.Transparency))
                         : Common.PackUnorm4x8(180, 180, 180, StyleResolver.GetAlpha(image.Layer, image.Transparency)));
                 mesh.RenderState.TextureIndex = textureIndex;
-                mesh.RenderState.Role = GeometryRenderRole.AnnotationFill;
+                mesh.RenderState.Role = GeometryRenderRole.RasterImage;
                 mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
                 foreach (var (position, uv) in uvTriangles)
                     scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));
@@ -376,7 +376,7 @@ namespace CadViewer3D.Load
                         GeometryPrimitive.Triangles,
                         Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(underlay.Layer, underlay.Transparency)));
                     mesh.RenderState.TextureIndex = textureIndex;
-                    mesh.RenderState.Role = GeometryRenderRole.AnnotationFill;
+                    mesh.RenderState.Role = GeometryRenderRole.PdfUnderlay;
                     mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
                     foreach (var (position, uv) in uvTriangles)
                         scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));

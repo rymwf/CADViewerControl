@@ -247,7 +247,7 @@ public sealed class HatchLoadingTests : IDisposable
         var gradientMesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
             mesh => mesh.primitiveType == GeometryPrimitive.Triangles &&
                     mesh.EntityRanges.Any(range => range.Entity.Handle == clone.Handle.ToString("X")));
-        Assert.True(gradientMesh.RenderState.IsAnnotationFill);
+        Assert.Equal(GeometryRenderRole.Fill2D, gradientMesh.RenderState.Role);
         Assert.Equal(GeometryEdgePolicy.Suppress, gradientMesh.RenderState.EdgePolicy);
         Assert.InRange(gradientMesh.RenderState.TextureIndex, 0, scene.ImageTextures.Count - 1);
         var texture = scene.ImageTextures[gradientMesh.RenderState.TextureIndex];

@@ -95,7 +95,8 @@ public sealed class VisualStyleTests
     {
         var shaded = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Shaded));
         var hidden = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Hidden));
-        var annotation = CreateBatch(GeometryPrimitive.Triangles, isAnnotationFill: true);
+        var sketchy = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Sketchy));
+        var annotation = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.AnnotationFill);
 
         Assert.True(shaded.DrawModelFaces);
         Assert.False(shaded.DrawModelEdges);
@@ -106,18 +107,103 @@ public sealed class VisualStyleTests
         Assert.False(hidden.DrawModelFaces);
         Assert.True(hidden.DrawHiddenLineDepthPrepass);
         Assert.False(hidden.DepthPrepassFilter.Accepts(annotation));
+
+        // AutoCAD Sketchy has Face Style None: it draws sketchy model edges without face fills.
+        Assert.False(sketchy.DrawModelFaces);
+        Assert.True(sketchy.DrawModelEdges);
+        Assert.False(sketchy.ShowFill2D);
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true, true)]
+    [InlineData(VisualStyle.Wireframe, true, false)]
+    [InlineData(VisualStyle.Hidden, false, false)]
+    [InlineData(VisualStyle.Shaded, true, false)]
+    [InlineData(VisualStyle.Sketchy, false, false)]
+    [InlineData(VisualStyle.XRay, true, false)]
+    public void StyleRenderPlanGatesFill2DAndPdfUnderlayContent(
+        VisualStyle style,
+        bool showFill2D,
+        bool showPdfUnderlay)
+    {
+        var plan = StyleRenderPlan.From(VisualStyleCatalog.Get(style));
+        var fill2D = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.Fill2D);
+        var underlay = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.PdfUnderlay);
+        var raster = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.RasterImage);
+        var annotation = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.AnnotationFill);
+
+        Assert.Equal(showFill2D, plan.FilledAnnotationsFilter.Accepts(fill2D));
+        Assert.Equal(showPdfUnderlay, plan.FilledAnnotationsFilter.Accepts(underlay));
+        Assert.True(plan.FilledAnnotationsFilter.Accepts(raster));
+        Assert.True(plan.FilledAnnotationsFilter.Accepts(annotation));
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true, true)]
+    [InlineData(VisualStyle.Wireframe, false, true)]
+    [InlineData(VisualStyle.Hidden, false, true)]
+    [InlineData(VisualStyle.Shaded, true, false)]
+    [InlineData(VisualStyle.ShadedWithEdges, true, true)]
+    [InlineData(VisualStyle.Realistic, true, false)]
+    [InlineData(VisualStyle.Conceptual, true, true)]
+    [InlineData(VisualStyle.Grayscale, true, true)]
+    [InlineData(VisualStyle.XRay, true, true)]
+    [InlineData(VisualStyle.Sketchy, false, true)]
+    public void WidePolylineFillAndOutlineFollowVisualStyleRoleRules(
+        VisualStyle style,
+        bool fillVisible,
+        bool outlineVisible)
+    {
+        var plan = StyleRenderPlan.From(VisualStyleCatalog.Get(style));
+        var fill = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.WidePolylineFill);
+        var outline = CreateBatch(GeometryPrimitive.Lines, role: GeometryRenderRole.WidePolylineOutline);
+
+        Assert.Equal(fillVisible, plan.ShowWidePolylineFill);
+        Assert.Equal(fillVisible, plan.IsAnnotationRoleVisible(GeometryRenderRole.WidePolylineFill));
+        Assert.Equal(fillVisible, plan.FilledAnnotationsFilter.Accepts(fill));
+        Assert.False(plan.FaceFilter(false).Accepts(fill));
+
+        Assert.Equal(outlineVisible, plan.ShowWidePolylineOutline);
+        Assert.Equal(outlineVisible, VisualStyleCatalog.Get(style).EdgeMode != EdgeMode.Off);
+        Assert.Equal(outlineVisible, plan.FaceFilter(false).Accepts(outline));
+        Assert.Equal(outlineVisible, plan.NativeLinesFilter.Accepts(outline));
+        Assert.False(plan.FilledAnnotationsFilter.Accepts(outline));
+    }
+
+    [Fact]
+    public void AllNonTwoDDrawingStylesHidePdfUnderlayContent()
+    {
+        Assert.True(VisualStyleCatalog.Get(VisualStyle.TwoDWireframe).ShowPdfUnderlayContent);
+        foreach (var style in Enum.GetValues<VisualStyle>().Where(style => style != VisualStyle.TwoDWireframe))
+            Assert.False(VisualStyleCatalog.Get(style).ShowPdfUnderlayContent, $"{style} must hide PDF underlay content.");
+    }
+
+    [Fact]
+    public void HiddenAndSketchyHideSolidFillsAndGradients()
+    {
+        Assert.False(VisualStyleCatalog.Get(VisualStyle.Hidden).ShowFill2D);
+        Assert.False(VisualStyleCatalog.Get(VisualStyle.Sketchy).ShowFill2D);
+        foreach (var style in Enum.GetValues<VisualStyle>().Where(style =>
+                     style is not (VisualStyle.Hidden or VisualStyle.Sketchy)))
+            Assert.True(VisualStyleCatalog.Get(style).ShowFill2D, $"{style} must display solid fills and gradients.");
     }
 
     [Fact]
     public void DepthPrepassExcludesAnnotationFills()
     {
         var filter = Scene.SceneDrawFilter.SolidFacesOnly with { ExcludeAnnotationFill = true };
-        var annotation = CreateBatch(GeometryPrimitive.Triangles, isAnnotationFill: true);
-        var annotationLine = CreateBatch(GeometryPrimitive.Lines, isAnnotationLine: true);
+        var annotation = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.AnnotationFill);
+        var annotationLine = CreateBatch(GeometryPrimitive.Lines, role: GeometryRenderRole.AnnotationLine);
+        var fill2D = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.Fill2D);
+        var raster = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.RasterImage);
+        var underlay = CreateBatch(GeometryPrimitive.Triangles, role: GeometryRenderRole.PdfUnderlay);
         var modelFace = CreateBatch(GeometryPrimitive.Triangles, isFace3DFill: true);
 
         Assert.False(filter.Accepts(annotation));
         Assert.False(filter.Accepts(annotationLine));
+        Assert.False(filter.Accepts(fill2D));
+        Assert.False(filter.Accepts(raster));
+        Assert.False(filter.Accepts(underlay));
         Assert.True(Scene.SceneDrawFilter.FilledAnnotationsOnly.Accepts(annotationLine));
         Assert.True(filter.Accepts(modelFace));
     }
@@ -209,7 +295,8 @@ public sealed class VisualStyleTests
         bool isWipeout = false,
         bool isFace3DFill = false,
         bool isAnnotationFill = false,
-        bool isAnnotationLine = false) => new()
+        bool isAnnotationLine = false,
+        GeometryRenderRole? role = null) => new()
     {
         Chunk = new SpatialChunk(),
         Layer = new Layer("test"),
@@ -218,10 +305,10 @@ public sealed class VisualStyleTests
             new GeometryRenderKey(
                 LineType.ByLayer,
                 -1,
-                isWipeout ? GeometryRenderRole.Wipeout :
+                role ?? (isWipeout ? GeometryRenderRole.Wipeout :
                 isFace3DFill ? GeometryRenderRole.Face3DFill :
                 isAnnotationFill ? GeometryRenderRole.AnnotationFill :
-                isAnnotationLine ? GeometryRenderRole.AnnotationLine : GeometryRenderRole.Standard,
+                isAnnotationLine ? GeometryRenderRole.AnnotationLine : GeometryRenderRole.Standard),
                 PointMarkerStyle.Native),
             primitiveType,
             UsesIndices: kind == DrawBatchKind.MeshEdges,

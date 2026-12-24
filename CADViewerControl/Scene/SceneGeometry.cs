@@ -62,6 +62,16 @@ namespace CadViewer3D.Scene
         SurfaceMeshFill = 4,
         SurfaceMeshEdge = 5,
         AnnotationLine = 6,
+        /// <summary>Solid-fill 2D geometry: SOLID/TRACE fills and HATCH solid/gradient fills.</summary>
+        Fill2D = 7,
+        /// <summary>Raster image texture/footprint; displayed in every visual style.</summary>
+        RasterImage = 8,
+        /// <summary>PDF underlay page content; AutoCAD displays it only in 2D Wireframe.</summary>
+        PdfUnderlay = 9,
+        /// <summary>Wide polyline ribbon fill; requires both 2D fill display and model faces.</summary>
+        WidePolylineFill = 10,
+        /// <summary>Wide polyline ribbon boundary; follows the visual style's edge display setting.</summary>
+        WidePolylineOutline = 11,
     }
 
     internal enum PointMarkerStyle : byte
@@ -107,6 +117,19 @@ namespace CadViewer3D.Scene
         internal bool IsAnnotationLine => Role == GeometryRenderRole.AnnotationLine;
         internal bool IsFace3DFill => Role == GeometryRenderRole.Face3DFill;
         internal bool IsWipeout => Role == GeometryRenderRole.Wipeout;
+        internal bool IsFill2D => Role == GeometryRenderRole.Fill2D;
+        internal bool IsRasterImage => Role == GeometryRenderRole.RasterImage;
+        internal bool IsPdfUnderlay => Role == GeometryRenderRole.PdfUnderlay;
+        internal bool IsWidePolylineFill => Role == GeometryRenderRole.WidePolylineFill;
+        internal bool IsWidePolylineOutline => Role == GeometryRenderRole.WidePolylineOutline;
+
+        internal bool IsAnnotationFamily => Role is GeometryRenderRole.AnnotationFill or
+            GeometryRenderRole.AnnotationLine or GeometryRenderRole.Fill2D or
+            GeometryRenderRole.RasterImage or GeometryRenderRole.PdfUnderlay or
+            GeometryRenderRole.WidePolylineFill;
+
+        /// <summary>Fill/annotation roles have no source-topology mesh edges of their own.</summary>
+        internal bool SuppressesMeshEdges => IsWipeout || IsFace3DFill || IsAnnotationFamily;
 
         internal LineType ResolveLineType(Layer layer) =>
             AssignedLineType == LineType.ByLayer ? layer.LineType : AssignedLineType;

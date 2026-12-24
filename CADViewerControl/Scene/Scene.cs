@@ -376,7 +376,7 @@ namespace CadViewer3D.Scene
             foreach (var geometry in layer.Drawables)
             {
                 if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
-                    geometry.RenderState.IsAnnotationFill || geometry.RenderState.IsWipeout)
+                    geometry.RenderState.SuppressesMeshEdges)
                     continue;
                 if (IsTriangleMesh(geometry.primitiveType) && geometry.vertexCount >= 3 &&
                     !geometry.HasMeshEdges && !geometry.HasExplicitEdgeTopology)
@@ -944,6 +944,10 @@ namespace CadViewer3D.Scene
             public bool ExcludeSurfaceMeshFill { get; init; }
             public bool ExcludeMaterialFaces { get; init; }
             public bool ExcludeAnnotationFill { get; init; }
+            public bool ExcludeFill2D { get; init; }
+            public bool ExcludeWidePolylineFill { get; init; }
+            public bool ExcludeWidePolylineOutline { get; init; }
+            public bool ExcludePdfUnderlay { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -1042,7 +1046,15 @@ namespace CadViewer3D.Scene
                     return false;
                 if (ExcludeSurfaceMeshFill && role == GeometryRenderRole.SurfaceMeshFill)
                     return false;
-                if (ExcludeAnnotationFill && role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine)
+                if (ExcludeFill2D && role == GeometryRenderRole.Fill2D)
+                    return false;
+                if (ExcludeWidePolylineFill && role == GeometryRenderRole.WidePolylineFill)
+                    return false;
+                if (ExcludeWidePolylineOutline && role == GeometryRenderRole.WidePolylineOutline)
+                    return false;
+                if (ExcludePdfUnderlay && role == GeometryRenderRole.PdfUnderlay)
+                    return false;
+                if (ExcludeAnnotationFill && IsAnnotationFamilyRole(role))
                     return false;
                 if (role == GeometryRenderRole.AnnotationLine)
                     return IncludeFilledAnnotations;
@@ -1056,11 +1068,16 @@ namespace CadViewer3D.Scene
                 if (IsLinePrimitive(batch.Key.PrimitiveType))
                     return IncludeNativeLines;
 
-                if (role == GeometryRenderRole.AnnotationFill)
+                if (IsAnnotationFamilyRole(role))
                     return IncludeSolidFaces || IncludeFilledAnnotations;
 
                 return IncludeSolidFaces;
             }
+
+            internal static bool IsAnnotationFamilyRole(GeometryRenderRole role) =>
+                role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine or
+                    GeometryRenderRole.Fill2D or GeometryRenderRole.RasterImage or GeometryRenderRole.PdfUnderlay or
+                    GeometryRenderRole.WidePolylineFill;
 
             private static bool IsLinePrimitive(GeometryPrimitive type) =>
                 type is GeometryPrimitive.Points or GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop or

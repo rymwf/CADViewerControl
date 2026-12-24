@@ -283,7 +283,7 @@ namespace CadViewer3D.Load
             var segmentCount = isClosed ? vertices.Length : vertices.Length - 1;
             var centerline = new List<Vec3>();
             var fill = scene.FillMode ? new List<Vec3>() : null;
-            var outline = scene.FillMode ? null : new List<Vec3>();
+            var outline = new List<Vec3>();
             var loaded = false;
 
             void FlushCenterline()
@@ -556,7 +556,7 @@ namespace CadViewer3D.Load
             CadViewer3D.Scene.GeometryRenderState? renderStateTemplate)
         {
             var fill = scene.FillMode ? new List<Vec3>() : null;
-            var outline = scene.FillMode ? null : new List<Vec3>();
+            var outline = new List<Vec3>();
             var loaded = false;
 
             foreach (var (dashStart, dashEnd) in dashIntervals)
@@ -665,7 +665,7 @@ namespace CadViewer3D.Load
             var mesh = GeometryWriter.BeginMesh(scene, layer, styleSource, GeometryPrimitive.Triangles, colorOverride);
             if (renderStateTemplate != null)
                 mesh.RenderState = renderStateTemplate.Clone();
-            mesh.RenderState.Role = CadViewer3D.Scene.GeometryRenderRole.AnnotationFill;
+            mesh.RenderState.Role = CadViewer3D.Scene.GeometryRenderRole.WidePolylineFill;
             mesh.RenderState.EdgePolicy = CadViewer3D.Scene.GeometryEdgePolicy.Suppress;
             mesh.DrawOrderKey = drawOrderKey;
             mesh.IsPlanar2D = true;
@@ -713,6 +713,7 @@ namespace CadViewer3D.Load
             if (renderStateTemplate != null)
                 mesh.RenderState = renderStateTemplate.Clone();
             mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
+            mesh.RenderState.Role = CadViewer3D.Scene.GeometryRenderRole.WidePolylineOutline;
             mesh.DrawOrderKey = drawOrderKey;
             mesh.IsPlanar2D = true;
             foreach (var point in points)

@@ -25,6 +25,15 @@ namespace CadViewer3D.Render.VisualStyles
         internal bool DrawHiddenLineDepthPrepass => Descriptor.EdgeMode == EdgeMode.HiddenLines;
         internal bool ShowFace3DFill => Descriptor.ShowFace3DFill;
         internal bool ShowSurfaceMeshFill => Descriptor.ShowSurfaceMeshFill;
+        internal bool ShowFill2D => Descriptor.ShowFill2D;
+        internal bool ShowWidePolylineFill => ShowFill2D && DrawModelFaces;
+        /// <summary>
+        /// Wide polyline boundaries are ribbon edges: AutoCAD renders them only when the visual
+        /// style's Edge style model is not None (hidden by Shaded and Realistic).
+        /// </summary>
+        internal bool ShowWidePolylineOutline => DrawModelEdges;
+        internal bool ShowPdfUnderlayContent => Descriptor.ShowPdfUnderlayContent;
+        internal bool ShowRasterImages => true;
         internal bool IsSketchy => Descriptor.SketchyEnabled;
 
         internal SceneData.SceneDrawFilter DepthPrepassFilter =>
@@ -35,8 +44,18 @@ namespace CadViewer3D.Render.VisualStyles
                 ExcludeAnnotationFill = true
             };
 
-        internal SceneData.SceneDrawFilter NativeLinesFilter => SceneData.SceneDrawFilter.NativeLinesOnly;
-        internal SceneData.SceneDrawFilter FilledAnnotationsFilter => SceneData.SceneDrawFilter.FilledAnnotationsOnly;
+        internal SceneData.SceneDrawFilter NativeLinesFilter =>
+            SceneData.SceneDrawFilter.NativeLinesOnly with
+            {
+                ExcludeWidePolylineOutline = !ShowWidePolylineOutline
+            };
+        internal SceneData.SceneDrawFilter FilledAnnotationsFilter =>
+            SceneData.SceneDrawFilter.FilledAnnotationsOnly with
+            {
+                ExcludeFill2D = !ShowFill2D,
+                ExcludeWidePolylineFill = !ShowWidePolylineFill,
+                ExcludePdfUnderlay = !ShowPdfUnderlayContent
+            };
         internal SceneData.SceneDrawFilter MeshEdgesFilter => SceneData.SceneDrawFilter.MeshEdgesOnly;
 
         internal SceneData.SceneDrawFilter FaceFilter(bool excludeMaterialFaces) =>
@@ -45,8 +64,19 @@ namespace CadViewer3D.Render.VisualStyles
                 ExcludeFace3DFill = !ShowFace3DFill,
                 ExcludeSurfaceMeshFill = !ShowSurfaceMeshFill,
                 ExcludeMaterialFaces = excludeMaterialFaces,
-                ExcludeAnnotationFill = true
+                ExcludeAnnotationFill = true,
+                ExcludeWidePolylineOutline = !ShowWidePolylineOutline
             };
+
+        /// <summary>Whether an annotation/2D role batch should be drawn as part of the ordered annotation run.</summary>
+        internal bool IsAnnotationRoleVisible(GeometryRenderRole role) => role switch
+        {
+            GeometryRenderRole.Fill2D => ShowFill2D,
+            GeometryRenderRole.WidePolylineFill => ShowWidePolylineFill,
+            GeometryRenderRole.PdfUnderlay => ShowPdfUnderlayContent,
+            GeometryRenderRole.RasterImage => ShowRasterImages,
+            _ => true,
+        };
 
         internal VisualStyleDescriptor CreateSketchyEdgeDescriptor() => new()
         {
@@ -56,6 +86,8 @@ namespace CadViewer3D.Render.VisualStyles
             FaceOpacity = Descriptor.FaceOpacity,
             ShowFace3DFill = Descriptor.ShowFace3DFill,
             ShowSurfaceMeshFill = Descriptor.ShowSurfaceMeshFill,
+            ShowFill2D = Descriptor.ShowFill2D,
+            ShowPdfUnderlayContent = Descriptor.ShowPdfUnderlayContent,
             ColorMode = Descriptor.ColorMode,
             SketchyEnabled = true,
             SketchyAmount = Descriptor.SketchyAmount * 2.2f,

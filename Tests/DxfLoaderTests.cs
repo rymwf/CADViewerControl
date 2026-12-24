@@ -9984,9 +9984,11 @@ public sealed class DxfLoaderTests
                     geometry.primitiveType == primitive &&
                     geometry.EntityRanges.Any(range => range.Entity.Handle == handle)).RenderState.Role;
 
-            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("249", GeometryPrimitive.Triangles));
-            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("622", GeometryPrimitive.Triangles));
-            Assert.Equal(GeometryRenderRole.AnnotationFill, RoleOf("28D", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.RasterImage, RoleOf("249", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.PdfUnderlay, RoleOf("622", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.Fill2D, RoleOf("28D", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.WidePolylineFill, RoleOf("23C", GeometryPrimitive.Triangles));
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, RoleOf("23C", GeometryPrimitive.Lines));
             Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, RoleOf("28D", GeometryPrimitive.Lines));
             Assert.Equal(GeometryRenderRole.Face3DFill, RoleOf("23B", GeometryPrimitive.Triangles));
             Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, RoleOf("23B", GeometryPrimitive.Lines));
@@ -10293,7 +10295,7 @@ public sealed class DxfLoaderTests
             {
                 Assert.Equal(6u, fills[0].vertexCount);
                 Assert.Equal(GeometryEdgePolicy.Suppress, fills[0].RenderState.EdgePolicy);
-                Assert.Equal(GeometryRenderRole.AnnotationFill, fills[0].RenderState.Role);
+                Assert.Equal(GeometryRenderRole.Fill2D, fills[0].RenderState.Role);
             }
             Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, lines.RenderState.Role);
 
@@ -10466,18 +10468,25 @@ public sealed class DxfLoaderTests
             var lines = geometries.Where(mesh => mesh.primitiveType == GeometryPrimitive.Lines).ToArray();
 
             Assert.Equal(fillMode, triangles.Length > 0);
-            Assert.Equal(fillMode, lines.Length == 0);
-            var points = fillMode
-                ? triangles.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray()
-                : lines.SelectMany(mesh => MeshPoints(scene, mesh)).ToArray();
-            Assert.Contains(points, point => Nearly(point, 0, 3));
-            Assert.Contains(points, point => Nearly(point, 0, -3));
-            Assert.Contains(points, point => Nearly(point, 10, 1));
-            Assert.Contains(points, point => Nearly(point, 10, -1));
-            if (!fillMode)
-                Assert.Equal(8, points.Length);
-            else
-                Assert.Equal(40, TriangleArea(points), 3);
+            var outline = Assert.Single(lines);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, outline.RenderState.Role);
+            var outlinePoints = MeshPoints(scene, outline);
+            Assert.Contains(outlinePoints, point => Nearly(point, 0, 3));
+            Assert.Contains(outlinePoints, point => Nearly(point, 0, -3));
+            Assert.Contains(outlinePoints, point => Nearly(point, 10, 1));
+            Assert.Contains(outlinePoints, point => Nearly(point, 10, -1));
+            Assert.Equal(8, outlinePoints.Length);
+            if (fillMode)
+            {
+                var fill = Assert.Single(triangles);
+                Assert.Equal(GeometryRenderRole.WidePolylineFill, fill.RenderState.Role);
+                var fillPoints = MeshPoints(scene, fill);
+                Assert.Contains(fillPoints, point => Nearly(point, 0, 3));
+                Assert.Contains(fillPoints, point => Nearly(point, 0, -3));
+                Assert.Contains(fillPoints, point => Nearly(point, 10, 1));
+                Assert.Contains(fillPoints, point => Nearly(point, 10, -1));
+                Assert.Equal(40, TriangleArea(fillPoints), 3);
+            }
             scene.Dispose();
         }
         finally
@@ -10505,6 +10514,7 @@ public sealed class DxfLoaderTests
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
             var line = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
                 mesh => mesh.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, line.RenderState.Role);
             var points = MeshPoints(scene, line);
 
             Assert.DoesNotContain(scene.Layers.SelectMany(layer => layer.Drawables),
@@ -10597,9 +10607,11 @@ public sealed class DxfLoaderTests
         {
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
-            var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables));
-            Assert.Equal(GeometryPrimitive.Triangles, mesh.primitiveType);
-            Assert.True(mesh.RenderState.IsAnnotationFill);
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var mesh = Assert.Single(drawables, candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal(GeometryRenderRole.WidePolylineFill, mesh.RenderState.Role);
+            var outline = Assert.Single(drawables, candidate => candidate.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, outline.RenderState.Role);
             Assert.Equal(GeometryEdgePolicy.Suppress, mesh.RenderState.EdgePolicy);
             var vertices = MeshPoints(scene, mesh);
             Assert.All(vertices, point => Assert.True(point.Z == 0));
@@ -10611,6 +10623,12 @@ public sealed class DxfLoaderTests
             Assert.All(
                 scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount),
                 vertex => Assert.True(vertex.Normal.Z > 0.9f));
+            var outlinePoints = MeshPoints(scene, outline);
+            Assert.Equal(8, outlinePoints.Length);
+            Assert.Contains(outlinePoints, point => Nearly(point, 0, 3));
+            Assert.Contains(outlinePoints, point => Nearly(point, 0, -3));
+            Assert.Contains(outlinePoints, point => Nearly(point, 10, 1));
+            Assert.Contains(outlinePoints, point => Nearly(point, 10, -1));
             scene.Dispose();
         }
         finally
@@ -10903,9 +10921,11 @@ public sealed class DxfLoaderTests
         {
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
-            var fill = Assert.Single(
-                scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var fill = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal(GeometryRenderRole.WidePolylineFill, fill.RenderState.Role);
+            var outline = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, outline.RenderState.Role);
             var points = MeshPoints(scene, fill);
             // Block-space dash [0,5] then gap; INSERT scale 2 → world dash [0,10], gap to 20, dash [20,30], ...
             // Path length in world is 40, so visible ribbon Xs cover [0,10] and [20,30].
@@ -10964,9 +10984,11 @@ public sealed class DxfLoaderTests
         {
             var outcome = DXFLoader.Load(path);
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
-            var fill = Assert.Single(
-                scene.Layers.SelectMany(layer => layer.Drawables),
-                mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var fill = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal(GeometryRenderRole.WidePolylineFill, fill.RenderState.Role);
+            var outline = Assert.Single(drawables, mesh => mesh.primitiveType == GeometryPrimitive.Lines);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, outline.RenderState.Role);
             var points = MeshPoints(scene, fill);
             Assert.Contains(points, point => Nearly(point, 0, 1));
             Assert.Contains(points, point => Nearly(point, 5, 1));
@@ -10990,7 +11012,10 @@ public sealed class DxfLoaderTests
         try
         {
             var scene = Assert.IsType<SceneGraph>(outcome.Scene);
-            var dc = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables), mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "DC"));
+            var drawables = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+            var dc = Assert.Single(drawables, mesh =>
+                mesh.primitiveType == GeometryPrimitive.Triangles &&
+                mesh.EntityRanges.Any(range => range.Entity.Handle == "DC"));
             Assert.Equal(GeometryPrimitive.Triangles, dc.primitiveType);
             var dcPoints = MeshPoints(scene, dc);
             Assert.Contains(dcPoints, point => Nearly(point, 191.4f, 201f));
@@ -11000,8 +11025,9 @@ public sealed class DxfLoaderTests
             Assert.Equal(155.132, TriangleArea(dcPoints), 2);
 
             var deFill = Assert.Single(
-                scene.Layers.SelectMany(layer => layer.Drawables),
+                drawables,
                 mesh => mesh.EntityRanges.Any(range => range.Entity.Handle == "DE") && mesh.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal(GeometryRenderRole.WidePolylineFill, deFill.RenderState.Role);
             var dePoints = MeshPoints(scene, deFill);
             const float chordX = 374.8749f;
             const float y0 = 374f;
@@ -11013,17 +11039,57 @@ public sealed class DxfLoaderTests
             Assert.InRange(dePoints.Max(point => point.Y), y1 + 2f - 0.05f, y1 + 2f + 0.05f);
             Assert.InRange(TriangleArea(dePoints), 0.97 * 4 * Math.PI * radius, 1.01 * 4 * Math.PI * radius);
 
-            var linePoints = EntityPoints(scene, "DE", GeometryPrimitive.Lines, GeometryPrimitive.LineStrip);
-            Assert.Contains(linePoints, point => Nearly(point, 294f, y0) );
-            Assert.Contains(linePoints, point => Nearly(point, chordX, y0));
-            Assert.Contains(linePoints, point => Nearly(point, chordX, y1));
-            Assert.Contains(linePoints, point => Nearly(point, 292.5642f, y1));
-            Assert.DoesNotContain(linePoints, point => point.X > chordX + 1f);
+            var deCenterline = Assert.Single(drawables, mesh =>
+                mesh.EntityRanges.Any(range => range.Entity.Handle == "DE") &&
+                mesh.RenderState.Role == GeometryRenderRole.Standard);
+            var centerlinePoints = MeshPoints(scene, deCenterline);
+            Assert.Contains(centerlinePoints, point => Nearly(point, 294f, y0));
+            Assert.Contains(centerlinePoints, point => Nearly(point, chordX, y0));
+            Assert.Contains(centerlinePoints, point => Nearly(point, chordX, y1));
+            Assert.Contains(centerlinePoints, point => Nearly(point, 292.5642f, y1));
+            Assert.DoesNotContain(centerlinePoints, point => point.X > chordX + 1f);
+
+            var deOutline = Assert.Single(drawables, mesh =>
+                mesh.EntityRanges.Any(range => range.Entity.Handle == "DE") &&
+                mesh.primitiveType == GeometryPrimitive.Lines &&
+                mesh.RenderState.Role == GeometryRenderRole.WidePolylineOutline);
+            Assert.Equal(GeometryRenderRole.WidePolylineOutline, deOutline.RenderState.Role);
+            var outlinePoints = EntityPoints(scene, "DE", GeometryRenderRole.WidePolylineOutline, GeometryPrimitive.Lines);
+            Assert.InRange(outlinePoints.Min(point => point.X), chordX - 0.05f, chordX + 0.05f);
+            Assert.InRange(outlinePoints.Max(point => point.X), chordX + radius + 2f - 0.35f, chordX + radius + 2f + 0.05f);
+            Assert.InRange(outlinePoints.Min(point => point.Y), y0 - 2f - 0.05f, y0 - 2f + 0.05f);
+            Assert.InRange(outlinePoints.Max(point => point.Y), y1 + 2f - 0.05f, y1 + 2f + 0.05f);
+            Assert.DoesNotContain(outlinePoints, point => Nearly(point, 294f, y0));
         }
         finally
         {
             outcome.Scene?.Dispose();
         }
+    }
+
+    private static Vec3[] EntityPoints(SceneGraph scene, string handle, GeometryRenderRole role, params GeometryPrimitive[] types)
+    {
+        Assert.True(scene.TryGetSceneEntityId(handle, out var id));
+        var accepted = types.Length == 0 ? null : types.ToHashSet();
+        var points = new List<Vec3>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables))
+        {
+            if (mesh.RenderState.Role != role)
+                continue;
+            if (accepted != null && !accepted.Contains(mesh.primitiveType))
+                continue;
+            foreach (var range in mesh.EntityRanges.Where(range => range.Entity.Id == id))
+            {
+                if (range.VertexCount == 0)
+                    continue;
+                points.AddRange(scene.Vertices
+                    .Skip(mesh.vertexOffset + (int)range.FirstVertex)
+                    .Take((int)range.VertexCount)
+                    .Select(vertex => vertex.Position));
+            }
+        }
+
+        return points.ToArray();
     }
 
     private static Vec3[] EntityPoints(SceneGraph scene, string handle, params GeometryPrimitive[] types)

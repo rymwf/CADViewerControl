@@ -211,6 +211,7 @@ namespace CadViewer3D.Load
             bool isFace3DFill = false,
             LoadContext? context = null,
             bool surfaceMeshFill = false,
+            bool fill2D = false,
             int textureIndex = -1,
             AABB? textureBounds = null,
             IReadOnlyList<Vec2>? textureCoordinates = null)
@@ -228,13 +229,18 @@ namespace CadViewer3D.Load
             {
                 if (isFace3DFill)
                     mesh.RenderState.Role = GeometryRenderRole.Face3DFill;
+                else if (fill2D)
+                    mesh.RenderState.Role = GeometryRenderRole.Fill2D;
                 else if (keepFilledInWireframe)
                     mesh.RenderState.Role = GeometryRenderRole.AnnotationFill;
                 else if (surfaceMeshFill)
                     mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
             }
             mesh.RenderState.EdgePolicy = generateMeshEdges ? GeometryEdgePolicy.Generate : GeometryEdgePolicy.Suppress;
-            if (!mesh.RenderState.IsWipeout && mesh.RenderState.Role != GeometryRenderRole.AnnotationFill && context != null)
+            if (!mesh.RenderState.IsWipeout &&
+                mesh.RenderState.Role is not (GeometryRenderRole.AnnotationFill or GeometryRenderRole.Fill2D or
+                    GeometryRenderRole.WidePolylineFill) &&
+                context != null)
                 ApplyMaterial(scene, mesh, styleEntity ?? entity, context);
 
             var hasExplicitTextureCoordinates = textureCoordinates != null && textureCoordinates.Count >= validPointCount;

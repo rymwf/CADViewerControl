@@ -39,6 +39,20 @@ namespace CadViewer3D.Render.VisualStyles
         public float FaceOpacity { get; init; } = 1f;
         public bool ShowFace3DFill { get; init; } = true;
         public bool ShowSurfaceMeshFill { get; init; } = true;
+
+        /// <summary>
+        /// When false, solid-fill 2D geometry (SOLID/TRACE fills, HATCH solid/gradient fills, and wide
+        /// polyline ribbon fills) is hidden. AutoCAD Hidden and Sketchy visual styles render these
+        /// fills with the background color. Wide polyline fills additionally require model faces
+        /// (FaceMode.Solid), so plain Wireframe keeps only their outlines.
+        /// </summary>
+        public bool ShowFill2D { get; init; } = true;
+
+        /// <summary>
+        /// PDF underlay page content is viewable only in the 2D Wireframe visual style;
+        /// other styles omit the underlay content.
+        /// </summary>
+        public bool ShowPdfUnderlayContent { get; init; } = true;
         public ColorMode ColorMode { get; init; } = ColorMode.Object;
         public bool SketchyEnabled { get; init; }
 

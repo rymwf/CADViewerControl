@@ -39,6 +39,62 @@ public sealed class MeshTopologyTests
         Assert.True(Scene.SceneDrawFilter.MeshEdgesOnly.Accepts(edge));
     }
 
+    [Theory]
+    [InlineData((int)GeometryRenderRole.Standard, 10u)]
+    [InlineData((int)GeometryRenderRole.AnnotationFill, 0u)]
+    [InlineData((int)GeometryRenderRole.AnnotationLine, 0u)]
+    [InlineData((int)GeometryRenderRole.Fill2D, 0u)]
+    [InlineData((int)GeometryRenderRole.RasterImage, 0u)]
+    [InlineData((int)GeometryRenderRole.PdfUnderlay, 0u)]
+    [InlineData((int)GeometryRenderRole.WidePolylineFill, 0u)]
+    [InlineData((int)GeometryRenderRole.Face3DFill, 0u)]
+    [InlineData((int)GeometryRenderRole.Wipeout, 0u)]
+    public void MeshEdgeExtractionSkipsFillAndAnnotationRoles(int role, uint expectedEdgeIndexCount)
+    {
+        var scene = new Scene();
+        var layer = new Layer("0");
+        scene.Layers.Add(layer);
+        scene.Vertices.AddRange([
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 0, 0)),
+            new CadViewer3D.Scene.Vertex(new Vec3(10, 0, 0)),
+            new CadViewer3D.Scene.Vertex(new Vec3(10, 10, 0)),
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 10, 0)),
+        ]);
+        scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
+        scene.InstanceAttributes.Add(new InstanceAttribute
+        {
+            Color = 0xffffffff,
+            primitiveType = (int)GeometryPrimitive.Triangles,
+        });
+        var geometry = new SceneGeometry
+        {
+            Id = 0,
+            vertexOffset = 0,
+            firstIndex = 0,
+            indexCount = 6,
+            vertexCount = 4,
+            firstInstance = 0,
+            primitiveType = GeometryPrimitive.Triangles,
+            RenderState = new GeometryRenderState
+            {
+                Role = (GeometryRenderRole)role,
+                EdgePolicy = GeometryEdgePolicy.Generate,
+            },
+        };
+        layer.Drawables.Add(geometry);
+
+        scene.PrepareForRendering();
+        Assert.Equal(expectedEdgeIndexCount, geometry.edgeIndexCount);
+        Assert.Equal(expectedEdgeIndexCount, (uint)scene.Indices.Count - 6u);
+        var spatialIndex = scene.SpatialIndex;
+        Assert.NotNull(spatialIndex);
+
+        // Suppressed roles must not report missing mesh edges as a rebuild reason on every frame.
+        scene.PrepareForRendering();
+        Assert.Same(spatialIndex, scene.SpatialIndex);
+        scene.Dispose();
+    }
+
     [Fact]
     public void IndexedQuadUsesSourcePerimeterWithoutDrawingItsTriangulationDiagonal()
     {

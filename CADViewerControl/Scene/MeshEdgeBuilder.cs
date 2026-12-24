@@ -15,7 +15,7 @@ namespace CadViewer3D.Scene
                 geometry.edgeIndexCount = 0;
                 // Annotation fills (TEXT/MTEXT) stay shaded in wireframe; skip edge extraction.
                 if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
-                    geometry.RenderState.IsAnnotationFill || geometry.RenderState.IsWipeout ||
+                    geometry.RenderState.SuppressesMeshEdges ||
                     !IsTriangleMesh(geometry.primitiveType))
                     continue;
 

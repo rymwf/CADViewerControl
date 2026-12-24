@@ -9,6 +9,7 @@ namespace CadViewer3D.Render.VisualStyles
             FaceMode = FaceMode.Solid,
             LightingModel = LightingModel.Flat,
             EdgeMode = EdgeMode.Off,
+            ShowPdfUnderlayContent = false,
         };
 
         private static readonly Dictionary<VisualStyle, VisualStyleDescriptor> Presets = new()
@@ -20,6 +21,8 @@ namespace CadViewer3D.Render.VisualStyles
                 EdgeMode = EdgeMode.MeshEdges,
                 ShowFace3DFill = false,
                 ShowSurfaceMeshFill = false,
+                ShowFill2D = true,
+                ShowPdfUnderlayContent = true,
                 ShowUcsIcon = false,
                 ShowLineweightAndLinetype = true,
             },
@@ -28,6 +31,7 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
+                ShowPdfUnderlayContent = false,
                 ShowUcsIcon = true,
                 ShowLineweightAndLinetype = true,
             },
@@ -36,6 +40,8 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.HiddenLines,
+                ShowFill2D = false,
+                ShowPdfUnderlayContent = false,
                 ShowUcsIcon = true,
             },
             [VisualStyle.Realistic] = new VisualStyleDescriptor
@@ -43,32 +49,46 @@ namespace CadViewer3D.Render.VisualStyles
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Material,
                 EdgeMode = EdgeMode.Off,
+                ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Conceptual] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Conceptual,
-                EdgeMode = EdgeMode.Off,
+                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges).
+                EdgeMode = EdgeMode.MeshEdges,
+                ShowPdfUnderlayContent = false,
             },
-            [VisualStyle.Shaded] = ShadedPreset,
+            [VisualStyle.Shaded] = new VisualStyleDescriptor
+            {
+                FaceMode = FaceMode.Solid,
+                LightingModel = LightingModel.Flat,
+                EdgeMode = EdgeMode.Off,
+                ShowPdfUnderlayContent = false,
+            },
             [VisualStyle.ShadedWithEdges] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.MeshEdges,
+                ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Grayscale] = new VisualStyleDescriptor
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Flat,
-                EdgeMode = EdgeMode.Off,
+                // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges).
+                EdgeMode = EdgeMode.MeshEdges,
                 ColorMode = ColorMode.Grayscale,
+                ShowPdfUnderlayContent = false,
             },
             [VisualStyle.Sketchy] = new VisualStyleDescriptor
             {
-                FaceMode = FaceMode.Solid,
+                FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.MeshEdges,
+                ShowFill2D = false,
+                ShowPdfUnderlayContent = false,
                 SketchyEnabled = true,
                 SketchyAmount = 1.25f,
             },
@@ -76,8 +96,10 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Flat,
-                EdgeMode = EdgeMode.Off,
+                // Drawing VISUALSTYLE EdgeStyleModel=1 (Isolines).
+                EdgeMode = EdgeMode.MeshEdges,
                 FaceOpacity = 0.35f,
+                ShowPdfUnderlayContent = false,
             },
         };
 
@@ -92,6 +114,8 @@ namespace CadViewer3D.Render.VisualStyles
             FaceOpacity = 1f,
             ShowFace3DFill = true,
             ShowSurfaceMeshFill = true,
+            ShowFill2D = descriptor.ShowFill2D,
+            ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,
             ColorMode = descriptor.ColorMode,
             SketchyEnabled = false,
             SketchyAmount = 0f,

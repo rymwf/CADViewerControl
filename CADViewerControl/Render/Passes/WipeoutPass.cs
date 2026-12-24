@@ -67,7 +67,7 @@ namespace CadViewer3D.Render.Passes
                 for (var start = 0; start < orderedBatches.Count;)
                 {
                     var lead = orderedBatches[start];
-                    if (!TryClassifyBatch(lead, descriptor, hasTransparentMaterials, out var leadKind))
+                    if (!TryClassifyBatch(lead, plan, hasTransparentMaterials, out var leadKind))
                     {
                         start++;
                         continue;
@@ -77,7 +77,7 @@ namespace CadViewer3D.Render.Passes
                     while (end < orderedBatches.Count)
                     {
                         var next = orderedBatches[end];
-                        if (!TryClassifyBatch(next, descriptor, hasTransparentMaterials, out var nextKind) ||
+                        if (!TryClassifyBatch(next, plan, hasTransparentMaterials, out var nextKind) ||
                             nextKind != leadKind)
                             break;
                         end++;
@@ -148,15 +148,17 @@ namespace CadViewer3D.Render.Passes
 
         private static bool TryClassifyBatch(
             OrderedDrawBatch batch,
-            VisualStyleDescriptor descriptor,
+            StyleRenderPlan plan,
             bool hasTransparentMaterials,
             out OrderedRunKind kind)
         {
+            var descriptor = plan.Descriptor;
+            var role = batch.Key.RenderKey.Role;
             var isMeshEdges = batch.Key.Kind == DrawBatchKind.MeshEdges ||
-                              batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshEdge;
+                              role == GeometryRenderRole.SurfaceMeshEdge;
             if (isMeshEdges)
             {
-                if (descriptor.EdgeMode == EdgeMode.Off)
+                if (!plan.DrawModelEdges)
                 {
                     kind = default;
                     return false;
@@ -166,22 +168,38 @@ namespace CadViewer3D.Render.Passes
                 return true;
             }
 
-            var isWipeout = batch.Key.RenderKey.Role == GeometryRenderRole.Wipeout;
-            if (isWipeout)
+            if (role == GeometryRenderRole.Wipeout)
             {
                 kind = OrderedRunKind.Wipeout;
                 return true;
             }
 
-            if (batch.Key.RenderKey.Role is GeometryRenderRole.AnnotationFill or GeometryRenderRole.AnnotationLine)
+            if (SceneData.SceneDrawFilter.IsAnnotationFamilyRole(role))
             {
+                if (!plan.IsAnnotationRoleVisible(role))
+                {
+                    kind = default;
+                    return false;
+                }
+
                 kind = OrderedRunKind.Annotation;
                 return true;
             }
 
-            if (descriptor.FaceMode == FaceMode.None &&
-                (batch.Key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan) &&
-                batch.Key.RenderKey.Role != GeometryRenderRole.AnnotationFill)
+            if (role == GeometryRenderRole.WidePolylineOutline)
+            {
+                if (!plan.ShowWidePolylineOutline)
+                {
+                    kind = default;
+                    return false;
+                }
+
+                kind = OrderedRunKind.Geometry;
+                return true;
+            }
+
+            if (!plan.DrawModelFaces &&
+                batch.Key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan)
             {
                 kind = default;
                 return false;

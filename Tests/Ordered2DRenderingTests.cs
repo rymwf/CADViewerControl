@@ -1632,6 +1632,191 @@ public sealed class Ordered2DRenderingTests
         }
     }
 
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true)]
+    [InlineData(VisualStyle.Wireframe, true)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, false)]
+    public void Fill2DVisibilityFollowsVisualStyle(VisualStyle style, bool visible)
+    {
+        var pixel = RenderRoleQuad(style, GeometryRenderRole.Fill2D);
+        if (visible)
+            AssertPixel(pixel, 0, 200, 0, $"{style} must display 2D solid/gradient fills.");
+        else
+            AssertPixel(pixel, 33, 40, 48, $"{style} must hide 2D solid/gradient fills.");
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true)]
+    [InlineData(VisualStyle.Wireframe, false)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, false)]
+    [InlineData(VisualStyle.XRay, false)]
+    [InlineData(VisualStyle.Sketchy, false)]
+    public void PdfUnderlayIsVisibleOnlyInTwoDWireframe(VisualStyle style, bool visible)
+    {
+        var pixel = RenderRoleQuad(style, GeometryRenderRole.PdfUnderlay);
+        if (visible)
+            AssertPixel(pixel, 0, 200, 0, $"{style} must display PDF underlay content.");
+        else
+            AssertPixel(pixel, 33, 40, 48, $"{style} must omit PDF underlay content.");
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Wireframe)]
+    [InlineData(VisualStyle.Hidden)]
+    [InlineData(VisualStyle.Shaded)]
+    [InlineData(VisualStyle.XRay)]
+    [InlineData(VisualStyle.Sketchy)]
+    public void RasterImagesRemainVisibleInEveryVisualStyle(VisualStyle style)
+    {
+        var pixel = RenderRoleQuad(style, GeometryRenderRole.RasterImage);
+        AssertPixel(pixel, 0, 200, 0, $"{style} must keep raster images visible.");
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true)]
+    [InlineData(VisualStyle.Wireframe, false)]
+    [InlineData(VisualStyle.Hidden, false)]
+    [InlineData(VisualStyle.Shaded, true)]
+    [InlineData(VisualStyle.ShadedWithEdges, true)]
+    [InlineData(VisualStyle.Realistic, true)]
+    [InlineData(VisualStyle.Conceptual, true)]
+    [InlineData(VisualStyle.Grayscale, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, false)]
+    public void WidePolylineFillVisibilityFollowsVisualStyle(VisualStyle style, bool visible)
+    {
+        var pixel = RenderRoleQuad(style, GeometryRenderRole.WidePolylineFill);
+        if (!visible)
+        {
+            AssertPixel(pixel, 33, 40, 48, $"{style} must hide wide polyline ribbon fills.");
+            return;
+        }
+
+        if (style == VisualStyle.Grayscale)
+            AssertPixel(pixel, 117, 117, 117, "Grayscale must gray the wide polyline fill.");
+        else
+            AssertPixel(pixel, 0, 200, 0, $"{style} must display wide polyline ribbon fills.");
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, true)]
+    [InlineData(VisualStyle.Wireframe, true)]
+    [InlineData(VisualStyle.Hidden, true)]
+    [InlineData(VisualStyle.Shaded, false)]
+    [InlineData(VisualStyle.ShadedWithEdges, true)]
+    [InlineData(VisualStyle.Realistic, false)]
+    [InlineData(VisualStyle.Conceptual, true)]
+    [InlineData(VisualStyle.Grayscale, true)]
+    [InlineData(VisualStyle.XRay, true)]
+    [InlineData(VisualStyle.Sketchy, true)]
+    public void WidePolylineOutlineVisibilityFollowsVisualStyleEdges(VisualStyle style, bool visible)
+    {
+        foreach (var planar in new[] { true, false })
+        {
+            var pixels = RenderRoleLine(style, GeometryRenderRole.WidePolylineOutline, planar);
+            var backgroundOnly = true;
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                if (pixels[i] == 33 && pixels[i + 1] == 40 && pixels[i + 2] == 48)
+                    continue;
+                backgroundOnly = false;
+                break;
+            }
+
+            if (visible)
+                Assert.False(backgroundOnly, $"{style} must display the wide polyline outline (planar={planar}).");
+            else
+                Assert.True(backgroundOnly, $"{style} must hide the wide polyline outline (planar={planar}).");
+        }
+    }
+
+    [Fact]
+    public void SketchyDoesNotFillModelFaces()
+    {
+        // Sample inside one triangle, away from the quad boundary and shared diagonal edge.
+        var pixel = RenderRoleQuad(VisualStyle.Sketchy, GeometryRenderRole.Standard, planar: false, sampleX: 28, sampleY: 36);
+        AssertPixel(pixel, 33, 40, 48, "Sketchy has no face style and must not fill model faces.");
+    }
+
+    private static byte[] RenderRoleLine(VisualStyle style, GeometryRenderRole role, bool planar)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddLine(scene, layer, "role-line", -2f, 0f, 2f, 0f, 0f, 0xFF00C800u,
+            new EntityDrawOrderKey(0), role: role, planar: planar);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            var pixels = new byte[64 * 64 * 4];
+            GL.ReadPixels(0, 0, 64, 64, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
+            return pixels;
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    private static byte[] RenderRoleQuad(
+        VisualStyle style,
+        GeometryRenderRole role,
+        bool planar = true,
+        int sampleX = 32,
+        int sampleY = 32)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "role", -1f, -1f, 1f, 1f, 0f, 0xFF00C800u, planar,
+            planar ? new EntityDrawOrderKey(0) : null, role);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Viewport(0, 0, 64, 64);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+                showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
+            return ReadPixel(sampleX, sampleY);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
     [Fact]
     public void ModelEdgeLinesFollowTheVisualStyleEdgeMode()
     {
@@ -1916,7 +2101,8 @@ public sealed class Ordered2DRenderingTests
         uint color,
         EntityDrawOrderKey drawOrderKey,
         float lineWidth = 1f,
-        GeometryRenderRole role = GeometryRenderRole.Standard)
+        GeometryRenderRole role = GeometryRenderRole.Standard,
+        bool planar = true)
     {
         var entityId = scene.RegisterSceneEntity(handle, "LINE");
         Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
@@ -1927,7 +2113,7 @@ public sealed class Ordered2DRenderingTests
             primitiveType = GeometryPrimitive.Lines,
             RenderState = new GeometryRenderState { Role = role },
             DrawOrderKey = drawOrderKey,
-            IsPlanar2D = true,
+            IsPlanar2D = planar,
         };
         scene.Vertices.Add(new ViewerVertex(new Vec3(startX, startY, z), Vec3.UnitZ));
         scene.Vertices.Add(new ViewerVertex(new Vec3(endX, endY, z), Vec3.UnitZ));
@@ -1938,7 +2124,7 @@ public sealed class Ordered2DRenderingTests
             LineWidth = lineWidth,
             primitiveType = (int)GeometryPrimitive.Lines
         });
-        geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 2, 0, 0, drawOrderKey: drawOrderKey, isPlanar2D: true));
+        geometry.EntityRanges.Add(new EntityGeometryRange(entity!, 0, 2, 0, 0, drawOrderKey: drawOrderKey, isPlanar2D: planar));
         layer.Drawables.Add(geometry);
     }
 

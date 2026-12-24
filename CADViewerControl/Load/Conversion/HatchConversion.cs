@@ -154,6 +154,7 @@ namespace CadViewer3D.Load
                         ? Common.PackUnorm4x8(255, 255, 255, StyleResolver.GetAlpha(hatch.Layer, hatch.Transparency))
                         : gradientFallbackColor,
                     keepFilledInWireframe: true,
+                    fill2D: true,
                     context: context,
                     textureIndex: gradientTextureIndex,
                     textureCoordinates: gradientUvs,
