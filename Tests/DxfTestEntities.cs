@@ -75,7 +75,7 @@ internal sealed class DxfTestText : TextEntity
 
     public XYZ Position { get => InsertPoint; set => InsertPoint = value; }
 
-    public bool HasAlignmentPoint => !AlignmentPoint.Equals(XYZ.Zero);
+    public new bool HasAlignmentPoint => !AlignmentPoint.Equals(XYZ.Zero);
 
     public double Width { get => WidthFactor; set => WidthFactor = value; }
 

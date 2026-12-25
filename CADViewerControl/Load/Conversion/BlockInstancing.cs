@@ -159,8 +159,6 @@ namespace CadViewer3D.Load
                         {
                             var sourceChild = orderedBlockEntities[drawOrderSlot];
                             var exploded = ExplodeBlockEntity(sourceChild, cellTransform);
-                            if (sourceChild is TextEntity sourceText && exploded is TextEntity explodedText)
-                                context.PropagateMissingAlignmentPoint(sourceText, explodedText);
 
                             if (exploded is AttributeDefinition definition)
                             {
@@ -181,10 +179,7 @@ namespace CadViewer3D.Load
 
                                 context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(drawOrderSlot);
                                 var constantText = TextEntityConverter.CreateConstantAttributeText(definition);
-                                context.PropagateMissingAlignmentPoint(definition, constantText);
                                 var placedConstant = ApplyInsertInheritance(constantText, insert, isTopLevel);
-                                if (placedConstant is TextEntity placedConstantText)
-                                    context.PropagateMissingAlignmentPoint(constantText, placedConstantText);
                                 loaded |= DXFLoader.ConvertNestedEntity(scene, placedConstant, sourceEntity, context);
                                 continue;
                             }
@@ -194,8 +189,6 @@ namespace CadViewer3D.Load
 
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(drawOrderSlot);
                             var entity = ApplyInsertInheritance(exploded, insert, isTopLevel);
-                            if (exploded is TextEntity explodedTextEntity && entity is TextEntity placedTextEntity)
-                                context.PropagateMissingAlignmentPoint(explodedTextEntity, placedTextEntity);
                             loaded |= DXFLoader.ConvertNestedEntity(scene, entity, sourceEntity, context);
                         }
 
@@ -203,20 +196,16 @@ namespace CadViewer3D.Load
                         for (var attributeIndex = 0; attributeIndex < cellInsert.Attributes.Count; attributeIndex++)
                         {
                             var attribute = cellInsert.Attributes[attributeIndex];
-                            if (attributeIndex < insert.Attributes.Count)
-                                context.PropagateMissingAlignmentPoint(insert.Attributes[attributeIndex], attribute);
                             if (!IsAttributeVisible(attribute.Flags, context.AttributeVisibility))
                             {
                                 omittedHiddenAttribute = true;
                                 continue;
                             }
 
-                            RestoreAttributeAlignmentFromDefinitionCore(cellInsert, attribute, context);
-                            TranslateAttributeByWorldOffset(attribute, arrayOffset, context);
+                            RestoreAttributeAlignmentFromDefinition(cellInsert, attribute);
+                            TranslateAttributeByWorldOffset(attribute, arrayOffset);
                             context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(baseAttributeSlot + attributeIndex);
                             var placedAttribute = ApplyInsertInheritance(attribute, insert, isTopLevel);
-                            if (placedAttribute is TextEntity placedAttributeText)
-                                context.PropagateMissingAlignmentPoint(attribute, placedAttributeText);
                             loaded |= DXFLoader.ConvertNestedEntity(scene, placedAttribute, sourceEntity, context);
                         }
 
@@ -304,22 +293,19 @@ namespace CadViewer3D.Load
                 _ => !flags.HasFlag(AttributeFlags.Hidden)
             };
 
-        private static void TranslateAttributeByWorldOffset(AttributeEntity attribute, XYZ worldOffset, LoadContext? context = null)
+        private static void TranslateAttributeByWorldOffset(AttributeEntity attribute, XYZ worldOffset)
         {
             var ocsOffset = DxfGeometryTransform.WorldToOcs(worldOffset, attribute.Normal);
             attribute.InsertPoint += ocsOffset;
-            if (TextPathGeometry.HasAlignmentPoint(attribute, context))
+            if (TextPathGeometry.HasAlignmentPoint(attribute))
             {
                 attribute.AlignmentPoint += ocsOffset;
             }
         }
 
-        private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute) =>
-            RestoreAttributeAlignmentFromDefinitionCore(insert, attribute, context: null);
-
-        private static void RestoreAttributeAlignmentFromDefinitionCore(Insert insert, AttributeEntity attribute, LoadContext? context)
+        private static void RestoreAttributeAlignmentFromDefinition(Insert insert, AttributeEntity attribute)
         {
-            if (TextPathGeometry.HasAlignmentPoint(attribute, context) ||
+            if (TextPathGeometry.HasAlignmentPoint(attribute) ||
                 attribute.HorizontalAlignment is not (TextHorizontalAlignment.Aligned or TextHorizontalAlignment.Fit))
             {
                 return;
@@ -327,7 +313,7 @@ namespace CadViewer3D.Load
 
             var definition = insert.Block.AttributeDefinitions.FirstOrDefault(item =>
                 string.Equals(item.Tag, attribute.Tag, StringComparison.OrdinalIgnoreCase));
-            if (definition == null || !TextPathGeometry.HasAlignmentPoint(definition, context))
+            if (definition == null || !TextPathGeometry.HasAlignmentPoint(definition))
                 return;
 
             // ATTRIB may omit group 11 even when its ATTDEF provides the aligned pen span.
@@ -336,7 +322,6 @@ namespace CadViewer3D.Load
             var definitionEnd = DxfGeometryTransform.OcsToWorld(definition.AlignmentPoint, definition.Normal);
             var worldDirection = transform.ApplyTransform(definitionEnd) - transform.ApplyTransform(definitionStart);
             attribute.AlignmentPoint = attribute.InsertPoint + DxfGeometryTransform.WorldToOcs(worldDirection, attribute.Normal);
-            context?.ClearMissingAlignmentPoint(attribute);
         }
 
         private static Entity ApplyInsertInheritance(Entity entity, Insert insert, bool isTopLevel)
@@ -567,8 +552,7 @@ namespace CadViewer3D.Load
                 context.XClipFilters,
                 context.GradientShiftOptions,
                 context.ShapeFiles,
-                context.MaxHatchPatternSegments,
-                context.MissingTextAlignmentPointHandles);
+                context.MaxHatchPatternSegments);
             bakeContext.FillMode = context.FillMode;
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.DisplayImageFrames = context.DisplayImageFrames;

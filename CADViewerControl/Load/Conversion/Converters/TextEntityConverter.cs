@@ -36,11 +36,10 @@ namespace CadViewer3D.Load
         }
         private static bool TryGetTextAlignmentEndpoints(
             TextEntity text,
-            LoadContext? context,
             out XYZ start,
             out XYZ end)
         {
-            if (!HasAlignmentPoint(text, context))
+            if (!HasAlignmentPoint(text))
             {
                 start = default;
                 end = default;
@@ -59,8 +58,8 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool HasAlignmentPoint(TextEntity text, LoadContext? context = null) =>
-            TextPathGeometry.HasAlignmentPoint(text, context);
+        private static bool HasAlignmentPoint(TextEntity text) =>
+            TextPathGeometry.HasAlignmentPoint(text);
 
         private static XYZ TextEntityPointToWorld(TextEntity text, XYZ point) =>
             DxfGeometryTransform.OcsToWorld(point, text.Normal);
@@ -120,14 +119,14 @@ namespace CadViewer3D.Load
             var alignment = GetTextAlignment(text);
             // Center/right and vertical justifications use DXF group 11 as their anchor;
             // Aligned/Fit need group 10 as the span start and group 11 as the span end.
-            var rawInsertionPoint = HasAlignmentPoint(text, context) &&
+            var rawInsertionPoint = HasAlignmentPoint(text) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
             var insertionPoint = TextEntityPointToWorld(text, rawInsertionPoint);
             var alignmentWidth = 0.0;
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,
@@ -336,14 +335,14 @@ namespace CadViewer3D.Load
             var mirrorX = text.Mirror.HasFlag(TextMirrorFlag.Backward) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.Backward) == true;
             var mirrorY = text.Mirror.HasFlag(TextMirrorFlag.UpsideDown) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.UpsideDown) == true;
             var alignment = GetTextAlignment(text);
-            var rawInsertionPoint = HasAlignmentPoint(text, context) &&
+            var rawInsertionPoint = HasAlignmentPoint(text) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
             var insertionPoint = TextEntityPointToWorld(text, rawInsertionPoint);
             var alignmentWidth = 0.0;
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,

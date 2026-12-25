@@ -25,8 +25,7 @@ namespace CadViewer3D.Load
             Dictionary<string, XClipFilter>? xclipFilters = null,
             HatchGradientShiftOptions? gradientShiftOptions = null,
             ShxShapeCatalog? shapeFiles = null,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
-            HashSet<ulong>? missingTextAlignmentPointHandles = null)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             BaseDirectory = baseDirectory;
@@ -40,7 +39,6 @@ namespace CadViewer3D.Load
             GradientShiftOptions = gradientShiftOptions ?? HatchGradientShiftOptions.Default;
             ShapeFiles = shapeFiles ?? ShxShapeCatalog.Empty;
             MaxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
-            MissingTextAlignmentPointHandles = missingTextAlignmentPointHandles ?? [];
         }
 
         internal string BaseDirectory { get; }
@@ -55,30 +53,6 @@ namespace CadViewer3D.Load
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal ShxShapeCatalog ShapeFiles { get; }
         internal int MaxHatchPatternSegments { get; }
-        internal HashSet<ulong> MissingTextAlignmentPointHandles { get; }
-        private readonly HashSet<TextEntity> missingTextAlignmentPointEntities = new(ReferenceEqualityComparer.Instance);
-        private readonly HashSet<TextEntity> restoredTextAlignmentPointEntities = new(ReferenceEqualityComparer.Instance);
-
-        internal bool IsAlignmentPointMissing(TextEntity text)
-        {
-            if (restoredTextAlignmentPointEntities.Contains(text))
-                return false;
-            if (missingTextAlignmentPointEntities.Contains(text))
-                return true;
-            return text.Handle != 0 && MissingTextAlignmentPointHandles.Contains(text.Handle);
-        }
-
-        internal void PropagateMissingAlignmentPoint(TextEntity source, TextEntity target)
-        {
-            if (!ReferenceEquals(source, target) && IsAlignmentPointMissing(source))
-                missingTextAlignmentPointEntities.Add(target);
-        }
-
-        internal void ClearMissingAlignmentPoint(TextEntity text)
-        {
-            missingTextAlignmentPointEntities.Remove(text);
-            restoredTextAlignmentPointEntities.Add(text);
-        }
         internal MTextLinkedColumnIndex MTextLinkedColumns { get; set; } = MTextLinkedColumnIndex.Empty;
         internal bool FillMode { get; set; } = true;
         /// <summary>

@@ -221,6 +221,72 @@ public sealed class TextAndShxRegressionTests
         Assert.InRange(alignedPts.Max(p => p.X), expectedMaxX - 1f, expectedMaxX + 1f);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AcAdSharpPreservesHatchStyleAndTextAlignmentPresenceInAsciiAndBinaryDxf(bool binary)
+    {
+        using var tempDir = new TempDir();
+        var hatchPath = Path.Combine(tempDir.Path, $"hatch_style_{(binary ? "bin" : "ascii")}.dxf");
+        var hatchDoc = new CadDocument();
+        static ACadSharp.Entities.Hatch MakeRectHatch(HatchStyleType style)
+        {
+            var hatch = new ACadSharp.Entities.Hatch { Style = style, IsSolid = true };
+            var path = new ACadSharp.Entities.Hatch.BoundaryPath();
+            var pts = new[] { new XY(0, 0), new XY(10, 0), new XY(10, 10), new XY(0, 10) };
+            for (var i = 0; i < pts.Length; i++)
+                path.Edges.Add(new ACadSharp.Entities.Hatch.BoundaryPath.Line { Start = pts[i], End = pts[(i + 1) % pts.Length] });
+            hatch.Paths.Add(path);
+            return hatch;
+        }
+        hatchDoc.Entities.Add(MakeRectHatch(HatchStyleType.Outer));
+        hatchDoc.Entities.Add(MakeRectHatch(HatchStyleType.Ignore));
+        DxfWriter.Write(hatchPath, hatchDoc, binary: binary);
+
+        var loadedHatches = DxfReader.Read(hatchPath).Entities.OfType<ACadSharp.Entities.Hatch>().ToArray();
+        Assert.Equal(2, loadedHatches.Length);
+        Assert.Equal(HatchStyleType.Outer, loadedHatches[0].Style);
+        Assert.Equal(HatchStyleType.Ignore, loadedHatches[1].Style);
+
+        var textWithOriginPath = Path.Combine(tempDir.Path, $"text_origin_{(binary ? "bin" : "ascii")}.dxf");
+        var textDoc = new CadDocument();
+        textDoc.Entities.Add(new TextEntity
+        {
+            Value = "EXPLICIT",
+            Height = 10,
+            HorizontalAlignment = TextHorizontalAlignment.Center,
+            InsertPoint = new XYZ(-30, 0, 0),
+            AlignmentPoint = XYZ.Zero
+        });
+        DxfWriter.Write(textWithOriginPath, textDoc, binary: binary);
+
+        var readExplicit = Assert.Single(DxfReader.Read(textWithOriginPath).Entities.OfType<TextEntity>());
+        Assert.True(readExplicit.HasAlignmentPoint);
+        Assert.Equal(XYZ.Zero, readExplicit.AlignmentPoint);
+
+        var textOmittedPath = Path.Combine(tempDir.Path, $"text_omitted_{(binary ? "bin" : "ascii")}.dxf");
+        var omittedDoc = new CadDocument();
+        omittedDoc.Entities.Add(new TextEntity
+        {
+            Value = "OMITTED",
+            Height = 10,
+            HorizontalAlignment = TextHorizontalAlignment.Center,
+            InsertPoint = new XYZ(-30, 0, 0)
+        });
+        DxfWriter.Write(textOmittedPath, omittedDoc, binary: binary, new DxfWriterConfiguration { WriteOptionalValues = false });
+
+        var readOmitted = Assert.Single(DxfReader.Read(textOmittedPath).Entities.OfType<TextEntity>());
+        Assert.False(readOmitted.HasAlignmentPoint);
+
+        var loadedOmitted = DXFLoader.Load(textOmittedPath);
+        using var scene = Assert.IsType<Scene>(loadedOmitted.Scene);
+        var entity = Assert.Single(scene.Entities, e => e.EntityType == "Text");
+        var pts = GetEntityPoints(scene, entity);
+        Assert.NotEmpty(pts);
+        var midX = (pts.Min(p => p.X) + pts.Max(p => p.X)) * 0.5f;
+        Assert.InRange(midX, -32f, -28f);
+    }
+
     [Fact]
     public void TextEncodingDecodesCaretUnicodeMifAndControlCodesWithoutCorruptingLiterals()
     {
