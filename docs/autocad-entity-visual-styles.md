@@ -16,7 +16,7 @@
 - AutoCAD 命令帮助：搜索 `FILLMODE`、`SHADEMODE`、`VSCURRENT`、`VSEDGES`、`VSFACESTYLE`、`VSMATERIALMODE` 和 `VSINTERSECTIONEDGES`。
 - [FILLMODE (System Variable)](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-Core/files/GUID-FC385D70-45AA-4B9A-848A-CA3906C36124.htm)：说明该变量控制 Hatch/填充、二维 `SOLID` 和宽多段线；没有单独说明 `WIPEOUT` 遮罩填充。
 - [About Using Wipeout Objects to Mask Areas of Your Drawing](https://help.autodesk.com/cloudhelp/2022/ENU/AutoCAD-Core/files/GUID-A0A5D592-B961-4FCC-8237-BACA83E72542.htm)：说明 `WIPEOUT` 是以当前背景色遮住底层对象的多边形区域，边框可为编辑显示或为打印隐藏。
-- [Autodesk Support：Objects masked with wipeout do not display in model and paper space but get printed in AutoCAD files](https://www.autodesk.com/fr/support/technical/article/caas/sfdcarticles/sfdcarticles/FRA/Objects-masked-with-wipeout-do-not-display-in-model-and-paper-space-but-get-printed-in-AutoCAD-files.html)：这里的 “masked objects” 指被遮罩的底层图形。案例将 `FILLMODE=0` 列为这些图形屏幕隐藏但打印出现的原因之一，并建议设为 `1`；也列出 WIPEOUT 所在图层不可打印且 `WIPEOUTFRAME=1` 的情况。它讨论的是底层图形的显示/打印差异，不证明 WIPEOUT 遮罩填充本身会随 `FILLMODE=0` 从屏幕消失。
+- [Autodesk Support：Objects masked with wipeout do not display in model and paper space but get printed in AutoCAD files](https://www.autodesk.com/fr/support/technical/article/caas/sfdcarticles/sfdcarticles/FRA/Objects-masked-with-wipeout-do-not-display-in-model-and-paper-space-but-get-printed-in-AutoCAD-files.html)：这里的 “masked objects” 指被遮罩的底层图形。案例将 `FILLMODE=0` 列为这些图形屏幕隐藏但打印出现的原因之一，并建议设为 `1`；也列出 WIPEOUT 所在图层不可打印且 `WIPEOUTFRAME=1` 的情况。在 AutoCAD 的 `2D Wireframe` 中，将 `FILLMODE` 设为 `0` 并 `REGEN` 确实会关闭 `WIPEOUT` 遮罩填充（当 `WIPEOUTFRAME != 0` 时仅保留边框）；而在 3D 视觉样式下，`WIPEOUT`（继承自 `AcDbRasterImage`）会进入 3D 图形管线并参与 Z 深度关系，不再是纯二维绘制顺序遮罩。
 
 ## 视觉样式的共同规则
 
@@ -61,13 +61,13 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 | X-Ray | 显示 | 显示 | 半透明暗绿色填充 + 白色轮廓。 |
 | Sketchy | 隐藏 | 显示 | 无填充，白色草图化轮廓。 |
 
-轮廓可见性与 `VISUALSTYLE` 的 `EdgeStyleModel`（DXF 组码 `74`：`0=No edges`、`1=Isolines`、`2=Facet edges`）一致：样例中 `2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray` 为 `1`，`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 为 `2`，`Shaded`、`Realistic` 为 `0`。因此宽多段线轮廓应跟随视觉样式的边显示开关，而填充要同时满足二维填充显示和面显示；使用 `DrawModelEdges` 或简单全开/全关都会在 Conceptual、Shades of Gray、X-Ray 或 Shaded/Realistic 上得到错误结果。
+轮廓可见性与 `VISUALSTYLE` 的 `EdgeStyleModel`（`0=No edges`、`1=Isolines`、`2=Facet edges`；旧版 DXF v2/2007–2009 使用组码 `74`，AutoCAD 2010+ 的 v3 格式 `177=3`——含 `sample.dxf`——改为在 58 项定序属性流 `90`/`40`/`62`/`290` + `176` 中存储）一致：样例中 `2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray` 为 `1`，`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 为 `2`，`Shaded`、`Realistic` 为 `0`。因此宽多段线轮廓应跟随视觉样式的边显示开关，而填充要同时满足二维填充显示和面显示；使用 `DrawModelEdges` 或简单全开/全关都会在 Conceptual、Shades of Gray、X-Ray 或 Shaded/Realistic 上得到错误结果。
 
 `EdgeStyleModel` 同时决定曲面/网格实体的网格边显示方式：`Isolines` 显示网格线（`2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray`）；`Facet edges` 只显示超过样式 crease angle 的折边，并叠加轮廓边（`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy`）；`None` 不显示模型边（`Shaded`、`Realistic`）。样例 `VISUALSTYLE` 记录中 `Facet edges` 样式的 crease angle 为 `40` 度。AutoCAD 2026 截图核对结果：`PolygonMesh 1A66` 的平滑拟合网格内部二面角最大约 `33.3°`，`MESH 504` 的控制网格内部二面角最大约 `30.5°`，均小于 `40°`，所以两者在 `Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 下只显示轮廓（`1A66` 为矩形外边界，`504` 为赤道轮廓环）；在 `Isolines` 样式下则显示网格线。
 
 `MESH` 实体的 DXF 组码 `91` 是细分级别（样例 `504` 为 `2`；组码 `71` 是 version，样例同样为 `2`）。AutoCAD 2026 截图核对：`504` 在 `Isolines` 样式下显示按细分级别平滑后的 level-0 拓扑边（12 条经线 × 5 圈纬线，均为曲线），在 `Facet edges`/`None` 样式下轮廓为平滑圆而非 12 边形折线。当前实现在加载时对 `SubdivisionLevel > 0` 的 `MESH` 执行 Catmull-Clark 细分（`MeshSubdivision`）：显示面使用细分后的四边形（三角化后写入顶点与平均法线，同时保留细分前多边形面边界 `SurfaceFaces`）；等参线取 level-0 拓扑边在细分面上的极限曲线链；折边/轮廓分类基于 `SurfaceFaces` 中的显示面边，不含三角化对角线，因此轮廓可在任意视点沿细分曲面连续采样。上限与降级：下一级顶点数超过 16 位索引上限（`65536`）或显示三角形超过 `250000` 时停止继续细分并记录 `StyleDegraded` 诊断；存在非零 crease（组码 `140`，含正值有限折痕与 `-1` “Always” 永久折痕）、逐顶点纹理坐标、非面源边或非法控制笼时保留 level-0 控制网格并记录 `StyleDegraded` 诊断（样例 `504` 的 crease 全为 `0.0`，无纹理坐标）。开放边界角点采用 `(v_prev + 6P + v_next) / 8` 平滑规则，该行为尚未与 AutoCAD 对照证实。
 
-样例 `VISUALSTYLE` 记录的 `FaceLightingModel` 为：`Shaded`、`Shaded with edges`、`Shades of Gray`、`X-Ray` 是 `2`（Phong，逐顶点），`Conceptual` 是 `3`（Gooch），`Realistic` 使用材质；因此这些样式不应按无光照平面色绘制。
+样例 `VISUALSTYLE` 记录中，`FaceLightingModel`（`0=Invisible`、`1=Visible`、`2=Phong`、`3=Gooch`）与着色精度属性 `FaceLightingQuality`（`0=No lighting`、`1=Per face`、`2=Per vertex`、`3=Per pixel`）是分开的：`Shaded`、`Shaded with edges`、`Shades of Gray`、`X-Ray` 为 `FaceLightingModel=2`（Phong）+ `FaceLightingQuality=2`（逐顶点）；`Conceptual` 为 `FaceLightingModel=3`（Gooch）+ `FaceLightingQuality=2`；`Realistic` 同样使用 `FaceLightingModel=2`（Phong），但精度为 `FaceLightingQuality=3`（逐像素）并启用材质。因此这些样式不应按无光照平面色绘制。
 
 宽多段线填充和轮廓的可见性覆盖矩阵（以样例截图为准）：
 
@@ -84,7 +84,7 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 | X-Ray | 是 | 是 |
 | Sketchy | 否 | 是 |
 
-样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。AutoCAD 运行时 `VSEDGES` 对应 `EdgeStyleModel`（`0/1/2`），`VSEDGECOLOR` 对 Grayscale/X-Ray/Sketchy 为 `7`、其余为 `BYENTITY`（Conceptual 运行时也报告 `7`，但样例截图轮廓仍为对象绿色，因此按截图保留实体色）；X-Ray 的 `VSFACEOPACITY` 为 `50`，且面填充还叠加默认光照，因此需同时校准透明度与光照才能复现 `1A66` 与 `504` 的暗棕色像素。
+样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。在 `sample.dxf` 的 `AcDbVisualStyle` v3 属性流中，`Shades of Gray`（`70=23`）和 `Sketchy`（`70=24`）存储 `EdgeColor=7`（白色），`Conceptual`（`70=9`）和 `X-Ray`（`70=25`）存储的则是 `EdgeColor=257`（`BYENTITY`）：Conceptual 截图呈现绿色正是遵循了 `BYENTITY`，而 `X-Ray` 在 AutoCAD 2026 截图中实际显示白色轮廓，因此当前实现按截图保留 `X-Ray` 白色轮廓。以上边颜色、crease angle 与光照参数均属视觉样式预设/图纸可配置项，并非所有图纸固定不变。X-Ray 的 `VSFACEOPACITY` 为 `50`（样例 `FaceOpacity=0.5`），且面填充还叠加默认光照，因此需同时校准透明度与光照才能复现 `1A66` 与 `504` 的暗棕色像素。
 
 当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（样例 `FaceOpacityLevel=0.5`）与背景混合，而不是注释填充的不透明绘制。
 
@@ -95,7 +95,7 @@ AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对
 | 几何类别 | Sketchy 表现 | 依据与实现 |
 | --- | --- | --- |
 | 直线与直线段（`LINE`、多段线直线段、`HATCH` 图案线、`LINETYPE` 生成的虚线段/线圈、标注直线/箭头、模型面边、宽多段线轮廓） | 手绘描边：普通直线为单条细笔迹，带屏幕空间低频抖动与端点外伸；模型边与宽多段线轮廓为 3 条相互偏移的笔迹并带更明显外伸 | 截图逐段核对；`GraphicsPipelineSketchyLine` 在屏幕空间把每个线段扩展为带抖动的条带三角形 |
-| 解析曲线（`CIRCLE`、`ARC`、`ELLIPSE`、`SPLINE`） | 保持平滑单线，无抖动/外伸 | 截图对照圆、椭圆、弧、样条与线框一致；加载时标记 `GeometryRenderRole.CurveStroke`，不进入 Sketchy 管线 |
+| 二维解析曲线（`sample.dxf` 中的平面 `CIRCLE`、`ARC`、`ELLIPSE`、`SPLINE`） | 在 `sample.dxf` 实测中保持平滑单线，无抖动/外伸 | 截图对照二维平面圆、椭圆、弧、样条与线框一致；加载时标记 `GeometryRenderRole.CurveStroke`，不进入 Sketchy 管线（注：AutoCAD 中 `VSEDGEJITTER`/`VSEDGEOVERHANG` 仍可能作用于 3D 实体/拉伸体的曲面圆弧边） |
 | 文字、`MTEXT`、`ACAD_TABLE`、标注文字 | 稳定，不抖动 | 截图对照；注释与表格线使用 `AnnotationLine` 等角色排除在 Sketchy 之外 |
 | 填充、遮罩、PDF underlay、栅格图像 | 不参与草图描边 | 沿用各自语义角色（`Fill2D`、`Wipeout`、`PdfUnderlay*`、`RasterImage` 等） |
 
@@ -128,7 +128,7 @@ AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对
 | Conceptual | 使用概念着色 | 预设显示面/模型边（样例 `EdgeStyleModel=2` Facet edges） | 按深度处理 | 使用概念光照和颜色过渡，强调形体 | 方案展示和体块判断 |
 | Shades of Gray | 灰度着色 | 预设显示面/模型边（样例 `EdgeStyleModel=2` Facet edges） | 按深度处理 | 以灰度表现面 | 弱化颜色、突出明暗 |
 | X-Ray | 半透明面 | 预设显示边（样例 `EdgeStyleModel=1` Isolines） | 透明面仍参与特定深度关系，具体效果受透明度设置影响 | 使用简化着色 | 从外部观察内部结构 |
-| Sketchy | 基于相应面样式 | 预设显示边（样例 `EdgeStyleModel=2` Facet edges），带草图化抖动或延伸效果 | 仍受基础深度规则影响 | 取决于所基于的面样式 | 概念草图表达 |
+| Sketchy | 内置预设与 `Hidden` 相同：使用背景色面（`FaceLightingModel=1 Visible`、`FaceColorMode=2 Background`）做隐藏遮挡，不做面着色 | 预设显示边（样例 `EdgeStyleModel=2` Facet edges），叠加抖动与外伸边修饰器（`strokes_ogs.tif`） | 仍受基础深度规则影响 | 无面光照（自定义样式可另行在着色面上叠加抖动/外伸） | 概念草图表达 |
 
 “默认”表示视觉样式的常规预设。用户可以在 Visual Style Manager 中调整面、边、遮挡边、交叉边、材质模式、透明度和线宽，因此同名样式的像素结果不一定完全相同。
 
@@ -151,9 +151,9 @@ AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对
 | 二维文字：`TEXT`、`MTEXT`、属性、字段 | A | A | A | A | A | 文字保持注释语义和朝向；视觉样式通常不把字形当作模型面进行材质着色。 |
 | 标注和引线：`DIMENSION`、`LEADER`、`MLEADER`、公差 | A | A | A | A | A | 尺寸线、箭头、文字和引线按注释规则绘制；关联的几何对象仍按其自身类别绘制。 |
 | 图案填充：`HATCH`、渐变填充 | A | A | A | A/F（取决于平面、材质和显示设置） | A/F | Hatch 是二维填充对象，不等同于 3D 实体表面；边界与填充可能分别受显示设置影响。 |
-| 遮罩：`WIPEOUT` | A（遮盖其后的二维内容） | A | A | A | A | Wipeout 遮挡后方二维内容，不是可光照实体面。官方支持案例涉及被遮罩的底层图形，而非遮罩填充自身；`FILLMODE` 是否控制屏幕上的 WIPEOUT 填充仍未证实（见下文）。边框显隐读图纸 `ACAD_WIPEOUT_VARS`（`WIPEOUTVARIABLES` 组码 70 / AutoCAD `WIPEOUTFRAME`）；缺省按 `WIPEOUTFRAME=1` 显示边框。本 viewer 无打印路径，故不区分 `WIPEOUTFRAME` 1 与 2。尚未实现：`FRAME` 总开关覆盖；`WIPEOUTFRAME=0` 时选中临时闪框（现用选中 AABB 代替）。边框及当前填充实现有单元与语料覆盖；与 AutoCAD 的屏幕对照尚未完成，不得仅凭测试通过宣称像素级一致。 |
+| 遮罩：`WIPEOUT` | A（遮盖其后的二维内容） | A（3D 样式中参与 Z 深度） | A（3D 样式中参与 Z 深度） | A（3D 样式中参与 Z 深度） | A（3D 样式中参与 Z 深度） | Wipeout 遮挡后方二维内容，不是可光照实体面。在 AutoCAD `2D Wireframe` 下，`FILLMODE=0`（`REGEN` 后）会关闭遮罩填充（仅在 `WIPEOUTFRAME != 0` 时留边框）；在 3D 视觉样式中，`WIPEOUT`（源自 `AcDbRasterImage`）会进入 3D 图形管线并参与 Z 深度而非纯二维绘制顺序遮罩。边框显隐读图纸 `ACAD_WIPEOUT_VARS`（`WIPEOUTVARIABLES` 组码 70 / AutoCAD `WIPEOUTFRAME`）；缺省按 `WIPEOUTFRAME=1` 显示边框。本 viewer 无打印路径，故不区分 `WIPEOUTFRAME` 1 与 2。尚未实现：`FRAME` 总开关覆盖；`WIPEOUTFRAME=0` 时选中临时闪框（现用选中 AABB 代替）。边框及当前填充实现有单元与语料覆盖；`FILLMODE=0` 与 3D 样式下的 AutoCAD 2026 屏幕对照截图尚未补充，不得仅凭测试通过宣称像素级一致。 |
 | 平面面实体：`3DFACE` | L/E；默认不显示 3D 面填充 | E | H | F | F + E | `3DFACE` 是有序顶点定义的平面面；在纯线框样式中应保留边界语义，在着色样式中可作为面参与深度和光照。 |
-| 二维填充实体：`SOLID`、`TRACE` | L/E；`FILLMODE=1` 时显示二维填充 | E；二维填充仍受 `FILLMODE` 控制 | H；二维填充仍受 `FILLMODE` 控制 | F；二维填充仍受 `FILLMODE` 控制 | F + E；二维填充仍受 `FILLMODE` 控制 | 这里的 `SOLID` 是由角点定义的二维填充实体，不等于 `3DSOLID`。`FILLMODE=0` 时不显示二维填充，但保留边界语义；着色样式是否对该面做额外光照取决于视觉样式。 |
+| 二维填充实体：`SOLID`、`TRACE` | L/E；`FILLMODE=1` 时显示二维填充 | E（无面样式下退化为外框线） | H（无面样式下退化为外框线并参与遮挡） | F（俯视且 `FILLMODE=1`）；非平面 3D 旋转视图可能退化为轮廓 | F + E；非平面 3D 旋转视图可能退化为轮廓 | 这里的 `SOLID` 是由角点定义的二维填充实体，不等于 `3DSOLID`。`FILLMODE=0` 时不显示二维填充，但保留边界语义；在 `Wireframe`、`Hidden`、`Sketchy` 等无面着色 3D 样式以及非垂直于实体平面的 3D 旋转视图中，AutoCAD 即使在 `FILLMODE=1` 下也会去掉实心二维填充并显示轮廓（与宽多段线规律一致）。 |
 | 网格：`MESH`、Polyface Mesh、Polygon Mesh | E | E | H | F | F + E | 网格的拓扑边和面分别存在；Wireframe/2D Wireframe 显示网格线，着色样式显示面。三角化产生的内部对角线不应被臆造为原始拓扑边。 |
 | 曲面和 Region：`SURFACE`、`REGION` | E 或边界 L | E | H | F | F + E | 曲面和 Region 能参与面显示；Region 的内部边界、洞和布尔结果依其拓扑保留。 |
 | 3D 实体：`3DSOLID`、`BODY` | E 或代理线框 | E | H | F | F + E | 需要 ACIS/对象启用器提供可评估的面、边和材质数据；不可评估的代理对象可能只显示代理图形或边界。 |
@@ -165,7 +165,7 @@ AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对
 
 ### 2D Wireframe 与 Wireframe
 
-两者都以线为主，因此 `MESH`、Polyface Mesh 和 Polygon Mesh 在这两种样式下都应能看到线框。名称相似不代表它们的实现路径相同：2D Wireframe 面向二维绘图和注释显示，Wireframe 面向三维模型线框显示。对二维图纸来说，图案填充、文字、标注和遮罩的显示往往比 3D Wireframe 更重要。
+两者都以线为主，因此 `MESH`、Polyface Mesh 和 Polygon Mesh 在这两种样式下都应能看到线框。名称相似不代表它们的实现路径相同：AutoCAD 的 `2D Wireframe` 走独立的二维图形管线，其余 9 种视觉样式（包括 `Wireframe`）走三维图形管线。这解释了为何二维填充（宽多段线、`SOLID`/`TRACE`）、PDF underlay 和 `WIPEOUT` 在 `2D Wireframe` 与 `Wireframe` 之间存在显著差异。
 
 ### 线框不等于“把所有三角形都画出来”
 
@@ -196,7 +196,7 @@ Hidden 只改变当前视图中被遮挡边的可见性。实体、面和边仍�
 - `TEXT`、`MTEXT`、Dimension、Hatch 和 Wipeout：保持二维/注释语义；是否可见还受其自身几何、图层、透明度和绘制顺序影响。
 - `3DSOLID`、`REGION` 和 `BODY`：如果没有 ACIS 求值能力，只能使用 ACadSharp 提供的代理 shell、mesh 或 wire 数据；这种情况下应记录降级，而不能把代理结果当作完整实体求值结果。
 
-当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE` 和宽多段线；块模板沿用同一图形级设置。`WIPEOUT` 遮罩填充也在加载时按该值决定是否生成填充三角形；边框则独立读取 `ACAD_WIPEOUT_VARS` 中 `WIPEOUTVARIABLES` 组码 `70`（缺失时默认显示）。本 viewer 没有打印路径，因此不能覆盖 `WIPEOUTFRAME=1` 与 `2` 的打印差异。Autodesk 的 `FILLMODE` 定义未单独列出 `WIPEOUT`；支持案例中的 “masked objects” 指被遮罩的底层图形，不能据此推断遮罩填充自身受该变量控制。因此，本程序在 `FILLMODE=0` 时隐藏 WIPEOUT 填充是当前实现行为，尚未证实与 AutoCAD 屏幕行为一致；需要 AutoCAD 对照才能定论。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
+当前实现状态：加载时读取 `CadHeader.FillMode` 并应用于 HATCH/填充、二维 `SOLID`/`TRACE`、宽多段线和 `WIPEOUT` 遮罩填充；块模板沿用同一图形级设置。`WIPEOUT` 边框独立读取 `ACAD_WIPEOUT_VARS` 中 `WIPEOUTVARIABLES` 组码 `70`（缺失时默认显示）。本 viewer 没有打印路径，因此不能覆盖 `WIPEOUTFRAME=1` 与 `2` 的打印差异。在 AutoCAD 的 `2D Wireframe` 下，`FILLMODE=0`（`REGEN` 后）确实关闭 `WIPEOUT` 遮罩填充，与当前加载期行为方向一致；但 `FILLMODE=0` 与 3D 视觉样式（Z 深度）下的 AutoCAD 2026 屏幕对照截图尚未补充。二维 `SOLID`/`TRACE` 的填充三角形与轮廓线分开生成，轮廓按源角点拓扑绘制，不把内部三角化对角线当作实体边。`3DFACE` 的面填充仍由视觉样式控制；本程序未提供加载后的运行时 `FILLMODE` 开关。
 
 宽多段线使用语义角色 `WidePolylineFill`（带状面填充）和 `WidePolylineOutline`（带状面边界）分别参与样式与绘制过滤：`ShowWidePolylineFill = ShowFill2D && DrawModelFaces`，`ShowWidePolylineOutline = DrawModelEdges`。填充与轮廓在加载时分开生成，轮廓由带宽度的每个采样段边界组成，不把三角化内部对角线当作轮廓；块内延期的 ByBlock/ByLayer 宽多段线在重新镶嵌后保留这两个角色。`Conceptual`、`Grayscale`、`X-Ray` 的 `EdgeMode` 按样例 `VISUALSTYLE` 的 `EdgeStyleModel` 校正为显示模型边/轮廓；`Shaded` 与 `Realistic` 保持 `EdgeMode.Off`，因此隐藏宽多段线轮廓而保留填充。视觉样式计划提供 `WidePolylineFillDescriptor`（继承样式 `FaceOpacity`）与独立的非平面填充过滤，`WipeoutPass`/`FacePass` 对宽多段线填充和轮廓分别应用样式状态；`EdgeColorOverride` 同时作用于模型边与宽多段线轮廓角色。缺失资源降级逻辑与宽多段线无关；X-Ray 宽填充现已切换为样例 `FaceOpacity=0.5` 并配合校准默认双光，剩余差异主要是精确颜色管理、非默认用户灯光下的非材质样式以及其他局部面着色细节，需继续以 AutoCAD 基准逐项比对。
 
