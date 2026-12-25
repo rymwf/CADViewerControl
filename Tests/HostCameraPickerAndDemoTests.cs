@@ -1,0 +1,386 @@
+// Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
+// SPDX-License-Identifier: AGPL-3.0-only
+using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Windows;
+using System.Windows.Input;
+using CadViewer3D;
+using CadViewer3D.Camera;
+using CadViewer3D.Load;
+using CadViewer3D.Mathematics;
+using CadViewer3D.Scene;
+using Demo.Presenters;
+using OpenTK.Mathematics;
+using Xunit;
+using ViewerControl = CadViewer3D.CADViewerControl;
+
+namespace CADViewerControl.Tests;
+
+public sealed class HostCameraPickerAndDemoTests
+{
+    [Fact]
+    public void CameraControllerResetRescalesOrthoScaleAndCancelDragClearsState()
+    {
+        var camera = new Camera { Width = 800, Height = 500, IsOrtho = true, OrthoScale = 2f };
+        var controller = new CameraController(camera, adjustOrthographicDistance: false);
+        controller.SetInitCamera((Camera)camera.Clone());
+
+        // Resize window to double height: reset must keep visible world height (500 * 2 = 1000).
+        camera.Height = 1000;
+        camera.OrthoScale = 5f;
+        controller.Reset();
+        Assert.Equal(1f, camera.OrthoScale, 5);
+
+        controller.OnMouseMiddleButtonDown(new Point(10, 10));
+        Assert.True(controller.IsDragging);
+        controller.CancelDrag();
+        Assert.False(controller.IsDragging);
+
+        var translationBefore = camera.ParentTransform.Translation;
+        controller.OnMouseMove(new Point(100, 100));
+        Assert.Equal(translationBefore, camera.ParentTransform.Translation);
+    }
+
+    [Theory]
+    [InlineData(50f, 26.991467f)]
+    [InlineData(24f, 53.130102f)]
+    [InlineData(100f, 13.685549f)]
+    [InlineData(0f, 26.991467f)]
+    public void PerspectiveViewportMapsLensLengthUsing35mmFilmGate(float lensLength, float expectedFov)
+    {
+        var viewport = new DxfViewportData(
+            CenterX: 0f,
+            CenterY: 0f,
+            Width: 200f,
+            Height: 100f,
+            ViewCenterX: 0f,
+            ViewCenterY: 0f,
+            ViewHeight: 20f,
+            TargetX: 0f,
+            TargetY: 0f,
+            TargetZ: 0f,
+            DirectionX: 0f,
+            DirectionY: 0f,
+            DirectionZ: 1f,
+            TwistAngle: 0f,
+            LensLength: lensLength,
+            IsPerspective: true,
+            IsClipped: false,
+            RenderMode: ACadSharp.RenderMode.GouraudShaded,
+            FrozenLayers: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        var view = DxfViewportCamera.CreateView(viewport);
+        Assert.Equal(expectedFov, view.FieldOfViewDegrees, 3);
+
+        var expectedHalfSpan = (view.Eye - view.Target).Length * MathF.Tan(Common.Deg2Rad(view.FieldOfViewDegrees) * 0.5f);
+        Assert.Equal(10f, expectedHalfSpan, 3);
+    }
+
+    [Fact]
+    public void EntityPickerRejectsBehindSegmentsAndUsesScaleInvariantThresholds()
+    {
+        // Segment strictly behind ray origin must be rejected.
+        var behind = CreateLineGeometry(new Vec3(0f, 0f, -10f), new Vec3(0f, 0f, -20f));
+        Assert.False(EntityPicker.TryPickGeometry(
+            behind.Geometry, behind.Vertices, [],
+            Vec3.Zero, new Vec3(0f, 0f, 1f), _ => 1f, out _, out _));
+
+        // Segment crossing z=0 from behind to in front must pick on the forward half-space.
+        var crossing = CreateLineGeometry(new Vec3(0.1f, 0f, -10f), new Vec3(0.1f, 0f, 10f));
+        Assert.True(EntityPicker.TryPickGeometry(
+            crossing.Geometry, crossing.Vertices, [],
+            Vec3.Zero, new Vec3(0f, 0f, 1f), _ => 0.5f, out var crossingId, out var crossingDist));
+        Assert.Equal(1, crossingId);
+        Assert.True(crossingDist >= 0f);
+
+        // Nearly parallel long segment picks cleanly without blowing up.
+        var parallel = CreateLineGeometry(new Vec3(0.2f, 0f, 5f), new Vec3(0.2f, 0f, 1005f));
+        Assert.True(EntityPicker.TryPickGeometry(
+            parallel.Geometry, parallel.Vertices, [],
+            Vec3.Zero, new Vec3(0f, 0f, 1f), _ => 0.5f, out var parallelId, out var parallelDist));
+        Assert.Equal(1, parallelId);
+        Assert.Equal(5f, parallelDist, 3);
+
+        // Tiny triangle (side 1e-4, area2 = 1e-8) must still be pickable by a perpendicular ray.
+        var tinyTri = CreateTriangleGeometry(
+            new Vec3(0f, 0f, 1f),
+            new Vec3(1e-4f, 0f, 1f),
+            new Vec3(0f, 1e-4f, 1f));
+        Assert.True(EntityPicker.TryPickGeometry(
+            tinyTri.Geometry, tinyTri.Vertices, [],
+            new Vec3(2e-5f, 2e-5f, 0f), new Vec3(0f, 0f, 1f), _ => 0.1f, out var tinyId, out var tinyDist));
+        Assert.Equal(1, tinyId);
+        Assert.Equal(1f, tinyDist, 4);
+
+        // Huge triangle (side 1e4) must reject a grazing ray with |cos(angle)| <= 1e-6.
+        var hugeTri = CreateTriangleGeometry(
+            new Vec3(0f, 0f, 0f),
+            new Vec3(1e4f, 0f, 0f),
+            new Vec3(0f, 1e4f, 0f));
+        var grazingDir = new Vec3(1f, 0f, 1e-7f);
+        grazingDir = grazingDir / grazingDir.Length;
+        Assert.False(EntityPicker.TryPickGeometry(
+            hugeTri.Geometry, hugeTri.Vertices, [],
+            new Vec3(-10f, 10f, 0f), grazingDir, _ => 1f, out _, out _));
+    }
+
+    [Fact]
+    public void ViewerLayerHotkeysStopAtNineAndDpiResizeRoundsSubpixels()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var scene = GetPrivateField<Scene>(viewer, "testScene");
+            for (var i = 0; i < 12; i++)
+                scene.Layers.Add(new Layer($"Layer{i}") { Enable = true });
+
+            // Simulate Key.D1 + 9 (Key.A in WPF Key enum) — must NOT isolate a 10th layer.
+            var onKeyUp = typeof(ViewerControl).GetMethod("OnKeyUp", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var keySource = new DummyPresentationSource();
+            var invalidKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.D1 + 9)
+            {
+                RoutedEvent = Keyboard.KeyUpEvent
+            };
+            onKeyUp.Invoke(viewer, [invalidKeyArgs]);
+            Assert.All(scene.Layers, layer => Assert.True(layer.Enable));
+
+            // Key.D9 isolates layer index 8 (9th layer).
+            var validKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.D9)
+            {
+                RoutedEvent = Keyboard.KeyUpEvent
+            };
+            onKeyUp.Invoke(viewer, [validKeyArgs]);
+            Assert.True(scene.Layers[8].Enable);
+            Assert.Single(scene.Layers, layer => layer.Enable);
+
+            // Subpixel logical size clamps framebuffer dimensions to at least 1x1.
+            var applySize = typeof(ViewerControl).GetMethod("ApplyFramebufferSize", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            applySize.Invoke(viewer, [new Size(0.4, 0.4)]);
+            var mainCamera = GetPrivateField<Camera>(viewer, "mainCamera");
+            Assert.Equal(1, mainCamera.Width);
+            Assert.Equal(1, mainCamera.Height);
+
+            // DPI update scales framebuffer size accordingly.
+            var onDpiChanged = typeof(ViewerControl).GetMethod("OnDpiChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            onDpiChanged.Invoke(viewer, [new DpiScale(1.0, 1.0), new DpiScale(2.0, 1.5)]);
+            applySize.Invoke(viewer, [new Size(100, 200)]);
+            Assert.Equal(200, mainCamera.Width);
+            Assert.Equal(300, mainCamera.Height);
+        });
+    }
+
+    [Fact]
+    public void SupersededLoadReturnsFailedWithoutPollutingLastResult()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var previousResult = new DxfLoadResult(DxfLoadStatus.Success, loadedEntityCount: 5);
+            typeof(ViewerControl).GetProperty(nameof(ViewerControl.LastDxfLoadResult))!
+                .SetValue(viewer, previousResult);
+
+            var loadCoordinator = GetPrivateField<DxfLoadCoordinator>(viewer, "loadCoordinator");
+            var firstTask = viewer.LoadDxfAsyncCore("missing-first.dxf", CancellationToken.None, outcome => outcome.Result);
+            var secondRequest = loadCoordinator.Begin(CancellationToken.None);
+            loadCoordinator.Complete(secondRequest);
+
+            var firstResult = firstTask.GetAwaiter().GetResult();
+            Assert.Equal(DxfLoadStatus.Failed, firstResult.Status);
+            Assert.Equal("Load superseded.", firstResult.ErrorMessage);
+            Assert.Same(previousResult, viewer.LastDxfLoadResult);
+        });
+    }
+
+    [Fact]
+    public void OverlappingViewportsPickTopmostAndCenterAndFitTargetsEnteredViewport()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var mainCamera = GetPrivateField<Camera>(viewer, "mainCamera");
+            mainCamera.Width = 200;
+            mainCamera.Height = 200;
+            var mainController = new CameraController(mainCamera);
+            SetPrivateField(viewer, "mainCameraController", mainController);
+
+            var vpData1 = CreateViewportData(centerX: 50f, centerY: 50f, width: 100f, height: 100f);
+            var vpData2 = CreateViewportData(centerX: 60f, centerY: 60f, width: 100f, height: 100f);
+            var cam1 = new Camera();
+            var cam2 = new Camera();
+            DxfViewportCamera.Configure(cam1, vpData1, 100, 100);
+            DxfViewportCamera.Configure(cam2, vpData2, 100, 100);
+            var vp1 = new ViewerControl.LoadedViewport(vpData1, cam1, []);
+            var vp2 = new ViewerControl.LoadedViewport(vpData2, cam2, []);
+
+            var paperBounds = MakeBounds(new Vec3(0, 0, 0), new Vec3(200, 200, 0));
+            var paperCamera = new Camera();
+            var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
+            DxfViewportCamera.ConfigurePaper(paperCamera, paperBounds, 200, 200);
+            var layoutData = new DxfLayoutSceneData("Layout1", 1, new Scene(), null, new Scene(), paperBounds, paperBounds, default, [vpData1, vpData2]);
+            var layout = new ViewerControl.LoadedLayout(layoutData, null!, null, null!, paperCamera, paperController, [vp1, vp2]);
+            SetPrivateField(viewer, "activeLayout", layout);
+
+            var tryGetViewportAt = typeof(ViewerControl).GetMethod("TryGetViewportAt", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            object?[] args = [new Point(100, 100), null, null];
+            var found = (bool)tryGetViewportAt.Invoke(viewer, args)!;
+            Assert.True(found);
+            Assert.Same(vp2, args[1]);
+
+            // When entered into a viewport, CenterAndFitEntity must modify enteredViewportCamera, not mainCamera.
+            var mainPosBefore = mainCamera.ParentTransform.Translation;
+            var enteredCam = new Camera { Width = 200, Height = 200, IsOrtho = true };
+            var enteredCtrl = new CameraController(enteredCam, adjustOrthographicDistance: false);
+            SetPrivateField(viewer, "enteredViewport", vp2);
+            SetPrivateField(viewer, "enteredViewportCamera", enteredCam);
+            SetPrivateField(viewer, "enteredViewportController", enteredCtrl);
+
+            var scene = GetPrivateField<Scene>(viewer, "testScene");
+            var entityId = scene.RegisterSceneEntity("2A", "LINE", "0");
+            Assert.True(scene.TryGetSceneEntity(entityId, out var entity) && entity != null);
+            entity.AABB = MakeBounds(new Vec3(500, 600, 0), new Vec3(540, 620, 0));
+
+            Assert.True(viewer.CenterAndFitEntity(entityId));
+            Assert.Equal(mainPosBefore, mainCamera.ParentTransform.Translation);
+            Assert.Equal(new Vector3(520f, 610f, 0f), enteredCam.ParentTransform.Translation);
+        });
+    }
+
+    [Fact]
+    public void MainPresenterMapsShadedResyncsLayoutAndPreservesLayersOnLoad()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var scene = GetPrivateField<Scene>(viewer, "testScene");
+            var layer = new Layer("HiddenLayer") { Enable = false };
+            scene.Layers.Add(layer);
+            var entityId = scene.RegisterSceneEntity("1", "LINE", "HiddenLayer");
+            Assert.True(scene.TryGetSceneEntity(entityId, out var entity) && entity != null);
+            entity.AABB = MakeBounds(Vec3.Zero, new Vec3(10, 0, 0));
+
+            var presenter = new MainPresenter(viewer);
+            presenter.SelectedVisualStyleOption = MainPresenter.StyleShaded;
+            Assert.Equal(VisualStyle.Shaded, viewer.VisualStyle);
+
+            // SyncLayoutOptions must raise PropertyChanged even when ActiveLayoutName stays "Model".
+            var layoutNotifications = 0;
+            presenter.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainPresenter.SelectedLayoutOption))
+                    layoutNotifications++;
+            };
+            typeof(MainPresenter).GetMethod("SyncLayoutOptions", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(presenter, null);
+            Assert.Equal("Model", presenter.SelectedLayoutOption);
+            Assert.True(layoutNotifications > 0);
+
+            // Successful load must NOT force ShowAllLayers and must sync visual style from viewer.
+            viewer.VisualStyle = VisualStyle.Hidden;
+            var applyLoadResult = typeof(MainPresenter).GetMethod("ApplyLoadResult", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            applyLoadResult.Invoke(presenter, [new DxfLoadResult(DxfLoadStatus.Success, loadedEntityCount: 1)]);
+            Assert.False(layer.Enable);
+            Assert.Equal(MainPresenter.StyleHidden, presenter.SelectedVisualStyleOption);
+            Assert.Single(presenter.EntityTree);
+
+            // Failed load with existing layers must preserve tree and layer visibility.
+            applyLoadResult.Invoke(presenter, [new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "boom")]);
+            Assert.False(layer.Enable);
+            Assert.Single(presenter.EntityTree);
+        });
+    }
+
+    private static AABB MakeBounds(Vec3 min, Vec3 max) => new() { Min = min, Max = max };
+
+    private static DxfViewportData CreateViewportData(float centerX, float centerY, float width, float height) => new(
+        CenterX: centerX,
+        CenterY: centerY,
+        Width: width,
+        Height: height,
+        ViewCenterX: 0f,
+        ViewCenterY: 0f,
+        ViewHeight: 100f,
+        TargetX: 0f,
+        TargetY: 0f,
+        TargetZ: 0f,
+        DirectionX: 0f,
+        DirectionY: 0f,
+        DirectionZ: 1f,
+        TwistAngle: 0f,
+        LensLength: 50f,
+        IsPerspective: false,
+        IsClipped: false,
+        RenderMode: ACadSharp.RenderMode.Optimized2D,
+        FrozenLayers: new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+    private static (SceneGeometry Geometry, List<Vertex> Vertices) CreateLineGeometry(Vec3 start, Vec3 end)
+    {
+        var entity = new SceneEntity(1, "1", "LINE", "0");
+        var vertices = new List<Vertex>
+        {
+            new() { Position = start },
+            new() { Position = end }
+        };
+        var geom = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 2
+        };
+        geom.EntityRanges.Add(new EntityGeometryRange(entity, 0, 2, 0, 0));
+        return (geom, vertices);
+    }
+
+    private static (SceneGeometry Geometry, List<Vertex> Vertices) CreateTriangleGeometry(Vec3 a, Vec3 b, Vec3 c)
+    {
+        var entity = new SceneEntity(1, "1", "3DFACE", "0");
+        var vertices = new List<Vertex>
+        {
+            new() { Position = a },
+            new() { Position = b },
+            new() { Position = c }
+        };
+        var geom = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 3
+        };
+        geom.EntityRanges.Add(new EntityGeometryRange(entity, 0, 3, 0, 0));
+        return (geom, vertices);
+    }
+
+    private static T GetPrivateField<T>(object target, string name) =>
+        (T)target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target)!;
+
+    private static void SetPrivateField(object target, string name, object? value) =>
+        target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(target, value);
+
+    private sealed class DummyPresentationSource : PresentationSource
+    {
+        public override bool IsDisposed => false;
+        public override System.Windows.Media.Visual RootVisual { get; set; } = null!;
+        protected override System.Windows.Media.CompositionTarget GetCompositionTargetCore() => null!;
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception? exception = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception error)
+            {
+                exception = error;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (exception != null)
+            ExceptionDispatchInfo.Capture(exception).Throw();
+    }
+}

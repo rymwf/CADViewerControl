@@ -153,10 +153,19 @@ namespace CadViewer3D.Scene
             var segment = end - start;
             var segmentLengthSquared = segment.LengthSquared;
             var offset = origin - start;
+            var d0 = Vec3.Dot(start - origin, direction);
+            var d1 = Vec3.Dot(end - origin, direction);
+            if (d0 < 0f && d1 < 0f)
+            {
+                rayDistance = float.PositiveInfinity;
+                separation = float.PositiveInfinity;
+                return false;
+            }
+
             if (segmentLengthSquared <= 1e-20f)
             {
-                rayDistance = Vec3.Dot(start - origin, direction);
-                if (rayDistance < 0)
+                rayDistance = d0;
+                if (rayDistance < 0f)
                 {
                     separation = float.PositiveInfinity;
                     return false;
@@ -165,13 +174,26 @@ namespace CadViewer3D.Scene
                 return true;
             }
 
-            var directionDotSegment = Vec3.Dot(direction, segment);
+            var directionDotSegment = d1 - d0;
+            var uLow = 0f;
+            var uHigh = 1f;
+            if (d0 < 0f)
+                uLow = Math.Clamp(-d0 / directionDotSegment, 0f, 1f);
+            else if (d1 < 0f)
+                uHigh = Math.Clamp(-d0 / directionDotSegment, 0f, 1f);
+            if (uLow > uHigh)
+            {
+                rayDistance = float.PositiveInfinity;
+                separation = float.PositiveInfinity;
+                return false;
+            }
+
             var directionDotOffset = Vec3.Dot(direction, offset);
             var segmentDotOffset = Vec3.Dot(segment, offset);
             var denominator = segmentLengthSquared - directionDotSegment * directionDotSegment;
-            var segmentParameter = denominator > 1e-20f
-                ? Math.Clamp((segmentDotOffset - directionDotSegment * directionDotOffset) / denominator, 0f, 1f)
-                : 0f;
+            var segmentParameter = denominator > 1e-12f * segmentLengthSquared
+                ? Math.Clamp((segmentDotOffset - directionDotSegment * directionDotOffset) / denominator, uLow, uHigh)
+                : (d0 <= d1 ? uLow : uHigh);
             var closestSegmentPoint = start + segment * segmentParameter;
             rayDistance = Math.Max(0f, Vec3.Dot(closestSegmentPoint - origin, direction));
             var closestRayPoint = origin + direction * rayDistance;
@@ -189,9 +211,10 @@ namespace CadViewer3D.Scene
         {
             var edge1 = b - a;
             var edge2 = c - a;
+            var triArea2 = Vec3.Cross(edge1, edge2).Length;
             var p = Vec3.Cross(direction, edge2);
             var determinant = Vec3.Dot(edge1, p);
-            if (MathF.Abs(determinant) <= 1e-8f)
+            if (triArea2 <= 1e-20f || MathF.Abs(determinant) <= 1e-6f * triArea2)
             {
                 distance = float.PositiveInfinity;
                 return false;

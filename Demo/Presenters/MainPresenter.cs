@@ -471,7 +471,8 @@ namespace Demo.Presenters
             LayoutOptions.Clear();
             foreach (var layoutName in _viewer.LayoutNames)
                 LayoutOptions.Add(layoutName);
-            SetField(ref _selectedLayoutOption, _viewer.ActiveLayoutName, nameof(SelectedLayoutOption));
+            _selectedLayoutOption = _viewer.ActiveLayoutName;
+            OnPropertyChanged(nameof(SelectedLayoutOption));
         }
 
         private static void ShowMissingExternalResourceWarning(DxfLoadResult result)
@@ -530,10 +531,15 @@ namespace Demo.Presenters
                 _ => "未知状态"
             };
 
-            if (result.Status != DxfLoadStatus.Failed || layerCount > 0)
+            if (result.Status != DxfLoadStatus.Failed)
             {
-                _viewer.ShowAllLayers();
+                _selectedVisualStyleOption = ToStyleOption(_viewer.VisualStyle);
+                OnPropertyChanged(nameof(SelectedVisualStyleOption));
                 RefreshEntityTree();
+            }
+            else if (layerCount > 0)
+            {
+                // Keep the previous entity tree and layer visibility intact when a failed load left the current scene active.
             }
             else
             {
@@ -767,6 +773,7 @@ namespace Demo.Presenters
             StyleHidden => VisualStyle.Hidden,
             StyleRealistic => VisualStyle.Realistic,
             StyleConceptual => VisualStyle.Conceptual,
+            StyleShaded => VisualStyle.Shaded,
             StyleShadedWithEdges => VisualStyle.ShadedWithEdges,
             StyleGrayscale => VisualStyle.Grayscale,
             StyleSketchy => VisualStyle.Sketchy,

@@ -23,6 +23,15 @@ namespace CadViewer3D.Camera
         private Point preMousePos;
         private readonly bool adjustOrthographicDistance;
 
+        public bool IsDragging => leftBuffonDown || rightBuffonDown || middleButtonDown;
+
+        public void CancelDrag()
+        {
+            leftBuffonDown = false;
+            rightBuffonDown = false;
+            middleButtonDown = false;
+        }
+
         public float MoveSpeed3D { get; set; } = 1.0f;
         public float InitMoveSpeed3D { get; set; } = 1.0f;
 
@@ -45,7 +54,9 @@ namespace CadViewer3D.Camera
             Camera.ParentTransform = InitCamera.ParentTransform;
             Camera.LocalTransform = InitCamera.LocalTransform;
             Camera.Fovy = InitCamera.Fovy;
-            Camera.OrthoScale = InitCamera.OrthoScale;
+            var initHeight = Math.Max(InitCamera.Height, 1);
+            var currentHeight = Math.Max(Camera.Height, 1);
+            Camera.OrthoScale = InitCamera.OrthoScale * initHeight / currentHeight;
             Camera.ZNear = InitCamera.ZNear;
             Camera.ZFar = InitCamera.ZFar;
             Camera.OrthoDepthHalfRange = InitCamera.OrthoDepthHalfRange;

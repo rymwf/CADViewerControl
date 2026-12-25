@@ -45,7 +45,7 @@ namespace CadViewer3D
         private CameraType? enteredViewportCamera;
         private CameraController? enteredViewportController;
 
-        private DpiScale dpiScale;
+        private DpiScale dpiScale = new DpiScale(1.0, 1.0);
         private bool glReady;
         private readonly DxfLoadCoordinator loadCoordinator = new();
         private IReadOnlyList<string> hatchPatternFiles = Array.Empty<string>();
@@ -375,6 +375,7 @@ namespace CadViewer3D
             if (ReferenceEquals(activeLayout, next))
                 return true;
 
+            CancelInteractionDrag();
             ExitViewport();
             activeLayout = next;
             if (activeLayout != null)
@@ -461,7 +462,7 @@ namespace CadViewer3D
             catch (OperationCanceledException)
             {
                 if (!loadCoordinator.IsCurrent(request))
-                    return LastDxfLoadResult ?? new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+                    return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
                 var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
                 return CompleteLoadRequest(request, path, cancelled);
             }
@@ -470,8 +471,7 @@ namespace CadViewer3D
             {
                 DisposeOutcomeScenes(outcome);
                 if (!loadCoordinator.IsCurrent(request))
-                    return LastDxfLoadResult
-                        ?? SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded."));
+                    return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
 
                 var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
                 return CompleteLoadRequest(request, path, cancelled);
@@ -489,7 +489,7 @@ namespace CadViewer3D
                 {
                     DisposeOutcomeScenes(outcome);
                     if (!loadCoordinator.IsCurrent(request))
-                        return LastDxfLoadResult ?? new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+                        return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
 
                     var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
                     return CompleteLoadRequest(request, path, cancelled);
@@ -703,13 +703,14 @@ namespace CadViewer3D
                         {
                             var camera = new CameraType();
                             DxfViewportCamera.Configure(camera, viewport, 1, 1);
+                            var moveSpeed = CameraFitter.ConfigureClipPlanesForBounds(camera, modelSceneData.AABB);
                             var frozenLayers = viewport.FrozenLayers
                                 .Select(name => modelSceneData.Layers.Find(layer =>
                                     string.Equals(layer.Name, name, StringComparison.OrdinalIgnoreCase)))
                                 .Where(layer => layer != null)
                                 .Select(layer => new LoadedFrozenLayer(layer!, layer!.Frozen))
                                 .ToArray();
-                            loadedViewports.Add(new LoadedViewport(viewport, camera, frozenLayers));
+                            loadedViewports.Add(new LoadedViewport(viewport, camera, frozenLayers, moveSpeed));
                         }
 
                         result.Add(new LoadedLayout(
@@ -812,7 +813,7 @@ namespace CadViewer3D
 
             glReady = false;
             resourcesReleased = true;
-            compassDragActive = false;
+            CancelInteractionDrag();
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
             Render -= Draw;
@@ -943,17 +944,18 @@ namespace CadViewer3D
                 return;
             }
 
-            for (var i = 0; i < testScene.Layers.Count; i++)
+            var hotkeyLayerCount = Math.Min(testScene.Layers.Count, 9);
+            for (var i = 0; i < hotkeyLayerCount; i++)
             {
                 if (e.Key == Key.D1 + i)
                 {
                     for (var j = 0; j < testScene.Layers.Count; j++)
                         testScene.Layers[j].Enable = false;
                     testScene.Layers[i].Enable = true;
+                    SyncLayoutLayerVisibility();
                     break;
                 }
             }
-            SyncLayoutLayerVisibility();
         }
 
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -986,6 +988,8 @@ namespace CadViewer3D
             if (!InteractionCamera.IsOrtho)
                 pendingInitialCameraFit = false;
             InteractionController.OnMouseLeftButtonDown(pos);
+            if (!InteractionCamera.IsOrtho)
+                CaptureMouse();
         }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
@@ -1003,6 +1007,7 @@ namespace CadViewer3D
             var position = e.GetPosition(this);
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseLeftButtonUp(pos);
+            ReleaseCaptureIfIdle();
             if (leftClickStart is Point start && !leftClickMoved && (position - start).Length <= 4.0)
                 PickEntityAtPixel(pos);
             leftClickStart = null;
@@ -1014,12 +1019,14 @@ namespace CadViewer3D
             pendingInitialCameraFit = false;
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseRightButtonDown(pos);
+            CaptureMouse();
         }
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseRightButtonUp(pos);
+            ReleaseCaptureIfIdle();
         }
 
         protected override void OnMouseDown(MouseButtonEventArgs e)
@@ -1029,6 +1036,7 @@ namespace CadViewer3D
                 pendingInitialCameraFit = false;
                 var pos = Map2Pixel(e.GetPosition(this));
                 InteractionController.OnMouseMiddleButtonDown(pos);
+                CaptureMouse();
             }
             base.OnMouseDown(e);
         }
@@ -1038,6 +1046,7 @@ namespace CadViewer3D
             {
                 var pos = Map2Pixel(e.GetPosition(this));
                 InteractionController.OnMouseMiddleButtonUp(pos);
+                ReleaseCaptureIfIdle();
             }
             base.OnMouseUp(e);
         }
@@ -1065,35 +1074,61 @@ namespace CadViewer3D
             InteractionController.OnMouseMove(pos);
         }
 
-        protected override void OnLostMouseCapture(MouseEventArgs e)
+        private void CancelInteractionDrag()
         {
             compassDragActive = false;
+            leftClickStart = null;
+            leftClickMoved = false;
+            InteractionController?.CancelDrag();
+        }
+
+        private void ReleaseCaptureIfIdle()
+        {
+            if (!compassDragActive && (InteractionController == null || !InteractionController.IsDragging) && IsMouseCaptured)
+                ReleaseMouseCapture();
+        }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            CancelInteractionDrag();
             base.OnLostMouseCapture(e);
         }
+
+        protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+        {
+            base.OnDpiChanged(oldDpi, newDpi);
+            dpiScale = newDpi;
+            if (ActualWidth > 0 && ActualHeight > 0)
+                ApplyFramebufferSize(new Size(ActualWidth, ActualHeight));
+        }
+
         protected override void OnRenderSizeChanged(SizeChangedInfo info)
         {
             base.OnRenderSizeChanged(info);
-            //
-            var width = info.NewSize.Width * dpiScale.DpiScaleX;
-            var height = info.NewSize.Height * dpiScale.DpiScaleY;
+            ApplyFramebufferSize(info.NewSize);
+        }
 
+        private void ApplyFramebufferSize(Size logicalSize)
+        {
+            if (logicalSize.Width <= 0 || logicalSize.Height <= 0)
+                return;
+
+            var width = Math.Max((int)Math.Round(logicalSize.Width * dpiScale.DpiScaleX), 1);
+            var height = Math.Max((int)Math.Round(logicalSize.Height * dpiScale.DpiScaleY), 1);
             Trace.WriteLine($"{width} {height}");
 
-            if (width == 0 || height == 0) return;
             hasRenderSize = true;
-            mainCamera.Width = (int)width;
-            mainCamera.Height = (int)height;
+            mainCamera.Width = width;
+            mainCamera.Height = height;
             if (pendingInitialCameraFit && activeLayout == null && enteredViewport == null && mainCameraController != null)
             {
                 ApplyInitialModelCamera(mainCamera, mainCameraController, testScene, loadedActiveViewport, initialCameraMode);
                 pendingInitialCameraFit = false;
             }
             if (activeLayout != null)
-                ResizePaperCamera(activeLayout, (int)width, (int)height);
+                ResizePaperCamera(activeLayout, width, height);
             if (enteredViewportCamera != null)
-            {
-                ResizeViewportCamera(enteredViewportCamera, (int)width, (int)height);
-            }
+                ResizeViewportCamera(enteredViewportCamera, width, height);
         }
 
         private void Draw(TimeSpan dt)
@@ -1229,7 +1264,21 @@ namespace CadViewer3D
         {
             VerifyDispatcherAccess();
             pendingInitialCameraFit = false;
-            if (activeLayout == null && enteredViewport == null)
+            if (enteredViewport != null && enteredViewportCamera != null)
+            {
+                ApplyViewportFrozenLayers(enteredViewport);
+                try
+                {
+                    CenterAndFitBounds(testScene.ComputeVisibleAABB());
+                }
+                finally
+                {
+                    RestoreViewportFrozenLayers(enteredViewport);
+                }
+                return;
+            }
+
+            if (activeLayout == null)
             {
                 CenterAndFitBounds(testScene.ComputeVisibleAABB());
                 return;
@@ -1244,6 +1293,20 @@ namespace CadViewer3D
             if (layer == null) return;
 
             pendingInitialCameraFit = false;
+            if (enteredViewport != null)
+            {
+                ApplyViewportFrozenLayers(enteredViewport);
+                try
+                {
+                    CenterAndFitBounds(testScene.ComputeVisibleLayerAABB(layer));
+                }
+                finally
+                {
+                    RestoreViewportFrozenLayers(enteredViewport);
+                }
+                return;
+            }
+
             CenterAndFitBounds(testScene.ComputeVisibleLayerAABB(layer));
         }
 
@@ -1356,12 +1419,14 @@ namespace CadViewer3D
         private void CenterAndFitBounds(AABB bounds)
         {
             VerifyDispatcherAccess();
-            if (!bounds.IsValid || mainCamera == null)
+            var camera = enteredViewportCamera ?? mainCamera;
+            var controller = enteredViewportController ?? mainCameraController;
+            if (!bounds.IsValid || camera == null)
                 return;
 
-            var moveSpeed = CameraFitter.FitBounds(mainCamera, bounds, preserveOrientation: true);
-            if (mainCameraController != null)
-                mainCameraController.MoveSpeed3D = moveSpeed;
+            var moveSpeed = CameraFitter.FitBounds(camera, bounds, preserveOrientation: true);
+            if (controller != null)
+                controller.MoveSpeed3D = moveSpeed;
         }
         public void ZoomIn()
         {
@@ -1599,7 +1664,8 @@ namespace CadViewer3D
             camera.Height = mainCamera.Height;
             if (camera.IsOrtho)
                 camera.OrthoScale = viewport.Data.ViewHeight / Math.Max(camera.Height, 1);
-            controller.SetInitCamera((CameraType)camera.Clone());
+            var moveSpeed = CameraFitter.ConfigureClipPlanesForBounds(camera, testScene.AABB);
+            controller.SetInitCamera((CameraType)camera.Clone(), moveSpeed);
             enteredViewport = viewport;
             enteredViewportCamera = camera;
             enteredViewportController = controller;
@@ -1610,6 +1676,7 @@ namespace CadViewer3D
 
         private void ExitViewport()
         {
+            enteredViewportController?.CancelDrag();
             if (enteredViewportCamera != null)
             {
                 try
@@ -1680,8 +1747,9 @@ namespace CadViewer3D
             if (activeLayout == null)
                 return false;
 
-            foreach (var candidate in activeLayout.Viewports)
+            for (var i = activeLayout.Viewports.Count - 1; i >= 0; i--)
             {
+                var candidate = activeLayout.Viewports[i];
                 if (!TryGetViewportRectangle(activeLayout, candidate, out var rectangle))
                     continue;
                 if (!DxfViewportCamera.TryMapScreenPixelToViewport(
@@ -1779,7 +1847,7 @@ namespace CadViewer3D
                         dpiScaleY: (float)dpiScale.DpiScaleY,
                         targetViewport: rectangle,
                         scissorRectangle: scissor,
-                        updateInfiniteLines: false,
+                        updateInfiniteLines: true,
                         gridScale: GridScaleFor(camera, viewport.Data.Grid));
                 }
                 finally
@@ -1866,7 +1934,8 @@ namespace CadViewer3D
         internal sealed record LoadedViewport(
             DxfViewportData Data,
             CameraType PreviewCamera,
-            IReadOnlyList<LoadedFrozenLayer> FrozenLayers);
+            IReadOnlyList<LoadedFrozenLayer> FrozenLayers,
+            float MoveSpeed3D = 1f);
 
         internal sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen);
     }

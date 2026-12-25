@@ -379,14 +379,6 @@ namespace CadViewer3D.Load
                             DxfLoadIssueKind.StyleDegraded,
                             $"Layout '{layout.Name}' viewport clipping boundary is non-rectangular; its rectangular extents are displayed."));
                     }
-                    if (isPerspective)
-                    {
-                        issues.Add(new DxfLoadIssue(
-                            "VIEWPORT",
-                            GeometryWriter.HandleOf(viewport),
-                            DxfLoadIssueKind.StyleDegraded,
-                            $"Layout '{layout.Name}' perspective viewport uses a view-height-based field of view; its lens length is not mapped."));
-                    }
                     if (viewport.Status.HasFlag(ViewportStatusFlags.FrontClipping) ||
                         viewport.Status.HasFlag(ViewportStatusFlags.BackClipping))
                     {

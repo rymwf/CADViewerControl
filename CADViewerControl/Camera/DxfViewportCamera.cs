@@ -98,13 +98,28 @@ namespace CadViewer3D.Camera
 
             var target = new Vector3(viewport.TargetX, viewport.TargetY, viewport.TargetZ) +
                          right * viewport.ViewCenterX + up * viewport.ViewCenterY;
-            var eyeDistance = viewport.IsPerspective
-                ? Math.Max(viewport.ViewHeight, 1f)
-                : Math.Max(viewport.ViewHeight * 10f, 1000f);
+            var safeViewHeight = float.IsFinite(viewport.ViewHeight) && viewport.ViewHeight > 0f
+                ? viewport.ViewHeight
+                : 1f;
+            float fieldOfView;
+            float eyeDistance;
+            if (viewport.IsPerspective)
+            {
+                // AutoCAD DXF group 42 (LensLength) uses a 35mm full-frame 24mm vertical film gate:
+                // FOV_y = 2 * atan(12 / lensLength).
+                var lensLength = float.IsFinite(viewport.LensLength) && viewport.LensLength > 0f
+                    ? viewport.LensLength
+                    : 50f;
+                fieldOfView = Math.Clamp(2f * MathF.Atan(12f / lensLength) * 180f / MathF.PI, 1f, 179f);
+                var tanHalfY = MathF.Tan(Common.Deg2Rad(fieldOfView) * 0.5f);
+                eyeDistance = Math.Max(safeViewHeight / (2f * tanHalfY), 1e-3f);
+            }
+            else
+            {
+                fieldOfView = 60f;
+                eyeDistance = Math.Max(safeViewHeight * 10f, 1000f);
+            }
             var eye = target + direction * eyeDistance;
-            var fieldOfView = viewport.IsPerspective
-                ? 2f * MathF.Atan(viewport.ViewHeight / (2f * eyeDistance)) * 180f / MathF.PI
-                : 60f;
 
             return new DxfView(eye, target, up, fieldOfView);
         }
