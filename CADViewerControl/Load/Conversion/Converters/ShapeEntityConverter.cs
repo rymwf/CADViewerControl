@@ -22,6 +22,11 @@ namespace CadViewer3D.Load
                 Tolerance tolerance => ConvertTolerance(scene, tolerance, context),
                 _ => false
             };
+        private readonly record struct ToleranceTextRun(
+            string Text,
+            string? FontName,
+            System.Drawing.FontStyle FontStyle);
+
         private bool ConvertTolerance(SceneGraph scene, Tolerance tolerance, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, tolerance.Layer?.Name);
@@ -35,17 +40,17 @@ namespace CadViewer3D.Load
                 ? Math.Atan2(ocsDirection.Y, ocsDirection.X) * 180.0 / Math.PI
                 : 0.0;
 
-            var rows = ParseToleranceRows(tolerance.Text);
+            var fonts = context.Fonts;
+            var rows = ParseToleranceRows(tolerance.Text, fonts);
             if (rows.Count == 0)
                 return false;
 
-            var fonts = context.Fonts;
             var fontName = fonts.GetFontName(textStyle);
             var cjkFontName = fonts.GetCjkFontName(textStyle);
             var rowHeight = 2.0 * textHeight;
             var padX = 0.5 * textHeight;
             var frameSegments = new List<Vec3>();
-            var textPlacements = new List<(string Text, double X, double Y)>();
+            var textPlacements = new List<(ToleranceTextRun Run, double X, double Y)>();
 
             Vec3 MapLocal(double x, double y) =>
                 DxfCoordinateMap.Map(DxfCoordinateMap.AddPlanarOffsetToWorld(
@@ -60,17 +65,38 @@ namespace CadViewer3D.Load
                 var cellWidths = new double[cells.Count];
                 for (var cellIndex = 0; cellIndex < cells.Count; cellIndex++)
                 {
-                    var cellText = cells[cellIndex];
-                    var measuredWidth = string.IsNullOrEmpty(cellText)
-                        ? 0.0
-                        : FontLoader.MeasureWidth(cellText, fontName, cjkFontName, (float)textHeight, fonts) * widthFactor;
-                    cellWidths[cellIndex] = Math.Max(rowHeight, measuredWidth + 2.0 * padX);
-                    if (!string.IsNullOrEmpty(cellText))
+                    var runs = cells[cellIndex];
+                    var measuredWidth = 0.0;
+                    var maxAscent = 0.0;
+                    for (var runIndex = 0; runIndex < runs.Count; runIndex++)
                     {
-                        var ascent = FontLoader.GetBaselineAscent(cellText, fontName, cjkFontName, (float)textHeight, fonts);
-                        var textX = cursorX + (cellWidths[cellIndex] - measuredWidth) * 0.5;
-                        var textY = rowBottom + (rowHeight - ascent) * 0.5;
-                        textPlacements.Add((cellText, textX, textY));
+                        var run = runs[runIndex];
+                        var runFont = run.FontName ?? fontName;
+                        var isLastRun = runIndex + 1 == runs.Count;
+                        measuredWidth += (isLastRun
+                            ? FontLoader.MeasureWidth(run.Text, runFont, cjkFontName, (float)textHeight, fonts, run.FontStyle)
+                            : FontLoader.MeasureAdvanceWidth(run.Text, runFont, cjkFontName, (float)textHeight, fonts, run.FontStyle)) * widthFactor;
+                        maxAscent = Math.Max(
+                            maxAscent,
+                            FontLoader.GetBaselineAscent(run.Text, runFont, cjkFontName, (float)textHeight, fonts));
+                    }
+
+                    cellWidths[cellIndex] = Math.Max(rowHeight, measuredWidth + 2.0 * padX);
+                    if (runs.Count > 0)
+                    {
+                        var runX = cursorX + (cellWidths[cellIndex] - measuredWidth) * 0.5;
+                        var textY = rowBottom + (rowHeight - maxAscent) * 0.5;
+                        for (var runIndex = 0; runIndex < runs.Count; runIndex++)
+                        {
+                            var run = runs[runIndex];
+                            var runFont = run.FontName ?? fontName;
+                            textPlacements.Add((run, runX, textY));
+                            if (runIndex + 1 < runs.Count)
+                            {
+                                runX += FontLoader.MeasureAdvanceWidth(
+                                    run.Text, runFont, cjkFontName, (float)textHeight, fonts, run.FontStyle) * widthFactor;
+                            }
+                        }
                     }
 
                     cursorX += cellWidths[cellIndex];
@@ -100,14 +126,14 @@ namespace CadViewer3D.Load
                 CadViewer3D.Scene.GeometryRenderRole.AnnotationLine,
                 color);
 
-            foreach (var (text, localX, localY) in textPlacements)
+            foreach (var (run, localX, localY) in textPlacements)
             {
                 var worldPos = DxfCoordinateMap.AddPlanarOffsetToWorld(
                     tolerance.InsertionPoint, localX, localY, rotation, tolerance.Normal);
                 loaded |= TextPathGeometry.AddTextPath(
                     scene,
                     layer,
-                    text,
+                    run.Text,
                     worldPos,
                     textHeight,
                     rotation,
@@ -115,14 +141,16 @@ namespace CadViewer3D.Load
                     color,
                     textStyle,
                     fonts,
+                    fontNameOverride: run.FontName,
                     normal: tolerance.Normal,
-                    styleEntity: tolerance);
+                    styleEntity: tolerance,
+                    fontStyle: run.FontStyle);
             }
 
             return loaded;
         }
 
-        private static List<List<string>> ParseToleranceRows(string? rawText)
+        private static List<List<List<ToleranceTextRun>>> ParseToleranceRows(string? rawText, FontCatalog fonts)
         {
             if (string.IsNullOrEmpty(rawText))
                 return [];
@@ -133,21 +161,16 @@ namespace CadViewer3D.Load
                 .Replace("\\P", "\n", StringComparison.Ordinal)
                 .Replace("^J", "\n", StringComparison.Ordinal);
 
-            var rows = new List<List<string>>();
+            var rows = new List<List<List<ToleranceTextRun>>>();
             foreach (var rawRow in normalized.Split('\n'))
             {
                 if (rawRow.Length == 0 && rows.Count > 0)
                     continue;
 
                 var rawCells = SplitToleranceCells(rawRow);
-                var cells = new List<string>(rawCells.Count);
+                var cells = new List<List<ToleranceTextRun>>(rawCells.Count);
                 foreach (var rawCell in rawCells)
-                {
-                    var gdtDecoded = DecodeGdtFontRuns(rawCell);
-                    var stripped = gdtDecoded.Replace("{", string.Empty, StringComparison.Ordinal)
-                        .Replace("}", string.Empty, StringComparison.Ordinal);
-                    cells.Add(TextEncoding.DecodeDxfText(stripped));
-                }
+                    cells.Add(ParseToleranceCellRuns(rawCell, fonts));
 
                 if (cells.Count > 0)
                     rows.Add(cells);
@@ -176,92 +199,103 @@ namespace CadViewer3D.Load
             return cells;
         }
 
-        private static string DecodeGdtFontRuns(string text)
+        private static List<ToleranceTextRun> ParseToleranceCellRuns(string rawCell, FontCatalog fonts)
         {
-            if (!text.Contains("gdt", StringComparison.OrdinalIgnoreCase))
-                return text;
+            var runs = new List<ToleranceTextRun>();
+            if (string.IsNullOrEmpty(rawCell))
+                return runs;
 
-            var builder = new System.Text.StringBuilder(text.Length);
-            var inGdt = false;
-            var braceDepth = 0;
-            var gdtBraceDepth = -1;
+            var styleStack = new Stack<(string? FontName, System.Drawing.FontStyle FontStyle)>();
+            string? currentFont = null;
+            var currentStyle = System.Drawing.FontStyle.Regular;
+            var buffer = new System.Text.StringBuilder(rawCell.Length);
 
-            for (var index = 0; index < text.Length; index++)
+            void Flush()
             {
-                var ch = text[index];
+                if (buffer.Length == 0)
+                    return;
+
+                var decoded = TextEncoding.DecodeDxfText(buffer.ToString());
+                buffer.Clear();
+                if (decoded.Length > 0)
+                    runs.Add(new ToleranceTextRun(decoded, currentFont, currentStyle));
+            }
+
+            for (var index = 0; index < rawCell.Length; index++)
+            {
+                var ch = rawCell[index];
                 if (ch == '{')
                 {
-                    braceDepth++;
+                    Flush();
+                    styleStack.Push((currentFont, currentStyle));
                     continue;
                 }
                 if (ch == '}')
                 {
-                    if (inGdt && braceDepth == gdtBraceDepth)
-                    {
-                        inGdt = false;
-                        gdtBraceDepth = -1;
-                    }
-                    if (braceDepth > 0)
-                        braceDepth--;
+                    Flush();
+                    if (styleStack.Count > 0)
+                        (currentFont, currentStyle) = styleStack.Pop();
                     continue;
                 }
 
-                if (ch == '\\' && index + 1 < text.Length && text[index + 1] is 'f' or 'F')
+                if (ch == '\\' && index + 1 < rawCell.Length)
                 {
-                    var semicolon = text.IndexOf(';', index + 2);
-                    if (semicolon > index + 2)
+                    var next = rawCell[index + 1];
+                    if (next is '{' or '}' or '\\')
                     {
-                        var spec = text.AsSpan(index + 2, semicolon - (index + 2));
-                        var pipe = spec.IndexOf('|');
-                        var family = pipe >= 0 ? spec[..pipe] : spec;
-                        if (family.Equals("gdt", StringComparison.OrdinalIgnoreCase) ||
-                            family.Equals("gdt.shx", StringComparison.OrdinalIgnoreCase))
+                        buffer.Append(next);
+                        index++;
+                        continue;
+                    }
+
+                    if (next is 'f' or 'F')
+                    {
+                        var semicolon = rawCell.IndexOf(';', index + 2);
+                        if (semicolon > index + 2)
                         {
-                            inGdt = true;
-                            gdtBraceDepth = braceDepth;
+                            Flush();
+                            var parts = rawCell[(index + 2)..semicolon].Split('|');
+                            if (!string.IsNullOrWhiteSpace(parts[0]))
+                                currentFont = fonts.ResolveInlineFontName(parts[0]);
+                            currentStyle = ParseToleranceFontStyle(parts);
                             index = semicolon;
                             continue;
                         }
-
-                        if (inGdt)
-                        {
-                            inGdt = false;
-                            gdtBraceDepth = -1;
-                        }
-                        index = semicolon;
-                        continue;
                     }
                 }
 
-                builder.Append(inGdt ? MapGdtChar(ch) : ch);
+                buffer.Append(ch);
             }
 
-            return builder.ToString();
+            Flush();
+            return runs;
         }
 
-        private static char MapGdtChar(char ch) => char.ToLowerInvariant(ch) switch
+        private static System.Drawing.FontStyle ParseToleranceFontStyle(string[] fontParts)
         {
-            'a' => '\u2220', // Angularity
-            'b' => '\u22A5', // Perpendicularity
-            'c' => '\u23E5', // Flatness
-            'd' => '\u2313', // Profile of a surface
-            'e' => '\u25CB', // Circularity
-            'f' => '\u2225', // Parallelism
-            'g' => '\u232D', // Cylindricity
-            'h' => '\u2197', // Circular runout
-            'i' => '\u232F', // Symmetry
-            'j' => '\u2316', // Position
-            'k' => '\u2312', // Profile of a line
-            'l' => '\u24C1', // LMC
-            'm' => '\u24C2', // MMC
-            'n' => '\u2205', // Diameter
-            'p' => '\u24C5', // Projected tolerance zone
-            'r' => '\u25CE', // Concentricity
-            's' => '\u24C8', // RFS
-            't' => '\u2330', // Total runout
-            'u' => '\u23E4', // Straightness
-            _ => ch
-        };
+            var fontStyle = System.Drawing.FontStyle.Regular;
+            for (var partIndex = 1; partIndex < fontParts.Length; partIndex++)
+            {
+                var part = fontParts[partIndex];
+                if (part.Length < 2)
+                    continue;
+
+                var key = char.ToLowerInvariant(part[0]);
+                if (key is not ('b' or 'i'))
+                    continue;
+
+                if (int.TryParse(
+                        part.AsSpan(1),
+                        System.Globalization.NumberStyles.Integer,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out var flag) && flag != 0)
+                {
+                    fontStyle |= key == 'b' ? System.Drawing.FontStyle.Bold : System.Drawing.FontStyle.Italic;
+                }
+            }
+
+            return fontStyle;
+        }
 
         private bool ConvertShape(SceneGraph scene, Shape shape, LoadContext context)
         {

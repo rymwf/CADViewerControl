@@ -140,7 +140,93 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
     }
 
     [Fact]
-    public void ToleranceRendersFeatureControlFrameDividersAndDecodesGdtSyntax()
+    public void ToleranceRendersFeatureControlFrameDividersAndResolvesInlineShxFont()
+    {
+        // Build a synthetic SHX unifont with a single distinctive diagonal glyph for 'j' (0,0 -> 10,10).
+        var customFontPath = Path.Combine(directory.FullName, "custom_tol.shx");
+        using (var stream = new MemoryStream())
+        using (var writer = new BinaryWriter(stream))
+        {
+            writer.Write("AutoCAD-86 unifont 1.0\r\n"u8);
+            writer.Write(new byte[] { 0x1A, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0 });
+            writer.Write((ushort)'j');
+            byte[] commands = [8, 10, 10, 0];
+            writer.Write((ushort)(commands.Length + 1));
+            writer.Write((byte)0);
+            writer.Write(commands);
+            writer.Flush();
+            File.WriteAllBytes(customFontPath, stream.ToArray());
+        }
+
+        var path = Save(document =>
+        {
+            var textStyle = new TextStyle("TolStyle") { Filename = "simplex.shx" };
+            document.TextStyles.Add(textStyle);
+            var dimStyle = new DimensionStyle("TolDimStyle")
+            {
+                TextHeight = 2.0,
+                ScaleFactor = 2.0,
+                Style = textStyle
+            };
+            document.DimensionStyles.Add(dimStyle);
+            document.Entities.Add(new Tolerance
+            {
+                Text = @"{\Fcustom_tol;j}%%v0.05%%vA",
+                InsertionPoint = new XYZ(10, 20, 0),
+                Direction = XYZ.AxisX,
+                Style = dimStyle
+            });
+        });
+
+        var outcome = DXFLoader.Load(path);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.DoesNotContain(
+            outcome.Result.Issues,
+            i => i.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                 i.Message.Contains("custom_tol", StringComparison.OrdinalIgnoreCase));
+
+        var entity = Assert.Single(scene.Entities, e => e.EntityType == "Tolerance");
+        var lineMeshes = scene.Layers.SelectMany(l => l.Drawables)
+            .Where(m => m.primitiveType == GeometryPrimitive.Lines &&
+                        m.EntityRanges.Any(r => r.Entity.Id == entity.Id))
+            .ToArray();
+        var frameVerts = lineMeshes.SelectMany(m =>
+                Enumerable.Range(m.vertexOffset, (int)m.vertexCount).Select(i => scene.Vertices[i].Position))
+            .ToArray();
+
+        // Effective textHeight = 2.0 * 2.0 = 4.0 -> rowHeight = 8.0 centered on Y = 20 -> [16, 24].
+        Assert.Contains(frameVerts, p => Math.Abs(p.Y - 16f) < 0.05f);
+        Assert.Contains(frameVerts, p => Math.Abs(p.Y - 24f) < 0.05f);
+        // Must have outer box (4 edges) + 2 interior dividers = 6 segments (12 vertices) minimum.
+        var frameLines = scene.Layers.SelectMany(l => l.Drawables)
+            .Where(m => m.primitiveType == GeometryPrimitive.Lines &&
+                        m.RenderState.Role == GeometryRenderRole.AnnotationLine &&
+                        m.EntityRanges.Any(r => r.Entity.Id == entity.Id))
+            .ToArray();
+        Assert.True(frameLines.Sum(m => (int)m.vertexCount) >= 12);
+
+        // Verify the custom SHX glyph stroke for 'j' (a 45-degree diagonal segment with dx ≈ 4, dy ≈ 4) was rendered.
+        var hasCustomDiagonal = false;
+        foreach (var mesh in frameLines)
+        {
+            for (var i = 0; i + 1 < mesh.vertexCount; i += 2)
+            {
+                var p0 = scene.Vertices[mesh.vertexOffset + i].Position;
+                var p1 = scene.Vertices[mesh.vertexOffset + i + 1].Position;
+                if (Math.Abs((p1.X - p0.X) - 4f) < 0.1f && Math.Abs((p1.Y - p0.Y) - 4f) < 0.1f)
+                {
+                    hasCustomDiagonal = true;
+                    break;
+                }
+            }
+            if (hasCustomDiagonal)
+                break;
+        }
+        Assert.True(hasCustomDiagonal, "Expected TOLERANCE inline \\Fcustom_tol; run to render the external SHX glyph stroke.");
+    }
+
+    [Fact]
+    public void ToleranceReportsMissingInlineFontWithoutSpecialCasing()
     {
         var path = Save(document =>
         {
@@ -155,7 +241,7 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
             document.DimensionStyles.Add(dimStyle);
             document.Entities.Add(new Tolerance
             {
-                Text = @"{\Fgdt;j}%%v{\Fgdt;n}0.05{\Fgdt;m}%%vA",
+                Text = @"{\Fmissing_tol_font;j}%%v0.05%%vA",
                 InsertionPoint = new XYZ(10, 20, 0),
                 Direction = XYZ.AxisX,
                 Style = dimStyle
@@ -164,19 +250,12 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
 
         var outcome = DXFLoader.Load(path);
         using var scene = Assert.IsType<Scene>(outcome.Scene);
-        var entity = Assert.Single(scene.Entities, e => e.EntityType == "Tolerance");
-        var lineMeshes = scene.Layers.SelectMany(l => l.Drawables)
-            .Where(m => m.primitiveType == GeometryPrimitive.Lines &&
-                        m.EntityRanges.Any(r => r.Entity.Id == entity.Id))
-            .ToArray();
-        var frameVerts = lineMeshes.SelectMany(m =>
-                Enumerable.Range(m.vertexOffset, (int)m.vertexCount).Select(i => scene.Vertices[i].Position))
-            .ToArray();
+        Assert.Contains(
+            outcome.Result.Issues,
+            i => i.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                 i.Message.Contains("missing_tol_font", StringComparison.OrdinalIgnoreCase));
 
-        // Effective textHeight = 2.0 * 2.0 = 4.0 -> rowHeight = 8.0 centered on Y = 20 -> [16, 24].
-        Assert.Contains(frameVerts, p => Math.Abs(p.Y - 16f) < 0.05f);
-        Assert.Contains(frameVerts, p => Math.Abs(p.Y - 24f) < 0.05f);
-        // Must have outer box (4 edges) + 2 interior dividers = 6 segments (12 vertices) minimum.
+        var entity = Assert.Single(scene.Entities, e => e.EntityType == "Tolerance");
         var frameLines = scene.Layers.SelectMany(l => l.Drawables)
             .Where(m => m.primitiveType == GeometryPrimitive.Lines &&
                         m.RenderState.Role == GeometryRenderRole.AnnotationLine &&
