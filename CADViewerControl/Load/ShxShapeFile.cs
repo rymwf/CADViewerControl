@@ -38,7 +38,7 @@ internal sealed class ShxShapeFile
             shapeFile = Load(stream);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or OverflowException)
         {
             shapeFile = null;
             return false;
@@ -52,7 +52,7 @@ internal sealed class ShxShapeFile
             shapeFile = Load(stream);
             return true;
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or OverflowException)
         {
             shapeFile = null;
             return false;
@@ -75,7 +75,7 @@ internal sealed class ShxShapeFile
             strokes = state.Strokes;
             return strokes.Count > 0;
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is InvalidDataException or OverflowException)
         {
             strokes = [];
             return false;
@@ -106,7 +106,12 @@ internal sealed class ShxShapeFile
 
         var index = new (short ShapeNumber, ushort ByteCount)[shapeCount];
         for (var shapeIndex = 0; shapeIndex < shapeCount; shapeIndex++)
-            index[shapeIndex] = (checked((short)ReadUInt16(data, ref offset)), ReadUInt16(data, ref offset));
+        {
+            var rawShapeNumber = ReadUInt16(data, ref offset);
+            if (rawShapeNumber > short.MaxValue)
+                throw new InvalidDataException($"SHX shape number {rawShapeNumber} exceeds supported range.");
+            index[shapeIndex] = ((short)rawShapeNumber, ReadUInt16(data, ref offset));
+        }
 
         var shapes = new Dictionary<short, byte[]>();
         var shapeNumbersByName = new Dictionary<string, short>(StringComparer.OrdinalIgnoreCase);
@@ -139,7 +144,8 @@ internal sealed class ShxShapeFile
         if (depth > 16 || !shapes.TryGetValue(shapeNumber, out var codes))
             return;
 
-        state.PenDown = true;
+        if (depth == 0)
+            state.PenDown = true;
         var index = 0;
         var skipNext = false;
         while (index < codes.Length)
@@ -181,9 +187,9 @@ internal sealed class ShxShapeFile
             }
             else if (code == 7)
             {
-                var subShape = ReadUInt16(codes, ref index);
+                var subShape = ReadOperand(codes, ref index);
                 if (!skipNext)
-                    RenderShape(checked((short)subShape), state, depth + 1);
+                    RenderShape((short)subShape, state, depth + 1);
             }
             else if (code == 8)
             {
@@ -207,7 +213,7 @@ internal sealed class ShxShapeFile
             else if (code == 10)
             {
                 var radius = ReadOperand(codes, ref index) * state.VectorLength;
-                var specs = ReadOctantSpecs(codes, ref index);
+                var specs = ReadOperand(codes, ref index);
                 if (!skipNext)
                     RenderOctantArc(state, radius, specs, startOffset: 0, endOffset: 0);
             }
@@ -216,7 +222,7 @@ internal sealed class ShxShapeFile
                 var startOffset = ReadOperand(codes, ref index);
                 var endOffset = ReadOperand(codes, ref index);
                 var radius = (ReadOperand(codes, ref index) << 8) | ReadOperand(codes, ref index);
-                var specs = ReadOctantSpecs(codes, ref index);
+                var specs = ReadOperand(codes, ref index);
                 if (!skipNext)
                     RenderOctantArc(state, radius * state.VectorLength, specs, startOffset, endOffset);
             }
@@ -256,9 +262,9 @@ internal sealed class ShxShapeFile
         if (radius <= 0 || !float.IsFinite(radius))
             return;
 
-        var counterClockwise = specs >= 0;
-        var octants = Math.Abs((int)specs);
-        var startOctant = (octants >> 4) & 0xF;
+        var counterClockwise = (specs & 0x80) == 0;
+        var octants = specs & 0x7F;
+        var startOctant = (octants >> 4) & 0x7;
         var span = octants & 0xF;
         if (span == 0)
             span = 8;
@@ -331,12 +337,6 @@ internal sealed class ShxShapeFile
     {
         EnsureAvailable(data, offset, 1);
         return data[offset++];
-    }
-
-    private static int ReadOctantSpecs(byte[] data, ref int offset)
-    {
-        var value = ReadOperand(data, ref offset);
-        return (value & 0x80) != 0 ? -(value & 0x7F) : value;
     }
 
     private static int ReadSignedOperand(byte[] data, ref int offset) => unchecked((sbyte)ReadOperand(data, ref offset));

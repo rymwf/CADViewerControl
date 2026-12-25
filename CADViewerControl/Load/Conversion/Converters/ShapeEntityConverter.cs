@@ -24,7 +24,7 @@ namespace CadViewer3D.Load
             };
         private bool ConvertTolerance(SceneGraph scene, Tolerance tolerance, LoadContext context)
         {
-            var value = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(tolerance.Text), preserveLineBreaks: false);
+            var value = TextEncoding.DecodeDxfText(tolerance.Text);
             var direction = tolerance.Direction;
             var rotation = Math.Abs(direction.X) > 1e-8 || Math.Abs(direction.Y) > 1e-8
                 ? Math.Atan2(direction.Y, direction.X) * 180.0 / Math.PI

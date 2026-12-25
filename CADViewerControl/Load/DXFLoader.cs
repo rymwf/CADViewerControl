@@ -108,6 +108,7 @@ namespace CadViewer3D.Load
 
                 var xclipFilters = XClipConversion.ReadXClipFilters(file, cancellationToken);
                 HatchConversion.ApplyRawHatchStyles(document, file, cancellationToken);
+                var missingTextAlignmentPointHandles = TextPathGeometry.ReadMissingAlignmentPointHandles(file, cancellationToken);
                 AssociateSequentialInsertAttributes(document.ModelSpace);
 
                 var modelSpaceEntities = BlockInstancing.GetBlockEntitiesInDrawOrder(
@@ -146,7 +147,8 @@ namespace CadViewer3D.Load
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions,
                     shapeFiles: shapeFiles,
-                    maxHatchPatternSegments: maxHatchPatternSegments);
+                    maxHatchPatternSegments: maxHatchPatternSegments,
+                    missingTextAlignmentPointHandles: missingTextAlignmentPointHandles);
                 context.FillMode = scene.FillMode;
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.DisplayImageFrames = ResolveDisplayImageFrames(document);
@@ -247,7 +249,8 @@ namespace CadViewer3D.Load
                     shapeFiles,
                     file,
                     progress,
-                    maxHatchPatternSegments));
+                    maxHatchPatternSegments,
+                    missingTextAlignmentPointHandles));
 
                 totalWatch.Stop();
                 var meshCount = 0;
@@ -311,7 +314,8 @@ namespace CadViewer3D.Load
             ShxShapeCatalog shapeFiles,
             string file,
             Action<DxfLoadProgressEventArgs>? progress,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
+            HashSet<ulong>? missingTextAlignmentPointHandles = null)
         {
             var result = new List<DxfLayoutSceneData>();
             SceneGraph? pendingPaperScene = null;
@@ -420,7 +424,8 @@ namespace CadViewer3D.Load
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions,
                     shapeFiles: shapeFiles,
-                    maxHatchPatternSegments: maxHatchPatternSegments)
+                    maxHatchPatternSegments: maxHatchPatternSegments,
+                    missingTextAlignmentPointHandles: missingTextAlignmentPointHandles)
                 {
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),

@@ -36,10 +36,11 @@ namespace CadViewer3D.Load
         }
         private static bool TryGetTextAlignmentEndpoints(
             TextEntity text,
+            LoadContext? context,
             out XYZ start,
             out XYZ end)
         {
-            if (!HasAlignmentPoint(text))
+            if (!HasAlignmentPoint(text, context))
             {
                 start = default;
                 end = default;
@@ -58,7 +59,8 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool HasAlignmentPoint(TextEntity text) => TextPathGeometry.HasAlignmentPoint(text);
+        private static bool HasAlignmentPoint(TextEntity text, LoadContext? context = null) =>
+            TextPathGeometry.HasAlignmentPoint(text, context);
 
         private static XYZ TextEntityPointToWorld(TextEntity text, XYZ point) =>
             DxfGeometryTransform.OcsToWorld(point, text.Normal);
@@ -104,7 +106,7 @@ namespace CadViewer3D.Load
             var rawText = text is AttributeDefinition definition
                 ? definition.Tag
                 : text.Value;
-            var value = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(rawText), preserveLineBreaks: false);
+            var value = TextEncoding.DecodeDxfText(rawText, out var decorations);
             // STYLE flag 4 stacks characters down the column. Horizontal TEXT keeps the baseline path below.
             if (text.Style?.Flags.HasFlag(StyleFlags.VerticalText) == true)
                 return AddStackedText(scene, layer, text, context, value, fontName, cjkFontName);
@@ -118,14 +120,14 @@ namespace CadViewer3D.Load
             var alignment = GetTextAlignment(text);
             // Center/right and vertical justifications use DXF group 11 as their anchor;
             // Aligned/Fit need group 10 as the span start and group 11 as the span end.
-            var rawInsertionPoint = HasAlignmentPoint(text) &&
+            var rawInsertionPoint = HasAlignmentPoint(text, context) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
             var insertionPoint = TextEntityPointToWorld(text, rawInsertionPoint);
             var alignmentWidth = 0.0;
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,
@@ -187,15 +189,126 @@ namespace CadViewer3D.Load
 
             // TEXT's insertion point is its selected justification anchor; glyph tessellation uses a left baseline origin.
             var position = DxfCoordinateMap.AddPlanarOffsetToWorld(insertionPoint, horizontalOffset, verticalOffset, rotation, text.Normal);
-            return TextPathGeometry.AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
-                StyleResolver.GetEntityColor(text), text.Style, fonts,
+            var color = StyleResolver.GetEntityColor(text);
+            var obliqueAngle = Common.Rad2Deg(text.ObliqueAngle);
+            var loaded = TextPathGeometry.AddTextPath(scene, layer, value, position, height, rotation, widthFactor,
+                color, text.Style, fonts,
                 mirrorX: mirrorX,
                 mirrorY: mirrorY,
                 mirrorOriginX: -horizontalOffset,
                 mirrorOriginY: -verticalOffset,
-                obliqueAngle: Common.Rad2Deg(text.ObliqueAngle),
+                obliqueAngle: obliqueAngle,
                 normal: text.Normal,
                 styleEntity: text);
+            if (loaded && decorations.Count > 0 && !string.IsNullOrWhiteSpace(value) && height > 0)
+            {
+                loaded |= AddTextDecorations(
+                    scene,
+                    layer,
+                    value,
+                    decorations,
+                    position,
+                    height,
+                    rotation,
+                    widthFactor,
+                    color,
+                    fontName,
+                    cjkFontName,
+                    fonts,
+                    mirrorX,
+                    mirrorY,
+                    -horizontalOffset,
+                    -verticalOffset,
+                    obliqueAngle,
+                    text.Normal,
+                    text);
+            }
+
+            return loaded;
+        }
+
+        private static bool AddTextDecorations(
+            SceneGraph scene,
+            ViewerLayer layer,
+            string value,
+            IReadOnlyList<TextDecorationSpan> decorations,
+            XYZ position,
+            float height,
+            double rotation,
+            double widthFactor,
+            uint color,
+            string fontName,
+            string cjkFontName,
+            FontCatalog fonts,
+            bool mirrorX,
+            bool mirrorY,
+            double mirrorOriginX,
+            double mirrorOriginY,
+            double obliqueAngle,
+            XYZ normal,
+            Entity styleEntity)
+        {
+            var angle = Common.Deg2Rad(rotation);
+            var cos = Math.Cos(angle);
+            var sin = Math.Sin(angle);
+            var obliqueShear = Math.Tan(Common.Deg2Rad(obliqueAngle));
+
+            Vec3 MapLocalPoint(double x, double y)
+            {
+                var shearedX = x + y * obliqueShear;
+                if (mirrorX)
+                    shearedX = 2 * mirrorOriginX - shearedX;
+                if (mirrorY)
+                    y = 2 * mirrorOriginY - y;
+                var rotatedX = shearedX * cos - y * sin;
+                var rotatedY = shearedX * sin + y * cos;
+                var offset = DxfCoordinateMap.TransformOcsOffsetToWorld(rotatedX, rotatedY, normal);
+                return DxfCoordinateMap.Map(new XYZ(
+                    position.X + offset.X,
+                    position.Y + offset.Y,
+                    position.Z + offset.Z));
+            }
+
+            var segments = new List<Vec3>(decorations.Count * 6);
+            foreach (var span in decorations)
+            {
+                if (span.Length <= 0 || span.Start >= value.Length)
+                    continue;
+                var endIndex = Math.Min(value.Length, span.Start + span.Length);
+                if (endIndex <= span.Start)
+                    continue;
+
+                var startX = span.Start == 0
+                    ? 0.0
+                    : FontLoader.MeasureAdvanceWidth(value[..span.Start], fontName, cjkFontName, height, fonts) * widthFactor;
+                var endX = FontLoader.MeasureAdvanceWidth(value[..endIndex], fontName, cjkFontName, height, fonts) * widthFactor;
+                if (endX <= startX + 1e-6)
+                    continue;
+
+                // Matches AutoCAD 2026 ratios verified for MTEXT decorations.
+                if (span.Overline)
+                {
+                    segments.Add(MapLocalPoint(startX, 1.25 * height));
+                    segments.Add(MapLocalPoint(endX, 1.25 * height));
+                }
+                if (span.Strikethrough)
+                {
+                    segments.Add(MapLocalPoint(startX, 0.50 * height));
+                    segments.Add(MapLocalPoint(endX, 0.50 * height));
+                }
+                if (span.Underline)
+                {
+                    segments.Add(MapLocalPoint(startX, -0.25 * height));
+                    segments.Add(MapLocalPoint(endX, -0.25 * height));
+                }
+            }
+
+            return segments.Count >= 2 && TextPathGeometry.AddTextDecorationLines(
+                scene,
+                layer,
+                segments,
+                color,
+                styleEntity);
         }
 
         private static (double Baseline, double Bottom, double Middle, double Top) CalculateVerticalAlignmentOffsets(
@@ -223,14 +336,14 @@ namespace CadViewer3D.Load
             var mirrorX = text.Mirror.HasFlag(TextMirrorFlag.Backward) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.Backward) == true;
             var mirrorY = text.Mirror.HasFlag(TextMirrorFlag.UpsideDown) || text.Style?.MirrorFlag.HasFlag(TextMirrorFlag.UpsideDown) == true;
             var alignment = GetTextAlignment(text);
-            var rawInsertionPoint = HasAlignmentPoint(text) &&
+            var rawInsertionPoint = HasAlignmentPoint(text, context) &&
                 alignment is not (TextAlignment.BaselineLeft or TextAlignment.Aligned or TextAlignment.Fit)
                 ? text.AlignmentPoint
                 : text.InsertPoint;
             var insertionPoint = TextEntityPointToWorld(text, rawInsertionPoint);
             var alignmentWidth = 0.0;
             if ((alignment is TextAlignment.Aligned or TextAlignment.Fit) &&
-                TryGetTextAlignmentEndpoints(text, out var alignmentStart, out var alignmentEnd))
+                TryGetTextAlignmentEndpoints(text, context, out var alignmentStart, out var alignmentEnd))
             {
                 var worldDirection = new XYZ(
                     alignmentEnd.X - alignmentStart.X,

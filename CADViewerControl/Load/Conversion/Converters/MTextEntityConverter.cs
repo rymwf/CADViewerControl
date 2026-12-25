@@ -1558,6 +1558,14 @@ namespace CadViewer3D.Load
                             index += consumed - 1;
                         }
                         break;
+                    case 'M':
+                    case 'm':
+                        if (TextEncoding.TryDecodeMifEscape(value, index - 1, out var decodedMif, out var mifConsumed))
+                        {
+                            Append(decodedMif);
+                            index += mifConsumed - 1;
+                        }
+                        break;
                     case 'A':
                         if (TryReadMTextVerticalAlignment(value, ref index, out var alignment))
                             style = style with { VerticalAlignment = alignment };
@@ -1834,53 +1842,11 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool TryDecodeUnicodeEscape(string value, int indexAfterBackslash, out char decoded, out int consumedChars)
-        {
-            if (indexAfterBackslash + 5 < value.Length &&
-                value[indexAfterBackslash] is 'U' or 'u' &&
-                value[indexAfterBackslash + 1] == '+' &&
-                ushort.TryParse(value.AsSpan(indexAfterBackslash + 2, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var codeUnit))
-            {
-                decoded = (char)codeUnit;
-                consumedChars = 6;
-                return true;
-            }
+        private static bool TryDecodeUnicodeEscape(string value, int indexAfterBackslash, out char decoded, out int consumedChars) =>
+            TextEncoding.TryDecodeUnicodeEscape(value, indexAfterBackslash, out decoded, out consumedChars);
 
-            decoded = '\0';
-            consumedChars = 0;
-            return false;
-        }
-
-        private static string DecodeMTextUnicodeEscapes(string value)
-        {
-            if (!value.Contains(@"\U+", StringComparison.OrdinalIgnoreCase))
-                return value;
-
-            var builder = new StringBuilder(value.Length);
-            for (var index = 0; index < value.Length; index++)
-            {
-                if (value[index] == '\\' && index + 1 < value.Length)
-                {
-                    if (value[index + 1] == '\\')
-                    {
-                        builder.Append("\\\\");
-                        index++;
-                        continue;
-                    }
-
-                    if (TryDecodeUnicodeEscape(value, index + 1, out var decoded, out var consumed))
-                    {
-                        builder.Append(decoded);
-                        index += consumed;
-                        continue;
-                    }
-                }
-
-                builder.Append(value[index]);
-            }
-
-            return builder.ToString();
-        }
+        private static string DecodeMTextUnicodeEscapes(string value) =>
+            TextEncoding.DecodeUnicodeAndMifEscapes(value, preserveEscapedBackslash: true);
 
         private static string FlattenMTextStacking(string expression)
         {
@@ -2192,6 +2158,12 @@ namespace CadViewer3D.Load
                 if (TryDecodeUnicodeEscape(value, index + 1, out _, out var unicodeConsumed))
                 {
                     index += unicodeConsumed;
+                    continue;
+                }
+
+                if (TextEncoding.TryDecodeMifEscape(value, index + 1, out _, out var mifConsumed))
+                {
+                    index += mifConsumed;
                     continue;
                 }
 

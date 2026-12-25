@@ -162,15 +162,15 @@ internal static class EmbeddedShxFont
                     break;
                 case 10:
                     codes.Add(reader.ReadByte());
-                    // The octant flags use the sign bit to select clockwise versus counterclockwise.
-                    codes.Add(reader.ReadSByte());
+                    // The octant flags use bit 7 (0x80) for clockwise and bits 6..0 for start/span.
+                    codes.Add(reader.ReadByte());
                     break;
                 case 11:
                     codes.Add(reader.ReadByte());
                     codes.Add(reader.ReadByte());
                     codes.Add(reader.ReadByte());
                     codes.Add(reader.ReadByte());
-                    codes.Add(reader.ReadSByte());
+                    codes.Add(reader.ReadByte());
                     break;
                 case 12:
                     codes.Add(reader.ReadSByte());
@@ -286,7 +286,13 @@ internal static class EmbeddedShxFont
             if (depth > 32 || !shapes.TryGetValue(codePoint, out var codes) || !activeShapes.Add(codePoint))
                 return;
 
-            penDown = true;
+            if (depth == 0)
+            {
+                vectorLength = 1f;
+                positions.Clear();
+                penDown = true;
+                startFigure = true;
+            }
             var skipNext = false;
             var index = 0;
             try
@@ -363,7 +369,10 @@ internal static class EmbeddedShxFont
                         if (span == 0)
                             span = 8;
                         if (!skipNext)
-                            DrawArc(radius * vectorLength, startOctant * Math.PI / 4, span * Math.PI / 4, counterClockwise);
+                        {
+                            var sweep = (counterClockwise ? 1 : -1) * span * (Math.PI / 4.0);
+                            DrawArcFromCursor(radius * vectorLength, startOctant * (Math.PI / 4.0), sweep);
+                        }
                     }
                     else if (code == 11)
                     {
@@ -393,7 +402,7 @@ internal static class EmbeddedShxFont
                         }
 
                         if (!skipNext)
-                            DrawArc(radius * vectorLength, startAngle, endAngle, counterClockwise);
+                            DrawArcFromCursor(radius * vectorLength, startAngle, endAngle - startAngle);
                     }
                     else if (code == 12)
                     {
@@ -429,7 +438,8 @@ internal static class EmbeddedShxFont
 
                 // Horizontal glyphs must finish on the baseline. Vertical text ends at the
                 // next character's top center, and that cursor is the in-column advance.
-                if (!vertical && Math.Abs(cursor.Y) > 0.0001f)
+                // Subshapes invoked via Code 7 must preserve cursor.Y for the calling glyph.
+                if (depth == 0 && !vertical && Math.Abs(cursor.Y) > 0.0001f)
                     MoveTo(new PointF(cursor.X, 0));
             }
             finally
@@ -458,17 +468,23 @@ internal static class EmbeddedShxFont
 
             var start = cursor;
             var end = new PointF(start.X + x * vectorLength, start.Y + y * vectorLength);
+            if (!penDown)
+            {
+                MoveTo(end);
+                return;
+            }
+
             var chordX = end.X - start.X;
             var chordY = end.Y - start.Y;
             var chordLength = MathF.Sqrt(chordX * chordX + chordY * chordY);
-            var bulge = Math.Abs(bulgeCode) / 127.0;
-            if (chordLength <= 0 || bulge <= 0)
+            var bulge = bulgeCode / 127.0;
+            if (chordLength <= 0 || Math.Abs(bulge) <= 0)
             {
                 MoveOrDraw(end);
                 return;
             }
 
-            var offset = chordLength * (1 - bulge * bulge) / (4 * bulge);
+            var offset = chordLength * (1.0 - bulge * bulge) / (4.0 * bulge);
             var center = new PointF(
                 (start.X + end.X) / 2 - chordY / chordLength * (float)offset,
                 (start.Y + end.Y) / 2 + chordX / chordLength * (float)offset);
@@ -476,61 +492,46 @@ internal static class EmbeddedShxFont
                 (start.X - center.X) * (start.X - center.X) +
                 (start.Y - center.Y) * (start.Y - center.Y));
             var startAngle = Math.Atan2(start.Y - center.Y, start.X - center.X);
-            var endAngle = Math.Atan2(end.Y - center.Y, end.X - center.X);
-            DrawArcFromCenter(center, radius, startAngle, endAngle, bulgeCode > 0);
+            var signedSweep = 4.0 * Math.Atan(bulge);
+            DrawArcFromCenter(center, radius, startAngle, signedSweep);
         }
 
-        private void DrawArc(float radius, double startAngle, double spanAngle, bool counterClockwise)
+        private void DrawArcFromCursor(float radius, double startAngle, double sweep)
         {
-            var endAngle = startAngle + (counterClockwise ? spanAngle : -spanAngle);
-            DrawArcFromCenter(cursor, radius, startAngle, endAngle, counterClockwise, currentIsArcStart: false);
+            if (radius <= 0 || !float.IsFinite(radius))
+                return;
+
+            var center = new PointF(
+                cursor.X - (float)Math.Cos(startAngle) * radius,
+                cursor.Y - (float)Math.Sin(startAngle) * radius);
+            DrawArcFromCenter(center, radius, startAngle, sweep);
         }
 
         private void DrawArcFromCenter(
             PointF center,
             float radius,
             double startAngle,
-            double endAngle,
-            bool counterClockwise,
-            bool currentIsArcStart = true)
+            double sweep)
         {
-            if (radius <= 0)
+            if (radius <= 0 || !float.IsFinite(radius))
                 return;
 
-            var firstAngle = currentIsArcStart
-                ? startAngle
-                : counterClockwise ? startAngle : endAngle;
-            var lastAngle = currentIsArcStart
-                ? endAngle
-                : counterClockwise ? endAngle : startAngle;
-            var actualCenter = currentIsArcStart
-                ? center
-                : new PointF(
-                    cursor.X - (float)Math.Cos(firstAngle) * radius,
-                    cursor.Y - (float)Math.Sin(firstAngle) * radius);
-            var sweep = lastAngle - firstAngle;
-            if (counterClockwise)
+            if (!penDown)
             {
-                while (sweep < 0)
-                    sweep += Math.PI * 2;
-                if (Math.Abs(sweep) < 1e-9 && Math.Abs(endAngle - startAngle) > 1e-9)
-                    sweep = Math.PI * 2;
-            }
-            else
-            {
-                while (sweep > 0)
-                    sweep -= Math.PI * 2;
-                if (Math.Abs(sweep) < 1e-9 && Math.Abs(endAngle - startAngle) > 1e-9)
-                    sweep = -Math.PI * 2;
+                var endAngle = startAngle + sweep;
+                MoveTo(new PointF(
+                    center.X + (float)Math.Cos(endAngle) * radius,
+                    center.Y + (float)Math.Sin(endAngle) * radius));
+                return;
             }
 
             var steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 24)));
             for (var step = 1; step <= steps; step++)
             {
-                var angle = firstAngle + sweep * step / steps;
+                var angle = startAngle + sweep * step / steps;
                 var point = new PointF(
-                    actualCenter.X + (float)Math.Cos(angle) * radius,
-                    actualCenter.Y + (float)Math.Sin(angle) * radius);
+                    center.X + (float)Math.Cos(angle) * radius,
+                    center.Y + (float)Math.Sin(angle) * radius);
                 DrawTo(point);
             }
         }
@@ -563,10 +564,10 @@ internal static class EmbeddedShxFont
 
         private static void DecodeOctants(int specs, out int startOctant, out int span, out bool counterClockwise)
         {
-            counterClockwise = specs >= 0;
-            var absolute = Math.Abs(specs);
-            startOctant = (absolute >> 4) & 0xF;
-            span = absolute & 0xF;
+            counterClockwise = (specs & 0x80) == 0;
+            var magnitude = specs & 0x7F;
+            startOctant = (magnitude >> 4) & 0x7;
+            span = magnitude & 0xF;
         }
     }
 }

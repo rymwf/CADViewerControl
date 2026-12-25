@@ -47,7 +47,7 @@ namespace CadViewer3D.Load
             var text = string.IsNullOrWhiteSpace(dimension.Text)
                 ? dimension.Measurement.ToString("G", System.Globalization.CultureInfo.InvariantCulture)
                 : dimension.Text;
-            text = TextEncoding.RemoveNonPrintableCharacters(TextEncoding.DecodeCaretEncoding(text), preserveLineBreaks: false);
+            text = TextEncoding.DecodeDxfText(text);
             GeometryWriter.AddIssue(context, dimension, dimension, DxfLoadIssueKind.StyleDegraded, "Dimension block was unavailable; only dimension text was rendered.");
             return TextPathGeometry.AddTextPath(
                 scene,

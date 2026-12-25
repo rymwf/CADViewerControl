@@ -1,5 +1,8 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
+using System.Globalization;
+using System.IO;
+using System.Text;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Tables;
@@ -14,8 +17,140 @@ namespace CadViewer3D.Load
 {
     internal static class TextPathGeometry
     {
-        internal static bool HasAlignmentPoint(TextEntity text) =>
-            !text.AlignmentPoint.Equals(XYZ.Zero);
+        internal static HashSet<ulong> ReadMissingAlignmentPointHandles(
+            string file,
+            CancellationToken cancellationToken)
+        {
+            var missing = new HashSet<ulong>();
+            using var stream = File.OpenRead(file);
+            var signatureBytes = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1A\0");
+            var header = new byte[signatureBytes.Length];
+            var headerLength = 0;
+            while (headerLength < header.Length)
+            {
+                var read = stream.Read(header, headerLength, header.Length - headerLength);
+                if (read == 0)
+                    break;
+                headerLength += read;
+            }
+
+            if (headerLength == signatureBytes.Length &&
+                header.AsSpan().SequenceEqual(signatureBytes))
+            {
+                return missing;
+            }
+
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            var section = string.Empty;
+            var expectingSectionName = false;
+            var inTextEntity = false;
+            var insideAppGroup = false;
+            ulong? handle = null;
+            var hasAlignmentPointGroup = false;
+
+            void FlushTextEntity()
+            {
+                if (inTextEntity && handle.HasValue && !hasAlignmentPointGroup)
+                    missing.Add(handle.Value);
+
+                inTextEntity = false;
+                insideAppGroup = false;
+                handle = null;
+                hasAlignmentPointGroup = false;
+            }
+
+            while (reader.ReadLine() is { } codeLine)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var valueLine = reader.ReadLine();
+                if (valueLine is null ||
+                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var groupCode))
+                {
+                    break;
+                }
+
+                var value = valueLine.Trim();
+                if (groupCode == 0)
+                {
+                    FlushTextEntity();
+                    if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        expectingSectionName = true;
+                    }
+                    else if (value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        section = string.Empty;
+                        expectingSectionName = false;
+                    }
+                    else if ((section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                              section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase)) &&
+                             (value.Equals("TEXT", StringComparison.OrdinalIgnoreCase) ||
+                              value.Equals("ATTRIB", StringComparison.OrdinalIgnoreCase) ||
+                              value.Equals("ATTDEF", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        inTextEntity = true;
+                    }
+                    continue;
+                }
+
+                if (expectingSectionName && groupCode == 2)
+                {
+                    section = value;
+                    expectingSectionName = false;
+                    continue;
+                }
+
+                if (!inTextEntity)
+                    continue;
+
+                if (groupCode == 102)
+                {
+                    if (value.StartsWith('{'))
+                        insideAppGroup = true;
+                    else if (value.StartsWith('}'))
+                        insideAppGroup = false;
+                    continue;
+                }
+
+                if (insideAppGroup)
+                    continue;
+
+                if (groupCode == 5 &&
+                    ulong.TryParse(value, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var parsedHandle))
+                {
+                    handle = parsedHandle;
+                }
+                else if (groupCode is 11 or 21 or 31)
+                {
+                    hasAlignmentPointGroup = true;
+                }
+            }
+
+            FlushTextEntity();
+            return missing;
+        }
+
+        internal static bool HasAlignmentPoint(TextEntity text, LoadContext? context = null)
+        {
+            if (text.HorizontalAlignment == TextHorizontalAlignment.Left &&
+                text.VerticalAlignment == TextVerticalAlignmentType.Baseline)
+            {
+                return false;
+            }
+
+            if (context != null && context.IsAlignmentPointMissing(text))
+                return false;
+
+            if (text.HorizontalAlignment is TextHorizontalAlignment.Aligned or TextHorizontalAlignment.Fit &&
+                text.AlignmentPoint.Equals(XYZ.Zero) &&
+                text.InsertPoint.Equals(XYZ.Zero))
+            {
+                return false;
+            }
+
+            return true;
+        }
 
         internal static bool AddTextPath(
             SceneGraph scene,
@@ -121,6 +256,14 @@ namespace CadViewer3D.Load
 
             return loaded;
         }
+
+        internal static bool AddTextDecorationLines(
+            SceneGraph scene,
+            ViewerLayer layer,
+            IReadOnlyList<Vec3> points,
+            uint color,
+            Entity? styleEntity) =>
+            AddTextLineSegments(scene, layer, points, color, styleEntity, forceContinuousLineType: true);
 
         private static bool AddTextLineSegments(
             SceneGraph scene,
