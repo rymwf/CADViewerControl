@@ -91,6 +91,7 @@ namespace CadViewer3D.Render
         Continuous,
         Point,
         WideLine,
+        SketchyLine,
         Texture,
         Grid3D,
         VertexColor, // legacy, reachable via GetPipeline<T> only
@@ -104,6 +105,7 @@ namespace CadViewer3D.Render
         {
             [typeof(GraphicsPipelineContinuous)] = PipelineKind.Continuous,
             [typeof(GraphicsPipelinePoint)] = PipelineKind.Point,
+            [typeof(GraphicsPipelineSketchyLine)] = PipelineKind.SketchyLine,
             [typeof(GraphicsPipelineTexture)] = PipelineKind.Texture,
             [typeof(GraphicsPipelineGrid3D)] = PipelineKind.Grid3D,
             [typeof(GraphicsPipelineVertexColor)] = PipelineKind.VertexColor,
@@ -129,9 +131,12 @@ namespace CadViewer3D.Render
             PrimitiveType primitiveType,
             bool textured,
             bool widenLines,
-            bool useAutoCadPointStyle)
+            bool useAutoCadPointStyle,
+            bool sketchyLine)
         {
             _ = lineType;
+            if (sketchyLine)
+                return PipelineKind.SketchyLine;
             if (primitiveType == PrimitiveType.Points && useAutoCadPointStyle)
                 return PipelineKind.Point;
             if (textured)
@@ -154,6 +159,7 @@ namespace CadViewer3D.Render
                 PipelineKind.Continuous => new GraphicsPipelineContinuous(),
                 PipelineKind.Point => new GraphicsPipelinePoint(),
                 PipelineKind.WideLine => new GraphicsPipelineWideLine(),
+                PipelineKind.SketchyLine => new GraphicsPipelineSketchyLine(),
                 PipelineKind.Texture => new GraphicsPipelineTexture(),
                 PipelineKind.Grid3D => new GraphicsPipelineGrid3D(),
                 PipelineKind.VertexColor => new GraphicsPipelineVertexColor(),
@@ -181,9 +187,10 @@ namespace CadViewer3D.Render
             PrimitiveType primitiveType,
             bool textured,
             bool widenLines = false,
-            bool useAutoCadPointStyle = false)
+            bool useAutoCadPointStyle = false,
+            bool sketchyLine = false)
         {
-            var kind = SelectMeshPipeline(lineType, primitiveType, textured, widenLines, useAutoCadPointStyle);
+            var kind = SelectMeshPipeline(lineType, primitiveType, textured, widenLines, useAutoCadPointStyle, sketchyLine);
             return (GraphicsPipeline)GetOrCreate(kind);
         }
 
@@ -311,6 +318,12 @@ namespace CadViewer3D.Render
         }
 
         /// <summary>
+        /// Selects a clean single-pixel stroke for Sketchy silhouette edges, which
+        /// AutoCAD draws without jitter or multiple pencil passes.
+        /// </summary>
+        public virtual void ApplySketchyStyle(bool smoothSilhouette) { }
+
+        /// <summary>
         /// Edge roles bypass face lighting; an optional ARGB override supplies the style edge color.
         /// </summary>
         public void ApplyEdgeStyle(bool isEdgeRole, uint? color)
@@ -406,26 +419,9 @@ layout(binding=0) uniform UBOCamera
     vec4 cameraBack;
 };
 
-uniform float uSketchyAmount;
-
-float sketchHash(float n)
-{
-    return fract(sin(n) * 43758.5453);
-}
-
 void main()
 {
-    vec3 pos = vPosition;
-    if (uSketchyAmount > 0.001)
-    {
-        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
-        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
-        float nLen = length(vNormal);
-        if (nLen > 1e-4)
-            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
-        pos += jitter;
-    }
-    gl_Position = viewProj*vec4(pos, 1);
+    gl_Position = viewProj*vec4(vPosition, 1);
     vsColor= unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
     vsPosition = vPosition;
@@ -1012,26 +1008,9 @@ layout(binding=0) uniform UBOCamera
     vec4 cameraBack;
 };
 
-uniform float uSketchyAmount;
-
-float sketchHash(float n)
-{
-    return fract(sin(n) * 43758.5453);
-}
-
 void main()
 {
-    vec3 pos = vPosition;
-    if (uSketchyAmount > 0.001)
-    {
-        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
-        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
-        float nLen = length(vNormal);
-        if (nLen > 1e-4)
-            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
-        pos += jitter;
-    }
-    gl_Position = viewProj * vec4(pos, 1);
+    gl_Position = viewProj * vec4(vPosition, 1);
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsTexCoord = vTexCoord;
     vsNormal = vNormal;
@@ -1466,26 +1445,9 @@ layout(location=1) out vec3 vsNormal;
 layout(location=2) out float vsLineWidth;
 " + CameraBlock +
 @"
-uniform float uSketchyAmount;
-
-float sketchHash(float n)
-{
-    return fract(sin(n) * 43758.5453);
-}
-
 void main()
 {
-    vec3 pos = vPosition;
-    if (uSketchyAmount > 0.001)
-    {
-        float h = sketchHash(float(gl_VertexID) * 12.9898 + float(gl_InstanceID) * 78.233);
-        vec3 jitter = (vec3(h, sketchHash(h * 2.1), sketchHash(h * 3.7)) - 0.5) * uSketchyAmount;
-        float nLen = length(vNormal);
-        if (nLen > 1e-4)
-            pos += normalize(vNormal) * (h - 0.5) * uSketchyAmount * 0.35;
-        pos += jitter;
-    }
-    gl_Position = viewProj * vec4(pos, 1);
+    gl_Position = viewProj * vec4(vPosition, 1);
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
     vsLineWidth = uintBitsToFloat(vInstanceAttribute.y);
@@ -1636,6 +1598,256 @@ void main()
             vi.divisor = 1;
             vertexInputAttributes.Add(vi);
 
+        }
+    }
+
+    /// <summary>
+    /// Screen-space Sketchy line pipeline: each input segment is expanded into a thin
+    /// wobbling, overhanging ribbon stroke; edge roles (amount >= 2) expand into three
+    /// offset passes to match AutoCAD's Sketchy edge modifiers. Analytic curves use
+    /// CurveStroke and bypass this pipeline.
+    /// </summary>
+    class GraphicsPipelineSketchyLine : GraphicsPipeline
+    {
+        private const string CameraBlock =
+@"layout(binding=0) uniform UBOCamera
+{
+    mat4 viewProj;
+    mat4 viewProjInv;
+    vec3 eyePos;
+    float viewportWidth;
+    float zNear;
+    float zFar;
+    int isOrtho;
+    float orthoScale;
+    float viewportHeight;
+    float cameraPad0;
+    float cameraPad1;
+    float cameraPad2;
+    vec4 cameraRight;
+    vec4 cameraUp;
+    vec4 cameraBack;
+};
+";
+
+        private static readonly string VertexShaderSource =
+@"#version 450 core
+
+layout(location=0) in vec3 vPosition;
+layout(location=1) in vec3 vNormal;
+layout(location=2) in vec2 vTexCoord;
+layout(location=3) in uvec4 vInstanceAttribute;
+
+layout(location=0) out vec4 vsColor;
+layout(location=1) out vec3 vsPosition;
+" + CameraBlock +
+@"
+void main()
+{
+    gl_Position = viewProj * vec4(vPosition, 1.0);
+    vsColor = unpackUnorm4x8(vInstanceAttribute.x);
+    vsPosition = vPosition;
+}
+";
+
+        private static readonly string GeometryShaderSource =
+@"#version 450 core
+
+layout(lines) in;
+layout(triangle_strip, max_vertices = 64) out;
+
+layout(location=0) in vec4 vsColor[];
+layout(location=1) in vec3 vsPosition[];
+
+layout(location=0) out vec4 gsColor;
+" + CameraBlock +
+@"
+uniform float uSketchyAmount;
+uniform int uSketchySmooth;
+
+float sketchHash(float n)
+{
+    return fract(sin(n) * 43758.5453);
+}
+
+// Screen-space wobble field: adjacent segments of a tessellated arc or a split
+// polyline sample nearly the same offset, so the pass stays continuous instead
+// of breaking at every segment seed.
+float sketchWobble(vec2 screenPixel, float phase)
+{
+    return 0.5 * (sin(screenPixel.x * 0.105 + phase) +
+                  sin(screenPixel.y * 0.123 + phase * 1.7));
+}
+
+void EmitQuad(vec4 p0, vec4 p1, vec2 ndcPerPixel, vec2 normal, float halfWidthPx)
+{
+    vec2 side = normal * halfWidthPx * ndcPerPixel;
+    vec2 ndc0 = p0.xy / p0.w;
+    vec2 ndc1 = p1.xy / p1.w;
+    gl_Position = vec4((ndc0 + side) * p0.w, p0.z, p0.w);
+    EmitVertex();
+    gl_Position = vec4((ndc0 - side) * p0.w, p0.z, p0.w);
+    EmitVertex();
+    gl_Position = vec4((ndc1 + side) * p1.w, p1.z, p1.w);
+    EmitVertex();
+    gl_Position = vec4((ndc1 - side) * p1.w, p1.z, p1.w);
+    EmitVertex();
+}
+
+void main()
+{
+    vec4 p0 = gl_in[0].gl_Position;
+    vec4 p1 = gl_in[1].gl_Position;
+    if (p0.w <= 1e-4 || p1.w <= 1e-4)
+        return;
+
+    vec2 viewSize = max(vec2(viewportWidth, viewportHeight), vec2(1.0));
+    vec2 ndcPerPixel = 2.0 / viewSize;
+    vec2 ndc0 = p0.xy / p0.w;
+    vec2 ndc1 = p1.xy / p1.w;
+    vec2 pixelDelta = (ndc1 - ndc0) * viewSize * 0.5;
+    float lenPx = length(pixelDelta);
+    if (lenPx < 1e-3)
+        return;
+
+    float amount = max(uSketchyAmount, 0.0);
+    vec2 tangent = pixelDelta / lenPx;
+    vec2 normal = vec2(-tangent.y, tangent.x);
+    gsColor = vsColor[0];
+
+    if (uSketchySmooth != 0)
+    {
+        // AutoCAD silhouette edges stay clean with a single thin stroke.
+        const float silhouetteHalfWidthPx = 0.55;
+        vec2 canvas0 = ndc0 - tangent * (silhouetteHalfWidthPx * ndcPerPixel);
+        vec2 canvas1 = ndc1 + tangent * (silhouetteHalfWidthPx * ndcPerPixel);
+        vec4 q0 = vec4(canvas0 * p0.w, p0.z, p0.w);
+        vec4 q1 = vec4(canvas1 * p1.w, p1.z, p1.w);
+        EmitQuad(q0, q1, ndcPerPixel, normal, silhouetteHalfWidthPx);
+        EndPrimitive();
+        return;
+    }
+
+    float seed = sketchHash(dot(vsPosition[0], vec3(12.9898, 78.233, 37.719)) +
+                            dot(vsPosition[1], vec3(39.346, 11.135, 83.155)) + 0.137);
+    // Only long straight runs overhang; short tessellation segments and dashes
+    // would otherwise grow noisy tips at every vertex.
+    float overhangScale = lenPx > 8.0 ? 1.0 : 0.0;
+    float overhang0 = overhangScale *
+                      min(lenPx * 0.25, amount * (1.0 + 1.2 * sketchHash(seed + 1.3)));
+    float overhang1 = overhangScale *
+                      min(lenPx * 0.25, amount * (1.0 + 1.2 * sketchHash(seed + 5.7)));
+    vec2 ndcStart = ndc0 - tangent * overhang0 * ndcPerPixel;
+    vec2 ndcEnd = ndc1 + tangent * overhang1 * ndcPerPixel;
+    // Ordinary linework is one thin pencil pass; model edges are the only roles
+    // AutoCAD redraws with several offset passes.
+    float halfWidthPx = 0.55;
+    int strokeCount = amount >= 2.0 ? 3 : 1;
+    float spread = 0.55;
+
+    for (int stroke = 0; stroke < 3; ++stroke)
+    {
+        if (stroke >= strokeCount)
+            break;
+        float strokeIndex = float(stroke);
+        float centered = strokeIndex - (float(strokeCount) - 1.0) * 0.5;
+        // Constant per-pass phase/offset keeps the field continuous across
+        // tessellated segments of the same edge.
+        float strokeBase = centered * spread * amount +
+                           (sketchHash(strokeIndex * 3.7 + 1.1) - 0.5) * 0.25 * amount;
+        float wavePhase = strokeIndex * 2.399 + 0.7;
+        for (int part = 0; part <= 6; ++part)
+        {
+            float t = float(part) / 6.0;
+            vec2 ndc = mix(ndcStart, ndcEnd, t);
+            float wave = sketchWobble(ndc * viewSize * 0.5, wavePhase) * 0.7 * amount;
+            vec2 center = ndc + normal * (strokeBase + wave) * ndcPerPixel;
+            vec2 side = normal * halfWidthPx * ndcPerPixel;
+            float w = mix(p0.w, p1.w, t);
+            float z = mix(p0.z, p1.z, t);
+            gl_Position = vec4((center + side) * w, z, w);
+            EmitVertex();
+            gl_Position = vec4((center - side) * w, z, w);
+            EmitVertex();
+        }
+        EndPrimitive();
+    }
+}
+";
+
+        private static readonly string FragmentShaderSource =
+@"#version 450 core
+
+layout(location=0) out vec4 oColor;
+layout(location=0) in vec4 gsColor;
+
+uniform int uColorMode;
+uniform float uFaceOpacity;
+uniform int uHasColorOverride;
+uniform uint uColorOverride;
+
+void main()
+{
+    if (uHasColorOverride != 0)
+    {
+        vec4 overrideColor = unpackUnorm4x8(uColorOverride);
+        vec3 overrideRgb = overrideColor.rgb;
+        if (uColorMode == 1)
+            overrideRgb = vec3(dot(overrideRgb, vec3(0.299, 0.587, 0.114)));
+        oColor = vec4(overrideRgb, overrideColor.a);
+        return;
+    }
+    vec3 color = gsColor.rgb;
+    if (uColorMode == 1)
+        color = vec3(dot(color, vec3(0.299, 0.587, 0.114)));
+    oColor = vec4(color, gsColor.a * uFaceOpacity);
+}
+";
+
+        private int _sketchySmoothLocation = int.MinValue;
+
+        public override void ApplySketchyStyle(bool smoothSilhouette)
+        {
+            if (_sketchySmoothLocation == int.MinValue)
+                _sketchySmoothLocation = GL.GetUniformLocation(Program, "uSketchySmooth");
+            if (_sketchySmoothLocation >= 0)
+                GL.Uniform1(_sketchySmoothLocation, smoothSilhouette ? 1 : 0);
+        }
+
+        public GraphicsPipelineSketchyLine()
+        {
+            Program = CreateProgram(
+                [ShaderType.VertexShader, ShaderType.GeometryShader, ShaderType.FragmentShader],
+                [VertexShaderSource, GeometryShaderSource, FragmentShaderSource]);
+
+            var vi = new VertexInputAttributeDescription
+            {
+                location = 0,
+                binding = 0,
+                componentCount = 3,
+                type = VertexAttribPointerType.Float,
+                stride = sizeof(float) * 8,
+                offset = 0,
+                divisor = 0,
+            };
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 1;
+            vi.offset = sizeof(float) * 3;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 2;
+            vi.offset = sizeof(float) * 6;
+            vertexInputAttributes.Add(vi);
+
+            vi.location = 3;
+            vi.binding = 1;
+            vi.componentCount = 4;
+            vi.type = VertexAttribPointerType.UnsignedInt;
+            vi.stride = Unsafe.SizeOf<InstanceAttribute>();
+            vi.offset = 0;
+            vi.divisor = 1;
+            vertexInputAttributes.Add(vi);
         }
     }
 

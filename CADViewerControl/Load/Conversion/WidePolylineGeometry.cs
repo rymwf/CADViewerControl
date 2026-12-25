@@ -59,14 +59,16 @@ namespace CadViewer3D.Load
             Entity entity,
             XYZ normal,
             LoadContext context,
-            bool close)
+            bool close,
+            GeometryRenderRole role = GeometryRenderRole.Standard)
         {
             var path = points.ToList();
             if (close && path.Count > 2)
                 path.Add(path[0]);
 
             if (context.CaptureBlockStyleInheritance && LinetypeApplier.ShouldDeferBlockLinetypePattern(entity))
-                return GeometryWriter.AddLineStrip(scene, layer, points, entity, close, context: context, deferredEntityNormal: normal);
+                return GeometryWriter.AddLineStrip(scene, layer, points, entity, close, context: context,
+                    deferredEntityNormal: normal, role: role);
 
             var style = StyleResolver.ResolveLinetype(entity);
             var complexSegments = style?.Segments.Where(segment => segment.IsShape || segment.IsText).ToArray() ?? [];
@@ -74,7 +76,7 @@ namespace CadViewer3D.Load
                 ComplexLinetypeGeometry.TryAddLineTypeComplexGeometry(scene, layer, entity, path, normal, style!, complexSegments, context))
                 return true;
 
-            return GeometryWriter.AddLineStrip(scene, layer, points, entity, close, context: context);
+            return GeometryWriter.AddLineStrip(scene, layer, points, entity, close, context: context, role: role);
         }
 
         internal static IEnumerable<XY> GetPolylinePoints(IPolyline polyline)

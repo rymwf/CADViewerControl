@@ -2113,6 +2113,55 @@ public sealed class Ordered2DRenderingTests
         AssertPixel(pixel, 33, 40, 48, "Sketchy has no face style and must not fill model faces.");
     }
 
+    private static VisualStyleDescriptor SketchyDescriptor(bool enabled) => new()
+    {
+        FaceMode = FaceMode.None,
+        LightingModel = LightingModel.Flat,
+        EdgeMode = EdgeMode.MeshEdges,
+        EdgeStyleModel = EdgeStyleModel.FacetEdges,
+        EdgeColorOverride = 0xFFFFFFFFu,
+        ShowFill2D = false,
+        ShowPdfUnderlayContent = false,
+        SketchyEnabled = enabled,
+        SketchyAmount = enabled ? 1.25f : 0f,
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SketchyAppliesPencilPassesToLinesAndEdgesButLeavesCurvesUntouched(bool planar)
+    {
+        var sketchy = SketchyDescriptor(enabled: true);
+        var baseline = SketchyDescriptor(enabled: false);
+
+        var curve = RenderRoleLine(VisualStyle.Sketchy, GeometryRenderRole.CurveStroke, planar, sketchy, halfLength: 3.5f);
+        var curveBaseline = RenderRoleLine(VisualStyle.Sketchy, GeometryRenderRole.CurveStroke, planar, baseline, halfLength: 3.5f);
+        Assert.True(curve.AsSpan().SequenceEqual(curveBaseline),
+            $"Analytic curves must ignore Sketchy edge modifiers (planar={planar}).");
+
+        var wireframe = RenderRoleLine(VisualStyle.Sketchy, GeometryRenderRole.Standard, planar, baseline, halfLength: 3.5f);
+        var straight = RenderRoleLine(VisualStyle.Sketchy, GeometryRenderRole.Standard, planar, sketchy, halfLength: 3.5f);
+        var edge = RenderRoleLine(VisualStyle.Sketchy, GeometryRenderRole.SurfaceMeshEdge, planar, sketchy, halfLength: 3.5f);
+
+        var curveSpan = HorizontalInkSpan(curve);
+        var straightSpan = HorizontalInkSpan(straight);
+        Assert.True(straightSpan >= curveSpan + 2,
+            $"Sketchy must overhang straight line ends (curve={curveSpan}px, straight={straightSpan}px, planar={planar}).");
+
+        // The wobble field must move ink off the straight band the baseline line covers.
+        var baselineRows = InkRowSpan(wireframe);
+        var straightRows = InkRowSpan(straight);
+        Assert.True(straightRows > baselineRows,
+            $"Sketchy wobble must widen the line band (baseline={baselineRows} rows, sketchy={straightRows} rows, planar={planar}).");
+
+        Assert.True(CountPixelsNear(edge, 255, 255, 255, 8) > 0,
+            $"Sketchy style edge override must draw model edges white (planar={planar}).");
+        var straightCount = CountNonBackground(straight);
+        var edgeCount = CountNonBackground(edge);
+        Assert.True(edgeCount > straightCount + 20,
+            $"Sketchy must redraw model edges with multiple offset passes (edge={edgeCount}px, line={straightCount}px, planar={planar}).");
+    }
+
     [Theory]
     [InlineData(VisualStyle.Shaded, 15, 167, 15)]
     [InlineData(VisualStyle.Realistic, 20, 160, 20)]
@@ -2129,14 +2178,15 @@ public sealed class Ordered2DRenderingTests
         VisualStyle style,
         GeometryRenderRole role,
         bool planar,
-        VisualStyleDescriptor? descriptor = null)
+        VisualStyleDescriptor? descriptor = null,
+        float halfLength = 2f)
     {
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(64, 64);
         var scene = new Scene();
         var layer = new ViewerLayer("0");
         scene.Layers.Add(layer);
-        AddLine(scene, layer, "role-line", -2f, 0f, 2f, 0f, 0f, 0xFF00C800u,
+        AddLine(scene, layer, "role-line", -halfLength, 0f, halfLength, 0f, 0f, 0xFF00C800u,
             new EntityDrawOrderKey(0), role: role, planar: planar);
 
         using var renderer = new RendererContext();
@@ -2527,6 +2577,53 @@ public sealed class Ordered2DRenderingTests
         var pixels = new byte[size * size * 4];
         GL.ReadPixels(0, 0, size, size, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
         return pixels;
+    }
+
+    private static int InkRowSpan(byte[] pixels)
+    {
+        const int width = 64;
+        const int height = 64;
+        var minRow = height;
+        var maxRow = -1;
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var i = (y * width + x) * 4;
+            if (pixels[i] == 33 && pixels[i + 1] == 40 && pixels[i + 2] == 48)
+                continue;
+            minRow = Math.Min(minRow, y);
+            maxRow = Math.Max(maxRow, y);
+        }
+        return maxRow < minRow ? 0 : maxRow - minRow + 1;
+    }
+
+    private static int HorizontalInkSpan(byte[] pixels)
+    {
+        const int width = 64;
+        const int height = 64;
+        var minX = width;
+        var maxX = -1;
+        for (var y = 0; y < height; y++)
+        for (var x = 0; x < width; x++)
+        {
+            var i = (y * width + x) * 4;
+            if (pixels[i] == 33 && pixels[i + 1] == 40 && pixels[i + 2] == 48)
+                continue;
+            minX = Math.Min(minX, x);
+            maxX = Math.Max(maxX, x);
+        }
+        return maxX < minX ? 0 : maxX - minX + 1;
+    }
+
+    private static int CountNonBackground(byte[] pixels)
+    {
+        var count = 0;
+        for (var i = 0; i < pixels.Length; i += 4)
+        {
+            if (pixels[i] != 33 || pixels[i + 1] != 40 || pixels[i + 2] != 48)
+                count++;
+        }
+        return count;
     }
 
     private static int CountPixelsNear(byte[] pixels, byte red, byte green, byte blue, int tolerance)

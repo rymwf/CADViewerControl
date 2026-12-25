@@ -86,7 +86,8 @@ namespace CadViewer3D.Load
             uint? color = null,
             float? lineWidth = null,
             LoadContext? context = null,
-            XYZ? deferredEntityNormal = null)
+            XYZ? deferredEntityNormal = null,
+            GeometryRenderRole role = GeometryRenderRole.Standard)
         {
             if (points.Count < 2)
                 return false;
@@ -95,6 +96,7 @@ namespace CadViewer3D.Load
             if (context?.CaptureBlockStyleInheritance == true && LinetypeApplier.ShouldDeferBlockLinetypePattern(entity))
             {
                 var deferred = BeginMesh(scene, layer, entity, GeometryPrimitive.LineStrip, color, lineWidth);
+                deferred.RenderState.Role = role;
                 foreach (var point in points)
                     scene.Vertices.Add(new ViewerVertex(point));
                 if (close)
@@ -111,7 +113,7 @@ namespace CadViewer3D.Load
             var pattern = LinetypeApplier.BuildSimpleLinetypePattern(scene, entity);
             if (pattern != null)
             {
-                if (AddDashedLineStrip(scene, layer, points, entity, pattern, close, color, lineWidth))
+                if (AddDashedLineStrip(scene, layer, points, entity, pattern, close, color, lineWidth, role))
                     return true;
 
                 // Gap-only / omitted-symbol patterns must not collapse to a continuous stroke.
@@ -121,6 +123,7 @@ namespace CadViewer3D.Load
             }
 
             var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.LineStrip, color, lineWidth);
+            mesh.RenderState.Role = role;
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             if (close)
@@ -154,7 +157,8 @@ namespace CadViewer3D.Load
             double[] pattern,
             bool close,
             uint? color,
-            float? lineWidth = null)
+            float? lineWidth = null,
+            GeometryRenderRole role = GeometryRenderRole.Standard)
         {
             var path = points.ToList();
             if (close && path.Count > 2)
@@ -173,6 +177,7 @@ namespace CadViewer3D.Load
             if (dashes.Count > 0)
             {
                 var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Lines, color, lineWidth);
+                mesh.RenderState.Role = role;
                 foreach (var (start, end) in dashes)
                 {
                     scene.Vertices.Add(new ViewerVertex(start));

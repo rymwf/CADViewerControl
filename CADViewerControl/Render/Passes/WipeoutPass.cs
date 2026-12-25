@@ -63,6 +63,7 @@ namespace CadViewer3D.Render.Passes
                 };
                 var annotationDescriptor = plan.AnnotationDescriptor;
                 var wideFillDescriptor = plan.WidePolylineFillDescriptor;
+                var edgeDescriptor = plan.IsSketchy ? plan.CreateSketchyEdgeDescriptor() : descriptor;
 
                 var hasTransparentMaterials = scene.Data.HasTransparentMaterials;
                 for (var start = 0; start < orderedBatches.Count;)
@@ -91,6 +92,7 @@ namespace CadViewer3D.Render.Passes
                         maskDescriptor,
                         annotationDescriptor,
                         wideFillDescriptor,
+                        edgeDescriptor,
                         leadKind,
                         blendWasEnabled,
                         previousBlendSourceRgb,
@@ -100,8 +102,9 @@ namespace CadViewer3D.Render.Passes
 
                     if (leadKind is OrderedRunKind.MeshEdges or OrderedRunKind.WidePolylineOutline)
                     {
-                        var width = descriptor.ShowLineweightAndLinetype ? 1f : descriptor.SketchyEnabled ? 2f : 1f;
-                        LineRasterState.SetWidth(width);
+                        // Sketchy passes are expanded to quads by GraphicsPipelineSketchyLine;
+                        // native lines keep a hairline width in every visual style.
+                        LineRasterState.SetWidth(1f);
                         try
                         {
                             if (descriptor.FaceOpacity >= 0.999f)
@@ -242,6 +245,7 @@ namespace CadViewer3D.Render.Passes
             VisualStyleDescriptor maskDescriptor,
             VisualStyleDescriptor annotationDescriptor,
             VisualStyleDescriptor wideFillDescriptor,
+            VisualStyleDescriptor edgeDescriptor,
             OrderedRunKind kind,
             bool blendWasEnabled,
             int previousBlendSourceRgb,
@@ -259,6 +263,29 @@ namespace CadViewer3D.Render.Passes
                         BlendingFactorDest.OneMinusSrcAlpha,
                         BlendingFactorSrc.One,
                         BlendingFactorDest.OneMinusSrcAlpha);
+                    break;
+
+                case OrderedRunKind.MeshEdges:
+                case OrderedRunKind.WidePolylineOutline:
+                    renderer.Pipelines.ApplyDescriptor(edgeDescriptor);
+                    if (scene.Data.HasTransparentInstances)
+                    {
+                        GL.BlendFuncSeparate(
+                            BlendingFactorSrc.SrcAlpha,
+                            BlendingFactorDest.OneMinusSrcAlpha,
+                            BlendingFactorSrc.One,
+                            BlendingFactorDest.OneMinusSrcAlpha);
+                        GL.Enable(EnableCap.Blend);
+                    }
+                    else
+                    {
+                        RestoreBlend(
+                            blendWasEnabled,
+                            previousBlendSourceRgb,
+                            previousBlendDestinationRgb,
+                            previousBlendSourceAlpha,
+                            previousBlendDestinationAlpha);
+                    }
                     break;
 
                 case OrderedRunKind.MaterialBlend:

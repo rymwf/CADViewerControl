@@ -82,6 +82,8 @@ namespace CadViewer3D.Scene
         SurfaceMeshFacetEdge = 15,
         /// <summary>View-dependent silhouette edges of a surface mesh.</summary>
         SurfaceMeshSilhouetteEdge = 16,
+        /// <summary>Analytic DXF curve strokes (circle/arc/ellipse/spline) that stay smooth under Sketchy.</summary>
+        CurveStroke = 17,
     }
 
     /// <summary>

@@ -84,7 +84,28 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 
 样例截图还显示：Conceptual/Hidden/Shaded with Edges 的轮廓使用对象绿色（约 `(111,127,63)`），Grayscale/X-Ray/Sketchy 的轮廓为白色（约 `(255,255,255)`），Sketchy 轮廓线宽明显大于其他样式；X-Ray 的填充带透明度混合。AutoCAD 运行时 `VSEDGES` 对应 `EdgeStyleModel`（`0/1/2`），`VSEDGECOLOR` 对 Grayscale/X-Ray/Sketchy 为 `7`、其余为 `BYENTITY`（Conceptual 运行时也报告 `7`，但样例截图轮廓仍为对象绿色，因此按截图保留实体色）；X-Ray 的 `VSFACEOPACITY` 为 `50`，且面填充还叠加默认光照，因此需同时校准透明度与光照才能复现 `1A66` 与 `504` 的暗棕色像素。
 
-当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；Sketchy 轮廓沿用模型边的 Sketchy 线宽分支；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（样例 `FaceOpacityLevel=0.5`）与背景混合，而不是注释填充的不透明绘制。
+当前实现通过语义角色处理这些差异：模型边和宽多段线轮廓角色在 Grayscale/X-Ray/Sketchy 使用白色 `EdgeColorOverride`，在 Conceptual/Hidden/Shaded with Edges/Wireframe/2D Wireframe 保持实体色，并绕过面光照（边颜色不随概念光照变亮）；X-Ray 宽多段线填充使用当前样式的 `FaceOpacity`（样例 `FaceOpacityLevel=0.5`）与背景混合，而不是注释填充的不透明绘制。
+
+### Sketchy 草图描边（AutoCAD 2026 对照）
+
+AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对照后，几何按以下语义划分：
+
+| 几何类别 | Sketchy 表现 | 依据与实现 |
+| --- | --- | --- |
+| 直线与直线段（`LINE`、多段线直线段、`HATCH` 图案线、`LINETYPE` 生成的虚线段/线圈、标注直线/箭头、模型面边、宽多段线轮廓） | 手绘描边：普通直线为单条细笔迹，带屏幕空间低频抖动与端点外伸；模型边与宽多段线轮廓为 3 条相互偏移的笔迹并带更明显外伸 | 截图逐段核对；`GraphicsPipelineSketchyLine` 在屏幕空间把每个线段扩展为带抖动的条带三角形 |
+| 解析曲线（`CIRCLE`、`ARC`、`ELLIPSE`、`SPLINE`） | 保持平滑单线，无抖动/外伸 | 截图对照圆、椭圆、弧、样条与线框一致；加载时标记 `GeometryRenderRole.CurveStroke`，不进入 Sketchy 管线 |
+| 文字、`MTEXT`、`ACAD_TABLE`、标注文字 | 稳定，不抖动 | 截图对照；注释与表格线使用 `AnnotationLine` 等角色排除在 Sketchy 之外 |
+| 填充、遮罩、PDF underlay、栅格图像 | 不参与草图描边 | 沿用各自语义角色（`Fill2D`、`Wipeout`、`PdfUnderlay*`、`RasterImage` 等） |
+
+实现要点：
+
+- 旧实现的顶点着色器逐顶点世界空间随机抖动会影响所有图元（曲线、表格等都会波动），已移除；Continuous/Texture/WideLine 顶点着色器不再读取 `uSketchyAmount`。
+- `GraphicsPipelineSketchyLine`（vertex + geometry + fragment）只对 `Lines` 批次生效：在屏幕空间按 `uSketchyAmount` 生成笔迹宽度、垂直偏移、低频正弦抖动场与端点外伸；抖动相位是屏幕位置的连续函数，因此细分圆弧/多段线的相邻短段能连贯成一条手绘线。
+- 普通直线（主样式 `SketchyAmount=1.25`）生成 1 条笔迹；边角色（模型边、宽多段线轮廓、轮廓边）在 `StyleRenderPlan.CreateSketchyEdgeDescriptor()` 下使用 `2.2×` 强度（`2.75`）生成 3 条笔迹；silhouette 轮廓边保持单条干净细线。
+- 只有长度大于 8px 的线段才有端点外伸，避免细分短段与虚线在每段末尾产生毛刺。
+- 所有样式下 `LineRasterState` 硬件线宽保持 1px（旧 Sketchy 的 2px 硬件线宽分支已移除），笔迹宽度与多笔由几何着色器以条带三角形实现。
+
+限制：当前手绘抖动是确定性的屏幕空间正弦场，不是 AutoCAD Sketchy 边缘修饰器的逐笔复现，因此笔迹波形与端点外伸长度与 AutoCAD 不会逐像素相同；样式语义（哪些几何受草图化、单笔/多笔、边颜色与曲线稳定性）已与截图核对。
 
 曲面网格边在加载时由 `MeshEdgeBuilder` 按源拓扑分类（不使用三角化对角线）：`SurfaceMeshIsoline` 为全部源拓扑边，`SurfaceMeshFacetEdge` 为相邻面片二面角达到 `40°` crease angle 的折边，`SurfaceMeshSilhouetteEdge` 保存轮廓候选拓扑的固定容量索引范围。`SurfaceMeshFacetEdge` 在加载时按示例样式 `40°` 阈值计算；`Scene.UpdateSurfaceSilhouetteGeometry` 在相机方向或透视视点变化时刷新轮廓边索引范围：开放边界边始终保留，内部边按相邻两面法线相对视线的正负翻转判定；视口不变时缓存命中，不重复执行 CPU 轮廓遍历或上传索引缓冲。`StyleRenderPlan` 根据样式的 `EdgeStyleModel` 过滤三类边角色；`FacePass` 对写入深度的面应用 polygon offset，使贴面模型边在 `Hidden` 深度预填和带边着色样式下不因深度精度丢失。
 

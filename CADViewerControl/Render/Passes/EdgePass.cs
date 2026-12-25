@@ -15,12 +15,9 @@ namespace CadViewer3D.Render.Passes
             if (!plan.DrawModelEdges)
                 return;
 
-            // Shown DXF weights are expanded to quads. Hardware width remains for styles
-            // that still rasterize lines, including the sketchy exaggeration.
-            var width = descriptor.ShowLineweightAndLinetype
-                ? 1f
-                : descriptor.SketchyEnabled ? 2f : 1f;
-            LineRasterState.SetWidth(width);
+            // Shown DXF weights and Sketchy pencil passes are expanded to quads by their
+            // pipelines; hardware width stays a hairline.
+            LineRasterState.SetWidth(1f);
 
             // Keep edges slightly in front of shaded faces when both are drawn.
             // Wide edges are triangles, so they need fill offset rather than line offset.

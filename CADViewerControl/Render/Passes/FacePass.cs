@@ -37,8 +37,9 @@ namespace CadViewer3D.Render.Passes
                 // Wireframe / Hidden: non-planar CAD curves as native lines. Planar ordered
                 // geometry is submitted only by WipeoutPass so draw order stays intact.
                 // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
-                var nativeLineWidth = plan.IsSketchy ? 2f : 1f;
-                LineRasterState.SetWidth(nativeLineWidth);
+                // Sketchy strokes are expanded by GraphicsPipelineSketchyLine, so native
+                // lines (curves, annotations) keep the 1 px hairline in every style.
+                LineRasterState.SetWidth(1f);
                 LineRasterState.DrawWithLequalDepth(() =>
                     LineRasterState.DrawOpaque(() =>
                         scene.Draw(renderer, frustum, plan.NativeLinesFilter)));

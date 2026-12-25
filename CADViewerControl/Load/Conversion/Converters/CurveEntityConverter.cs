@@ -80,7 +80,8 @@ namespace CadViewer3D.Load
                 arc,
                 arc.Normal,
                 context,
-                close: false);
+                close: false,
+                role: GeometryRenderRole.CurveStroke);
         }
 
         private static bool Convert(SceneGraph scene, Circle circle, LoadContext context)
@@ -101,7 +102,8 @@ namespace CadViewer3D.Load
                 circle,
                 circle.Normal,
                 context,
-                close: true);
+                close: true,
+                role: GeometryRenderRole.CurveStroke);
         }
 
         private static bool Convert(SceneGraph scene, Ellipse ellipse, LoadContext context)
@@ -114,7 +116,8 @@ namespace CadViewer3D.Load
                 ellipse,
                 ellipse.Normal,
                 context,
-                close: ellipse.IsFullEllipse);
+                close: ellipse.IsFullEllipse,
+                role: GeometryRenderRole.CurveStroke);
         }
 
         private static bool Convert(SceneGraph scene, Spline spline, LoadContext context)
@@ -127,7 +130,8 @@ namespace CadViewer3D.Load
                 spline,
                 XYZ.AxisZ,
                 context,
-                close: spline.IsClosed || spline.IsPeriodic);
+                close: spline.IsClosed || spline.IsPeriodic,
+                role: GeometryRenderRole.CurveStroke);
         }
         private static bool Convert(
             SceneGraph scene,

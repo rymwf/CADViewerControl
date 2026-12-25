@@ -222,13 +222,17 @@ namespace CadViewer3D.Render
                     : batch.Key.RenderKey.TextureIndex;
                 var textureHandle = resources.GetTextureHandle(textureIndex);
                 var glPrimitive = OpenTkAdapter.ToOpenTk(batch.Key.PrimitiveType);
+                var sketchyLine = ShouldUseSketchyLine(pipelines.ActiveDescriptor, batch.Key);
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
                     glPrimitive,
                     textureHandle != 0,
-                    widenLines,
-                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+                    widenLines && !sketchyLine,
+                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad,
+                    sketchyLine);
                 var roleStyle = RoleStyleFor(pipelines.ActiveDescriptor, batch.Key);
+                var sketchySmooth = sketchyLine &&
+                                    batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshSilhouetteEdge;
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
@@ -241,6 +245,7 @@ namespace CadViewer3D.Render
                     pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
+                pipeline.ApplySketchyStyle(sketchySmooth);
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
                 pipeline.ApplyMaterial(
@@ -304,13 +309,17 @@ namespace CadViewer3D.Render
                     : batch.Key.RenderKey.TextureIndex;
                 var textureHandle = resources.GetTextureHandle(textureIndex);
                 var glPrimitive = OpenTkAdapter.ToOpenTk(batch.Key.PrimitiveType);
+                var sketchyLine = ShouldUseSketchyLine(pipelines.ActiveDescriptor, batch.Key);
                 var pipeline = pipelines.GetPipeline(
                     batch.Key.RenderKey.LineType,
                     glPrimitive,
                     textureHandle != 0,
-                    widenLines,
-                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad);
+                    widenLines && !sketchyLine,
+                    batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad,
+                    sketchyLine);
                 var roleStyle = RoleStyleFor(pipelines.ActiveDescriptor, batch.Key);
+                var sketchySmooth = sketchyLine &&
+                                    batch.Key.RenderKey.Role == GeometryRenderRole.SurfaceMeshSilhouetteEdge;
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
@@ -323,6 +332,7 @@ namespace CadViewer3D.Render
                     pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
+                pipeline.ApplySketchyStyle(sketchySmooth);
                 if (batch.Key.RenderKey.PointMarkerStyle == PointMarkerStyle.AutoCad)
                     pipeline.ApplyPointStyle(scene.PointDisplayMode, scene.PointDisplaySize);
                 pipeline.ApplyMaterial(
@@ -365,6 +375,15 @@ namespace CadViewer3D.Render
             descriptor?.ShowLineweightAndLinetype == true &&
             displayLineWeight &&
             orderedCommandCount <= WideLineCommandBudget;
+
+        private static bool ShouldUseSketchyLine(VisualStyleDescriptor? descriptor, DrawBatchKey key) =>
+            descriptor is { SketchyEnabled: true } &&
+            key.PrimitiveType == GeometryPrimitive.Lines &&
+            key.RenderKey.Role is not (GeometryRenderRole.CurveStroke or
+                GeometryRenderRole.AnnotationLine or GeometryRenderRole.AnnotationFill or
+                GeometryRenderRole.Fill2D or GeometryRenderRole.Wipeout or
+                GeometryRenderRole.PdfUnderlay or GeometryRenderRole.PdfUnderlayPlaceholder or
+                GeometryRenderRole.WidePolylineFill or GeometryRenderRole.RasterImage);
 
         private static (bool IsEdgeRole, uint? ColorOverride) RoleStyleFor(
             VisualStyleDescriptor? descriptor,

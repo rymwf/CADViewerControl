@@ -196,6 +196,38 @@ public sealed class MeshTopologyTests
     }
 
     [Fact]
+    public void SampleCurvesAndTableGeometryStayOutsideSketchyEdgeModifiers()
+    {
+        TestAssets.SkipUnlessSampleAvailable();
+        var outcome = DXFLoader.Load(TestAssets.SampleDxfPath!);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        var geometries = scene.Layers.SelectMany(layer => layer.Drawables).ToArray();
+
+        foreach (var handle in new[] { "229", "22A", "23A", "28E" })
+        {
+            Assert.Contains(geometries, geometry =>
+                geometry.RenderState.Role == GeometryRenderRole.CurveStroke &&
+                geometry.EntityRanges.Any(range => range.Entity.Handle == handle));
+        }
+
+        var tableLines = geometries
+            .Where(geometry => geometry.EntityRanges.Any(range => range.Entity.Handle == "1787") &&
+                               geometry.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop)
+            .ToArray();
+        Assert.NotEmpty(tableLines);
+        Assert.All(tableLines, geometry => Assert.Equal(GeometryRenderRole.AnnotationLine, geometry.RenderState.Role));
+
+        var hatchPatternLines = Assert.Single(geometries, geometry =>
+            geometry.EntityRanges.Any(range => range.Entity.Handle == "240") &&
+            geometry.primitiveType == GeometryPrimitive.Lines);
+        Assert.Equal(GeometryRenderRole.Standard, hatchPatternLines.RenderState.Role);
+        var faceEdges = Assert.Single(geometries, geometry =>
+            geometry.EntityRanges.Any(range => range.Entity.Handle == "23B") &&
+            geometry.primitiveType == GeometryPrimitive.Lines);
+        Assert.Equal(GeometryRenderRole.SurfaceMeshEdge, faceEdges.RenderState.Role);
+    }
+
+    [Fact]
     public void SampleSmoothMeshesUseAutoCadFacetEdgeAndSilhouetteSemantics()
     {
         TestAssets.SkipUnlessSampleAvailable();

@@ -557,6 +557,13 @@ namespace CadViewer3D.Load
                 renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
                     ? StyleResolver.MapLineType(insert.LineType)
                     : piece.RenderState.AssignedLineType;
+                if (insert is TableEntity &&
+                    primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop)
+                {
+                    // ACAD_TABLE cached block linework is annotation geometry: Sketchy and other
+                    // visual style edge effects keep table borders/grid stable in AutoCAD.
+                    renderState.Role = GeometryRenderRole.AnnotationLine;
+                }
                 var geometry = new ViewerMesh()
                 {
                     vertexOffset = scene.Vertices.Count,

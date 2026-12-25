@@ -242,7 +242,7 @@ flowchart TD
 #### 帧内步骤（`FrameRenderer.Render`）
 
 1. **清屏与视口**：清空颜色/深度缓冲，按相机宽高设置 `Viewport`，绑定相机 UBO（binding 0）。
-2. **应用视觉样式**：控件所属 `RendererContext.Pipelines.ApplyDescriptor`，后续 shader uniform（光照、透明度、草图抖动等）据此写入。
+2. **应用视觉样式**：控件所属 `RendererContext.Pipelines.ApplyDescriptor`，后续 shader uniform 与几何着色器参数（光照、透明度、Sketchy 描边强度等）据此写入。
 3. **Hidden 深度预填**：`EdgeMode == HiddenLines` 时先用 `FacePass(depthOnly: true)` 只写深度，遮挡背面边。
 4. **FacePass**：按 `FaceMode` / 透明度绘制实体面与原生线实体（LINE、ARC 等）。
 5. **EdgePass**：按 `EdgeMode` 绘制由三角网格提取的边界边（`MeshEdges`）；与实体面共存时用 `PolygonOffset` 避免 z-fighting。
@@ -273,7 +273,7 @@ DXF 加载与每帧绘制分离：
 1. 空间索引按视锥收集可见 `ChunkDrawBatch`。
 2. `SceneDrawFilter` 过滤批次种类：
    - `SolidFacesOnly` / `FacesAndNativeLines` / `NativeLinesOnly` / `MeshEdgesOnly`
-3. 由当前 RendererContext 的 Pipeline 缓存按批次选择 `Continuous` 或 `Texture` Pipeline，切换时绑定 VAO/VBO。
+3. 由当前 RendererContext 的 Pipeline 缓存按批次选择 `Continuous`、`Texture`、`WideLine` 或 `SketchyLine` Pipeline，切换时绑定 VAO/VBO。
 4. `MultiDrawArraysIndirect` / `MultiDrawElementsIndirect` 一次提交同 key 的多条间接绘制命令。
 
 #### 视觉样式如何映射到 Pass
@@ -291,7 +291,7 @@ DXF 加载与每帧绘制分离：
 | Conceptual | Solid + Gooch（样例截图校准 tone） | MeshEdges（FacetEdges 40° + silhouette） | 概念光照，仅折边/轮廓 |
 | Grayscale | Solid + Phong 漫反射近似 + 灰度（无高光） | MeshEdges（FacetEdges 40° + silhouette） | 白色轮廓 |
 | XRay | Solid + Phong 漫反射近似 + `FaceOpacity=0.5` | MeshEdges（Isolines） | FacePass 关闭 depth write，双面照明，白色网格边 |
-| Sketchy | None（不填充模型面） | MeshEdges（FacetEdges 40° + silhouette） | Sketchy 加大边抖动，白色轮廓 |
+| Sketchy | None（不填充模型面） | MeshEdges（FacetEdges 40° + silhouette） | 屏幕空间几何着色器描边：普通直线单笔抖动+端点外伸，模型边与宽多段线轮廓 3 笔白色描边，`CurveStroke` 解析曲线与文字/表格保持单线稳定 |
 
 默认照明按样例 VPORT（默认照明开启、`TwoDistantLights`）与 AutoCAD 2026 截图校准为两条跟随相机的远距光；非材质样式在相机 UBO 中提供相机基与相机空间光照权重/高光参数，`Realistic` 通过 `SceneLighting` 使用同一对默认光与强度，缺少显式材质时使用样式默认高光回退。
 
