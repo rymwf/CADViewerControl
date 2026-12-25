@@ -105,10 +105,15 @@ namespace CadViewer3D.Load
             if (!TryEstimateLinetypeCycles(0, totalLength, period, pattern.Count, out var maximumCycles))
                 return false;
 
+            var pathSegments = path.Count - 1L;
             if (!TryMultiplyLinetypeCount(maximumCycles, positiveCount, out var dashElementsPerCycle) ||
-                !TryMultiplyLinetypeCount(dashElementsPerCycle, path.Count - 1L, out var maximumDashes) ||
-                !TryMultiplyLinetypeCount(maximumCycles, dotCount, out var maximumDots) ||
-                maximumDashes > long.MaxValue - maximumDots ||
+                dashElementsPerCycle > long.MaxValue - pathSegments ||
+                !TryMultiplyLinetypeCount(maximumCycles, dotCount, out var maximumDots))
+                return false;
+
+            // Splitting M polyline segments by D disjoint dashes produces at most D + M segments.
+            var maximumDashes = dashElementsPerCycle + pathSegments;
+            if (maximumDashes > long.MaxValue - maximumDots ||
                 maximumDashes + maximumDots > maxPrimitives ||
                 maximumDashes > Array.MaxLength / 2L ||
                 maximumDots > Array.MaxLength - (long)dots.Count ||
@@ -117,10 +122,11 @@ namespace CadViewer3D.Load
 
             try
             {
-                dashes.EnsureCapacity(dashes.Count + (int)maximumDashes);
-                dots.EnsureCapacity(dots.Count + (int)maximumDots);
+                dashes.EnsureCapacity(dashes.Count + (int)Math.Min(maximumDashes, 65_536L));
+                dots.EnsureCapacity(dots.Count + (int)Math.Min(maximumDots, 65_536L));
                 var cycleStart = 0.0;
                 var cycles = 0;
+                var segmentIndex = 1;
                 while (cycleStart < totalLength + Epsilon)
                 {
                     if (cycles++ >= maximumCycles)
@@ -133,15 +139,29 @@ namespace CadViewer3D.Load
                         if (length <= Epsilon)
                         {
                             if (cursor >= -Epsilon && cursor <= totalLength + Epsilon &&
-                                TrySamplePath(path, cumulative, cursor, out var point))
+                                TrySamplePathMonotonic(path, cumulative, ref segmentIndex, cursor, out var point))
+                            {
+                                if (dashes.Count + dots.Count >= maxPrimitives)
+                                    return FailLinetypePatternCollection(dashes, dots);
                                 dots.Add(point);
+                            }
                             continue;
                         }
 
                         var next = cursor + length;
                         if (dash > Epsilon)
-                            AppendPathInterval(path, cumulative, Math.Max(cursor, 0), Math.Min(next, totalLength), dashes,
+                        {
+                            AppendPathIntervalMonotonic(
+                                path,
+                                cumulative,
+                                ref segmentIndex,
+                                Math.Max(cursor, 0),
+                                Math.Min(next, totalLength),
+                                dashes,
                                 maxPrimitives - dots.Count);
+                            if (dashes.Count + dots.Count > maxPrimitives)
+                                return FailLinetypePatternCollection(dashes, dots);
+                        }
                         cursor = next;
                     }
 
@@ -334,6 +354,92 @@ namespace CadViewer3D.Load
 
             point = default;
             return false;
+        }
+
+        private static bool TrySamplePathMonotonic(
+            IReadOnlyList<Vec3> path,
+            IReadOnlyList<double> cumulative,
+            ref int segmentIndex,
+            double distance,
+            out Vec3 point)
+        {
+            if (distance <= Epsilon)
+            {
+                point = path[0];
+                return true;
+            }
+
+            var total = cumulative[^1];
+            if (distance >= total - Epsilon)
+            {
+                point = path[^1];
+                segmentIndex = path.Count - 1;
+                return true;
+            }
+
+            while (segmentIndex < path.Count - 1 && cumulative[segmentIndex] + Epsilon < distance)
+                segmentIndex++;
+
+            var segmentStart = cumulative[segmentIndex - 1];
+            var segmentLength = cumulative[segmentIndex] - segmentStart;
+            if (segmentLength <= Epsilon)
+            {
+                point = path[segmentIndex];
+                return true;
+            }
+
+            var t = (distance - segmentStart) / segmentLength;
+            point = path[segmentIndex - 1] + (path[segmentIndex] - path[segmentIndex - 1]) * (float)t;
+            return true;
+        }
+
+        private static void AppendPathIntervalMonotonic(
+            IReadOnlyList<Vec3> path,
+            IReadOnlyList<double> cumulative,
+            ref int segmentIndex,
+            double startDistance,
+            double endDistance,
+            List<(Vec3 Start, Vec3 End)> dashes,
+            int maxDashes)
+        {
+            if (endDistance - startDistance <= Epsilon || maxDashes <= 0)
+                return;
+
+            while (segmentIndex < path.Count && cumulative[segmentIndex] < startDistance - Epsilon)
+                segmentIndex++;
+
+            for (var i = Math.Max(1, segmentIndex); i < path.Count; i++)
+            {
+                var segmentStart = cumulative[i - 1];
+                var segmentEnd = cumulative[i];
+                if (segmentStart > endDistance + Epsilon)
+                    break;
+
+                var clippedStart = Math.Max(startDistance, segmentStart);
+                var clippedEnd = Math.Min(endDistance, segmentEnd);
+                var length = segmentEnd - segmentStart;
+                if (clippedEnd - clippedStart > Epsilon && length > Epsilon)
+                {
+                    var startT = (clippedStart - segmentStart) / length;
+                    var endT = (clippedEnd - segmentStart) / length;
+                    dashes.Add((
+                        path[i - 1] + (path[i] - path[i - 1]) * (float)startT,
+                        path[i - 1] + (path[i] - path[i - 1]) * (float)endT));
+                    if (dashes.Count >= maxDashes)
+                    {
+                        segmentIndex = i;
+                        return;
+                    }
+                }
+
+                if (segmentEnd <= endDistance + Epsilon)
+                    segmentIndex = i + 1;
+                else
+                {
+                    segmentIndex = i;
+                    break;
+                }
+            }
         }
 
         internal static void AppendPathInterval(

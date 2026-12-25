@@ -15,13 +15,14 @@ namespace CadViewer3D.Render.Passes
             RenderScene scene,
             ViewFrustum frustum,
             StyleRenderPlan plan,
-            uint maskColor)
+            uint maskColor,
+            List<OrderedDrawBatch>? precollectedBatches = null)
         {
             var descriptor = plan.Descriptor;
             if (!scene.Data.HasWipeouts && !scene.HasOrderedPlanarEntities)
                 return;
 
-            var orderedBatches = scene.CollectVisibleOrderedBatches(frustum);
+            var orderedBatches = precollectedBatches ?? scene.CollectVisibleOrderedBatches(frustum);
             if (orderedBatches.Count == 0)
                 return;
 
@@ -107,10 +108,25 @@ namespace CadViewer3D.Render.Passes
                         LineRasterState.SetWidth(1f);
                         try
                         {
-                            if (descriptor.FaceOpacity >= 0.999f)
-                                LineRasterState.DrawOpaque(() => SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end));
+                            if (descriptor.FaceOpacity >= 0.999f && !scene.Data.HasTransparentInstances)
+                            {
+                                var wasBlendEnabled = GL.IsEnabled(EnableCap.Blend);
+                                if (wasBlendEnabled)
+                                    GL.Disable(EnableCap.Blend);
+                                try
+                                {
+                                    SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end);
+                                }
+                                finally
+                                {
+                                    if (wasBlendEnabled)
+                                        GL.Enable(EnableCap.Blend);
+                                }
+                            }
                             else
+                            {
                                 SceneRenderer.DrawOrdered2D(renderer, scene, orderedBatches, start, end);
+                            }
                         }
                         finally
                         {
@@ -233,7 +249,8 @@ namespace CadViewer3D.Render.Passes
             var blendMaterial = hasTransparentMaterials &&
                                 descriptor.LightingModel == LightingModel.Material &&
                                 descriptor.FaceOpacity >= 0.999f &&
-                                batch.Key.RenderKey.HasMaterial;
+                                batch.Key.RenderKey.HasMaterial &&
+                                batch.Key.RenderKey.MaterialHasTransparency;
             kind = blendMaterial ? OrderedRunKind.MaterialBlend : OrderedRunKind.Geometry;
             return true;
         }

@@ -81,6 +81,7 @@ namespace CadViewer3D.Load
         internal BlockStyleInheritance CurrentBlockStyleInheritance { get; set; }
         internal Dictionary<ViewerMesh, BlockStyleInheritance> BlockStyleByGeometry { get; } = new(ReferenceEqualityComparer.Instance);
         internal Dictionary<HatchGradientTextureKey, int> HatchGradientTextureIndexes { get; } = [];
+        internal Dictionary<MaterialTextureCacheKey, int> MaterialTextureCache { get; } = [];
         internal Dictionary<string, ShxShapeFile?> LinetypeShapeFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>
         /// Continuous stroke paths deferred during block bake so INSERT-time inheritance can
@@ -189,7 +190,8 @@ namespace CadViewer3D.Load
         bool LineWidthIsByLayer,
         bool LineTypeIsByBlock,
         bool LineTypeIsByLayer,
-        bool TransparencyFollowsLayer)
+        bool TransparencyFollowsLayer,
+        bool TransparencyIsByBlock = false)
     {
         internal static BlockStyleInheritance FromEntity(
             Entity entity,
@@ -202,7 +204,143 @@ namespace CadViewer3D.Load
                 entity.LineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true,
                 entity.LineType == null ||
                 entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase),
-                FollowsLayerTransparency(entity.Transparency));
+                FollowsLayerTransparency(entity.Transparency),
+                !hasColorOverride && entity.Transparency.IsByBlock);
+
+        internal (uint Color, float LineWidth, BlockStyleInheritance NextInheritance) ResolveStyleForInsert(
+            uint bakedColor,
+            float bakedLineWidth,
+            Insert insert,
+            bool adoptsLayer,
+            bool isTopLevel)
+        {
+            var rgb = bakedColor & 0x00FFFFFFu;
+            var alpha = (byte)(bakedColor >> 24);
+            var lineWidth = bakedLineWidth;
+
+            var nextColorByBlock = ColorIsByBlock;
+            var nextColorByLayer = ColorIsByLayer;
+            if (ColorIsByBlock)
+            {
+                if (insert.Color.IsByBlock)
+                {
+                    if (isTopLevel)
+                    {
+                        // Top-level unresolved ByBlock resolves to AutoCAD ACI 7 (white).
+                        rgb = 0x00FFFFFFu;
+                        nextColorByBlock = false;
+                        nextColorByLayer = false;
+                    }
+                    else
+                    {
+                        nextColorByBlock = true;
+                        nextColorByLayer = false;
+                    }
+                }
+                else if (insert.Color.IsByLayer)
+                {
+                    rgb = StyleResolver.GetColor(ACadSharp.Color.ByLayer, insert.Layer) & 0x00FFFFFFu;
+                    nextColorByBlock = false;
+                    nextColorByLayer = StyleResolver.IsLayerZero(insert.Layer?.Name);
+                }
+                else
+                {
+                    rgb = StyleResolver.GetColor(insert.Color, insert.Layer) & 0x00FFFFFFu;
+                    nextColorByBlock = false;
+                    nextColorByLayer = false;
+                }
+            }
+            else if (adoptsLayer && ColorIsByLayer)
+            {
+                rgb = StyleResolver.GetColor(ACadSharp.Color.ByLayer, insert.Layer) & 0x00FFFFFFu;
+                nextColorByLayer = false;
+            }
+
+            var nextTransByBlock = TransparencyIsByBlock;
+            var nextTransByLayer = TransparencyFollowsLayer;
+            if (TransparencyIsByBlock)
+            {
+                if (insert.Transparency.IsByBlock)
+                {
+                    if (isTopLevel)
+                    {
+                        alpha = 255;
+                        nextTransByBlock = false;
+                        nextTransByLayer = false;
+                    }
+                    else
+                    {
+                        nextTransByBlock = true;
+                        nextTransByLayer = false;
+                    }
+                }
+                else if (insert.Transparency.IsByLayer)
+                {
+                    alpha = (byte)StyleResolver.GetEffectiveAlpha(insert.Layer, Transparency.ByLayer);
+                    nextTransByBlock = false;
+                    nextTransByLayer = StyleResolver.IsLayerZero(insert.Layer?.Name);
+                }
+                else
+                {
+                    alpha = (byte)StyleResolver.GetEffectiveAlpha(insert.Layer, insert.Transparency);
+                    nextTransByBlock = false;
+                    nextTransByLayer = false;
+                }
+            }
+            else if (adoptsLayer && TransparencyFollowsLayer)
+            {
+                alpha = (byte)StyleResolver.GetEffectiveAlpha(insert.Layer, Transparency.ByLayer);
+                nextTransByLayer = false;
+            }
+
+            var nextLwByBlock = LineWidthIsByBlock;
+            var nextLwByLayer = LineWidthIsByLayer;
+            if (LineWidthIsByBlock)
+            {
+                if (insert.LineWeight == LineWeightType.ByBlock)
+                {
+                    if (isTopLevel)
+                    {
+                        lineWidth = StyleResolver.GetLineWidth(LineWeightType.ByBlock, insert.Layer);
+                        nextLwByBlock = false;
+                        nextLwByLayer = false;
+                    }
+                    else
+                    {
+                        nextLwByBlock = true;
+                        nextLwByLayer = false;
+                    }
+                }
+                else if (insert.LineWeight == LineWeightType.ByLayer)
+                {
+                    lineWidth = StyleResolver.GetLineWidth(LineWeightType.ByLayer, insert.Layer);
+                    nextLwByBlock = false;
+                    nextLwByLayer = StyleResolver.IsLayerZero(insert.Layer?.Name);
+                }
+                else
+                {
+                    lineWidth = StyleResolver.GetLineWidth(insert.LineWeight, insert.Layer);
+                    nextLwByBlock = false;
+                    nextLwByLayer = false;
+                }
+            }
+            else if (adoptsLayer && LineWidthIsByLayer)
+            {
+                lineWidth = StyleResolver.GetLineWidth(LineWeightType.ByLayer, insert.Layer);
+                nextLwByLayer = false;
+            }
+
+            var next = new BlockStyleInheritance(
+                nextColorByBlock,
+                nextColorByLayer,
+                nextLwByBlock,
+                nextLwByLayer,
+                LineTypeIsByBlock,
+                LineTypeIsByLayer,
+                nextTransByLayer,
+                nextTransByBlock);
+            return (((uint)alpha << 24) | rgb, lineWidth, next);
+        }
 
         internal BlockStyleInheritance ResolveLayerAdoption(bool adoptsLayer) => adoptsLayer
             ? this with
@@ -223,8 +361,10 @@ namespace CadViewer3D.Load
             LineTypeIsByLayer = false
         };
 
+        // ByBlock transparency is an independent property resolved against the INSERT
+        // (TransparencyIsByBlock); only ByLayer follows the layer.
         private static bool FollowsLayerTransparency(Transparency? transparency) =>
-            !transparency.HasValue || transparency.Value.IsByLayer || transparency.Value.IsByBlock;
+            !transparency.HasValue || transparency.Value.IsByLayer;
     }
 
     internal sealed class BlockInfiniteLine

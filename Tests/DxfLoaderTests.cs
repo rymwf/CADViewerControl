@@ -225,6 +225,68 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void OcsTransformPreservesUnitLengthAndRoundTripsForTiltedAndNonUnitNormals()
+    {
+        XYZ[] normals =
+        [
+            new XYZ(0, 0.02, 0.9998),
+            new XYZ(0, 0.6, 0.8),
+            new XYZ(0, 3, 4),
+            new XYZ(0.005, -0.005, 1.0),
+            new XYZ(0, 0, -1),
+        ];
+        var sample = new XYZ(12.5, -7.25, 3.5);
+
+        foreach (var normal in normals)
+        {
+            var world = DxfGeometryTransform.OcsToWorld(sample, normal);
+            var roundTripped = DxfGeometryTransform.WorldToOcs(world, normal);
+            var sampleLen = Math.Sqrt(sample.X * sample.X + sample.Y * sample.Y + sample.Z * sample.Z);
+            var worldLen = Math.Sqrt(world.X * world.X + world.Y * world.Y + world.Z * world.Z);
+            Assert.Equal(sampleLen, worldLen, 6);
+            Assert.Equal(sample.X, roundTripped.X, 6);
+            Assert.Equal(sample.Y, roundTripped.Y, 6);
+            Assert.Equal(sample.Z, roundTripped.Z, 6);
+        }
+    }
+
+    [Fact]
+    public void TiltedLwPolylinePreservesEdgeLengthInWorldSpace()
+    {
+        var path = Save(document =>
+        {
+            var poly = new LwPolyline
+            {
+                Normal = new XYZ(0, 0.02, Math.Sqrt(1.0 - 0.02 * 0.02)),
+                IsClosed = false,
+            };
+            poly.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)));
+            poly.Vertices.Add(new LwPolyline.Vertex(new XY(10, 0)));
+            document.Entities.Add(poly);
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var entity = Assert.Single(scene.Entities, item => item.EntityType == "LwPolyline");
+            var points = EntityPoints(scene, entity.Handle!).ToList();
+            Assert.True(points.Count >= 2);
+            var dx = points[^1].X - points[0].X;
+            var dy = points[^1].Y - points[0].Y;
+            var dz = points[^1].Z - points[0].Z;
+            var length = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+            Assert.Equal(10f, length, 3);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void ShapeMissingFileReportsMissingExternalResource()
     {
         const string styleName = "MissingShapeShx";
@@ -11944,6 +12006,949 @@ public sealed class DxfLoaderTests
             }
         }
         return segments;
+    }
+
+    [Fact]
+    public void LwPolylineConstantWidthAndPolyline2DDefaultWidthsEmitWideFill()
+    {
+        var lw = new LwPolyline { ConstantWidth = 2.0 };
+        lw.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)));
+        lw.Vertices.Add(new LwPolyline.Vertex(new XY(10, 0)));
+
+        var poly2d = new Polyline2D { StartWidth = 2.0, EndWidth = 4.0 };
+        poly2d.Vertices.Add(new Vertex2D(new XYZ(0, 10, 0)));
+        poly2d.Vertices.Add(new Vertex2D(new XYZ(10, 10, 0)));
+
+        var path = Save(document =>
+        {
+            document.Entities.Add(lw);
+            document.Entities.Add(poly2d);
+        });
+        // ACadSharp's DxfWriter omits Polyline2D default StartWidth/EndWidth (groups 40/41),
+        // while DxfReader parses them via DxfClassMap. Inject them to match AutoCAD DXF output.
+        var dxfText = File.ReadAllText(path);
+        var marker = "100\nAcDb2dPolyline\n";
+        var eol = dxfText.Contains("\r\n") ? "\r\n" : "\n";
+        marker = marker.Replace("\n", eol);
+        Assert.Contains(marker, dxfText);
+        dxfText = dxfText.Replace(marker, marker + $" 40{eol}2.0{eol} 41{eol}4.0{eol}");
+        File.WriteAllText(path, dxfText);
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            double WideFillArea(string handle)
+            {
+                var area = 0.0;
+                foreach (var mesh in scene.Layers.SelectMany(l => l.Drawables)
+                             .Where(m => m.primitiveType == GeometryPrimitive.Triangles &&
+                                         m.RenderState.Role == GeometryRenderRole.WidePolylineFill))
+                {
+                    foreach (var range in mesh.EntityRanges.Where(r => r.Entity.Handle == handle))
+                    {
+                        var first = mesh.vertexOffset + (int)range.FirstVertex;
+                        for (var i = first; i + 2 < first + (int)range.VertexCount; i += 3)
+                        {
+                            var a = scene.Vertices[i].Position;
+                            var b = scene.Vertices[i + 1].Position;
+                            var c = scene.Vertices[i + 2].Position;
+                            area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+                        }
+                    }
+                }
+                return area;
+            }
+
+            Assert.InRange(Math.Abs(WideFillArea(Handle(lw.Handle)) - 20.0), 0, 0.1);
+            Assert.InRange(Math.Abs(WideFillArea(Handle(poly2d.Handle)) - 30.0), 0, 0.1);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ProjectUvMapsXyXzAndYzPlanesOntoTwoLargestAxes()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("cadviewer-uv-");
+        var texturePath = Path.Combine(tempDir.FullName, "white.png");
+        File.WriteAllBytes(texturePath, Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        try
+        {
+            using var scene = new SceneGraph();
+            var layer = new SceneLayer("0");
+            scene.Layers.Add(layer);
+            var issues = new List<DxfLoadIssue>();
+            using var fonts = new FontCatalog(tempDir.FullName, FontOptions.Default, issues);
+            var context = new LoadContext(
+                tempDir.FullName,
+                issues,
+                new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
+                fonts);
+            var material = new Material("UvTestMat")
+            {
+                DiffuseMapFileName = texturePath,
+                ChannelFlags = MaterialChannelFlags.UseDiffuse,
+                DiffuseColorMethod = ColorMethod.Override,
+                DiffuseColor = new Color(255, 255, 255),
+                DiffuseColorFactor = 1
+            };
+
+            void AssertPlaneUv(string name, Vec3[] triangles)
+            {
+                var before = layer.Drawables.Count;
+                var entity = new Face3D { Material = material };
+                Assert.True(GeometryWriter.AddTriangles(scene, layer, triangles, entity, generateMeshEdges: false, context: context));
+                Assert.Equal(before + 1, layer.Drawables.Count);
+                var mesh = layer.Drawables[^1];
+                Assert.True(mesh.RenderState.MaterialTextureIndex >= 0);
+                var uvs = new List<Vec2>();
+                for (var i = mesh.vertexOffset; i < mesh.vertexOffset + (int)mesh.vertexCount; i++)
+                    uvs.Add(scene.Vertices[i].TexCoord);
+                Assert.True(uvs.Max(uv => uv.X) - uvs.Min(uv => uv.X) > 0.5f, $"UV X span too small for {name}");
+                Assert.True(uvs.Max(uv => uv.Y) - uvs.Min(uv => uv.Y) > 0.5f, $"UV Y span too small for {name}");
+            }
+
+            AssertPlaneUv("XY", [new(0, 0, 0), new(10, 0, 0), new(10, 10, 0), new(0, 0, 0), new(10, 10, 0), new(0, 10, 0)]);
+            AssertPlaneUv("XZ", [new(0, 0, 0), new(10, 0, 0), new(10, 0, 10), new(0, 0, 0), new(10, 0, 10), new(0, 0, 10)]);
+            AssertPlaneUv("YZ", [new(0, 0, 0), new(0, 10, 0), new(0, 10, 10), new(0, 0, 0), new(0, 10, 10), new(0, 0, 10)]);
+            Assert.Empty(issues);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void HighVertexDashedPolylineCompletesAndCapacityOverflowFallsBackToContinuous()
+    {
+        var dashed = new DxfLineType("HIGH_VERTEX_DASH", [new DxfTestLineTypeSegment(1.0), new DxfTestLineTypeSegment(-1.0)]);
+        var polyline = new LwPolyline { LineType = dashed };
+        for (var i = 0; i < 5000; i++)
+            polyline.Vertices.Add(new LwPolyline.Vertex(new XY(i * 2.0, 0)));
+
+        var path = Save(document =>
+        {
+            document.LineTypes.Add(dashed);
+            document.Entities.Add(polyline);
+        });
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            var dashes = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => m.primitiveType == GeometryPrimitive.Lines &&
+                            m.EntityRanges.Any(r => r.Entity.Handle == Handle(polyline.Handle)))
+                .ToArray();
+            Assert.NotEmpty(dashes);
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+
+        // Direct check: capacity overflow in AddDashedLineStrip returns false instead of dropping silently.
+        using var overflowScene = new SceneGraph();
+        var layer = new SceneLayer("0");
+        overflowScene.Layers.Add(layer);
+        var ok = GeometryWriter.AddDashedLineStrip(
+            overflowScene,
+            layer,
+            [new Vec3(0, 0, 0), new Vec3(10_000_000_000f, 0, 0)],
+            new Line(XYZ.Zero, new XYZ(10_000_000_000, 0, 0)),
+            [1.0, -1.0],
+            close: false,
+            color: null);
+        Assert.False(ok);
+        Assert.Empty(overflowScene.Vertices);
+    }
+
+    [Fact]
+    public void ComplexLinetypeSkipsPastEndGlyphsAndHonorsShapeRotationIsAbsolute()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("cadviewer-cxf-abs-");
+        try
+        {
+            // Short line with text complex linetype: no glyph vertices beyond end of line.
+            var textStyle = new TextStyle("SHORT_TEXT_STYLE") { Filename = "simplex.shx" };
+            var textLineType = new DxfLineType("SHORT_TEXT_LT", Array.Empty<DxfTestLineTypeSegment>());
+            textLineType.AddSegment(new LineType.Segment { Length = 2 });
+            textLineType.AddSegment(new LineType.Segment
+            {
+                Flags = LineTypeShapeFlags.Text,
+                Length = -1,
+                Offset = new XY(0, 0.5),
+                Scale = 1,
+                Style = textStyle,
+                Text = "A"
+            });
+            textLineType.AddSegment(new LineType.Segment { Length = 7 });
+            var shortLine = new Line(XYZ.Zero, new XYZ(2.5, 0, 0)) { LineType = textLineType };
+
+            // Vertical line with custom asymmetric horizontal SHX shape (0x10 = east vector).
+            WriteMinimalShxShapeFile(Path.Combine(tempDir.FullName, "asym.shx"), 130, 0x10);
+            var shapeStyle = new TextStyle("ASYM_SHAPE_STYLE") { Filename = "asym.shx" };
+
+            var absShapeLt = new DxfLineType("ABS_SHAPE_LT", Array.Empty<DxfTestLineTypeSegment>());
+            absShapeLt.AddSegment(new LineType.Segment { Length = 4 });
+            absShapeLt.AddSegment(new LineType.Segment
+            {
+                Flags = LineTypeShapeFlags.Shape | LineTypeShapeFlags.RotationIsAbsolute,
+                Length = -2,
+                ShapeNumber = 130,
+                Scale = 2,
+                Rotation = 0,
+                Style = shapeStyle
+            });
+            absShapeLt.AddSegment(new LineType.Segment { Length = 4 });
+
+            var relShapeLt = new DxfLineType("REL_SHAPE_LT", Array.Empty<DxfTestLineTypeSegment>());
+            relShapeLt.AddSegment(new LineType.Segment { Length = 4 });
+            relShapeLt.AddSegment(new LineType.Segment
+            {
+                Flags = LineTypeShapeFlags.Shape,
+                Length = -2,
+                ShapeNumber = 130,
+                Scale = 2,
+                Rotation = 0,
+                Style = shapeStyle
+            });
+            relShapeLt.AddSegment(new LineType.Segment { Length = 4 });
+
+            var absLine = new Line(new XYZ(0, 0, 0), new XYZ(0, 20, 0)) { LineType = absShapeLt };
+            var relLine = new Line(new XYZ(10, 0, 0), new XYZ(10, 20, 0)) { LineType = relShapeLt };
+
+            var generated = Save(document =>
+            {
+                document.TextStyles.Add(textStyle);
+                document.TextStyles.Add(shapeStyle);
+                document.LineTypes.Add(textLineType);
+                document.LineTypes.Add(absShapeLt);
+                document.LineTypes.Add(relShapeLt);
+                document.Entities.Add(shortLine);
+                document.Entities.Add(absLine);
+                document.Entities.Add(relLine);
+            });
+            var path = Path.Combine(tempDir.FullName, Path.GetFileName(generated));
+            File.Move(generated, path);
+
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+
+            Vec3[] RangePoints(string handle)
+            {
+                var list = new List<Vec3>();
+                foreach (var mesh in scene.Layers.SelectMany(l => l.Drawables)
+                             .Where(m => m.primitiveType == GeometryPrimitive.Lines))
+                {
+                    foreach (var range in mesh.EntityRanges.Where(r => r.Entity.Handle == handle))
+                    {
+                        var first = mesh.vertexOffset + (int)range.FirstVertex;
+                        for (var i = first; i < first + (int)range.VertexCount; i++)
+                            list.Add(scene.Vertices[i].Position);
+                    }
+                }
+                return [.. list];
+            }
+
+            // Text station is at 2 + 1 = 3.0 > line length 2.5, so only the [0, 2] dash may be emitted.
+            var shortPoints = RangePoints(Handle(shortLine.Handle));
+            Assert.NotEmpty(shortPoints);
+            Assert.All(shortPoints, p => Assert.True(p.X <= 2.01f && Math.Abs(p.Y) < 1e-3f, $"Unexpected past-the-end glyph vertex ({p.X}, {p.Y})"));
+
+            var absShapeSegs = RangePoints(Handle(absLine.Handle))
+                .Chunk(2)
+                .Where(pair => pair.Length == 2 && Math.Abs(pair[0].X - pair[1].X) > 1e-3f)
+                .ToArray();
+            Assert.NotEmpty(absShapeSegs);
+            Assert.All(absShapeSegs, pair =>
+                Assert.True(Math.Abs(pair[1].X - pair[0].X) > Math.Abs(pair[1].Y - pair[0].Y)));
+
+            var relShapeSegs = RangePoints(Handle(relLine.Handle))
+                .Chunk(2)
+                .Where(pair => pair.Length == 2 && Math.Abs(pair[0].Y - pair[1].Y) > 1e-3f && Math.Abs(pair[0].Y - pair[1].Y) < 3.0f)
+                .ToArray();
+            Assert.NotEmpty(relShapeSegs);
+            Assert.All(relShapeSegs, pair =>
+                Assert.True(Math.Abs(pair[1].Y - pair[0].Y) > Math.Abs(pair[1].X - pair[0].X)));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void NestedByBlockColorLineWeightAndTopLevelByBlockResolveCorrectly()
+    {
+        var path = Save(document =>
+        {
+            var inner = new DxfTestBlock("ByBlockStyleInner");
+            inner.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0))
+            {
+                Color = ACadSharp.Color.ByBlock,
+                LineWeight = Lineweight.ByBlock
+            });
+            document.BlockRecords.Add(inner);
+
+            var middle = new DxfTestBlock("ByBlockStyleMiddle");
+            middle.Entities.Add(new DxfTestInsert(inner, XYZ.Zero)
+            {
+                Color = new ACadSharp.Color(0, 200, 0),
+                LineWeight = Lineweight.W50
+            });
+            document.BlockRecords.Add(middle);
+
+            // Outer red/W100 must NOT override the concrete middle green/W50.
+            var outerInsert = new DxfTestInsert(middle, XYZ.Zero)
+            {
+                Color = new ACadSharp.Color(255, 0, 0),
+                LineWeight = Lineweight.W100
+            };
+            document.Entities.Add(outerInsert);
+
+            // Top-level unresolved ByBlock INSERT resolves child color to ACI 7 white (255,255,255).
+            var topLevelInsert = new DxfTestInsert(inner, new XYZ(0, 10, 0))
+            {
+                Color = ACadSharp.Color.ByBlock
+            };
+            document.Entities.Add(topLevelInsert);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            var lineMeshes = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => m.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip)
+                .ToArray();
+
+            var lower = lineMeshes.First(m => Math.Abs(scene.Vertices[m.vertexOffset].Position.Y) < 1e-3f);
+            var lowerAttr = scene.InstanceAttributes[(int)lower.firstInstance];
+            Assert.Equal(0u, lowerAttr.Color & 0xFFu);
+            Assert.Equal(200u, (lowerAttr.Color >> 8) & 0xFFu);
+            Assert.Equal(0u, (lowerAttr.Color >> 16) & 0xFFu);
+            Assert.Equal(LineweightMapping.ToScreenPixels((int)Lineweight.W50), lowerAttr.LineWidth);
+
+            var upper = lineMeshes.First(m => Math.Abs(scene.Vertices[m.vertexOffset].Position.Y - 10f) < 1e-3f);
+            var upperAttr = scene.InstanceAttributes[(int)upper.firstInstance];
+            Assert.Equal(0x00FFFFFFu, upperAttr.Color & 0x00FFFFFFu);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void IndependentByBlockTransparencyAndXLineStyleInheritance()
+    {
+        var path = Save(document =>
+        {
+            var block = new DxfTestBlock("IndepTransBlock");
+            // Explicit red + ByBlock transparency -> keeps red, inherits INSERT alpha.
+            block.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0))
+            {
+                Color = new ACadSharp.Color(255, 0, 0),
+                Transparency = Transparency.ByBlock
+            });
+            // ByBlock color + explicit 50% transparency -> inherits INSERT green, keeps ~50% alpha.
+            block.Entities.Add(new Line(new XYZ(0, 5, 0), new XYZ(10, 5, 0))
+            {
+                Color = ACadSharp.Color.ByBlock,
+                Transparency = new Transparency(50)
+            });
+            // XLINE with explicit red + ByBlock weight -> keeps red, inherits INSERT W60.
+            block.Entities.Add(new XLine(new XYZ(0, 2, 0), new XYZ(1, 0, 0))
+            {
+                Color = new ACadSharp.Color(255, 0, 0),
+                LineWeight = Lineweight.ByBlock
+            });
+            document.BlockRecords.Add(block);
+
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero)
+            {
+                Color = new ACadSharp.Color(0, 255, 0),
+                Transparency = new Transparency(60),
+                LineWeight = Lineweight.W60
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            var expectedInsertAlpha = (uint)Math.Round(40 * 255.0 / 100.0);
+            var expectedChildAlpha = (uint)Math.Round(50 * 255.0 / 100.0);
+
+            var finiteLines = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => !m.InfiniteLine.HasValue && m.primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip)
+                .ToArray();
+
+            var redLine = finiteLines.First(m => Math.Abs(scene.Vertices[m.vertexOffset].Position.Y) < 1e-3f);
+            var redAttr = scene.InstanceAttributes[(int)redLine.firstInstance];
+            Assert.Equal(255u, redAttr.Color & 0xFFu);
+            Assert.Equal(0u, (redAttr.Color >> 8) & 0xFFu);
+            Assert.Equal(expectedInsertAlpha, redAttr.Color >> 24);
+
+            var greenLine = finiteLines.First(m => Math.Abs(scene.Vertices[m.vertexOffset].Position.Y - 5f) < 1e-3f);
+            var greenAttr = scene.InstanceAttributes[(int)greenLine.firstInstance];
+            Assert.Equal(0u, greenAttr.Color & 0xFFu);
+            Assert.Equal(255u, (greenAttr.Color >> 8) & 0xFFu);
+            Assert.Equal(expectedChildAlpha, greenAttr.Color >> 24);
+
+            var xline = Assert.Single(scene.Layers.SelectMany(l => l.Drawables), m => m.InfiniteLine.HasValue);
+            var xlineAttr = scene.InstanceAttributes[(int)xline.firstInstance];
+            Assert.Equal(255u, xlineAttr.Color & 0xFFu);
+            Assert.Equal(0u, (xlineAttr.Color >> 8) & 0xFFu);
+            Assert.Equal(LineweightMapping.ToScreenPixels((int)Lineweight.W60), xlineAttr.LineWidth);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ExplodedAttributedBlockInheritsByBlockAndRespectsSortOrderAndTiltedMinsert()
+    {
+        var path = Save(document =>
+        {
+            var dashed = new DxfLineType("EXPLODE_DASH", [new DxfTestLineTypeSegment(2.0), new DxfTestLineTypeSegment(-2.0)]);
+            document.LineTypes.Add(dashed);
+
+            var block = new DxfTestBlock("ExplodeAttrBlock");
+            var firstLine = new Line(new XYZ(0, 0, 0), new XYZ(8, 0, 0))
+            {
+                Color = ACadSharp.Color.ByBlock,
+                LineWeight = Lineweight.ByBlock,
+                LineType = document.LineTypes[LineType.ByBlockName],
+                Transparency = Transparency.ByBlock
+            };
+            var secondLine = new Line(new XYZ(0, 2, 0), new XYZ(8, 2, 0))
+            {
+                Color = new ACadSharp.Color(0, 0, 255)
+            };
+            block.Entities.Add(firstLine);
+            block.Entities.Add(secondLine);
+            block.Entities.Add(new ACadSharp.Entities.AttributeDefinition { Tag = "TAG", Value = "V", Height = 1 });
+
+            // Reverse draw order via SORTENTSTABLE: secondLine before firstLine.
+            var sortTable = block.CreateSortEntitiesTable();
+            sortTable.Add(secondLine, 1);
+            sortTable.Add(firstLine, 2);
+            document.BlockRecords.Add(block);
+
+            var normal = new XYZ(0, 1, 1).Normalize();
+            var insert = new DxfTestInsert(block, new XYZ(1, 2, 3))
+            {
+                Normal = normal,
+                RowCount = 2,
+                ColumnCount = 2,
+                RowSpacing = 5,
+                ColumnSpacing = 10,
+                Color = new ACadSharp.Color(255, 128, 0),
+                LineWeight = Lineweight.W50,
+                LineType = dashed,
+                Transparency = new Transparency(40)
+            };
+            document.Entities.Add(insert);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            var expectedAlpha = (uint)Math.Round(60 * 255.0 / 100.0);
+            var inheritedMesh = scene.Layers.SelectMany(l => l.Drawables)
+                .FirstOrDefault(m =>
+                    m.primitiveType == GeometryPrimitive.Lines &&
+                    scene.InstanceAttributes[(int)m.firstInstance].Color == CadViewer3D.Mathematics.Common.PackUnorm4x8(255, 128, 0, (int)expectedAlpha));
+            Assert.NotNull(inheritedMesh);
+            Assert.Equal(LineweightMapping.ToScreenPixels((int)Lineweight.W50),
+                scene.InstanceAttributes[(int)inheritedMesh!.firstInstance].LineWidth);
+
+            // Verify tilted MINSERT cells match transform * (local + (col*10, row*5, 0)).
+            var doc = DxfReader.Read(path);
+            var readInsert = doc.Entities.OfType<Insert>().Single();
+            var baseTransform = readInsert.GetTransform();
+            var expectedCell11 = baseTransform.ApplyTransform(new XYZ(10, 5, 0));
+            var allPoints = scene.Vertices.Select(v => v.Position).ToArray();
+            Assert.Contains(allPoints, p =>
+                Math.Abs(p.X - (float)expectedCell11.X) < 1e-2f &&
+                Math.Abs(p.Y - (float)expectedCell11.Y) < 1e-2f &&
+                Math.Abs(p.Z - (float)expectedCell11.Z) < 1e-2f);
+
+            // Verify SORTENTSTABLE placed blue secondLine before orange firstLine in cell 0.
+            var blueMesh = scene.Layers.SelectMany(l => l.Drawables)
+                .First(m => (scene.InstanceAttributes[(int)m.firstInstance].Color & 0x00FFFFFFu) == (CadViewer3D.Mathematics.Common.PackUnorm4x8(0, 0, 255, 255) & 0x00FFFFFFu));
+            var blueKey = blueMesh.EntityRanges.Select(r => r.DrawOrderKey).Where(k => k is not null).Min();
+            var orangeKey = inheritedMesh.EntityRanges.Select(r => r.DrawOrderKey).Where(k => k is not null).Min();
+            Assert.NotNull(blueKey);
+            Assert.NotNull(orangeKey);
+            Assert.True(
+                blueKey!.CompareTo(orangeKey!) < 0,
+                $"Expected blue [{string.Join(",", blueKey.Components)}] < orange [{string.Join(",", orangeKey!.Components)}]");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void PeriodicClosedAndUnclampedSplinesAvoidZeroAndEndpointSpikes()
+    {
+        var periodic = new Spline([
+            new XYZ(10, 10, 0),
+            new XYZ(20, 10, 0),
+            new XYZ(20, 20, 0),
+            new XYZ(10, 20, 0)])
+        {
+            Degree = 3,
+            Flags = SplineFlags.Closed | SplineFlags.Periodic
+        };
+
+        var periodicPoints = SplineTessellation.GetSplinePoints(periodic);
+        Assert.True(periodicPoints.Count >= 8);
+        Assert.All(periodicPoints, p =>
+        {
+            Assert.InRange(p.X, 9.5, 20.5);
+            Assert.InRange(p.Y, 9.5, 20.5);
+        });
+
+        // Unclamped open cubic spline with 4 control points and knots [0..7].
+        // Active domain is [knots[3], knots[4]] = [3, 4], so endpoints lie strictly inside the convex hull
+        // (not spiking to (30, 0, 0)).
+        var unclamped = new Spline([
+            new XYZ(0, 0, 0),
+            new XYZ(10, 10, 0),
+            new XYZ(20, 10, 0),
+            new XYZ(30, 0, 0)])
+        {
+            Degree = 3
+        };
+        unclamped.Knots.AddRange([0, 1, 2, 3, 4, 5, 6, 7]);
+        var unclampedPoints = SplineTessellation.GetSplinePoints(unclamped);
+        Assert.True(unclampedPoints.Count >= 2);
+        Assert.True(unclampedPoints[0].X > 5.0 && unclampedPoints[0].Y > 5.0,
+            $"Unexpected unclamped start spike: {unclampedPoints[0]}");
+        Assert.True(unclampedPoints[^1].X < 25.0 && unclampedPoints[^1].Y > 5.0,
+            $"Unexpected unclamped end spike: {unclampedPoints[^1]}");
+    }
+
+    [Fact]
+    public void FitPointsOnlyAndSCurveSplinesEvaluateSmoothly()
+    {
+        var fitOnly = new Spline([]) { Degree = 3, KnotParametrization = KnotParametrization.Chord };
+        fitOnly.FitPoints.AddRange([
+            new XYZ(0, 0, 0),
+            new XYZ(5, 6, 0),
+            new XYZ(10, -4, 0),
+            new XYZ(15, 2, 0)]);
+        var fitPoints = SplineTessellation.GetSplinePoints(fitOnly);
+        Assert.True(fitPoints.Count > 8, $"Expected smooth fit-point spline, got {fitPoints.Count} points");
+        Assert.True(fitPoints.Max(p => p.Y) > 5.5);
+        Assert.True(fitPoints.Min(p => p.Y) < -3.5);
+
+        var sCurve = new Spline([
+            new XYZ(0, 0, 0),
+            new XYZ(3, 10, 0),
+            new XYZ(7, -10, 0),
+            new XYZ(10, 0, 0)])
+        {
+            Degree = 3
+        };
+        sCurve.Knots.AddRange([0, 0, 0, 0, 1, 1, 1, 1]);
+        var sCurvePoints = SplineTessellation.GetSplinePoints(sCurve);
+        Assert.True(sCurvePoints.Count >= 8, $"S-curve collapsed to {sCurvePoints.Count} points");
+        Assert.True(sCurvePoints.Max(p => p.Y) > 2.5);
+        Assert.True(sCurvePoints.Min(p => p.Y) < -2.5);
+    }
+
+    [Fact]
+    public void PolyfaceMeshRespectsPerFaceColorAndLayer()
+    {
+        var polyface = new PolyfaceMesh(
+            [
+                new XYZ(0, 0, 0),
+                new XYZ(5, 0, 0),
+                new XYZ(5, 5, 0),
+                new XYZ(10, 0, 0),
+                new XYZ(15, 0, 0),
+                new XYZ(15, 5, 0)
+            ],
+            [
+                new short[] { 1, 2, 3 },
+                new short[] { 4, 5, 6 }
+            ]);
+        var redLayer = new DxfLayer("FACE_RED") { Color = new ACadSharp.Color(255, 0, 0) };
+        var blueLayer = new DxfLayer("FACE_BLUE") { Color = new ACadSharp.Color(0, 0, 255) };
+        var faces = polyface.Faces.ToArray();
+        faces[0].Layer = redLayer;
+        faces[0].Color = new ACadSharp.Color(255, 10, 20);
+        faces[1].Layer = blueLayer;
+        faces[1].Color = ACadSharp.Color.ByLayer;
+
+        var tempDir = Directory.CreateTempSubdirectory("cadviewer-polyface-");
+        try
+        {
+            using var scene = new SceneGraph();
+            var issues = new List<DxfLoadIssue>();
+            using var fonts = new FontCatalog(tempDir.FullName, FontOptions.Default, issues);
+            var context = new LoadContext(
+                tempDir.FullName,
+                issues,
+                new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
+                fonts);
+
+            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, polyface, polyface, context));
+            var redMesh = Assert.Single(scene.Layers.Single(l => l.Name == "FACE_RED").Drawables,
+                m => m.primitiveType == GeometryPrimitive.Triangles);
+            var redColor = scene.InstanceAttributes[(int)redMesh.firstInstance].Color;
+            Assert.Equal(CadViewer3D.Mathematics.Common.PackUnorm4x8(255, 10, 20, 255), redColor);
+
+            var blueMesh = Assert.Single(scene.Layers.Single(l => l.Name == "FACE_BLUE").Drawables,
+                m => m.primitiveType == GeometryPrimitive.Triangles);
+            var blueColor = scene.InstanceAttributes[(int)blueMesh.firstInstance].Color;
+            Assert.Equal(CadViewer3D.Mathematics.Common.PackUnorm4x8(0, 0, 255, 255), blueColor);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void NonUniformAndMirroredInsertsTransformNormalsAndFlipWinding()
+    {
+        var path = Save(document =>
+        {
+            var block = new DxfTestBlock("SlopedFaceBlock");
+            // 45-degree sloped triangle: normal = normalize(1, 0, 1).
+            block.Entities.Add(new Face3D
+            {
+                FirstCorner = new XYZ(0, 0, 1),
+                SecondCorner = new XYZ(1, 0, 0),
+                ThirdCorner = new XYZ(0, 1, 1),
+                FourthCorner = new XYZ(0, 1, 1)
+            });
+            document.BlockRecords.Add(block);
+
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { XScale = 4, YScale = 1, ZScale = 1 });
+            document.Entities.Add(new DxfTestInsert(block, new XYZ(10, 0, 0)) { XScale = -1, YScale = 1, ZScale = 1 });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            var tris = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => m.primitiveType == GeometryPrimitive.Triangles)
+                .ToArray();
+            Assert.Equal(2, tris.Length);
+
+            var scaled = tris.First(m => scene.Vertices[m.vertexOffset].Position.X < 5f);
+            var sn = scene.Vertices[scaled.vertexOffset].Normal;
+            // Inverse-transpose of diag(4,1,1) applied to (1,0,1) => normalize(1/4, 0, 1).
+            var expectedLen = MathF.Sqrt(0.0625f + 1f);
+            Assert.InRange(MathF.Abs(sn.X - 0.25f / expectedLen), 0, 1e-3f);
+            Assert.InRange(MathF.Abs(sn.Z - 1f / expectedLen), 0, 1e-3f);
+
+            var mirrored = tris.First(m => scene.Vertices[m.vertexOffset].Position.X > 5f);
+            var mv0 = scene.Vertices[mirrored.vertexOffset];
+            var mv1 = scene.Vertices[mirrored.vertexOffset + 1];
+            var mv2 = scene.Vertices[mirrored.vertexOffset + 2];
+            var geomNormal = Vec3.Cross(mv1.Position - mv0.Position, mv2.Position - mv0.Position);
+            Assert.True(Vec3.Dot(geomNormal, mv0.Normal) > 0f,
+                $"Mirrored triangle winding {geomNormal} disagrees with normal {mv0.Normal}");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void ScaledMinsertUsesUnscaledOcsSpacingAndAttributeAlignmentUsesOcs()
+    {
+        var path = Save(document =>
+        {
+            var block = new DxfTestBlock("UnscaledMinsertBlock");
+            block.Entities.Add(new Line(XYZ.Zero, new XYZ(1, 0, 0)));
+            document.BlockRecords.Add(block);
+
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero)
+            {
+                XScale = 2,
+                YScale = 3,
+                ColumnCount = 2,
+                RowCount = 2,
+                ColumnSpacing = 10,
+                RowSpacing = 5
+            });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            // Unscaled OCS spacing: cells start at (0,0), (10,0), (0,5), (10,5) (NOT (20,0)/(0,15)).
+            var pts = scene.Vertices.Select(v => v.Position).ToArray();
+            Assert.Contains(pts, p => Nearly(p, 10, 0));
+            Assert.Contains(pts, p => Nearly(p, 0, 5));
+            Assert.Contains(pts, p => Nearly(p, 10, 5));
+            Assert.DoesNotContain(pts, p => Math.Abs(p.X - 20f) < 1e-2f);
+            Assert.DoesNotContain(pts, p => Math.Abs(p.Y - 15f) < 1e-2f);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+
+        // Verify RestoreAttributeAlignmentFromDefinition converts WCS direction into attribute OCS.
+        var tiltedNormal = new XYZ(0, 1, 0);
+        var attBlock = new BlockRecord("TiltedAttBlock");
+        attBlock.Entities.Add(new ACadSharp.Entities.AttributeDefinition
+        {
+            Tag = "T",
+            InsertPoint = XYZ.Zero,
+            AlignmentPoint = new XYZ(10, 0, 0),
+            Normal = tiltedNormal,
+            HorizontalAlignment = TextHorizontalAlignment.Aligned
+        });
+        var attInsert = new Insert(attBlock) { InsertPoint = XYZ.Zero };
+        var attr = new AttributeEntity
+        {
+            Tag = "T",
+            InsertPoint = XYZ.Zero,
+            AlignmentPoint = XYZ.Zero,
+            Normal = tiltedNormal,
+            HorizontalAlignment = TextHorizontalAlignment.Aligned
+        };
+        var restore = typeof(BlockInstancing).GetMethod(
+            "RestoreAttributeAlignmentFromDefinition",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        restore.Invoke(null, [attInsert, attr]);
+        var expectedWorldSpan = DxfGeometryTransform.OcsToWorld(new XYZ(10, 0, 0), tiltedNormal) -
+                                DxfGeometryTransform.OcsToWorld(XYZ.Zero, tiltedNormal);
+        var actualWorldSpan = DxfGeometryTransform.OcsToWorld(attr.AlignmentPoint, tiltedNormal) -
+                              DxfGeometryTransform.OcsToWorld(attr.InsertPoint, tiltedNormal);
+        Assert.InRange(Math.Abs(actualWorldSpan.X - expectedWorldSpan.X), 0, 1e-6);
+        Assert.InRange(Math.Abs(actualWorldSpan.Y - expectedWorldSpan.Y), 0, 1e-6);
+        Assert.InRange(Math.Abs(actualWorldSpan.Z - expectedWorldSpan.Z), 0, 1e-6);
+    }
+
+    [Fact]
+    public void PaperLayoutAssociatesAttributesFiltersBorderLayersAndValidatesViewDirection()
+    {
+        var path = Save(document =>
+        {
+            var offLayer = new DxfLayer("VP_OFF") { IsOn = false };
+            document.Layers.Add(offLayer);
+            var layout = new Layout("LayoutTest") { TabOrder = 1 };
+            var paperBlock = layout.AssociatedBlock;
+
+            // Viewport on OFF layer + invalid zero ViewDirection viewport.
+            var hiddenVp = new Viewport
+            {
+                Layer = offLayer,
+                Center = new XYZ(50, 50, 0),
+                Width = 40,
+                Height = 30,
+                ViewHeight = 20,
+                ViewDirection = XYZ.AxisZ,
+                ActiveStatus = 1
+            };
+            var badVp = new Viewport
+            {
+                Center = new XYZ(10, 10, 0),
+                Width = 10,
+                Height = 10,
+                ViewHeight = 10,
+                ViewDirection = XYZ.Zero,
+                ActiveStatus = 1
+            };
+            paperBlock.Entities.Add(hiddenVp);
+            paperBlock.Entities.Add(badVp);
+
+            // Paper-space INSERT followed by top-level ATTRIB.
+            var block = new DxfTestBlock("PaperAttrBlock");
+            block.Entities.Add(new ACadSharp.Entities.AttributeDefinition { Tag = "PN", Value = "DEF", Height = 2 });
+            document.BlockRecords.Add(block);
+            var insert = new DxfTestInsert(block, new XYZ(10, 10, 0));
+            paperBlock.Entities.Add(insert);
+            paperBlock.Entities.Add(new AttributeEntity
+            {
+                Tag = "PN",
+                Value = "A1",
+                Height = 2,
+                InsertPoint = new XYZ(10, 10, 0)
+            });
+            paperBlock.Entities.Add(new Seqend());
+
+            document.Layouts.Add(layout);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var layoutScene = Assert.Single(outcome.Layouts!);
+            try
+            {
+                // Invalid ViewDirection viewport reported and skipped.
+                Assert.Single(layoutScene.Viewports);
+                Assert.Contains(outcome.Result.Issues, i => i.EntityType == "VIEWPORT" && i.Kind == DxfLoadIssueKind.StyleDegraded);
+
+                // Border scene inherits document layer OFF state.
+                var borderLayer = layoutScene.ViewportBorderScene.Layers.Single(l => l.Name == "VP_OFF");
+                Assert.False(borderLayer.Enable);
+
+                // Sequential top-level ATTRIB in paper space produced text geometry.
+                Assert.NotEmpty(layoutScene.PaperScene.Vertices);
+            }
+            finally
+            {
+                layoutScene.PaperScene.Dispose();
+                layoutScene.PaperSheetScene?.Dispose();
+                layoutScene.ViewportBorderScene.Dispose();
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void WidePolylineClosedSquareAndOpenLShapeMiterWithoutInternalCaps()
+    {
+        var path = Save(document =>
+        {
+            var square = new LwPolyline { ConstantWidth = 2.0, IsClosed = true };
+            square.Vertices.Add(new LwPolyline.Vertex(new XY(0, 0)));
+            square.Vertices.Add(new LwPolyline.Vertex(new XY(10, 0)));
+            square.Vertices.Add(new LwPolyline.Vertex(new XY(10, 10)));
+            square.Vertices.Add(new LwPolyline.Vertex(new XY(0, 10)));
+            document.Entities.Add(square);
+
+            var lShape = new LwPolyline { ConstantWidth = 2.0, IsClosed = false };
+            lShape.Vertices.Add(new LwPolyline.Vertex(new XY(30, 0)));
+            lShape.Vertices.Add(new LwPolyline.Vertex(new XY(40, 0)));
+            lShape.Vertices.Add(new LwPolyline.Vertex(new XY(40, 10)));
+            document.Entities.Add(lShape);
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+
+            // Closed 10x10 square with width 2: outer 12x12 - inner 8x8 = 80, 8 outline segments (no corner cross-caps).
+            var fills = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => m.RenderState.Role == GeometryRenderRole.WidePolylineFill)
+                .ToArray();
+            var squareFill = fills.First(m => scene.Vertices[m.vertexOffset].Position.X < 20f);
+            Assert.InRange(Math.Abs(TriangleArea(MeshPoints(scene, squareFill)) - 80.0), 0, 0.1);
+            var squareFillPts = MeshPoints(scene, squareFill);
+            Assert.Contains(squareFillPts, p => Nearly(p, -1, -1));
+            Assert.Contains(squareFillPts, p => Nearly(p, 11, 11));
+
+            // Coalesced WidePolylineOutline holds both entities; verify per-X-range vertex counts.
+            var outlineVerts = scene.Layers.SelectMany(l => l.Drawables)
+                .Where(m => m.RenderState.Role == GeometryRenderRole.WidePolylineOutline)
+                .SelectMany(m => MeshPoints(scene, m))
+                .ToArray();
+            Assert.Equal(16, outlineVerts.Count(p => p.X < 20f));
+            Assert.Equal(12, outlineVerts.Count(p => p.X > 20f));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BlockColorOverridePreservedAndStyleResolverDefaultsToAci7()
+    {
+        // Item 20: ByBlock / ByLayer without a layer resolves to ACI 7 white (255,255,255,255).
+        Assert.Equal(0xFFFFFFFFu, StyleResolver.GetColor(ACadSharp.Color.ByBlock, null));
+        Assert.Equal(0xFFFFFFFFu, StyleResolver.GetColor(ACadSharp.Color.ByLayer, null));
+
+        // Item 19: Explicit color override (e.g., Wipeout background) inside a red ByBlock INSERT is NOT overwritten.
+        var path = Save(document =>
+        {
+            var block = new DxfTestBlock("WipeoutOverrideBlock");
+            var boundary = new ClippingBoundary([new XY(-0.5, -0.5), new XY(0.5, 0.5)]);
+            var wipeout = new Wipeout(boundary)
+            {
+                Color = ACadSharp.Color.ByBlock,
+                InsertPoint = XYZ.Zero,
+                UVector = new XYZ(10, 0, 0),
+                VVector = new XYZ(0, 10, 0),
+                Size = new XY(1, 1)
+            };
+            block.Entities.Add(wipeout);
+            document.BlockRecords.Add(block);
+
+            document.Entities.Add(new DxfTestInsert(block, XYZ.Zero) { Color = new ACadSharp.Color(255, 0, 0) });
+        });
+
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            var wipeoutFill = Assert.Single(scene.Layers.SelectMany(l => l.Drawables),
+                m => m.RenderState.IsWipeout && m.primitiveType == GeometryPrimitive.Triangles);
+            Assert.Equal(
+                ViewportBackground.DefaultPackedColor,
+                scene.InstanceAttributes[(int)wipeoutFill.firstInstance].Color);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SortEntitiesTableUsesLinearLookupAndPreservesReversedOrder()
+    {
+        var block = new BlockRecord("LargeSortBlock");
+        var sortTable = block.CreateSortEntitiesTable();
+        const int count = 2000;
+        var lines = new Line[count];
+        for (var i = 0; i < count; i++)
+        {
+            var line = new Line(new XYZ(0, i, 0), new XYZ(1, i, 0));
+            lines[i] = line;
+            block.Entities.Add(line);
+            sortTable.Add(line, (ulong)(count - i));
+        }
+
+        var ordered = BlockInstancing.GetBlockEntitiesInDrawOrder(block);
+        Assert.Equal(count, ordered.Length);
+        Assert.Same(lines[^1], ordered[0]);
+        Assert.Same(lines[0], ordered[^1]);
     }
 
     private static bool SegmentMatches(

@@ -67,10 +67,16 @@ namespace CadViewer3D.Render
             var frustum = camera.Frustum;
             if (updateInfiniteLines)
                 scene.UpdateInfiniteLineGeometry(frustum);
-            scene.UpdateSurfaceSilhouetteGeometry(camera);
 
             // Hidden: fill depth with solid faces first, then draw only visible edges.
             var plan = StyleRenderPlan.From(descriptor);
+            if (plan.ShowSurfaceMeshSilhouettes)
+                scene.UpdateSurfaceSilhouetteGeometry(camera);
+            // Collect visible ordered planar batches up front so LastOrderedCommandCount reflects
+            // the current frame/viewport when FacePass and EdgePass evaluate WideLineCommandBudget.
+            var orderedBatches = scene.Data.HasWipeouts || scene.HasOrderedPlanarEntities
+                ? scene.CollectVisibleOrderedBatches(frustum)
+                : null;
             if (plan.DrawHiddenLineDepthPrepass)
                 FacePass.Execute(renderer, scene, frustum, plan, depthOnly: true);
 
@@ -94,7 +100,8 @@ namespace CadViewer3D.Render
                 scene,
                 frustum,
                 plan,
-                ViewportBackground.PackColor(backgroundColor));
+                ViewportBackground.PackColor(backgroundColor),
+                orderedBatches);
 
             OverlayPass.Execute(
                 renderer,

@@ -9,7 +9,7 @@ using GpuBuffer = CadViewer3D.Render.Buffer;
 
 namespace CadViewer3D.Camera
 {
-    struct UBOCameraData
+    struct UBOCameraData : IEquatable<UBOCameraData>
     {
         public Matrix4 viewProj = Matrix4.Identity;
         public Matrix4 viewProjInv = Matrix4.Identity;
@@ -35,6 +35,25 @@ namespace CadViewer3D.Camera
         public Vector4 cameraBack;
 
         public UBOCameraData() { }
+
+        public bool Equals(UBOCameraData other) =>
+            viewProj.Equals(other.viewProj) &&
+            viewProjInv.Equals(other.viewProjInv) &&
+            eyePos.Equals(other.eyePos) &&
+            viewportWidth.Equals(other.viewportWidth) &&
+            zNear.Equals(other.zNear) &&
+            zFar.Equals(other.zFar) &&
+            isOrtho == other.isOrtho &&
+            orthoScale.Equals(other.orthoScale) &&
+            viewportHeight.Equals(other.viewportHeight) &&
+            cameraRight.Equals(other.cameraRight) &&
+            cameraUp.Equals(other.cameraUp) &&
+            cameraBack.Equals(other.cameraBack);
+
+        public override bool Equals(object? obj) => obj is UBOCameraData other && Equals(other);
+
+        public override int GetHashCode() =>
+            HashCode.Combine(viewProj, eyePos, viewportWidth, viewportHeight, zNear, zFar, isOrtho, orthoScale);
     };
 
     internal class Camera : ICloneable
@@ -42,8 +61,11 @@ namespace CadViewer3D.Camera
         public GpuBuffer? GPUBuffer = null;
 
         private UBOCameraData uboCameraData = new UBOCameraData();
+        private UBOCameraData lastUploadedUboData;
+        private bool hasUploadedUbo;
 
         internal ViewFrustum Frustum { get; private set; }
+        internal int UboUploadCount { get; private set; }
         internal Matrix4 ViewProjection => uboCameraData.viewProj;
         internal Vec3 EyePosition { get; private set; }
         internal Vec3 ForwardDirection { get; private set; } = new(0, 0, -1);
@@ -74,7 +96,10 @@ namespace CadViewer3D.Camera
 
         public object Clone()
         {
-            return this.MemberwiseClone();
+            var clone = (Camera)this.MemberwiseClone();
+            clone.hasUploadedUbo = false;
+            clone.UboUploadCount = 0;
+            return clone;
         }
 
         internal void ComputeMatrices(out Matrix4 view, out Matrix4 proj, out float clipNear, out float clipFar)
@@ -158,7 +183,16 @@ namespace CadViewer3D.Camera
             uboCameraData.orthoScale = OrthoScale;
             Frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(uboCameraData.viewProj));
 
-            GPUBuffer.Update(uboCameraData);
+            if (!hasUploadedUbo ||
+                GPUBuffer.Handle == 0 ||
+                GPUBuffer.Size == 0 ||
+                !uboCameraData.Equals(lastUploadedUboData))
+            {
+                GPUBuffer.Update(uboCameraData);
+                lastUploadedUboData = uboCameraData;
+                hasUploadedUbo = true;
+                UboUploadCount++;
+            }
         }
 
         private static Vector3 NormalizeOrUnit(Vector3 value, Vector3 fallback) =>
@@ -175,8 +209,9 @@ namespace CadViewer3D.Camera
 
             if (IsOrtho)
             {
+                ComputeOrthoClipPlanes(Width, Height, OrthoScale, out var orthoNear, out _);
                 origin = Vector3.TransformPosition(
-                    new Vector3(ndcX * Width * OrthoScale * 0.5f, ndcY * Height * OrthoScale * 0.5f, 0f),
+                    new Vector3(ndcX * Width * OrthoScale * 0.5f, ndcY * Height * OrthoScale * 0.5f, -orthoNear),
                     cameraWorld);
                 direction = Vector3.Normalize(Vector3.TransformNormal(new Vector3(0f, 0f, -1f), cameraWorld));
                 return;

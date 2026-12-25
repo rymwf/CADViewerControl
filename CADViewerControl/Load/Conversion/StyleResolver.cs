@@ -14,12 +14,14 @@ namespace CadViewer3D.Load
             ACadSharp.Tables.Layer? layer,
             Transparency? transparency = null)
         {
-            var value = System.Drawing.Color.FromArgb(color.R, color.G, color.B);
-            if (color.IsByLayer && layer != null)
-                value = System.Drawing.Color.FromArgb(layer.Color.R, layer.Color.G, layer.Color.B);
+            var resolved = color;
+            if (resolved.IsByLayer)
+                resolved = layer != null ? layer.Color : ACadSharp.Color.Default;
+            if (resolved.IsByBlock || resolved.IsByLayer)
+                resolved = ACadSharp.Color.Default;
 
             var alpha = GetEffectiveAlpha(layer, transparency);
-            return Common.PackUnorm4x8(value.R, value.G, value.B, alpha);
+            return Common.PackUnorm4x8(resolved.R, resolved.G, resolved.B, alpha);
         }
 
         internal static uint GetEntityColor(Entity entity)

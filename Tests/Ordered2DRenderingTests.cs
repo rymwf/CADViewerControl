@@ -398,6 +398,768 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
+    public void PaperSpaceEntityOverlappingViewportRemainsVisibleOnTop()
+    {
+        const int width = 120;
+        const int height = 80;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.PaperSpace.Layout.PaperWidth = 100;
+        document.PaperSpace.Layout.PaperHeight = 60;
+        document.PaperSpace.Layout.PaperRotation = ACadSharp.Objects.PlotRotation.NoRotation;
+        var viewport = new Viewport
+        {
+            Center = new XYZ(50, 30, 0),
+            Width = 60,
+            Height = 40,
+            ViewCenter = new XY(0, 0),
+            ViewHeight = 40,
+            ViewTarget = XYZ.Zero,
+            ViewDirection = XYZ.AxisZ,
+        };
+        document.PaperSpace.Layout.AddViewport(viewport);
+        // Red horizontal line crossing directly through the viewport center in paper space.
+        var paperLine = new Line(new XYZ(20, 30, 0), new XYZ(80, 30, 0))
+        {
+            Color = new ACadSharp.Color(255, 0, 0),
+        };
+        document.PaperSpace.Entities.Add(paperLine);
+
+        var path = Path.Combine(Path.GetTempPath(), $"paper-overlap-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                var layout = Assert.Single(layouts);
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+                GL.DepthFunc(DepthFunction.Lequal);
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+
+                var redHit = false;
+                for (var y = 38; y <= 42; y++)
+                {
+                    var pixel = ReadPixel(60, y);
+                    redHit |= pixel[0] > 200 && pixel[1] < 80 && pixel[2] < 80;
+                }
+                Assert.True(redHit, "Paper-space entities overlapping a viewport must remain visible on top of the viewport clear.");
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void BufferUpdateWithPositiveOffsetPreservesPrefixAndPayload()
+    {
+        using var context = new WglOffscreenContext();
+        using var buffer = new CadViewer3D.Render.Buffer();
+        buffer.Update(new List<int> { 11, 22 }, offset: 0);
+        buffer.Update(new List<int> { 33, 44 }, offset: 2 * sizeof(int));
+
+        Assert.Equal(4 * sizeof(int), buffer.Size);
+        var readback = new int[4];
+        GL.BindBuffer(BufferTarget.ArrayBuffer, buffer.Handle);
+        GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, 4 * sizeof(int), readback);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        Assert.Equal([11, 22, 33, 44], readback);
+
+        buffer.Update(55, offset: 4 * sizeof(int));
+        Assert.Equal(5 * sizeof(int), buffer.Size);
+        var readback5 = new int[5];
+        GL.BindBuffer(BufferTarget.ArrayBuffer, buffer.Handle);
+        GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, 5 * sizeof(int), readback5);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        Assert.Equal([11, 22, 33, 44, 55], readback5);
+    }
+
+    [Fact]
+    public void UpdateIndexRangesUploadsSafelyWhenNoVaoIsBound()
+    {
+        using var context = new WglOffscreenContext();
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var geometry = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 3,
+            firstIndex = 0,
+            indexCount = 3,
+            firstInstance = 0,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState
+            {
+                Role = GeometryRenderRole.SurfaceMeshFill,
+                EdgePolicy = GeometryEdgePolicy.Generate,
+            },
+            HasExplicitEdgeTopology = true,
+            ExplicitEdgeIndices = [0, 1, 1, 2, 2, 0],
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(0, 0, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(1, 0, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(0, 1, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 2]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFFFFFFFFu, primitiveType = (int)GeometryPrimitive.Triangles });
+        layer.Drawables.Add(geometry);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        Assert.True(geometry.silhouetteEdgeIndexCount >= 2);
+
+        // Modify silhouette index pair and upload with VAO 0 bound (OpenGL 4.5 Core Profile scenario).
+        var first = (int)geometry.silhouetteEdgeFirstIndex;
+        scene.Indices[first] = 2;
+        scene.Indices[first + 1] = 1;
+        GL.BindVertexArray(0);
+        while (GL.GetError() != ErrorCode.NoError) { }
+        renderScene.Resources.UpdateIndexRanges(scene, [geometry]);
+        Assert.Equal(ErrorCode.NoError, GL.GetError());
+        Assert.Equal(1, renderScene.Resources.IndexUploadCount);
+    }
+
+    [Fact]
+    public void RealisticOpaqueMaterialRendersWithTransparentMaterialAndWipeout()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entity = scene.RegisterSceneEntity("1", "MESH", "0");
+        Assert.True(scene.TryGetSceneEntity(entity, out var sceneEntity));
+
+        // Opaque red 3D material quad centered at (0, 0, 0) (non-planar).
+        var opaqueMesh = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 4,
+            firstIndex = 0,
+            indexCount = 6,
+            firstInstance = 0,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState
+            {
+                HasMaterial = true,
+                MaterialHasTransparency = false,
+                MaterialColor = Common.PackUnorm4x8(220, 40, 40, 255),
+                MaterialSpecularColor = 0,
+                MaterialGloss = 0.2f,
+            },
+            AABB = new AABB { Min = new Vec3(-2, -2, -0.5f), Max = new Vec3(2, 2, 0.5f) },
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-2, -2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, -2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, 2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-2, 2, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(220, 40, 40, 255), primitiveType = (int)GeometryPrimitive.Triangles });
+        opaqueMesh.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 4, 0, 6, isPlanar2D: false));
+        layer.Drawables.Add(opaqueMesh);
+
+        // Off-screen transparent material triangle + off-screen wipeout to trigger both flags.
+        var transparentMesh = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 4,
+            vertexCount = 3,
+            firstIndex = 6,
+            indexCount = 3,
+            firstInstance = 1,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState
+            {
+                HasMaterial = true,
+                MaterialHasTransparency = true,
+                MaterialColor = Common.PackUnorm4x8(40, 200, 40, 128),
+            },
+            AABB = new AABB { Min = new Vec3(10, 10, 0), Max = new Vec3(12, 12, 0) },
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(10, 10, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(12, 10, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(11, 12, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 2]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(40, 200, 40, 128), primitiveType = (int)GeometryPrimitive.Triangles });
+        transparentMesh.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 3, 0, 3, isPlanar2D: false));
+        layer.Drawables.Add(transparentMesh);
+
+        var wipeoutMesh = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 7,
+            vertexCount = 3,
+            firstIndex = 9,
+            indexCount = 3,
+            firstInstance = 2,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState { Role = GeometryRenderRole.Wipeout },
+            AABB = new AABB { Min = new Vec3(-12, -12, 0), Max = new Vec3(-10, -10, 0) },
+            IsPlanar2D = true,
+            DrawOrderKey = new EntityDrawOrderKey(1),
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-12, -12, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-10, -12, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-11, -10, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 2]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFF000000u, primitiveType = (int)GeometryPrimitive.Triangles });
+        wipeoutMesh.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 3, 0, 3, drawOrderKey: new EntityDrawOrderKey(1), isPlanar2D: true));
+        layer.Drawables.Add(wipeoutMesh);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        Assert.True(scene.HasTransparentMaterials);
+        Assert.True(scene.HasWipeouts);
+
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.1f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        GL.DepthFunc(DepthFunction.Lequal);
+        try
+        {
+            FrameRenderer.Render(
+                renderer,
+                camera,
+                renderScene,
+                VisualStyleCatalog.Get(VisualStyle.Realistic),
+                showGrid: false,
+                System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var center = ReadPixel(32, 32);
+            Assert.True(center[0] > 80 && center[0] > center[1] * 2 && center[0] > center[2] * 2,
+                $"Expected opaque red 3D material mesh to render in Realistic mode with transparent material and wipeout present, got ({center[0]},{center[1]},{center[2]}).");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void SketchyStyleRendersSingleUncoalescedLineStripAndLineLoop()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entityId = scene.RegisterSceneEntity("1", "LWPOLYLINE", "0");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var sceneEntity));
+
+        var strip = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.LineStrip,
+            vertexOffset = 0,
+            vertexCount = 3,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-4, -2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(0, 2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(4, -2, 0), Vec3.UnitZ),
+        ]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFF00FF00u, LineWidth = 1f, primitiveType = (int)GeometryPrimitive.LineStrip });
+        strip.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 3, 0, 0, isPlanar2D: false));
+        layer.Drawables.Add(strip);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.2f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Sketchy),
+                showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var overhangHit = false;
+            // Sketchy overhang/wobble paints slightly past the raw endpoint (-4,-2) / (4,-2) -> pixels near (12,22) and (52,22).
+            for (var y = 18; y <= 46 && !overhangHit; y++)
+            for (var x = 8; x <= 56; x++)
+            {
+                var p = ReadPixel(x, y);
+                if (p[1] > 150) { overhangHit = true; break; }
+            }
+            Assert.True(overhangHit, "Single uncoalesced LineStrip must render in Sketchy style.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void MultiViewportPaperLayoutReusesOrderedCommandBuffersAtIdle()
+    {
+        const int width = 160;
+        const int height = 100;
+        var document = new CadDocument(ACadVersion.AC1027);
+        document.Entities.Add(new Line(new XYZ(-5, -5, 0), new XYZ(5, 5, 0)));
+        document.Entities.Add(new Line(new XYZ(-5, 5, 0), new XYZ(5, -5, 0)));
+        document.PaperSpace.Layout.PaperWidth = 140;
+        document.PaperSpace.Layout.PaperHeight = 80;
+        document.PaperSpace.Layout.PaperRotation = ACadSharp.Objects.PlotRotation.NoRotation;
+        document.PaperSpace.Layout.AddViewport(new Viewport
+        {
+            Center = new XYZ(35, 40, 0),
+            Width = 50,
+            Height = 50,
+            ViewCenter = new XY(0, 0),
+            ViewHeight = 20,
+            ViewDirection = XYZ.AxisZ,
+        });
+        document.PaperSpace.Layout.AddViewport(new Viewport
+        {
+            Center = new XYZ(100, 40, 0),
+            Width = 50,
+            Height = 50,
+            ViewCenter = new XY(2, 1),
+            ViewHeight = 12,
+            ViewDirection = XYZ.AxisZ,
+        });
+
+        var path = Path.Combine(Path.GetTempPath(), $"multi-vp-cache-{Guid.NewGuid():N}.dxf");
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(width, height);
+        using var renderer = new RendererContext();
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var modelScene = renderer.UploadScene(Assert.IsType<Scene>(outcome.Scene));
+            var layouts = ViewerControl.UploadLayouts(renderer, outcome.Layouts!, modelScene.Data, width, height);
+            try
+            {
+                var layout = Assert.Single(layouts);
+                layout.PaperCamera.OrthoScale = 1f;
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(70f, 40f, 1000f);
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthMask(true);
+
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+                var warmUploads = modelScene.Resources.DrawCommandUploadCount;
+                var warmRebuilds = modelScene.Data.SpatialIndex!.OrderedCommandRebuildCount;
+                var warmPaperCameraUploads = layout.PaperCamera.UboUploadCount;
+
+                ViewerControl.DrawLayout(renderer, modelScene, layout, new System.Windows.DpiScale(1, 1));
+                Assert.Equal(warmUploads, modelScene.Resources.DrawCommandUploadCount);
+                Assert.Equal(warmRebuilds, modelScene.Data.SpatialIndex.OrderedCommandRebuildCount);
+                Assert.Equal(warmPaperCameraUploads, layout.PaperCamera.UboUploadCount);
+            }
+            finally
+            {
+                ViewerControl.DisposeLayoutSet(layouts);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe)]
+    [InlineData(VisualStyle.Sketchy)]
+    public void PerspectiveLinesCrossingBehindCameraPlaneRemainVisible(VisualStyle style)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entityId = scene.RegisterSceneEntity("1", "LINE", "0");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var sceneEntity));
+
+        // Segment extends from well behind the eye (z = +20) straight through the frustum to z = -20.
+        var line = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 2,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-2, -1, 20), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, 1, -20), Vec3.UnitZ),
+        ]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFF00FF00u, LineWidth = 4f, primitiveType = (int)GeometryPrimitive.Lines });
+        line.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 2, 0, 0, isPlanar2D: false));
+        layer.Drawables.Add(line);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = false, Fovy = 60f, ZNear = 1f, ZFar = 100f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 5f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style),
+                showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var hit = false;
+            for (var y = 26; y <= 38 && !hit; y++)
+            for (var x = 26; x <= 38; x++)
+            {
+                var p = ReadPixel(x, y);
+                if (p[0] > 80 || p[1] > 80 || p[2] > 80) { hit = true; break; }
+            }
+            Assert.True(hit, $"{style} must clip (not discard) perspective lines crossing behind the camera plane.");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void EntityTransparencyBlendsInWireframe()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entityId = scene.RegisterSceneEntity("1", "LINE", "0");
+        Assert.True(scene.TryGetSceneEntity(entityId, out var sceneEntity));
+
+        var line = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 2,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-4, 0, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(4, 0, 0), Vec3.UnitZ),
+        ]);
+        // 50% alpha pure red over black background -> expect ~128, not 255.
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(255, 0, 0, 128), LineWidth = 1f, primitiveType = (int)GeometryPrimitive.Lines });
+        line.EntityRanges.Add(new EntityGeometryRange(sceneEntity!, 0, 2, 0, 0, isPlanar2D: false));
+        layer.Drawables.Add(line);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        Assert.True(scene.HasTransparentInstances);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.2f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Disable(EnableCap.Blend);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Wireframe),
+                showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var paintedRed = 0;
+            for (var y = 30; y <= 33; y++)
+            {
+                var p = ReadPixel(32, y);
+                if (p[0] > paintedRed)
+                    paintedRed = p[0];
+            }
+            Assert.InRange(paintedRed, 90, 165);
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void OverlaySelectionIgnoresGrayscaleAndXRayAndAvoidsZFighting()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+
+        var solidScene = new Scene();
+        var solidLayer = new ViewerLayer("0");
+        solidScene.Layers.Add(solidLayer);
+        var solidEntity = solidScene.RegisterSceneEntity("1", "3DFACE", "0");
+        solidScene.TryGetSceneEntity(solidEntity, out var se);
+        var quad = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 4,
+            firstIndex = 0,
+            indexCount = 6,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        solidScene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-2, -2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, -2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, 2, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-2, 2, 0), Vec3.UnitZ),
+        ]);
+        solidScene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
+        solidScene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(40, 40, 180, 255), primitiveType = (int)GeometryPrimitive.Triangles });
+        quad.EntityRanges.Add(new EntityGeometryRange(se!, 0, 4, 0, 6, isPlanar2D: false));
+        solidLayer.Drawables.Add(quad);
+
+        // Coplanar yellow selection box sitting exactly on the quad's perimeter (z = 0).
+        var selScene = new Scene();
+        var selLayer = new ViewerLayer("sel");
+        selScene.Layers.Add(selLayer);
+        var selLines = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 2,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        selScene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-2, 0, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(2, 0, 0), Vec3.UnitZ),
+        ]);
+        selScene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(255, 255, 0, 255), LineWidth = 3f, primitiveType = (int)GeometryPrimitive.Lines });
+        selLayer.Drawables.Add(selLines);
+
+        using var renderer = new RendererContext();
+        using var solidRender = renderer.UploadScene(solidScene);
+        using var selRender = renderer.UploadScene(selScene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.12f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            foreach (var style in new[] { VisualStyle.Grayscale, VisualStyle.XRay, VisualStyle.Shaded })
+            {
+                FrameRenderer.Render(renderer, camera, solidRender, VisualStyleCatalog.Get(style),
+                    showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0), selectionScene: selRender);
+                var center = ReadPixel(32, 32);
+                Assert.True(center[0] > 230 && center[1] > 230 && center[2] < 20,
+                    $"{style} selection overlay must remain saturated opaque yellow without Z-fighting, got ({center[0]},{center[1]},{center[2]}).");
+            }
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void NonPlanarWidePolylineOutlineStaysVisibleOverCoplanarFill()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var entityId = scene.RegisterSceneEntity("1", "LWPOLYLINE", "0");
+        scene.TryGetSceneEntity(entityId, out var se);
+
+        // Non-planar wide polyline fill quad (z = 0) + coplanar outline segment crossing center (z = 0).
+        var fill = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 4,
+            firstIndex = 0,
+            indexCount = 6,
+            firstInstance = 0,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState { Role = GeometryRenderRole.WidePolylineFill, EdgePolicy = GeometryEdgePolicy.Suppress },
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-3, -3, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(3, -3, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(3, 3, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(-3, 3, 0), Vec3.UnitZ),
+        ]);
+        scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(0, 180, 0, 255), primitiveType = (int)GeometryPrimitive.Triangles });
+        fill.EntityRanges.Add(new EntityGeometryRange(se!, 0, 4, 0, 6, isPlanar2D: false));
+        layer.Drawables.Add(fill);
+
+        var outline = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 4,
+            vertexCount = 2,
+            firstInstance = 1,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState { Role = GeometryRenderRole.WidePolylineOutline, EdgePolicy = GeometryEdgePolicy.Suppress },
+        };
+        scene.Vertices.AddRange([
+            new ViewerVertex(new Vec3(-3, 0, 0), Vec3.UnitZ),
+            new ViewerVertex(new Vec3(3, 0, 0), Vec3.UnitZ),
+        ]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(0, 180, 0, 255), LineWidth = 1f, primitiveType = (int)GeometryPrimitive.Lines });
+        outline.EntityRanges.Add(new EntityGeometryRange(se!, 0, 2, 0, 0, isPlanar2D: false));
+        layer.Drawables.Add(outline);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.15f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Grayscale),
+                showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var whiteHit = false;
+            byte[] sample = [0, 0, 0, 0];
+            for (var y = 30; y <= 33; y++)
+            {
+                sample = ReadPixel(32, y);
+                if (sample[0] > 230 && sample[1] > 230 && sample[2] > 230)
+                {
+                    whiteHit = true;
+                    break;
+                }
+            }
+            Assert.True(whiteHit,
+                $"Expected white Grayscale outline over coplanar fill, last sample ({sample[0]},{sample[1]},{sample[2]}).");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void PointMarkerKeepsObjectColorUnlitInConceptualStyle()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        scene.PointDisplayMode = 3; // Cross
+        scene.PointDisplaySize = 4f;
+        var entityId = scene.RegisterSceneEntity("1", "POINT", "0");
+        scene.TryGetSceneEntity(entityId, out var se);
+
+        var point = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Points,
+            vertexOffset = 0,
+            vertexCount = 1,
+            firstInstance = 0,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState { PointMarkerStyle = PointMarkerStyle.AutoCad },
+        };
+        scene.Vertices.Add(new ViewerVertex(new Vec3(0, 0, 0), Vec3.UnitZ));
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = Common.PackUnorm4x8(0, 255, 0, 255), primitiveType = (int)GeometryPrimitive.Points });
+        point.EntityRanges.Add(new EntityGeometryRange(se!, 0, 1, 0, 0, isPlanar2D: false));
+        layer.Drawables.Add(point);
+
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.2f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Conceptual),
+                showGrid: false, System.Windows.Media.Color.FromRgb(0, 0, 0));
+            var center = ReadPixel(32, 32);
+            Assert.True(center[1] > 230 && center[0] < 20 && center[2] < 20,
+                $"POINT marker in Conceptual must keep pure green object color instead of Gooch lighting, got ({center[0]},{center[1]},{center[2]}).");
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
+    public void TiltedOrthoGridRemainsVisibleAndEdgeOnProducesNoError()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(64, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.5f, ZNear = 1f, ZFar = 100f };
+        camera.ParentTransform.Rotation = OpenTkQuaternion.FromAxisAngle(Vector3.UnitX, 0.8f);
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 50f);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
+        GL.Enable(EnableCap.DepthTest);
+        GL.DepthMask(true);
+        try
+        {
+            var gridScale = GridScale.ForCamera(camera, spacingX: 5f, spacingY: 5f, majorFrequency: 4, adaptive: false);
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: true, System.Windows.Media.Color.FromRgb(0, 0, 0), gridScale: gridScale);
+            var gridPainted = false;
+            for (var y = 0; y < 64 && !gridPainted; y++)
+            for (var x = 0; x < 64; x++)
+            {
+                var p = ReadPixel(x, y);
+                if (p[0] > 0 || p[1] > 0 || p[2] > 0) { gridPainted = true; break; }
+            }
+            Assert.True(gridPainted, "Tilted orthographic grid must remain visible with moderate ZNear/ZFar.");
+
+            // Edge-on view (parallel to XY plane): must not emit GL error.
+            camera.ParentTransform.Rotation = OpenTkQuaternion.FromAxisAngle(Vector3.UnitX, MathF.PI / 2f);
+            while (GL.GetError() != ErrorCode.NoError) { }
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                showGrid: true, System.Windows.Media.Color.FromRgb(0, 0, 0), gridScale: gridScale);
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally
+        {
+            camera.GPUBuffer?.Dispose();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        }
+    }
+
+    [Fact]
     public void PaperGridRendersWhenPaperViewportGridFlagIsOn()
     {
         const int width = 120;
@@ -1619,7 +2381,7 @@ public sealed class Ordered2DRenderingTests
                 ShowFill2D = false,
             };
             FrameRenderer.Render(renderer, camera, renderScene, isolines, showGrid: false, background);
-            var indexUploads = renderScene.Resources.IndexUploadCount;
+            Assert.Equal(0, renderScene.Resources.IndexUploadCount);
             var centerPainted = false;
             for (var y = 30; y <= 34; y++)
                 for (var x = 30; x <= 34; x++)
@@ -1640,7 +2402,11 @@ public sealed class Ordered2DRenderingTests
                 ShowFill2D = false,
             };
             FrameRenderer.Render(renderer, camera, renderScene, facet, showGrid: false, background);
-            Assert.Equal(indexUploads, renderScene.Resources.IndexUploadCount);
+            var facetIndexUploads = renderScene.Resources.IndexUploadCount;
+            Assert.True(facetIndexUploads > 0, "FacetEdges must upload silhouette indices when first rendered.");
+            // Re-rendering FacetEdges at the same camera must reuse cached silhouettes without re-uploading.
+            FrameRenderer.Render(renderer, camera, renderScene, facet, showGrid: false, background);
+            Assert.Equal(facetIndexUploads, renderScene.Resources.IndexUploadCount);
             for (var y = 30; y <= 34; y++)
                 for (var x = 30; x <= 34; x++)
                 {

@@ -136,7 +136,8 @@ namespace CadViewer3D.Scene
         uint MaterialColor = 0,
         bool HasMaterial = false,
         uint MaterialSpecularColor = 0,
-        float MaterialGloss = 0.5f);
+        float MaterialGloss = 0.5f,
+        bool MaterialHasTransparency = false);
 
     internal sealed class GeometryRenderState
     {
@@ -186,7 +187,8 @@ namespace CadViewer3D.Scene
             MaterialColor,
             HasMaterial,
             MaterialSpecularColor,
-            MaterialGloss);
+            MaterialGloss,
+            HasMaterial && MaterialHasTransparency);
 
         internal GeometryRenderState Clone() => new()
         {

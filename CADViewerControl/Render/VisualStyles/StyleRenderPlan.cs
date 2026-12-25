@@ -80,6 +80,12 @@ namespace CadViewer3D.Render.VisualStyles
                 OnlyWidePolylineFill = true,
                 ExcludeWidePolylineFill = !ShowWidePolylineFill
             };
+        internal SceneData.SceneDrawFilter WidePolylineOutlineFilter =>
+            SceneData.SceneDrawFilter.NativeLinesOnly with
+            {
+                OnlyWidePolylineOutline = true,
+                ExcludeWidePolylineOutline = !ShowWidePolylineOutline
+            };
         internal SceneData.SceneDrawFilter MeshEdgesFilter => SceneData.SceneDrawFilter.MeshEdgesOnly with
             {
                 IncludeSurfaceMeshIsolines = ShowSurfaceMeshIsolines,
@@ -87,12 +93,12 @@ namespace CadViewer3D.Render.VisualStyles
                 IncludeSurfaceMeshSilhouettes = ShowSurfaceMeshSilhouettes,
             };
 
-        internal SceneData.SceneDrawFilter FaceFilter(bool excludeMaterialFaces) =>
+        internal SceneData.SceneDrawFilter FaceFilter(bool? transparentMaterialFilter = null) =>
             SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
             {
                 ExcludeFace3DFill = !ShowFace3DFill,
                 ExcludeSurfaceMeshFill = !ShowSurfaceMeshFill,
-                ExcludeMaterialFaces = excludeMaterialFaces,
+                TransparentMaterialFilter = transparentMaterialFilter,
                 ExcludeAnnotationFill = true,
                 ExcludeWidePolylineOutline = !ShowWidePolylineOutline,
                 ExcludePdfUnderlayPlaceholder = !ShowPdfUnderlayPlaceholder

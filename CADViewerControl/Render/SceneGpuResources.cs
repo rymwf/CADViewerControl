@@ -22,8 +22,21 @@ namespace CadViewer3D.Render
         private bool hasLightingCamera;
         private Vertex[] vertexUploadScratch = [];
         private ushort[] indexUploadScratch = [];
+        private const int MaxOrderedViewCacheEntries = 8;
         private readonly GpuBuffer orderedDrawCommandBuffer = new();
+        private readonly List<OrderedDrawViewCacheEntry> orderedViewCache = [];
+        private long orderedViewCacheTick;
         private readonly int[] textureHandles;
+
+        private sealed class OrderedDrawViewCacheEntry
+        {
+            internal ViewFrustum Frustum;
+            internal int LayerGeneration;
+            internal List<OrderedDrawBatch> Batches = [];
+            internal GpuBuffer Buffer = new();
+            internal int CommandCount;
+            internal long LastUsedTick;
+        }
         private readonly Dictionary<int, GpuBuffer> indirectCommandBuffers = [];
         private bool disposed;
 
@@ -73,7 +86,9 @@ namespace CadViewer3D.Render
             if (hasLightingCamera && lastLightingRevision == scene.Lighting.Revision && lastLightingCameraWorld == lightingCameraWorld)
                 return;
 
-            var data = scene.Lighting.GetGpuData(lightingCameraWorld).ToArray();
+            var data = scene.Lighting.GetGpuData(lightingCameraWorld);
+            if (data.IsEmpty)
+                return;
             if (lightingBuffer == 0)
                 lightingBuffer = GL.GenBuffer();
 
@@ -81,12 +96,12 @@ namespace CadViewer3D.Render
             GL.BindBuffer(BufferTarget.ShaderStorageBuffer, lightingBuffer);
             if (size != lightingBufferSize)
             {
-                GL.BufferData(BufferTarget.ShaderStorageBuffer, size, data, BufferUsageHint.DynamicDraw);
+                GL.BufferData(BufferTarget.ShaderStorageBuffer, size, ref System.Runtime.InteropServices.MemoryMarshal.GetReference(data), BufferUsageHint.DynamicDraw);
                 lightingBufferSize = size;
             }
             else
             {
-                GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, size, data);
+                GL.BufferSubData(BufferTarget.ShaderStorageBuffer, IntPtr.Zero, size, ref System.Runtime.InteropServices.MemoryMarshal.GetReference(data));
             }
             GL.BindBuffer(BufferTarget.ShaderStorageBuffer, 0);
 
@@ -149,10 +164,131 @@ namespace CadViewer3D.Render
 
             var elementOffset = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
             var totalSize = elementOffset + elementCommands.Count * Unsafe.SizeOf<ChunkDrawElementsCommand>();
-            orderedDrawCommandBuffer.Allocate(totalSize);
+            if (totalSize > orderedDrawCommandBuffer.Size)
+                orderedDrawCommandBuffer.Allocate(totalSize);
             orderedDrawCommandBuffer.Update(arrayCommands);
             orderedDrawCommandBuffer.Update(elementCommands, elementOffset);
             DrawCommandUploadCount++;
+        }
+
+        internal void ClearOrderedDrawCache()
+        {
+            foreach (var entry in orderedViewCache)
+            {
+                entry.Batches.Clear();
+                entry.CommandCount = 0;
+                entry.LayerGeneration = int.MinValue;
+                entry.Frustum = default;
+            }
+        }
+
+        internal bool TryGetCachedOrderedView(
+            ViewFrustum frustum,
+            int layerGeneration,
+            out List<OrderedDrawBatch> batches,
+            out int bufferHandle,
+            out int commandCount)
+        {
+            if (disposed || !frustum.IsValid)
+            {
+                batches = null!;
+                bufferHandle = 0;
+                commandCount = 0;
+                return false;
+            }
+
+            foreach (var entry in orderedViewCache)
+            {
+                if (entry.LayerGeneration == layerGeneration &&
+                    entry.Frustum.IsValid &&
+                    entry.Frustum.HasSamePlanes(frustum))
+                {
+                    entry.LastUsedTick = ++orderedViewCacheTick;
+                    batches = entry.Batches;
+                    bufferHandle = entry.Buffer.Handle;
+                    commandCount = entry.CommandCount;
+                    return true;
+                }
+            }
+
+            batches = null!;
+            bufferHandle = 0;
+            commandCount = 0;
+            return false;
+        }
+
+        internal void StoreOrderedView(
+            ViewFrustum frustum,
+            int layerGeneration,
+            List<OrderedDrawBatch> sourceBatches,
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands,
+            out List<OrderedDrawBatch> cachedBatches,
+            out int bufferHandle,
+            out int commandCount)
+        {
+            if (disposed)
+                throw new ObjectDisposedException(nameof(SceneGpuResources));
+
+            var totalCommands = arrayCommands.Count + elementCommands.Count;
+            if (!frustum.IsValid || totalCommands == 0)
+            {
+                if (totalCommands > 0)
+                    UploadOrderedDrawCommands(arrayCommands, elementCommands);
+                cachedBatches = sourceBatches;
+                bufferHandle = totalCommands > 0 ? orderedDrawCommandBuffer.Handle : 0;
+                commandCount = totalCommands;
+                return;
+            }
+
+            OrderedDrawViewCacheEntry? target = null;
+            foreach (var entry in orderedViewCache)
+            {
+                if (entry.LayerGeneration == layerGeneration &&
+                    entry.Frustum.IsValid &&
+                    entry.Frustum.HasSamePlanes(frustum))
+                {
+                    target = entry;
+                    break;
+                }
+            }
+
+            if (target == null)
+            {
+                if (orderedViewCache.Count < MaxOrderedViewCacheEntries)
+                {
+                    target = new OrderedDrawViewCacheEntry();
+                    orderedViewCache.Add(target);
+                }
+                else
+                {
+                    target = orderedViewCache[0];
+                    for (var i = 1; i < orderedViewCache.Count; i++)
+                    {
+                        if (orderedViewCache[i].LastUsedTick < target.LastUsedTick)
+                            target = orderedViewCache[i];
+                    }
+                }
+            }
+
+            target.Frustum = frustum;
+            target.LayerGeneration = layerGeneration;
+            target.Batches.Clear();
+            target.Batches.AddRange(sourceBatches);
+            target.CommandCount = totalCommands;
+            target.LastUsedTick = ++orderedViewCacheTick;
+
+            var elementOffset = arrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>();
+            var totalSize = elementOffset + elementCommands.Count * Unsafe.SizeOf<ChunkDrawElementsCommand>();
+            if (totalSize > target.Buffer.Size)
+                target.Buffer.Allocate(totalSize);
+            target.Buffer.Update(arrayCommands);
+            target.Buffer.Update(elementCommands, elementOffset);
+            DrawCommandUploadCount++;
+
+            cachedBatches = target.Batches;
+            bufferHandle = target.Buffer.Handle;
+            commandCount = target.CommandCount;
         }
 
         internal void UpdateVertices(SceneData scene, IReadOnlyList<SceneGeometry> geometryRanges)
@@ -208,7 +344,9 @@ namespace CadViewer3D.Render
             if (disposed || indexBuffer == 0 || geometries.Count == 0)
                 return;
 
-            GL.BindBuffer(BufferTarget.ElementArrayBuffer, indexBuffer);
+            // Upload via ArrayBuffer so we do not require a bound VAO or clobber its EBO binding
+            // in OpenGL 4.5 Core Profile.
+            GL.BindBuffer(BufferTarget.ArrayBuffer, indexBuffer);
             try
             {
                 foreach (var geometry in geometries)
@@ -221,7 +359,7 @@ namespace CadViewer3D.Render
                     EnsureIndexUploadScratch(count);
                     scene.Indices.CopyTo(first, indexUploadScratch, 0, count);
                     GL.BufferSubData(
-                        BufferTarget.ElementArrayBuffer,
+                        BufferTarget.ArrayBuffer,
                         (IntPtr)(first * sizeof(ushort)),
                         count * sizeof(ushort),
                         indexUploadScratch);
@@ -230,7 +368,7 @@ namespace CadViewer3D.Render
             }
             finally
             {
-                GL.BindBuffer(BufferTarget.ElementArrayBuffer, 0);
+                GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
             }
         }
 
@@ -344,6 +482,9 @@ namespace CadViewer3D.Render
                 buffer.Dispose();
             indirectCommandBuffers.Clear();
             orderedDrawCommandBuffer.Dispose();
+            foreach (var entry in orderedViewCache)
+                entry.Buffer.Dispose();
+            orderedViewCache.Clear();
 
             foreach (var handle in textureHandles)
                 if (handle > 0)

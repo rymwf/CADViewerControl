@@ -815,6 +815,124 @@ public sealed class MeshTopologyTests
         }
     }
 
+    [Fact]
+    public void NonIndexedTriangleStripAndFanGenerateEdges()
+    {
+        var stripScene = new Scene();
+        var stripLayer = new Layer("strip");
+        stripScene.Layers.Add(stripLayer);
+        var strip = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.TriangleStrip,
+            vertexOffset = 0,
+            vertexCount = 4,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        stripScene.Vertices.AddRange([
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(1, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 1, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(1, 1, 0), Vec3.UnitZ),
+        ]);
+        stripLayer.Drawables.Add(strip);
+        MeshEdgeBuilder.BuildAll(stripScene);
+        Assert.Equal(10u, strip.edgeIndexCount); // 5 unique edges
+
+        var fanScene = new Scene();
+        var fanLayer = new Layer("fan");
+        fanScene.Layers.Add(fanLayer);
+        var fan = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.TriangleFan,
+            vertexOffset = 0,
+            vertexCount = 4,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        fanScene.Vertices.AddRange([
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(1, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(1, 1, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 1, 0), Vec3.UnitZ),
+        ]);
+        fanLayer.Drawables.Add(fan);
+        MeshEdgeBuilder.BuildAll(fanScene);
+        Assert.Equal(10u, fan.edgeIndexCount); // 5 unique edges
+    }
+
+    [Fact]
+    public void NonIndexedSurfaceMeshSuppressesCoplanarInteriorDiagonalAndKeepsOuterBoundary()
+    {
+        var scene = new Scene();
+        var layer = new Layer("surface");
+        scene.Layers.Add(layer);
+        // Unindexed 2-triangle coplanar quad (mirrors an XCLIPped MESH where SurfaceFaces is null).
+        var mesh = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = 6,
+            firstInstance = 0,
+            instanceCount = 1,
+            RenderState = new GeometryRenderState
+            {
+                Role = GeometryRenderRole.SurfaceMeshFill,
+                EdgePolicy = GeometryEdgePolicy.Generate,
+            },
+        };
+        scene.Vertices.AddRange([
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(2, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(2, 2, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 0, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(2, 2, 0), Vec3.UnitZ),
+            new CadViewer3D.Scene.Vertex(new Vec3(0, 2, 0), Vec3.UnitZ),
+        ]);
+        layer.Drawables.Add(mesh);
+        MeshEdgeBuilder.BuildAll(scene);
+
+        Assert.Equal(0u, mesh.facetEdgeIndexCount);
+        Assert.NotNull(mesh.SurfaceSilhouette);
+        // Only the 4 outer boundary edges remain silhouette candidates (shared diagonal suppressed).
+        Assert.Equal(4, mesh.SurfaceSilhouette!.EdgeCount);
+    }
+
+    [Fact]
+    public void NonIndexedLargeTriangleMeshDoesNotWrapIndicesPastUInt16()
+    {
+        const int triangleCount = 22000; // 66,000 vertices > 65,536
+        var scene = new Scene();
+        var layer = new Layer("huge");
+        scene.Layers.Add(layer);
+        var mesh = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            vertexCount = triangleCount * 3,
+            firstInstance = 0,
+            instanceCount = 1,
+        };
+        for (var t = 0; t < triangleCount; t++)
+        {
+            var x = t * 2f;
+            scene.Vertices.Add(new CadViewer3D.Scene.Vertex(new Vec3(x, 0, 0), Vec3.UnitZ));
+            scene.Vertices.Add(new CadViewer3D.Scene.Vertex(new Vec3(x + 1, 0, 0), Vec3.UnitZ));
+            scene.Vertices.Add(new CadViewer3D.Scene.Vertex(new Vec3(x, 1, 0), Vec3.UnitZ));
+        }
+        layer.Drawables.Add(mesh);
+        MeshEdgeBuilder.BuildAll(scene);
+
+        Assert.True(mesh.edgeIndexCount > 0);
+        // Last emitted triangle index must stay <= ushort.MaxValue and never connect back to vertex 0.
+        for (var i = (int)mesh.edgeFirstIndex; i + 1 < (int)(mesh.edgeFirstIndex + mesh.edgeIndexCount); i += 2)
+        {
+            var a = scene.Indices[i];
+            var b = scene.Indices[i + 1];
+            Assert.True(Math.Abs(a - b) <= 2, $"Detected wrapped edge ({a}, {b}).");
+        }
+    }
+
     private static ChunkDrawBatch CreateBatch(GeometryPrimitive primitiveType, GeometryRenderRole role)
     {
         var kind = role == GeometryRenderRole.SurfaceMeshEdge ? DrawBatchKind.MeshEdges : DrawBatchKind.Geometry;
@@ -1055,6 +1173,120 @@ public sealed class MeshTopologyTests
         writer.Write(x);
         writer.Write(y);
         writer.Write(z);
+    }
+
+    [Fact]
+    public void ProxyShellWithHoleSubtractsHoleAreaAndKeepsBothBoundaryLoops()
+    {
+        var solid = new Solid3D();
+        var shell = new ProxyShell();
+        shell.Vertices.AddRange([
+            new XYZ(0, 0, 0), new XYZ(10, 0, 0), new XYZ(10, 10, 0), new XYZ(0, 10, 0),
+            new XYZ(3, 3, 0), new XYZ(7, 3, 0), new XYZ(7, 7, 0), new XYZ(3, 7, 0)
+        ]);
+        shell.Faces.Add([0, 1, 2, 3]);
+        shell.Faces.Add([4, 5, 6, 7]);
+        shell.Holes.Add(1);
+        solid.ProxyGeometries.Add(shell);
+
+        var tempDir = Directory.CreateTempSubdirectory("cadviewer-proxy-hole-");
+        try
+        {
+            using var scene = new Scene();
+            var issues = new List<DxfLoadIssue>();
+            using var fonts = new FontCatalog(tempDir.FullName, FontOptions.Default, issues);
+            var context = new LoadContext(
+                tempDir.FullName,
+                issues,
+                new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
+                fonts);
+
+            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, solid, solid, context));
+            var mesh = Assert.Single(scene.Layers.SelectMany(l => l.Drawables),
+                m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            var area = 0.0;
+            for (var i = 0; i + 2 < (int)mesh.indexCount; i += 3)
+            {
+                var a = scene.Vertices[mesh.vertexOffset + scene.Indices[(int)mesh.firstIndex + i]].Position;
+                var b = scene.Vertices[mesh.vertexOffset + scene.Indices[(int)mesh.firstIndex + i + 1]].Position;
+                var c = scene.Vertices[mesh.vertexOffset + scene.Indices[(int)mesh.firstIndex + i + 2]].Position;
+                area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+            }
+            Assert.InRange(Math.Abs(area - 84.0), 0, 0.05);
+            Assert.NotNull(mesh.ExplicitEdgeIndices);
+            // 4 outer edges + 4 hole edges = 8 edges = 16 indices.
+            Assert.Equal(16, mesh.ExplicitEdgeIndices!.Count);
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ConcaveMeshPolygonAndLargeIndexedMeshChunkingWorkWithoutOverflow()
+    {
+        // Concave L-shape: 10x10 outer square minus 5x5 top-right quadrant => area = 75.
+        var lMesh = new ACadSharp.Entities.Mesh();
+        lMesh.Vertices.AddRange([
+            new XYZ(0, 0, 0), new XYZ(10, 0, 0), new XYZ(10, 5, 0),
+            new XYZ(5, 5, 0), new XYZ(5, 10, 0), new XYZ(0, 10, 0)
+        ]);
+        lMesh.Faces.Add([0, 1, 2, 3, 4, 5]);
+
+        // Large mesh exceeding 65,536 vertices (70,000 vertices = 17,500 disjoint quads).
+        const int quadCount = 17_500;
+        var bigMesh = new ACadSharp.Entities.Mesh();
+        for (var q = 0; q < quadCount; q++)
+        {
+            var x = q * 2.0;
+            var baseIdx = q * 4;
+            bigMesh.Vertices.Add(new XYZ(x, 0, 0));
+            bigMesh.Vertices.Add(new XYZ(x + 1, 0, 0));
+            bigMesh.Vertices.Add(new XYZ(x + 1, 1, 0));
+            bigMesh.Vertices.Add(new XYZ(x, 1, 0));
+            bigMesh.Faces.Add([baseIdx, baseIdx + 1, baseIdx + 2, baseIdx + 3]);
+        }
+
+        var tempDir = Directory.CreateTempSubdirectory("cadviewer-mesh-chunk-");
+        try
+        {
+            using var scene = new Scene();
+            var issues = new List<DxfLoadIssue>();
+            using var fonts = new FontCatalog(tempDir.FullName, FontOptions.Default, issues);
+            var context = new LoadContext(
+                tempDir.FullName,
+                issues,
+                new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
+                fonts);
+
+            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, lMesh, lMesh, context));
+            var lDrawable = Assert.Single(scene.Layers.SelectMany(l => l.Drawables),
+                m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+            var lArea = 0.0;
+            for (var i = 0; i + 2 < (int)lDrawable.indexCount; i += 3)
+            {
+                var a = scene.Vertices[lDrawable.vertexOffset + scene.Indices[(int)lDrawable.firstIndex + i]].Position;
+                var b = scene.Vertices[lDrawable.vertexOffset + scene.Indices[(int)lDrawable.firstIndex + i + 1]].Position;
+                var c = scene.Vertices[lDrawable.vertexOffset + scene.Indices[(int)lDrawable.firstIndex + i + 2]].Position;
+                lArea += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+            }
+            Assert.InRange(Math.Abs(lArea - 75.0), 0, 0.05);
+
+            var beforeBig = scene.Layers.SelectMany(l => l.Drawables).Count();
+            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, bigMesh, bigMesh, context));
+            var bigDrawables = scene.Layers.SelectMany(l => l.Drawables).Skip(beforeBig)
+                .Where(m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
+                .ToArray();
+            Assert.True(bigDrawables.Length >= 2, $"Expected multiple 16-bit chunks, got {bigDrawables.Length}");
+            Assert.All(bigDrawables, m => Assert.True(m.vertexCount <= ushort.MaxValue + 1));
+            Assert.Equal((uint)(quadCount * 6), (uint)bigDrawables.Sum(m => (long)m.indexCount));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
     }
 
     private static CadDocument CreateDocument(Action<CadDocument> configure)

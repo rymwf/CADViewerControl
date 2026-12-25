@@ -897,39 +897,22 @@ layout(location=0) out vec4 oColor;
 layout(location=0) in vec4 gsColor;
 layout(location=1) in vec3 gsNormal;
 
-uniform int uLightingModel;
 uniform int uColorMode;
 uniform float uFaceOpacity;
-
-vec3 applyLighting(vec3 color, vec3 normal)
-{
-    float nLen = length(normal);
-    if (nLen <= 1e-4)
-        return color;
-    vec3 N = normal / nLen;
-    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-    float ndotl = max(dot(N, L), 0.0);
-    if (uLightingModel == 2 || uLightingModel == 4)
-        return color * (0.35 + 0.65 * ndotl);
-    if (uLightingModel == 3)
-    {
-        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
-        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
-        float t = ndotl * 0.5 + 0.5;
-        return mix(cool, warm, t);
-    }
-    return color;
-}
+uniform int uHasColorOverride;
+uniform uint uColorOverride;
 
 void main()
 {
-    vec3 color = applyLighting(gsColor.rgb, gsNormal);
+    // POINT markers are annotation geometry; keep their object/override color unlit.
+    vec4 baseColor = uHasColorOverride != 0 ? unpackUnorm4x8(uColorOverride) : gsColor;
+    vec3 color = baseColor.rgb;
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
         color = vec3(g);
     }
-    oColor = vec4(color, gsColor.a * uFaceOpacity);
+    oColor = vec4(color, baseColor.a * (uHasColorOverride != 0 ? 1.0 : uFaceOpacity));
 }
 ";
 
@@ -1413,7 +1396,7 @@ void main()
         // Shared by the vertex and geometry stages. Member order matches UBOCameraData,
         // including viewportHeight appended after the grid shader's prefix.
         private const string CameraBlock =
-@"layout(binding=0) uniform UBOCamera
+@"layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -1443,6 +1426,7 @@ layout(location=3) in uvec4 vInstanceAttribute;
 layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
 layout(location=2) out float vsLineWidth;
+layout(location=3) out vec3 vsPosition;
 " + CameraBlock +
 @"
 void main()
@@ -1451,6 +1435,7 @@ void main()
     vsColor = unpackUnorm4x8(vInstanceAttribute.x);
     vsNormal = vNormal;
     vsLineWidth = uintBitsToFloat(vInstanceAttribute.y);
+    vsPosition = vPosition;
 }
 ";
 
@@ -1463,9 +1448,11 @@ layout(triangle_strip, max_vertices = 4) out;
 layout(location=0) in vec4 vsColor[];
 layout(location=1) in vec3 vsNormal[];
 layout(location=2) in float vsLineWidth[];
+layout(location=3) in vec3 vsPosition[];
 
 layout(location=0) out vec4 gsColor;
 layout(location=1) out vec3 gsNormal;
+layout(location=2) out vec3 gsPosition;
 " + CameraBlock +
 @"
 void EmitCorner(vec4 clip, vec2 ndcOffset)
@@ -1479,9 +1466,48 @@ void main()
 {
     vec4 p0 = gl_in[0].gl_Position;
     vec4 p1 = gl_in[1].gl_Position;
-    // Perspective divide is undefined behind the camera. Ortho drawings keep w = 1.
-    if (p0.w <= 1e-4 || p1.w <= 1e-4)
+    vec3 pos0 = vsPosition[0];
+    vec3 pos1 = vsPosition[1];
+    vec3 norm0 = vsNormal[0];
+    vec3 norm1 = vsNormal[1];
+    const float wEps = 1e-4;
+    // Clip against near plane (z + w >= 0), then w >= wEps so perspective divide stays valid.
+    float n0 = p0.z + p0.w;
+    float n1 = p1.z + p1.w;
+    if (n0 < 0.0 && n1 < 0.0)
         return;
+    if (n0 < 0.0)
+    {
+        float t = n0 / (n0 - n1);
+        p0 = mix(p0, p1, t);
+        pos0 = mix(pos0, pos1, t);
+        norm0 = mix(norm0, norm1, t);
+    }
+    else if (n1 < 0.0)
+    {
+        float t = n1 / (n1 - n0);
+        p1 = mix(p1, p0, t);
+        pos1 = mix(pos1, pos0, t);
+        norm1 = mix(norm1, norm0, t);
+    }
+    float w0 = p0.w - wEps;
+    float w1 = p1.w - wEps;
+    if (w0 <= 0.0 && w1 <= 0.0)
+        return;
+    if (w0 < 0.0)
+    {
+        float t = w0 / (w0 - w1);
+        p0 = mix(p0, p1, t);
+        pos0 = mix(pos0, pos1, t);
+        norm0 = mix(norm0, norm1, t);
+    }
+    else if (w1 < 0.0)
+    {
+        float t = w1 / (w1 - w0);
+        p1 = mix(p1, p0, t);
+        pos1 = mix(pos1, pos0, t);
+        norm1 = mix(norm1, norm0, t);
+    }
 
     float width = max(vsLineWidth[0], 1.0);
     vec2 viewSize = max(vec2(viewportWidth, viewportHeight), vec2(1.0));
@@ -1494,9 +1520,12 @@ void main()
     vec2 ndcPerPixel = 2.0 / viewSize;
 
     gsColor = vsColor[0];
-    gsNormal = vsNormal[0];
+    gsNormal = norm0;
+    gsPosition = pos0;
     EmitCorner(p0, (-along + side) * ndcPerPixel);
     EmitCorner(p0, (-along - side) * ndcPerPixel);
+    gsNormal = norm1;
+    gsPosition = pos1;
     EmitCorner(p1, (along + side) * ndcPerPixel);
     EmitCorner(p1, (along - side) * ndcPerPixel);
     EndPrimitive();
@@ -1510,30 +1539,180 @@ layout(location=0) out vec4 oColor;
 
 layout(location=0) in vec4 gsColor;
 layout(location=1) in vec3 gsNormal;
+layout(location=2) in vec3 gsPosition;
 
+struct GpuLight
+{
+    vec4 positionType;
+    vec4 directionIntensity;
+    vec4 colorAttenuation;
+    vec4 parameters;
+};
+
+layout(std430, binding=1) readonly buffer UBOLighting
+{
+    vec4 ambientColorIntensity;
+    vec4 lightingMetadata;
+    GpuLight lights[];
+} lighting;
+" + CameraBlock +
+@"
 uniform int uLightingModel;
+uniform float uLightingAmbient;
+uniform float uLightingDiffusePrimary;
+uniform float uLightingDiffuseSecondary;
+uniform float uSpecularExponent;
+uniform float uSpecularPrimary;
+uniform float uSpecularSecondary;
 uniform int uColorMode;
 uniform float uFaceOpacity;
+uniform uint uMaterialSpecularColor;
+uniform float uMaterialGloss;
 uniform int uHasColorOverride;
 uniform uint uColorOverride;
 uniform int uEdgeRole;
 
-vec3 applyLighting(vec3 color, vec3 normal)
+vec3 safeNormalize(vec3 v, vec3 fallback)
+{
+    float len = length(v);
+    return len > 1e-6 ? v / len : fallback;
+}
+
+vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
+{
+    float nLen = length(normal);
+    if (nLen <= 1e-4)
+        return color;
+
+    vec3 N = normal / nLen;
+    vec3 V = isOrtho != 0 ? cameraBack.xyz : safeNormalize(eyePos - position, cameraBack.xyz);
+    vec3 specularColor = unpackUnorm4x8(uMaterialSpecularColor).rgb;
+    float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
+    vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
+    int lightCount = int(lighting.lightingMetadata.x);
+    float unitScale = lighting.lightingMetadata.z == 1.0 ? 10.7639104 : 1.0;
+
+    for (int index = 0; index < lightCount; ++index)
+    {
+        GpuLight light = lighting.lights[index];
+        int type = int(light.positionType.w);
+        vec3 L;
+        float attenuation = 1.0;
+        float intensity = light.directionIntensity.w;
+
+        if (type == 0)
+        {
+            if (dot(light.positionType.xyz, light.positionType.xyz) <= 1e-10)
+                continue;
+            L = normalize(light.positionType.xyz);
+        }
+        else if (type == 1)
+        {
+            if (dot(light.directionIntensity.xyz, light.directionIntensity.xyz) <= 1e-10)
+                continue;
+            L = normalize(-light.directionIntensity.xyz);
+            intensity *= unitScale;
+        }
+        else
+        {
+            vec3 delta = light.positionType.xyz - position;
+            float distanceToLight = length(delta);
+            if (distanceToLight <= 1e-5)
+                continue;
+            L = delta / distanceToLight;
+            intensity *= unitScale;
+
+            int attenuationType = int(mod(light.colorAttenuation.w, 4.0));
+            bool useLimits = light.colorAttenuation.w >= 4.0;
+            float attenuationDistance = distanceToLight;
+            if (useLimits)
+            {
+                float startLimit = max(0.0, light.parameters.z);
+                float endLimit = max(startLimit, light.parameters.w);
+                if (distanceToLight > endLimit)
+                    continue;
+                attenuationDistance = max(distanceToLight, startLimit);
+            }
+            if (attenuationType == 1)
+                attenuation = 1.0 / max(attenuationDistance, 1.0);
+            else if (attenuationType == 2)
+                attenuation = 1.0 / max(attenuationDistance * attenuationDistance, 1.0);
+
+            if (type == 3)
+            {
+                if (dot(light.directionIntensity.xyz, light.directionIntensity.xyz) <= 1e-10)
+                    continue;
+                vec3 fromLight = -L;
+                float coneCosine = dot(fromLight, normalize(light.directionIntensity.xyz));
+                float outerCosine = min(light.parameters.y, light.parameters.x);
+                float innerCosine = max(light.parameters.y, light.parameters.x);
+                if (coneCosine <= outerCosine)
+                    continue;
+                attenuation *= innerCosine > outerCosine
+                    ? smoothstep(outerCosine, innerCosine, coneCosine)
+                    : 1.0;
+            }
+        }
+
+        float ndotl = max(dot(N, L), 0.0);
+        vec3 lightColor = light.colorAttenuation.rgb;
+        float contribution = attenuation * max(intensity, 0.0);
+        result += color * lightColor * contribution * ndotl;
+        if (ndotl > 0.0 && dot(specularColor, specularColor) > 1e-6)
+        {
+            vec3 H = safeNormalize(L + V, N);
+            float specular = pow(max(dot(N, H), 0.0), specularExponent);
+            result += specularColor * lightColor * contribution * specular;
+        }
+    }
+
+    return result;
+}
+
+const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
+const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+
+vec3 defaultLightDirection(vec3 viewDirection)
+{
+    return safeNormalize(cameraRight.xyz * viewDirection.x +
+                         cameraUp.xyz * viewDirection.y +
+                         cameraBack.xyz * viewDirection.z, vec3(0.0, 0.0, 1.0));
+}
+
+vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
 {
     float nLen = length(normal);
     if (nLen <= 1e-4)
         return color;
     vec3 N = normal / nLen;
-    vec3 L = normalize(vec3(0.35, 0.55, 0.75));
-    float ndotl = max(dot(N, L), 0.0);
-    if (uLightingModel == 2 || uLightingModel == 4)
-        return color * (0.35 + 0.65 * ndotl);
+    vec3 L1 = defaultLightDirection(DefaultViewLight1);
+    vec3 L2 = defaultLightDirection(DefaultViewLight2);
+    float nl1 = max(dot(N, L1), 0.0);
+    float nl2 = max(dot(N, L2), 0.0);
+    if (uLightingModel == 4)
+        return applyMaterialLighting(color, normal, position);
+    if (uLightingModel == 2)
+    {
+        vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
+        if (uSpecularPrimary > 0.0 || uSpecularSecondary > 0.0)
+        {
+            vec3 V = isOrtho != 0 ? cameraBack.xyz : safeNormalize(eyePos - position, cameraBack.xyz);
+            float specular = 0.0;
+            if (nl1 > 0.0)
+                specular += pow(max(dot(N, safeNormalize(L1 + V, N)), 0.0), uSpecularExponent) * uSpecularPrimary;
+            if (nl2 > 0.0)
+                specular += pow(max(dot(N, safeNormalize(L2 + V, N)), 0.0), uSpecularExponent) * uSpecularSecondary;
+            lit += vec3(specular);
+        }
+        return lit;
+    }
     if (uLightingModel == 3)
     {
-        vec3 cool = vec3(0.0, 0.0, 0.55) + 0.25 * color;
-        vec3 warm = vec3(0.55, 0.35, 0.0) + 0.25 * color;
-        float t = ndotl * 0.5 + 0.5;
-        return mix(cool, warm, t);
+        float d = dot(N, L1);
+        float t = clamp(d * 0.5 + 0.5, 0.0, 1.0);
+        vec3 warmTone = vec3(0.900, 0.900, 0.211);
+        vec3 coolTone = vec3(0.082, 0.081, 0.733);
+        return color * 0.102 + mix(coolTone, warmTone, t);
     }
     return color;
 }
@@ -1549,7 +1728,7 @@ void main()
         oColor = vec4(overrideRgb, overrideColor.a);
         return;
     }
-        vec3 color = uEdgeRole != 0 ? gsColor.rgb : applyLighting(gsColor.rgb, gsNormal);
+    vec3 color = uEdgeRole != 0 ? gsColor.rgb : applyLighting(gsColor.rgb, gsNormal, gsPosition);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
@@ -1698,8 +1877,42 @@ void main()
 {
     vec4 p0 = gl_in[0].gl_Position;
     vec4 p1 = gl_in[1].gl_Position;
-    if (p0.w <= 1e-4 || p1.w <= 1e-4)
+    vec3 pos0 = vsPosition[0];
+    vec3 pos1 = vsPosition[1];
+    const float wEps = 1e-4;
+    // Clip against near plane (z + w >= 0), then w >= wEps so perspective divide stays valid.
+    float n0 = p0.z + p0.w;
+    float n1 = p1.z + p1.w;
+    if (n0 < 0.0 && n1 < 0.0)
         return;
+    if (n0 < 0.0)
+    {
+        float t = n0 / (n0 - n1);
+        p0 = mix(p0, p1, t);
+        pos0 = mix(pos0, pos1, t);
+    }
+    else if (n1 < 0.0)
+    {
+        float t = n1 / (n1 - n0);
+        p1 = mix(p1, p0, t);
+        pos1 = mix(pos1, pos0, t);
+    }
+    float w0 = p0.w - wEps;
+    float w1 = p1.w - wEps;
+    if (w0 <= 0.0 && w1 <= 0.0)
+        return;
+    if (w0 < 0.0)
+    {
+        float t = w0 / (w0 - w1);
+        p0 = mix(p0, p1, t);
+        pos0 = mix(pos0, pos1, t);
+    }
+    else if (w1 < 0.0)
+    {
+        float t = w1 / (w1 - w0);
+        p1 = mix(p1, p0, t);
+        pos1 = mix(pos1, pos0, t);
+    }
 
     vec2 viewSize = max(vec2(viewportWidth, viewportHeight), vec2(1.0));
     vec2 ndcPerPixel = 2.0 / viewSize;
@@ -1728,8 +1941,8 @@ void main()
         return;
     }
 
-    float seed = sketchHash(dot(vsPosition[0], vec3(12.9898, 78.233, 37.719)) +
-                            dot(vsPosition[1], vec3(39.346, 11.135, 83.155)) + 0.137);
+    float seed = sketchHash(dot(pos0, vec3(12.9898, 78.233, 37.719)) +
+                            dot(pos1, vec3(39.346, 11.135, 83.155)) + 0.137);
     // Only long straight runs overhang; short tessellation segments and dashes
     // would otherwise grow noisy tips at every vertex.
     float overhangScale = lenPx > 8.0 ? 1.0 : 0.0;
@@ -1862,7 +2075,7 @@ void main()
 
         private static readonly string VertexShaderSource =
             @"#version 450
-uniform UBOCamera {
+layout(std140, binding=0) uniform UBOCamera {
     mat4 _viewProj;
     mat4 _viewProjInv;
     vec3 _eyePos;
@@ -1897,7 +2110,7 @@ out vec4 fragColor;
 in vec3 nearPoint;
 in vec3 farPoint;
 
-uniform UBOCamera {
+layout(std140, binding=0) uniform UBOCamera {
     mat4 _viewProj;
     mat4 _viewProjInv;
     vec3 _eyePos;
@@ -1936,23 +2149,25 @@ float computeLinearDepth(vec3 pos) {
     return linearDepth / _far;                                                      // normalize
 }
 
-void main() { 
-    //
-    float t = -nearPoint.z / (farPoint.z - nearPoint.z);
-    if (t <= 0) discard;
+void main() {
+    float denom = farPoint.z - nearPoint.z;
+    if (abs(denom) <= 1e-6) discard;
+    float t = -nearPoint.z / denom;
+    if (t <= 0.0 || t >= 1.0) discard;
 
     vec3 fragPos3D = nearPoint + t * (farPoint - nearPoint);
 
     gl_FragDepth = computeDepth(fragPos3D);
 
-    float linearDepth = computeLinearDepth(fragPos3D);
-    float fading = max(0, (0.5 - linearDepth));
+    // Orthographic clip depth is already linear; keep uniform visibility across tilted ortho views.
+    float fading = _isOrtho != 0 ? 0.5 : max(0.0, 0.5 - computeLinearDepth(fragPos3D));
 
     float minorPixelSpacing = 1.0 / max(
         max(fwidth(fragPos3D.x / uGridMinorStep), fwidth(fragPos3D.y / uGridMinorStep)),
         1e-6);
     float minorDensityFade = smoothstep(2.5, 6.0, minorPixelSpacing);
-    float majorDensityFade = smoothstep(2.0, 5.0, minorPixelSpacing * 5.0);
+    float majorRatio = max(uGridMajorStep / max(uGridMinorStep, 1e-6), 1.0);
+    float majorDensityFade = smoothstep(2.0, 5.0, minorPixelSpacing * majorRatio);
     float minorAlpha = gridLineAlpha(fragPos3D.xy / uGridMinorStep) * minorDensityFade;
     float majorAlpha = gridLineAlpha(fragPos3D.xy / uGridMajorStep) * majorDensityFade;
     float axisXAlpha = 1.0 - min(abs(fragPos3D.y) / max(fwidth(fragPos3D.y) * 1.5, 1e-6), 1.0);

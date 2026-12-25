@@ -17,7 +17,7 @@ namespace CadViewer3D.Load
             var dictionaryChildren = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var filters = new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
             var filterExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var filterTransforms = new Dictionary<string, List<double>>(StringComparer.OrdinalIgnoreCase);
+            var filterTransforms = new Dictionary<string, (List<double> Transform, XYZ Normal, XYZ Origin)>(StringComparer.OrdinalIgnoreCase);
             var invertedClipBoundaries = new Dictionary<string, List<XYZ>>(StringComparer.OrdinalIgnoreCase);
 
             using var stream = File.OpenRead(file);
@@ -57,6 +57,13 @@ namespace CadViewer3D.Load
             double invertedPendingZ = 0;
             var xrecordSection = string.Empty;
             var clipEnabled = true;
+            var clipNormalX = 0.0;
+            var clipNormalY = 0.0;
+            var clipNormalZ = 1.0;
+            var clipOriginX = 0.0;
+            var clipOriginY = 0.0;
+            var clipOriginZ = 0.0;
+            var expectingFrontClipDistance = false;
             var transform = new List<double>(24);
 
             void FlushBoundaryPoint()
@@ -95,11 +102,13 @@ namespace CadViewer3D.Load
                 else if (objectType.Equals("SPATIAL_FILTER", StringComparison.OrdinalIgnoreCase))
                 {
                     FlushBoundaryPoint();
-                    var filter = CreateXClipFilter(boundary, transform, clipEnabled);
+                    var clipNormal = new XYZ(clipNormalX, clipNormalY, clipNormalZ);
+                    var clipOrigin = new XYZ(clipOriginX, clipOriginY, clipOriginZ);
+                    var filter = CreateXClipFilter(boundary, transform, clipNormal, clipOrigin, clipEnabled);
                     if (filter != null)
                     {
                         filters[handle] = filter;
-                        filterTransforms[handle] = [.. transform];
+                        filterTransforms[handle] = ([.. transform], clipNormal, clipOrigin);
                         if (!string.IsNullOrWhiteSpace(filterExtensionDictionary))
                             filterExtensionDictionaries[handle] = filterExtensionDictionary;
                     }
@@ -131,6 +140,13 @@ namespace CadViewer3D.Load
                 invertedPendingZ = 0;
                 xrecordSection = string.Empty;
                 clipEnabled = true;
+                clipNormalX = 0.0;
+                clipNormalY = 0.0;
+                clipNormalZ = 1.0;
+                clipOriginX = 0.0;
+                clipOriginY = 0.0;
+                clipOriginZ = 0.0;
+                expectingFrontClipDistance = false;
                 transform = new List<double>(24);
             }
 
@@ -248,6 +264,38 @@ namespace CadViewer3D.Load
                 {
                     clipEnabled = enabled != 0;
                 }
+                else if (groupCode == 72 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var frontClipEnabled))
+                {
+                    expectingFrontClipDistance = frontClipEnabled != 0;
+                }
+                else if (groupCode == 73)
+                {
+                    expectingFrontClipDistance = false;
+                }
+                else if (groupCode == 11 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originX))
+                {
+                    clipOriginX = originX;
+                }
+                else if (groupCode == 21 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originY))
+                {
+                    clipOriginY = originY;
+                }
+                else if (groupCode == 31 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originZ))
+                {
+                    clipOriginZ = originZ;
+                }
+                else if (groupCode == 210 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalX))
+                {
+                    clipNormalX = normalX;
+                }
+                else if (groupCode == 220 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalY))
+                {
+                    clipNormalY = normalY;
+                }
+                else if (groupCode == 230 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalZ))
+                {
+                    clipNormalZ = normalZ;
+                }
                 else if (groupCode == 10 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var x))
                 {
                     FlushBoundaryPoint();
@@ -261,10 +309,19 @@ namespace CadViewer3D.Load
                 {
                     pendingZ = z;
                 }
-                else if (groupCode == 40 && transform.Count < 12 &&
-                         double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var matrixValue))
+                else if (groupCode == 40)
                 {
-                    transform.Add(matrixValue);
+                    if (expectingFrontClipDistance)
+                    {
+                        // DXF SPATIAL_FILTER emits front clipping plane distance (group 40)
+                        // immediately after group 72 = 1, before the 12-value transform matrix.
+                        expectingFrontClipDistance = false;
+                    }
+                    else if (transform.Count < 12 &&
+                             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var matrixValue))
+                    {
+                        transform.Add(matrixValue);
+                    }
                 }
             }
 
@@ -275,11 +332,11 @@ namespace CadViewer3D.Load
             foreach (var (filterHandle, extensionDictionary) in filterExtensionDictionaries)
             {
                 if (!filters.TryGetValue(filterHandle, out var filter) ||
-                    !filterTransforms.TryGetValue(filterHandle, out var filterTransform) ||
+                    !filterTransforms.TryGetValue(filterHandle, out var filterFrame) ||
                     !TryFindInvertedClipBoundary(extensionDictionary, dictionaryChildren, invertedClipBoundaries, out var rawExcludedBoundary))
                     continue;
 
-                var excludedBoundary = TransformXClipBoundary(rawExcludedBoundary, filterTransform);
+                var excludedBoundary = TransformXClipBoundary(rawExcludedBoundary, filterFrame.Transform, filterFrame.Normal, filterFrame.Origin);
                 if (excludedBoundary is not { Count: >= 3 })
                     continue;
 
@@ -355,9 +412,11 @@ namespace CadViewer3D.Load
         private static XClipFilter? CreateXClipFilter(
             IReadOnlyList<XYZ> rawBoundary,
             IReadOnlyList<double> transform,
+            XYZ clipNormal,
+            XYZ clipOrigin,
             bool enabled)
         {
-            var boundary = TransformXClipBoundary(rawBoundary, transform);
+            var boundary = TransformXClipBoundary(rawBoundary, transform, clipNormal, clipOrigin);
             if (boundary is not { Count: >= 3 })
                 return null;
 
@@ -366,7 +425,9 @@ namespace CadViewer3D.Load
 
         private static List<XY>? TransformXClipBoundary(
             IReadOnlyList<XYZ> rawBoundary,
-            IReadOnlyList<double> transform)
+            IReadOnlyList<double> transform,
+            XYZ clipNormal,
+            XYZ clipOrigin)
         {
             if (rawBoundary.Count < 2)
                 return null;
@@ -386,11 +447,24 @@ namespace CadViewer3D.Load
                 ];
             }
 
+            var normalLengthSq = clipNormal.X * clipNormal.X + clipNormal.Y * clipNormal.Y + clipNormal.Z * clipNormal.Z;
+            var safeNormal = double.IsFinite(normalLengthSq) && normalLengthSq > 1e-12
+                ? clipNormal
+                : XYZ.AxisZ;
+            var isIdentityEcs =
+                Math.Abs(clipOrigin.X) <= 1e-12 &&
+                Math.Abs(clipOrigin.Y) <= 1e-12 &&
+                Math.Abs(clipOrigin.Z) <= 1e-12 &&
+                Math.Abs(safeNormal.X) <= 1e-12 &&
+                Math.Abs(safeNormal.Y) <= 1e-12 &&
+                safeNormal.Z > 0;
+
             var boundary = new List<XY>(source.Count);
             foreach (var point in source)
             {
-                var x = affine[0] * point.X + affine[1] * point.Y + affine[2] * point.Z + affine[3];
-                var y = affine[4] * point.X + affine[5] * point.Y + affine[6] * point.Z + affine[7];
+                var world = isIdentityEcs ? point : clipOrigin + DxfGeometryTransform.OcsToWorld(point, safeNormal);
+                var x = affine[0] * world.X + affine[1] * world.Y + affine[2] * world.Z + affine[3];
+                var y = affine[4] * world.X + affine[5] * world.Y + affine[6] * world.Z + affine[7];
                 if (!double.IsFinite(x) || !double.IsFinite(y) ||
                     Math.Abs(x) > float.MaxValue || Math.Abs(y) > float.MaxValue)
                     return null;

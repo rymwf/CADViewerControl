@@ -229,6 +229,12 @@ namespace CadViewer3D.Scene
 
             for (var i = 0; i < geometry.vertexCount; i++)
                 newVertices.Add(sourceVertices[geometry.vertexOffset + i]);
+            if (geometry.InfiniteLine is { } infiniteLine)
+            {
+                var reserved = Math.Max((int)geometry.vertexCount, infiniteLine.ReservedVertexCount);
+                for (var i = (int)geometry.vertexCount; i < reserved; i++)
+                    newVertices.Add(default);
+            }
             copy.vertexCount = geometry.vertexCount;
 
             if (geometry.indexCount > 0)

@@ -11,6 +11,7 @@ internal sealed class ModelerGeometryData
 {
     internal List<XYZ> Vertices { get; } = [];
     internal List<int[]> Faces { get; } = [];
+    internal Dictionary<int, List<int[]>> FaceHoles { get; } = [];
     internal List<(XYZ[] Points, bool Closed)> Wires { get; } = [];
 }
 
@@ -34,13 +35,28 @@ internal sealed class ProxyModelerGeometryProvider : IModelerGeometryProvider
                 {
                     var offset = geometry.Vertices.Count;
                     geometry.Vertices.AddRange(shell.Vertices);
+                    var lastOuterFaceIndex = -1;
                     for (var index = 0; index < shell.Faces.Count; index++)
                     {
-                        if (shell.Holes.Contains(index))
-                            continue;
                         var face = shell.Faces[index];
+                        if (shell.Holes.Contains(index))
+                        {
+                            if (lastOuterFaceIndex >= 0 && face.Length >= 3)
+                            {
+                                if (!geometry.FaceHoles.TryGetValue(lastOuterFaceIndex, out var holes))
+                                {
+                                    holes = [];
+                                    geometry.FaceHoles[lastOuterFaceIndex] = holes;
+                                }
+                                holes.Add(face.Select(vertex => checked(offset + vertex)).ToArray());
+                            }
+                            continue;
+                        }
                         if (face.Length >= 3)
+                        {
                             geometry.Faces.Add(face.Select(vertex => checked(offset + vertex)).ToArray());
+                            lastOuterFaceIndex = geometry.Faces.Count - 1;
+                        }
                     }
                     break;
                 }

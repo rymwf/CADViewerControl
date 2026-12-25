@@ -112,8 +112,10 @@ public sealed class DxfLightImportTests
             Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage);
             Assert.DoesNotContain(outcome.Result.Issues, issue => issue.EntityType == "LIGHT");
             Assert.Equal(2, outcome.Scene!.Lighting.Lights.Count);
+            // Autodesk DXF INSERT (MINSERT) groups 44/45 are unscaled OCS spacings rotated by group 50:
+            // RowSpacing = 5, Rotation = 90° => offset (-5, 0, 0), so cell 1 sits at (10 - 5, 22, 0) = (5, 22, 0).
             Assert.Equal(new CadViewer3D.Mathematics.Vec3(10f, 22f, 0f), outcome.Scene.Lighting.Lights[0].Position);
-            Assert.Equal(new CadViewer3D.Mathematics.Vec3(0f, 22f, 0f), outcome.Scene.Lighting.Lights[1].Position);
+            Assert.Equal(new CadViewer3D.Mathematics.Vec3(5f, 22f, 0f), outcome.Scene.Lighting.Lights[1].Position);
             Assert.Equal(new CadViewer3D.Mathematics.Vec3(10f, 22f, -0.5f), outcome.Scene.Lighting.Lights[0].Target);
             outcome.Scene.Dispose();
         }

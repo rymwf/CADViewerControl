@@ -4,6 +4,7 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render;
+using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using System.Runtime.CompilerServices;
 using Xunit;
@@ -351,6 +352,189 @@ public sealed class SpatialIndexTests
         Assert.Equal(3, index.OrderedCommandRebuildCount);
         Assert.Equal(expectedZoomedLayerA, arrays.Select(cmd => cmd.FirstVertex));
         Assert.All(ordered, batch => Assert.Same(layerA, batch.Layer));
+    }
+
+    [Fact]
+    public void RemoveLayerExcludesOrderedPlanarBatchesInFitViewAndPrunesMultiLayerEntities()
+    {
+        var scene = new Scene();
+        var layerA = new Layer("A");
+        var layerB = new Layer("B");
+        scene.Layers.Add(layerA);
+        scene.Layers.Add(layerB);
+
+        var onlyBId = scene.RegisterSceneEntity("1", "LINE", "B");
+        var insertId = scene.RegisterSceneEntity("2", "INSERT", "B");
+
+        var geomBOnly = MeshAt(layerB, 0, 0, 2, new Vec3(0, 0, 0), new Vec3(2, 0, 0));
+        geomBOnly.vertexOffset = 0;
+        geomBOnly.EntityRanges.Add(new EntityGeometryRange(
+            scene.EntityMappings[onlyBId], 0, 2, 0, 0, geomBOnly.AABB, new EntityDrawOrderKey(1), isPlanar2D: true));
+        layerB.Drawables.Add(geomBOnly);
+
+        var geomInsertOnB = MeshAt(layerB, 1, 5, 2, new Vec3(5, 0, 0), new Vec3(7, 0, 0));
+        geomInsertOnB.vertexOffset = 2;
+        geomInsertOnB.EntityRanges.Add(new EntityGeometryRange(
+            scene.EntityMappings[insertId], 0, 2, 0, 0, geomInsertOnB.AABB, new EntityDrawOrderKey(2), isPlanar2D: true));
+        layerB.Drawables.Add(geomInsertOnB);
+
+        var geomInsertOnA = MeshAt(layerA, 2, 10, 2, new Vec3(10, 0, 0), new Vec3(12, 0, 0));
+        geomInsertOnA.vertexOffset = 4;
+        geomInsertOnA.EntityRanges.Add(new EntityGeometryRange(
+            scene.EntityMappings[insertId], 0, 2, 0, 0, geomInsertOnA.AABB, new EntityDrawOrderKey(3), isPlanar2D: true));
+        layerA.Drawables.Add(geomInsertOnA);
+
+        scene.BuildSpatialIndex();
+        Assert.Equal("B", scene.EntityMappings[insertId].LayerName);
+
+        var fullFrustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(-10, 20, -10, 20, -10, 10)));
+        var ordered = new List<OrderedDrawBatch>();
+        var arrays = new List<ChunkDrawArraysCommand>();
+        var elements = new List<ChunkDrawElementsCommand>();
+
+        scene.SpatialIndex!.CollectVisibleOrderedBatches(fullFrustum, scene.Layers, ordered, arrays, elements);
+        Assert.Equal(3, arrays.Count);
+
+        Assert.True(scene.RemoveLayer(layerB));
+        Assert.False(scene.TryGetSceneEntity(onlyBId, out _));
+        Assert.False(scene.TryGetSceneEntityId("1", out _));
+        Assert.True(scene.TryGetSceneEntity(insertId, out var remainingInsert));
+        Assert.Equal("A", remainingInsert!.LayerName);
+        Assert.Single(remainingInsert.GeometryRanges);
+        Assert.Equal(10f, remainingInsert.AABB.Min.X, 4);
+
+        scene.SpatialIndex.CollectVisibleOrderedBatches(fullFrustum, scene.Layers, ordered, arrays, elements);
+        Assert.Single(arrays);
+        Assert.All(ordered, batch => Assert.Same(layerA, batch.Layer));
+        scene.Dispose();
+    }
+
+    [Fact]
+    public void TransparentMaterialFilterSeparatesOpaqueAndTransparentMaterialBatches()
+    {
+        var layer = new Layer("materials");
+        var opaqueMesh = MeshAt(layer, 0, 0, 3);
+        opaqueMesh.primitiveType = GeometryPrimitive.Triangles;
+        opaqueMesh.RenderState.HasMaterial = true;
+        opaqueMesh.RenderState.MaterialHasTransparency = false;
+
+        var transparentMesh = MeshAt(layer, 1, 2, 3);
+        transparentMesh.primitiveType = GeometryPrimitive.Triangles;
+        transparentMesh.RenderState.HasMaterial = true;
+        transparentMesh.RenderState.MaterialHasTransparency = true;
+
+        layer.Drawables.Add(opaqueMesh);
+        layer.Drawables.Add(transparentMesh);
+        var index = SceneSpatialIndex.Build([layer]);
+        var batches = Assert.Single(index.Chunks).Batches;
+        var plan = StyleRenderPlan.From(VisualStyleCatalog.Get(CadViewer3D.VisualStyle.Realistic));
+
+        var opaqueFilter = plan.FaceFilter(transparentMaterialFilter: false);
+        var transparentFilter = plan.FaceFilter(transparentMaterialFilter: true);
+
+        Assert.Equal(2, batches.Count);
+        var acceptedOpaque = batches.Where(batch => opaqueFilter.Accepts(batch)).ToArray();
+        var acceptedTransparent = batches.Where(batch => transparentFilter.Accepts(batch)).ToArray();
+        Assert.Single(acceptedOpaque);
+        Assert.False(acceptedOpaque[0].Key.RenderKey.MaterialHasTransparency);
+        Assert.Single(acceptedTransparent);
+        Assert.True(acceptedTransparent[0].Key.RenderKey.MaterialHasTransparency);
+    }
+
+    [Fact]
+    public void InfiniteLineCapacityPaddingProtectsAdjacentVerticesAfterCoalescing()
+    {
+        var scene = new Scene();
+        var layer = new Layer("0");
+        scene.Layers.Add(layer);
+
+        // Patterned infinite line initially clipped to 0 active vertices with 2 reserved dash slots.
+        var infinite = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 0,
+            firstInstance = 0,
+            instanceCount = 1,
+            InfiniteLine = new InfiniteLineDefinition(
+                new Vec3(0, 0, 0),
+                new Vec3(1, 0, 0),
+                BothDirections: true,
+                Pattern: [1.0, -1.0],
+                ReservedVertexCount: 2),
+        };
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFFFFFFFFu, primitiveType = (int)GeometryPrimitive.Lines });
+
+        var sentinelStart = new Vertex(new Vec3(100, 100, 0));
+        var sentinelEnd = new Vertex(new Vec3(200, 200, 0));
+        var line = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 0,
+            vertexCount = 2,
+            firstInstance = 1,
+            instanceCount = 1,
+        };
+        scene.Vertices.Add(sentinelStart);
+        scene.Vertices.Add(sentinelEnd);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFF00FF00u, primitiveType = (int)GeometryPrimitive.Lines });
+
+        // Also add a 1-dot patterned infinite line with ReservedVertexCount = 1.
+        var dotInfinite = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Points,
+            vertexOffset = 2,
+            vertexCount = 1,
+            firstInstance = 2,
+            instanceCount = 1,
+            InfiniteLine = new InfiniteLineDefinition(
+                new Vec3(0, 5, 0),
+                new Vec3(1, 0, 0),
+                BothDirections: true,
+                Pattern: [0.0, -1.0],
+                ReservedVertexCount: 1),
+        };
+        scene.Vertices.Add(new Vertex(new Vec3(0, 5, 0)));
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFFFF0000u, primitiveType = (int)GeometryPrimitive.Points });
+
+        var dotSentinelStart = new Vertex(new Vec3(300, 300, 0));
+        var dotSentinelEnd = new Vertex(new Vec3(400, 400, 0));
+        var line2 = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Lines,
+            vertexOffset = 3,
+            vertexCount = 2,
+            firstInstance = 3,
+            instanceCount = 1,
+        };
+        scene.Vertices.Add(dotSentinelStart);
+        scene.Vertices.Add(dotSentinelEnd);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFF0000FFu, primitiveType = (int)GeometryPrimitive.Lines });
+
+        layer.Drawables.Add(infinite);
+        layer.Drawables.Add(line);
+        layer.Drawables.Add(dotInfinite);
+        layer.Drawables.Add(line2);
+
+        MeshCoalescer.Coalesce(scene);
+        var updatedLine = layer.Drawables.Single(g => g.InfiniteLine == null && scene.InstanceAttributes[(int)g.firstInstance].Color == 0xFF00FF00u);
+        var updatedLine2 = layer.Drawables.Single(g => g.InfiniteLine == null && scene.InstanceAttributes[(int)g.firstInstance].Color == 0xFF0000FFu);
+        var lineOffset = updatedLine.vertexOffset;
+        var line2Offset = updatedLine2.vertexOffset;
+
+        var frustum = new ViewFrustum(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(-5, 5, -5, 10, -10, 10)));
+        var changed = new List<SceneGeometry>();
+        scene.UpdateInfiniteLineGeometry(frustum, changed);
+
+        Assert.Equal(sentinelStart.Position, scene.Vertices[updatedLine.vertexOffset].Position);
+        Assert.Equal(sentinelEnd.Position, scene.Vertices[updatedLine.vertexOffset + 1].Position);
+        Assert.Equal(dotSentinelStart.Position, scene.Vertices[updatedLine2.vertexOffset].Position);
+        Assert.Equal(dotSentinelEnd.Position, scene.Vertices[updatedLine2.vertexOffset + 1].Position);
+        Assert.True(lineOffset >= 2);
+        Assert.True(line2Offset > updatedLine.vertexOffset + 1);
+        scene.Dispose();
     }
 
     private static SceneGeometry MeshAt(

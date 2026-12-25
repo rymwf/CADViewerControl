@@ -261,7 +261,7 @@ namespace CadViewer3D.Load
 
         private static bool Convert(SceneGraph scene, Polyline2D polyline, LoadContext context)
         {
-            var ribbonVertices = polyline.Vertices.Select(WidePolylineGeometry.CreateRibbonVertex).ToArray();
+            var ribbonVertices = WidePolylineGeometry.CreateRibbonVertices(polyline);
             if (polyline.SmoothSurface == SmoothSurfaceType.NoSmooth && WidePolylineGeometry.HasPolylineWidth(ribbonVertices))
                 return WidePolylineGeometry.AddWidePolyline(scene, polyline, ribbonVertices, polyline, context);
             return WidePolylineGeometry.AddPolylineGeometry(scene, polyline, polyline, context);
@@ -269,7 +269,7 @@ namespace CadViewer3D.Load
 
         private static bool Convert(SceneGraph scene, LwPolyline polyline, LoadContext context)
         {
-            var ribbonVertices = polyline.Vertices.Select(WidePolylineGeometry.CreateRibbonVertex).ToArray();
+            var ribbonVertices = WidePolylineGeometry.CreateRibbonVertices(polyline);
             if (WidePolylineGeometry.HasPolylineWidth(ribbonVertices))
                 return WidePolylineGeometry.AddWidePolyline(scene, polyline, ribbonVertices, polyline, context);
             return WidePolylineGeometry.AddPolylineGeometry(scene, polyline, polyline, context);

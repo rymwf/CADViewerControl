@@ -70,7 +70,14 @@ namespace CadViewer3D.Load
                 return false;
 
             var linetypeScale = lineTypeScaleOverride ?? StyleResolver.EffectiveLineTypeScale(scene, entity);
-            var patternLength = lineType.PatternLength * linetypeScale;
+            var rawPatternLength = lineType.PatternLength;
+            if (!double.IsFinite(rawPatternLength) || rawPatternLength <= Epsilon)
+            {
+                rawPatternLength = 0.0;
+                foreach (var seg in lineType.Segments)
+                    rawPatternLength += Math.Abs(seg.Length);
+            }
+            var patternLength = rawPatternLength * linetypeScale;
             if (!double.IsFinite(patternLength) || patternLength <= Epsilon)
                 return false;
 
@@ -116,89 +123,103 @@ namespace CadViewer3D.Load
                 foreach (var segment in lineType.Segments)
                 {
                     var elementLength = Math.Abs(segment.Length) * linetypeScale;
-                    if (!TrySamplePathFrame(path, cumulative, distance + elementLength, normal, out var anchor, out var direction, out var side))
-                    {
-                        distance += elementLength;
-                        continue;
-                    }
+                    var sampleDistance = distance + elementLength;
 
                     if (segment.IsShape)
                     {
-                        if (segmentStrokes.TryGetValue(segment, out var strokes))
+                        if (sampleDistance <= pathLength + Epsilon &&
+                            segmentStrokes.TryGetValue(segment, out var strokes) &&
+                            TrySamplePathFrame(path, cumulative, sampleDistance, normal, out var anchor, out var direction, out var side))
                         {
                             var offsetX = segment.Offset.X * linetypeScale;
                             var offsetY = segment.Offset.Y * linetypeScale;
                             anchor = anchor + direction * (float)offsetX + side * (float)offsetY;
                             var shapeScale = (float)(Math.Abs(segment.Scale) * linetypeScale);
-                            var cosine = (float)Math.Cos(segment.Rotation);
-                            var sine = (float)Math.Sin(segment.Rotation);
+                            var useAbsoluteRotation = segment.Flags.HasFlag(ACadSharp.Tables.LineTypeShapeFlags.RotationIsAbsolute);
+                            Vec3 shapeRight;
+                            Vec3 shapeUp;
+                            if (useAbsoluteRotation)
+                            {
+                                var rotCos = Math.Cos(segment.Rotation);
+                                var rotSin = Math.Sin(segment.Rotation);
+                                shapeRight = DxfCoordinateMap.Map(DxfGeometryTransform.OcsToWorld(new XY(rotCos, rotSin), lineNormal));
+                                shapeUp = DxfCoordinateMap.Map(DxfGeometryTransform.OcsToWorld(new XY(-rotSin, rotCos), lineNormal));
+                                shapeRight = shapeRight.LengthSquared > 1e-12f ? shapeRight.Normalized() : direction;
+                                shapeUp = shapeUp.LengthSquared > 1e-12f ? shapeUp.Normalized() : side;
+                            }
+                            else
+                            {
+                                var cosine = (float)Math.Cos(segment.Rotation);
+                                var sine = (float)Math.Sin(segment.Rotation);
+                                shapeRight = direction * cosine + side * sine;
+                                shapeUp = direction * (-sine) + side * cosine;
+                            }
+
                             foreach (var stroke in strokes)
                             {
                                 for (var pointIndex = 1; pointIndex < stroke.Points.Count; pointIndex++)
                                 {
-                                    var first = TransformShapePoint(stroke.Points[pointIndex - 1]);
-                                    var second = TransformShapePoint(stroke.Points[pointIndex]);
-                                    dashPoints.Add(Place(anchor + direction * first.X + side * first.Y));
-                                    dashPoints.Add(Place(anchor + direction * second.X + side * second.Y));
+                                    var first = stroke.Points[pointIndex - 1];
+                                    var second = stroke.Points[pointIndex];
+                                    dashPoints.Add(Place(anchor + shapeRight * (first.X * shapeScale) + shapeUp * (first.Y * shapeScale)));
+                                    dashPoints.Add(Place(anchor + shapeRight * (second.X * shapeScale) + shapeUp * (second.Y * shapeScale)));
                                 }
-                            }
-
-                            Vec2 TransformShapePoint(Vec2 point)
-                            {
-                                var x = point.X * shapeScale;
-                                var y = point.Y * shapeScale;
-                                return new Vec2(x * cosine - y * sine, x * sine + y * cosine);
                             }
                         }
                     }
                     else if (segment.IsText)
                     {
-                        var offsetX = segment.Offset.X * linetypeScale;
-                        var offsetY = segment.Offset.Y * linetypeScale;
-                        anchor = anchor + direction * (float)offsetX + side * (float)offsetY;
-                        var textHeight = Math.Abs(segment.Scale) * linetypeScale;
-                        var objectDirection = DxfGeometryTransform.WorldToOcs(
-                            new XYZ(direction.X, direction.Y, direction.Z),
-                            lineNormal);
-                        var pathRotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI;
-                        var textRotation = segment.Flags.HasFlag(ACadSharp.Tables.LineTypeShapeFlags.RotationIsAbsolute)
-                            ? Common.Rad2Deg(segment.Rotation)
-                            : pathRotation + Common.Rad2Deg(segment.Rotation);
-                        var textPosition = new XYZ(anchor.X, anchor.Y, anchor.Z);
-                        var placed = TextPathGeometry.AddTextPath(
-                            scene,
-                            layer,
-                            segment.Text,
-                            textPosition,
-                            textHeight,
-                            textRotation,
-                            segment.Style?.Width ?? 1.0,
-                            color,
-                            segment.Style,
-                            context.Fonts,
-                            styleEntity: entity,
-                            normal: lineNormal,
-                            forceContinuousLineType: true,
-                            transformPoint: transformPoint,
-                            drawOrderKey: drawOrderKey,
-                            isPlanar2D: isPlanar2D,
-                            lineWidthOverride: lineWidthOverride);
-                        if (!placed)
+                        if (sampleDistance <= pathLength + Epsilon &&
+                            TrySamplePathFrame(path, cumulative, sampleDistance, normal, out var anchor, out var direction, out var side))
                         {
-                            textLoaded = false;
-                            omittedText = true;
+                            var offsetX = segment.Offset.X * linetypeScale;
+                            var offsetY = segment.Offset.Y * linetypeScale;
+                            anchor = anchor + direction * (float)offsetX + side * (float)offsetY;
+                            var textHeight = Math.Abs(segment.Scale) * linetypeScale;
+                            var objectDirection = DxfGeometryTransform.WorldToOcs(
+                                new XYZ(direction.X, direction.Y, direction.Z),
+                                lineNormal);
+                            var pathRotation = Math.Atan2(objectDirection.Y, objectDirection.X) * 180.0 / Math.PI;
+                            var textRotation = segment.Flags.HasFlag(ACadSharp.Tables.LineTypeShapeFlags.RotationIsAbsolute)
+                                ? Common.Rad2Deg(segment.Rotation)
+                                : pathRotation + Common.Rad2Deg(segment.Rotation);
+                            var textPosition = new XYZ(anchor.X, anchor.Y, anchor.Z);
+                            var placed = TextPathGeometry.AddTextPath(
+                                scene,
+                                layer,
+                                segment.Text,
+                                textPosition,
+                                textHeight,
+                                textRotation,
+                                segment.Style?.Width ?? 1.0,
+                                color,
+                                segment.Style,
+                                context.Fonts,
+                                styleEntity: entity,
+                                normal: lineNormal,
+                                forceContinuousLineType: true,
+                                transformPoint: transformPoint,
+                                drawOrderKey: drawOrderKey,
+                                isPlanar2D: isPlanar2D,
+                                lineWidthOverride: lineWidthOverride);
+                            if (!placed)
+                            {
+                                textLoaded = false;
+                                omittedText = true;
+                            }
                         }
                     }
-                    else if (emitSimpleStrokes && !segment.IsShape && !segment.IsText)
+                    else if (emitSimpleStrokes)
                     {
                         if (Math.Abs(segment.Length) <= Epsilon)
                         {
-                            if (TrySamplePathFrame(path, cumulative, distance, normal, out var dot, out _, out _))
+                            if (distance <= pathLength + Epsilon &&
+                                TrySamplePathFrame(path, cumulative, distance, normal, out var dot, out _, out _))
                                 dots.Add(Place(dot));
                         }
-                        else if (segment.Length > Epsilon && elementLength > Epsilon)
+                        else if (segment.Length > Epsilon && elementLength > Epsilon && distance < pathLength - Epsilon)
                         {
-                            var segmentEnd = Math.Min(distance + elementLength, pathLength);
+                            var segmentEnd = Math.Min(sampleDistance, pathLength);
                             var segmentDashes = new List<Vec3>();
                             AppendPathDashVertices(path, cumulative, distance, segmentEnd, segmentDashes);
                             foreach (var point in segmentDashes)
@@ -206,7 +227,7 @@ namespace CadViewer3D.Load
                         }
                     }
 
-                    distance += elementLength;
+                    distance = sampleDistance;
                 }
 
                 var nextCycle = cycleStart + patternLength;

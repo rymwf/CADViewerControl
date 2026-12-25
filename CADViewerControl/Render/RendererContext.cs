@@ -78,6 +78,10 @@ namespace CadViewer3D.Render
         private readonly List<OrderedDrawBatch> orderedDrawBatches = [];
         private readonly List<ChunkDrawArraysCommand> orderedArrayCommands = [];
         private readonly List<ChunkDrawElementsCommand> orderedElementCommands = [];
+        private readonly int[] vboPair = new int[2];
+        private bool hasCachedVisibleBatches;
+        private ViewFrustum lastVisibleFrustum;
+        private int lastVisibleLayerGeneration = int.MinValue;
         private bool disposed;
 
         internal SceneData Data { get; }
@@ -85,6 +89,17 @@ namespace CadViewer3D.Render
         internal uint? WipeoutMaskColor { get; set; }
         /// <summary>Visible ordered array+element commands from the last ordered collect.</summary>
         internal int LastOrderedCommandCount { get; private set; }
+        internal int ActiveOrderedCommandBufferHandle { get; private set; }
+
+        internal int[] VertexAndInstanceBuffers
+        {
+            get
+            {
+                vboPair[0] = Resources.VertexBuffer;
+                vboPair[1] = Resources.InstanceBuffer;
+                return vboPair;
+            }
+        }
 
         internal RenderScene(SceneData data, SceneGpuResources resources)
         {
@@ -95,6 +110,10 @@ namespace CadViewer3D.Render
         internal void RebuildDrawBatches()
         {
             ThrowIfDisposed();
+            hasCachedVisibleBatches = false;
+            lastVisibleFrustum = default;
+            lastVisibleLayerGeneration = int.MinValue;
+            Resources.ClearOrderedDrawCache();
             Data.RefreshRenderFeatureFlags();
             Data.RebuildDrawBatches();
             Resources.UploadDrawCommands(Data);
@@ -103,31 +122,67 @@ namespace CadViewer3D.Render
         internal void Draw(RendererContext renderer, ViewFrustum frustum, SceneData.SceneDrawFilter filter) =>
             renderer.Draw(this, frustum, filter);
 
-        internal List<ChunkDrawBatch> CollectVisibleBatches(ViewFrustum frustum) =>
-            Data.CollectVisibleBatches(frustum, visibleBatches);
+        internal List<ChunkDrawBatch> CollectVisibleBatches(ViewFrustum frustum)
+        {
+            if (Data.SpatialIndex is { } spatialIndex && frustum.IsValid)
+            {
+                var layerGeneration = spatialIndex.ComputeLayerVisibilityGeneration(Data.Layers);
+                if (hasCachedVisibleBatches &&
+                    lastVisibleLayerGeneration == layerGeneration &&
+                    lastVisibleFrustum.IsValid &&
+                    lastVisibleFrustum.HasSamePlanes(frustum))
+                {
+                    return visibleBatches;
+                }
+
+                Data.CollectVisibleBatches(frustum, visibleBatches);
+                lastVisibleFrustum = frustum;
+                lastVisibleLayerGeneration = layerGeneration;
+                hasCachedVisibleBatches = true;
+                return visibleBatches;
+            }
+
+            hasCachedVisibleBatches = false;
+            return Data.CollectVisibleBatches(frustum, visibleBatches);
+        }
 
         internal List<OrderedDrawBatch> CollectVisibleOrderedBatches(ViewFrustum frustum)
         {
             if (Data.SpatialIndex is { } spatialIndex)
             {
-                var commandsChanged = spatialIndex.CollectVisibleOrderedBatches(
+                var layerGeneration = spatialIndex.ComputeLayerVisibilityGeneration(Data.Layers);
+                if (Resources.TryGetCachedOrderedView(frustum, layerGeneration, out var cached, out var bufferHandle, out var commandCount))
+                {
+                    ActiveOrderedCommandBufferHandle = bufferHandle;
+                    LastOrderedCommandCount = commandCount;
+                    return cached;
+                }
+
+                spatialIndex.CollectVisibleOrderedBatches(
                     frustum,
                     Data.Layers,
                     orderedDrawBatches,
                     orderedArrayCommands,
                     orderedElementCommands);
-                LastOrderedCommandCount = orderedArrayCommands.Count + orderedElementCommands.Count;
-                if (commandsChanged)
-                    Resources.UploadOrderedDrawCommands(orderedArrayCommands, orderedElementCommands);
-            }
-            else
-            {
-                orderedDrawBatches.Clear();
-                orderedArrayCommands.Clear();
-                orderedElementCommands.Clear();
-                LastOrderedCommandCount = 0;
+                Resources.StoreOrderedView(
+                    frustum,
+                    layerGeneration,
+                    orderedDrawBatches,
+                    orderedArrayCommands,
+                    orderedElementCommands,
+                    out var storedBatches,
+                    out var storedHandle,
+                    out var storedCount);
+                ActiveOrderedCommandBufferHandle = storedHandle;
+                LastOrderedCommandCount = storedCount;
+                return storedBatches;
             }
 
+            orderedDrawBatches.Clear();
+            orderedArrayCommands.Clear();
+            orderedElementCommands.Clear();
+            ActiveOrderedCommandBufferHandle = 0;
+            LastOrderedCommandCount = 0;
             return orderedDrawBatches;
         }
 
@@ -201,7 +256,7 @@ namespace CadViewer3D.Render
             var scene = renderScene.Data;
             var resources = renderScene.Resources;
             var batches = renderScene.CollectVisibleBatches(frustum);
-            var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
+            var vbos = renderScene.VertexAndInstanceBuffers;
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
             (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
@@ -291,7 +346,7 @@ namespace CadViewer3D.Render
             var scene = renderScene.Data;
             var resources = renderScene.Resources;
             var pipelines = renderer.Pipelines;
-            var vbos = new[] { resources.VertexBuffer, resources.InstanceBuffer };
+            var vbos = renderScene.VertexAndInstanceBuffers;
             GraphicsPipeline? boundPipeline = null;
             (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
             var submitted = 0;
@@ -343,7 +398,10 @@ namespace CadViewer3D.Render
 
                 GL.ActiveTexture(TextureUnit.Texture0);
                 GL.BindTexture(TextureTarget.Texture2D, textureHandle);
-                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, resources.OrderedDrawCommandBuffer);
+                var orderedHandle = renderScene.ActiveOrderedCommandBufferHandle != 0
+                    ? renderScene.ActiveOrderedCommandBufferHandle
+                    : resources.OrderedDrawCommandBuffer;
+                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, orderedHandle);
                 if (batch.Key.UsesIndices)
                 {
                     GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
@@ -378,7 +436,7 @@ namespace CadViewer3D.Render
 
         private static bool ShouldUseSketchyLine(VisualStyleDescriptor? descriptor, DrawBatchKey key) =>
             descriptor is { SketchyEnabled: true } &&
-            key.PrimitiveType == GeometryPrimitive.Lines &&
+            key.PrimitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop &&
             key.RenderKey.Role is not (GeometryRenderRole.CurveStroke or
                 GeometryRenderRole.AnnotationLine or GeometryRenderRole.AnnotationFill or
                 GeometryRenderRole.Fill2D or GeometryRenderRole.Wipeout or

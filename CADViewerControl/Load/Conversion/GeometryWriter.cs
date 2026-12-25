@@ -124,6 +124,13 @@ namespace CadViewer3D.Load
 
             var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.LineStrip, color, lineWidth);
             mesh.RenderState.Role = role;
+            if (context?.CaptureBlockStyleInheritance == true && (color.HasValue || lineWidth.HasValue))
+            {
+                context.BlockStyleByGeometry[mesh] = BlockStyleInheritance.FromEntity(
+                    entity,
+                    hasColorOverride: color.HasValue,
+                    hasLineWidthOverride: lineWidth.HasValue);
+            }
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             if (close)
@@ -137,12 +144,20 @@ namespace CadViewer3D.Load
             ViewerLayer layer,
             IReadOnlyList<Vec3> points,
             Entity entity,
-            GeometryRenderRole role = GeometryRenderRole.Standard)
+            GeometryRenderRole role = GeometryRenderRole.Standard,
+            uint? color = null,
+            LoadContext? context = null)
         {
             if (points.Count < 2)
                 return false;
-            var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Lines);
+            var mesh = BeginMesh(scene, layer, entity, GeometryPrimitive.Lines, color);
             mesh.RenderState.Role = role;
+            if (context?.CaptureBlockStyleInheritance == true && color.HasValue)
+            {
+                context.BlockStyleByGeometry[mesh] = BlockStyleInheritance.FromEntity(
+                    entity,
+                    hasColorOverride: true);
+            }
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));
             mesh.vertexCount = (uint)points.Count;
@@ -169,8 +184,8 @@ namespace CadViewer3D.Load
             if (!LinetypeApplier.ApplyLinetypePatternToPath(path, pattern, dashes, dots))
             {
                 System.Diagnostics.Trace.WriteLine(
-                    "Linetype pattern exceeds supported buffer capacity; omitting the affected line strip.");
-                return true;
+                    "Linetype pattern exceeds supported buffer capacity; falling back to continuous line strip.");
+                return false;
             }
 
             var loaded = false;
@@ -282,7 +297,9 @@ namespace CadViewer3D.Load
             if (context?.CaptureBlockStyleInheritance == true)
             {
                 var inheritanceSource = styleEntity ?? entity;
-                var inheritance = BlockStyleInheritance.FromEntity(inheritanceSource);
+                var inheritance = BlockStyleInheritance.FromEntity(
+                    inheritanceSource,
+                    hasColorOverride: color.HasValue);
                 context.BlockStyleByGeometry[mesh] = inheritLayerStyle
                     ? inheritance
                     : inheritance with
@@ -306,22 +323,30 @@ namespace CadViewer3D.Load
         internal static Vec2 ProjectUv(Vec3 point, AABB bounds)
         {
             var size = bounds.Size();
-            if (size.X >= size.Y && size.X >= size.Z)
+            // Project onto the two largest extent axes (drop the smallest / normal axis).
+            if (size.Z <= size.X && size.Z <= size.Y)
                 return new Vec2(
-                    size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0,
-                    size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
-            if (size.Y >= size.Z)
+                    size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
+                    size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
+            if (size.Y <= size.X && size.Y <= size.Z)
                 return new Vec2(
                     size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
                     size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
             return new Vec2(
-                size.X > 1e-6f ? (point.X - bounds.Min.X) / size.X : 0,
-                size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0);
+                size.Y > 1e-6f ? (point.Y - bounds.Min.Y) / size.Y : 0,
+                size.Z > 1e-6f ? (point.Z - bounds.Min.Z) / size.Z : 0);
         }
 
         internal static void ApplyMaterial(SceneGraph scene, ViewerMesh mesh, Entity entity, LoadContext context)
         {
-            MaterialSceneBinder.Apply(scene, mesh, entity, context.CurrentSourceEntity, context.BaseDirectory, context.Issues);
+            MaterialSceneBinder.Apply(
+                scene,
+                mesh,
+                entity,
+                context.CurrentSourceEntity,
+                context.BaseDirectory,
+                context.Issues,
+                context.MaterialTextureCache);
         }
 
         internal static void AssignSceneEntity(

@@ -28,6 +28,40 @@ namespace CadViewer3D.Load
         internal static RibbonVertex CreateRibbonVertex(LwPolyline.Vertex vertex) =>
             new(vertex.Location, vertex.Bulge, vertex.StartWidth, vertex.EndWidth);
 
+        internal static RibbonVertex[] CreateRibbonVertices(Polyline2D polyline)
+        {
+            var hasDefaultWidth = polyline.StartWidth > Epsilon || polyline.EndWidth > Epsilon;
+            var vertices = new RibbonVertex[polyline.Vertices.Count];
+            var index = 0;
+            foreach (var vertex in polyline.Vertices)
+            {
+                var useDefault = hasDefaultWidth && vertex.StartWidth <= Epsilon && vertex.EndWidth <= Epsilon;
+                var startWidth = useDefault ? polyline.StartWidth : vertex.StartWidth;
+                var endWidth = useDefault ? polyline.EndWidth : vertex.EndWidth;
+                vertices[index++] = new RibbonVertex(
+                    new XY(vertex.Location.X, vertex.Location.Y),
+                    vertex.Bulge,
+                    startWidth,
+                    endWidth);
+            }
+            return vertices;
+        }
+
+        internal static RibbonVertex[] CreateRibbonVertices(LwPolyline polyline)
+        {
+            var hasVertexWidth = polyline.Vertices.Any(vertex => vertex.StartWidth > Epsilon || vertex.EndWidth > Epsilon);
+            var useConstantWidth = !hasVertexWidth && polyline.ConstantWidth > Epsilon;
+            var vertices = new RibbonVertex[polyline.Vertices.Count];
+            for (var index = 0; index < polyline.Vertices.Count; index++)
+            {
+                var vertex = polyline.Vertices[index];
+                vertices[index] = useConstantWidth
+                    ? new RibbonVertex(vertex.Location, vertex.Bulge, polyline.ConstantWidth, polyline.ConstantWidth)
+                    : CreateRibbonVertex(vertex);
+            }
+            return vertices;
+        }
+
         internal static bool HasPolylineWidth(IEnumerable<RibbonVertex> vertices) =>
             vertices.Any(vertex => vertex.StartWidth > Epsilon || vertex.EndWidth > Epsilon);
 
@@ -287,6 +321,8 @@ namespace CadViewer3D.Load
             var fill = scene.FillMode ? new List<Vec3>() : null;
             var outline = new List<Vec3>();
             var loaded = false;
+            var wideRun = new List<(List<RibbonSample> Samples, double StartWidth, double EndWidth)>();
+            var allSegmentsWide = segmentCount > 0;
 
             void FlushCenterline()
             {
@@ -315,6 +351,158 @@ namespace CadViewer3D.Load
                 centerline.Clear();
             }
 
+            void FlushWideRun(bool closeLoop)
+            {
+                if (wideRun.Count == 0)
+                    return;
+
+                var segQuads = new List<(XY ALeft, XY ARight, XY BLeft, XY BRight, bool EmitStartCap, bool EmitEndCap)[]>(wideRun.Count);
+                for (var s = 0; s < wideRun.Count; s++)
+                {
+                    var (samples, startWidth, endWidth) = wideRun[s];
+                    var quads = new (XY ALeft, XY ARight, XY BLeft, XY BRight, bool EmitStartCap, bool EmitEndCap)[samples.Count - 1];
+                    for (var qi = 0; qi < quads.Length; qi++)
+                    {
+                        var prev = samples[qi];
+                        var curr = samples[qi + 1];
+                        var prevHalf = (startWidth + (endWidth - startWidth) * prev.Parameter) * 0.5;
+                        var currHalf = (startWidth + (endWidth - startWidth) * curr.Parameter) * 0.5;
+                        quads[qi] = (
+                            Offset(prev, prevHalf),
+                            Offset(prev, -prevHalf),
+                            Offset(curr, currHalf),
+                            Offset(curr, -currHalf),
+                            EmitStartCap: qi == 0,
+                            EmitEndCap: qi == quads.Length - 1);
+                    }
+                    segQuads.Add(quads);
+                }
+
+                var joinCount = closeLoop && wideRun.Count >= 2 ? wideRun.Count : wideRun.Count - 1;
+                for (var j = 0; j < joinCount; j++)
+                {
+                    var nextIndex = (j + 1) % wideRun.Count;
+                    var prevSeg = wideRun[j];
+                    var nextSeg = wideRun[nextIndex];
+                    var prevHalf = prevSeg.EndWidth * 0.5;
+                    var nextHalf = nextSeg.StartWidth * 0.5;
+                    var prevQuads = segQuads[j];
+                    var nextQuads = segQuads[nextIndex];
+                    var lastIdx = prevQuads.Length - 1;
+
+                    if (Math.Abs(prevHalf - nextHalf) > Epsilon)
+                        continue;
+
+                    var prevSample = prevSeg.Samples[^1];
+                    var nextSample = nextSeg.Samples[0];
+                    var dxJoin = nextSample.Point.X - prevSample.Point.X;
+                    var dyJoin = nextSample.Point.Y - prevSample.Point.Y;
+                    if (dxJoin * dxJoin + dyJoin * dyJoin > 1e-10)
+                        continue;
+
+                    var n0x = prevSample.LeftX;
+                    var n0y = prevSample.LeftY;
+                    var n1x = nextSample.LeftX;
+                    var n1y = nextSample.LeftY;
+                    var cosTheta = n0x * n1x + n0y * n1y;
+                    var denom = 1.0 + cosTheta;
+                    if (denom > 1e-4)
+                    {
+                        var scale = prevHalf / denom;
+                        var mx = (n0x + n1x) * scale;
+                        var my = (n0y + n1y) * scale;
+                        var miterLen = Math.Sqrt(mx * mx + my * my);
+                        if (miterLen <= 4.0 * prevHalf)
+                        {
+                            var miterLeft = new XY(prevSample.Point.X + mx, prevSample.Point.Y + my);
+                            var miterRight = new XY(prevSample.Point.X - mx, prevSample.Point.Y - my);
+                            var pq = prevQuads[lastIdx];
+                            prevQuads[lastIdx] = (pq.ALeft, pq.ARight, miterLeft, miterRight, pq.EmitStartCap, false);
+                            var nq = nextQuads[0];
+                            nextQuads[0] = (miterLeft, miterRight, nq.BLeft, nq.BRight, false, nq.EmitEndCap);
+                        }
+                        else
+                        {
+                            // Bevel extreme acute corners without drawing an internal cross-cap.
+                            var turn = n0x * n1y - n0y * n1x;
+                            var pq = prevQuads[lastIdx];
+                            var nq = nextQuads[0];
+                            prevQuads[lastIdx] = (pq.ALeft, pq.ARight, pq.BLeft, pq.BRight, pq.EmitStartCap, false);
+                            nextQuads[0] = (nq.ALeft, nq.ARight, nq.BLeft, nq.BRight, false, nq.EmitEndCap);
+
+                            var outerPrev = turn > 0 ? pq.BRight : pq.BLeft;
+                            var outerNext = turn > 0 ? nq.ARight : nq.ALeft;
+                            var mp = DxfCoordinateMap.Map(prevSample.Point, normal, elevation);
+                            var mo1 = DxfCoordinateMap.Map(outerPrev, normal, elevation);
+                            var mo2 = DxfCoordinateMap.Map(outerNext, normal, elevation);
+                            if (fill != null)
+                            {
+                                var cross = (outerPrev.X - prevSample.Point.X) * (outerNext.Y - prevSample.Point.Y) -
+                                            (outerPrev.Y - prevSample.Point.Y) * (outerNext.X - prevSample.Point.X);
+                                if (cross >= 0)
+                                {
+                                    fill.Add(mp); fill.Add(mo1); fill.Add(mo2);
+                                }
+                                else
+                                {
+                                    fill.Add(mp); fill.Add(mo2); fill.Add(mo1);
+                                }
+                            }
+                            if (outline != null && (mo2 - mo1).LengthSquared > 1e-12f)
+                            {
+                                outline.Add(mo1);
+                                outline.Add(mo2);
+                            }
+                        }
+                    }
+                }
+
+                for (var s = 0; s < segQuads.Count; s++)
+                {
+                    foreach (var q in segQuads[s])
+                    {
+                        var aLeft = q.ALeft;
+                        var aRight = q.ARight;
+                        var bLeft = q.BLeft;
+                        var bRight = q.BRight;
+                        var cross = (bRight.X - aRight.X) * (aLeft.Y - aRight.Y) - (bRight.Y - aRight.Y) * (aLeft.X - aRight.X);
+                        if (cross < 0)
+                        {
+                            (aLeft, aRight) = (aRight, aLeft);
+                            (bLeft, bRight) = (bRight, bLeft);
+                        }
+
+                        var mAR = DxfCoordinateMap.Map(aRight, normal, elevation);
+                        var mBR = DxfCoordinateMap.Map(bRight, normal, elevation);
+                        var mBL = DxfCoordinateMap.Map(bLeft, normal, elevation);
+                        var mAL = DxfCoordinateMap.Map(aLeft, normal, elevation);
+
+                        if (fill != null)
+                        {
+                            fill.Add(mAR); fill.Add(mBR); fill.Add(mBL);
+                            fill.Add(mAR); fill.Add(mBL); fill.Add(mAL);
+                        }
+
+                        if (outline != null)
+                        {
+                            void Seg(Vec3 p1, Vec3 p2)
+                            {
+                                if ((p2 - p1).LengthSquared <= 1e-12f)
+                                    return;
+                                outline.Add(p1);
+                                outline.Add(p2);
+                            }
+                            if (q.EmitStartCap) Seg(mAR, mAL);
+                            Seg(mAR, mBR);
+                            Seg(mBL, mAL);
+                            if (q.EmitEndCap) Seg(mBR, mBL);
+                        }
+                    }
+                }
+
+                wideRun.Clear();
+            }
+
             for (var i = 0; i < segmentCount; i++)
             {
                 var start = vertices[i];
@@ -325,6 +513,8 @@ namespace CadViewer3D.Load
 
                 if (start.StartWidth <= Epsilon && start.EndWidth <= Epsilon)
                 {
+                    allSegmentsWide = false;
+                    FlushWideRun(closeLoop: false);
                     foreach (var sample in samples)
                     {
                         var world = DxfCoordinateMap.Map(sample.Point, normal, elevation);
@@ -335,25 +525,11 @@ namespace CadViewer3D.Load
                 }
 
                 FlushCenterline();
-                for (var sampleIndex = 1; sampleIndex < samples.Count; sampleIndex++)
-                {
-                    var previous = samples[sampleIndex - 1];
-                    var current = samples[sampleIndex];
-                    AppendWideQuad(
-                        fill,
-                        outline,
-                        normal,
-                        elevation,
-                        previous,
-                        current,
-                        start.StartWidth,
-                        start.EndWidth,
-                        isSegmentStart: sampleIndex == 1,
-                        isSegmentEnd: sampleIndex == samples.Count - 1);
-                }
+                wideRun.Add((samples, start.StartWidth, start.EndWidth));
             }
 
             FlushCenterline();
+            FlushWideRun(closeLoop: isClosed && allSegmentsWide);
             Vec3 Place(Vec3 point) => transformPoint?.Invoke(point) ?? point;
             if (fill is { Count: >= 3 })
             {

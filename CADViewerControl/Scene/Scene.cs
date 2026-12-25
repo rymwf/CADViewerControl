@@ -178,6 +178,65 @@ namespace CadViewer3D.Scene
         }
 
         /// <summary>Rebuilds draw commands after entity visibility changes without rebuilding the BVH.</summary>
+        internal bool RemoveLayer(Layer layer)
+        {
+            layer.Enable = false;
+            if (!Layers.Remove(layer))
+                return false;
+
+            layerIndex = null;
+            var removedGeometryIds = layer.Drawables.Select(geometry => geometry.Id).ToHashSet();
+            var remainingLayerByGeometryId = new Dictionary<int, Layer>();
+            foreach (var remainingLayer in Layers)
+            foreach (var geometry in remainingLayer.Drawables)
+                remainingLayerByGeometryId[geometry.Id] = remainingLayer;
+
+            foreach (var entity in entitiesById.Values.ToArray())
+            {
+                if (entity.GeometryRanges.Count > 0)
+                {
+                    var removedCount = entity.GeometryRanges.RemoveAll(range => removedGeometryIds.Contains(range.GeometryId));
+                    if (removedCount == 0)
+                        continue;
+
+                    if (entity.GeometryRanges.Count == 0)
+                    {
+                        entitiesById.Remove(entity.Id);
+                        if (!string.IsNullOrWhiteSpace(entity.Handle))
+                            entityIdsByHandle.Remove(entity.Handle);
+                    }
+                    else
+                    {
+                        var bounds = new AABB();
+                        foreach (var range in entity.GeometryRanges)
+                            bounds.Merge(range.Bounds);
+                        entity.AABB = bounds;
+                        if (string.Equals(entity.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            entity.LayerName = null;
+                            foreach (var range in entity.GeometryRanges)
+                            {
+                                if (remainingLayerByGeometryId.TryGetValue(range.GeometryId, out var remainingLayer))
+                                {
+                                    entity.LayerName = remainingLayer.Name;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (string.Equals(entity.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    entitiesById.Remove(entity.Id);
+                    if (!string.IsNullOrWhiteSpace(entity.Handle))
+                        entityIdsByHandle.Remove(entity.Handle);
+                }
+            }
+
+            spatialIndex?.InvalidateOrderedCache();
+            return true;
+        }
+
         internal void RebuildDrawBatches()
         {
             if (spatialIndex == null)
@@ -828,13 +887,13 @@ namespace CadViewer3D.Scene
             if (requiredCapacity <= 0 || requiredCapacity > Array.MaxLength)
                 return false;
 
-            var currentCapacity = Math.Max(2, infiniteLine.ReservedVertexCount);
+            var currentCapacity = Math.Max((int)geometry.vertexCount, infiniteLine.ReservedVertexCount);
             if (requiredCapacity <= currentCapacity &&
                 geometry.vertexOffset >= 0 &&
                 currentCapacity <= Vertices.Count - geometry.vertexOffset)
                 return true;
 
-            var newCapacity = currentCapacity;
+            var newCapacity = Math.Max(2, currentCapacity);
             while (newCapacity < requiredCapacity)
             {
                 if (newCapacity > Array.MaxLength / 2)
@@ -1108,7 +1167,7 @@ namespace CadViewer3D.Scene
             public bool IncludeSurfaceMeshSilhouettes { get; init; }
             public bool ExcludeFace3DFill { get; init; }
             public bool ExcludeSurfaceMeshFill { get; init; }
-            public bool ExcludeMaterialFaces { get; init; }
+            public bool? TransparentMaterialFilter { get; init; }
             public bool ExcludeAnnotationFill { get; init; }
             public bool ExcludeFill2D { get; init; }
             public bool ExcludeWidePolylineFill { get; init; }
@@ -1117,6 +1176,8 @@ namespace CadViewer3D.Scene
             public bool ExcludePdfUnderlayPlaceholder { get; init; }
             /// <summary>Restricts FilledAnnotationsOnly-style passes to the wide polyline ribbon fill.</summary>
             public bool OnlyWidePolylineFill { get; init; }
+            /// <summary>Restricts line passes to the wide polyline ribbon outline.</summary>
+            public bool OnlyWidePolylineOutline { get; init; }
             /// <summary>TEXT/MTEXT fills that remain shaded when FaceMode is None.</summary>
             public bool IncludeFilledAnnotations { get; init; }
             /// <summary>Null includes both; true or false restricts the pass to that mesh class.</summary>
@@ -1210,8 +1271,14 @@ namespace CadViewer3D.Scene
                 var role = batch.Key.RenderKey.Role;
                 if (OnlyWidePolylineFill && role != GeometryRenderRole.WidePolylineFill)
                     return false;
-                if (ExcludeMaterialFaces && batch.Key.RenderKey.HasMaterial)
+                if (OnlyWidePolylineOutline && role != GeometryRenderRole.WidePolylineOutline)
                     return false;
+                if (TransparentMaterialFilter is bool transparentOnly)
+                {
+                    var isTransparentMaterial = batch.Key.RenderKey.HasMaterial && batch.Key.RenderKey.MaterialHasTransparency;
+                    if (isTransparentMaterial != transparentOnly)
+                        return false;
+                }
                 if (WipeoutFilter is bool wipeoutOnly && (role == GeometryRenderRole.Wipeout) != wipeoutOnly)
                     return false;
 

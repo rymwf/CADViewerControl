@@ -844,7 +844,7 @@ namespace CadViewer3D
             if (contextCurrent)
             {
                 ExitViewport();
-                DisposeLayoutSet(loadedLayouts);
+                Release(() => DisposeLayoutSet(loadedLayouts), "paper layouts");
                 if (selectionRenderScene != null)
                     Release(selectionRenderScene.Dispose, "selection render scene");
                 if (testRenderScene != null)
@@ -864,6 +864,7 @@ namespace CadViewer3D
                     enteredViewportCamera.GPUBuffer = null;
                 foreach (var layout in loadedLayouts)
                 {
+                    layout.PaperSheetRenderScene?.Data.Dispose();
                     layout.PaperRenderScene.Data.Dispose();
                     layout.BorderRenderScene.Data.Dispose();
                     layout.PaperCamera.GPUBuffer = null;
@@ -1386,13 +1387,23 @@ namespace CadViewer3D
         {
             VerifyDispatcherAccess();
             var layer = testScene.Layers.Find(x => x.Name == name);
-            if (layer != null && string.Equals(selectedEntity?.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
-                SetSelectedEntity(null);
-            if (layer != null)
+            if (layer == null)
+                return;
+
+            testScene.RemoveLayer(layer);
+            if (selectedEntity != null)
             {
-                testScene.Layers.Remove(layer);
-                SyncLayoutLayerVisibility();
+                if (!testScene.TryGetSceneEntity(selectedEntity.Id, out _))
+                {
+                    SetSelectedEntity(null);
+                }
+                else
+                {
+                    selectedEntity = GetEntityDetails(selectedEntity.Id);
+                    RebuildSelectionOverlay();
+                }
             }
+            SyncLayoutLayerVisibility();
         }
         public void MoveToPoint(float x, float y, float z)
         {
@@ -1481,11 +1492,13 @@ namespace CadViewer3D
 
             RenderScene? next = null;
             SceneType? data = null;
+            var contextMadeCurrent = false;
             try
             {
                 if (selectedEntity?.Bounds is { } bounds && HasFiniteBounds(bounds) && IsEntityVisible(selectedEntity.Id))
                 {
                     MakeControlContextCurrent();
+                    contextMadeCurrent = true;
                     data = CreateSelectionOutline(bounds);
                     next = rendererContext.UploadScene(data);
                     data = null;
@@ -1500,9 +1513,14 @@ namespace CadViewer3D
 
             var previous = selectionRenderScene;
             selectionRenderScene = next;
+            if (previous == null)
+                return;
+
             try
             {
-                previous?.Dispose();
+                if (!contextMadeCurrent)
+                    MakeControlContextCurrent();
+                previous.Dispose();
             }
             catch (Exception exception)
             {
@@ -1593,7 +1611,18 @@ namespace CadViewer3D
         private void ExitViewport()
         {
             if (enteredViewportCamera != null)
-                DisposeCamera(enteredViewportCamera);
+            {
+                try
+                {
+                    if (glReady && !resourcesReleased)
+                        MakeControlContextCurrent();
+                    DisposeCamera(enteredViewportCamera);
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Failed to release entered viewport camera: {exception.Message}");
+                }
+            }
             enteredViewport = null;
             enteredViewportCamera = null;
             enteredViewportController = null;
@@ -1685,35 +1714,36 @@ namespace CadViewer3D
         {
             var paperGrid = layout.Data.PaperGrid;
             var paperGridScale = GridScaleFor(layout.PaperCamera, paperGrid);
+            var paperStyle = VisualStyleCatalog.Get(VisualStyle.TwoDWireframe);
             if (layout.PaperSheetRenderScene != null)
             {
                 FrameRenderer.Render(
                     renderer,
                     layout.PaperCamera,
                     layout.PaperSheetRenderScene,
-                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
-                    showGrid: false,
-                    backgroundColor: Colors.White);
-                FrameRenderer.Render(
-                    renderer,
-                    layout.PaperCamera,
-                    layout.PaperRenderScene,
-                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                    paperStyle,
                     showGrid: paperGrid.Enabled,
                     backgroundColor: Colors.White,
-                    clear: false,
+                    clear: true,
                     gridScale: paperGridScale);
             }
             else
             {
-                FrameRenderer.Render(
-                    renderer,
-                    layout.PaperCamera,
-                    layout.PaperRenderScene,
-                    VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
-                    showGrid: paperGrid.Enabled,
-                    backgroundColor: Colors.White,
-                    gridScale: paperGridScale);
+                GL.Disable(EnableCap.ScissorTest);
+                GL.Viewport(0, 0, layout.PaperCamera.Width, layout.PaperCamera.Height);
+                GL.ClearColor(1f, 1f, 1f, 1f);
+                GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+                if (paperGrid.Enabled)
+                {
+                    layout.PaperCamera.UploadToGPU();
+                    layout.PaperCamera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
+                    GL.DepthMask(false);
+                    var grid = renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>();
+                    grid.Bind(paperStyle);
+                    grid.ApplyGridStyle(paperGridScale, GridPalette.ForBackground(Colors.White));
+                    GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+                    GL.DepthMask(true);
+                }
             }
 
             foreach (var viewport in layout.Viewports)
@@ -1761,11 +1791,21 @@ namespace CadViewer3D
             GL.Disable(EnableCap.ScissorTest);
             GL.Viewport(0, 0, layout.PaperCamera.Width, layout.PaperCamera.Height);
             GL.Clear(ClearBufferMask.DepthBufferBit);
+            // Draw paper-space entities and viewport borders after viewports so viewport clears
+            // cannot erase overlapping title blocks, annotations, or callouts.
+            FrameRenderer.Render(
+                renderer,
+                layout.PaperCamera,
+                layout.PaperRenderScene,
+                paperStyle,
+                showGrid: false,
+                backgroundColor: Colors.White,
+                clear: false);
             FrameRenderer.Render(
                 renderer,
                 layout.PaperCamera,
                 layout.BorderRenderScene,
-                VisualStyleCatalog.Get(VisualStyle.TwoDWireframe),
+                paperStyle,
                 showGrid: false,
                 backgroundColor: Colors.White,
                 clear: false);

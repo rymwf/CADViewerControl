@@ -118,6 +118,32 @@ public sealed class DxfViewportCameraTests
         Assert.False(DxfViewportCamera.TryMapScreenPixelToViewport(viewport, 200, 20, 190, out _));
     }
 
+    [Fact]
+    public void OrthographicPickRayStartsAtNegativeNearPlaneAndHitsGeometryBehindEye()
+    {
+        var camera = new Camera
+        {
+            Width = 200,
+            Height = 200,
+            IsOrtho = true,
+            OrthoScale = 0.1f,
+            OrthoDepthHalfRange = 1000f,
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        camera.ComputeMatrices(out _, out _, out var clipNear, out var clipFar);
+        Assert.True(clipNear < 0f && clipFar > 0f);
+
+        camera.CreatePickRay(100, 100, out var origin, out var direction);
+
+        // Eye sits at z = +10; orthoNear = -990 so camera-space near plane is at z_world = +10 + 990 = +1000.
+        Assert.Equal(10f - clipNear, origin.Z, 3);
+        Assert.True(Vector3.Distance(-Vector3.UnitZ, direction) < 1e-5f);
+
+        var pointBehindEye = new Vector3(0f, 0f, 250f);
+        var rayDistance = Vector3.Dot(pointBehindEye - origin, direction);
+        Assert.True(rayDistance > 0f, "Visible geometry between the eye and ortho near plane must have positive pick ray distance.");
+    }
+
     private static DxfViewportData CreateViewport() => new(
         CenterX: 50,
         CenterY: 40,

@@ -360,6 +360,7 @@ namespace CadViewer3D.Scene
         private bool[] visibleChunkFlags = [];
         private int generation;
         private int root = -1;
+        private int indexedLayerCount;
         private ViewFrustum? cachedOrderedFrustum;
         private int cachedOrderedLayerGeneration = int.MinValue;
         private bool orderedCacheValid;
@@ -401,6 +402,7 @@ namespace CadViewer3D.Scene
 
             index.visibleChunkGeneration = new int[index.chunks.Count];
             index.visibleChunkFlags = new bool[index.chunks.Count];
+            index.indexedLayerCount = layers.Count;
             index.BuildChunkBatches(layers);
             index.BuildOrderedPlanarEntries(layers);
             return index;
@@ -409,6 +411,7 @@ namespace CadViewer3D.Scene
         /// <summary>Rebuilds draw commands from entity visibility without rebuilding the BVH.</summary>
         internal void RebuildDrawBatches(IReadOnlyList<Layer> layers)
         {
+            indexedLayerCount = layers.Count;
             foreach (var chunk in chunks)
                 chunk.ClearDrawData();
             BuildChunkBatches(layers);
@@ -535,8 +538,8 @@ namespace CadViewer3D.Scene
             }
 
             var allChunksVisible = visibleChunks.Count == chunks.Count;
-            // Every layer Enable && !Frozen ⇒ fit-view can reuse the prebuilt full buffer.
-            var allLayersActive = activeLayers.Count == currentLayers.Count;
+            // Every indexed layer still present and Enable && !Frozen ⇒ fit-view can reuse the prebuilt full buffer.
+            var allLayersActive = activeLayers.Count == indexedLayerCount && currentLayers.Count == indexedLayerCount;
             if (allChunksVisible && allLayersActive)
             {
                 CopyOrderedCommands(fullOrderedBatches, fullOrderedArrayCommands, fullOrderedElementCommands,
@@ -580,29 +583,26 @@ namespace CadViewer3D.Scene
                     continue;
 
                 if (entry.UsesIndices)
-                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, elementCommands.Count,
-                        () => elementCommands.Add(entry.ElementCommand));
+                    AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, elementCommands, entry.ElementCommand);
                 else
-                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, arrayCommands.Count,
-                        () => arrayCommands.Add(entry.ArrayCommand));
+                    AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, arrayCommands, entry.ArrayCommand);
 
                 if (!entry.HasEdgeCommand)
                     continue;
 
-                AppendOrderedCommand(ref currentBatch, entry.EdgeKey, entry.Layer, output, elementCommands.Count,
-                    () => elementCommands.Add(entry.EdgeCommand));
+                AppendOrderedElementCommand(ref currentBatch, entry.EdgeKey, entry.Layer, output, elementCommands, entry.EdgeCommand);
             }
 
             FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
         }
 
-        private static void AppendOrderedCommand(
+        private static void AppendOrderedArrayCommand(
             ref OrderedDrawBatch? currentBatch,
             DrawBatchKey key,
             Layer layer,
             List<OrderedDrawBatch> output,
-            int firstCommand,
-            Action appendCommand)
+            List<ChunkDrawArraysCommand> arrayCommands,
+            ChunkDrawArraysCommand command)
         {
             if (currentBatch == null || currentBatch.Key != key || !ReferenceEquals(currentBatch.Layer, layer))
             {
@@ -610,12 +610,35 @@ namespace CadViewer3D.Scene
                 {
                     Layer = layer,
                     Key = key,
-                    FirstCommand = firstCommand
+                    FirstCommand = arrayCommands.Count
                 };
                 output.Add(currentBatch);
             }
 
-            appendCommand();
+            arrayCommands.Add(command);
+            currentBatch.CommandCount++;
+        }
+
+        private static void AppendOrderedElementCommand(
+            ref OrderedDrawBatch? currentBatch,
+            DrawBatchKey key,
+            Layer layer,
+            List<OrderedDrawBatch> output,
+            List<ChunkDrawElementsCommand> elementCommands,
+            ChunkDrawElementsCommand command)
+        {
+            if (currentBatch == null || currentBatch.Key != key || !ReferenceEquals(currentBatch.Layer, layer))
+            {
+                currentBatch = new OrderedDrawBatch
+                {
+                    Layer = layer,
+                    Key = key,
+                    FirstCommand = elementCommands.Count
+                };
+                output.Add(currentBatch);
+            }
+
+            elementCommands.Add(command);
             currentBatch.CommandCount++;
         }
 
@@ -646,7 +669,7 @@ namespace CadViewer3D.Scene
 
         private void BuildOrderedPlanarEntries(IReadOnlyList<Layer> layers)
         {
-            _ = layers;
+            var layerSet = new HashSet<Layer>(layers, ReferenceEqualityComparer.Instance);
             orderedPlanarEntries.Clear();
             fullOrderedBatches.Clear();
             fullOrderedArrayCommands.Clear();
@@ -669,6 +692,7 @@ namespace CadViewer3D.Scene
                 var geometry = pair.Value;
                 if (geometry.EntityRanges.Count == 0 ||
                     !layerByGeometryId.TryGetValue(geometry.Id, out var layer) ||
+                    !layerSet.Contains(layer) ||
                     !geometryChunkIds.TryGetValue(geometry.Id, out var chunkId))
                     continue;
 
@@ -774,21 +798,24 @@ namespace CadViewer3D.Scene
             foreach (var entry in orderedPlanarEntries)
             {
                 if (entry.UsesIndices)
-                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
-                        fullOrderedElementCommands.Count, () => fullOrderedElementCommands.Add(entry.ElementCommand));
+                    AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                        fullOrderedElementCommands, entry.ElementCommand);
                 else
-                    AppendOrderedCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
-                        fullOrderedArrayCommands.Count, () => fullOrderedArrayCommands.Add(entry.ArrayCommand));
+                    AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                        fullOrderedArrayCommands, entry.ArrayCommand);
 
                 if (!entry.HasEdgeCommand)
                     continue;
 
-                AppendOrderedCommand(ref currentBatch, entry.EdgeKey, entry.Layer, fullOrderedBatches,
-                    fullOrderedElementCommands.Count, () => fullOrderedElementCommands.Add(entry.EdgeCommand));
+                AppendOrderedElementCommand(ref currentBatch, entry.EdgeKey, entry.Layer, fullOrderedBatches,
+                    fullOrderedElementCommands, entry.EdgeCommand);
             }
 
             FinalizeOrderedBatchOffsets(fullOrderedBatches, fullOrderedArrayCommands.Count);
         }
+
+        internal int ComputeLayerVisibilityGeneration(IReadOnlyList<Layer> layers) =>
+            LayerVisibilityGeneration(layers);
 
         private static int LayerVisibilityGeneration(IReadOnlyList<Layer> layers)
         {
@@ -892,7 +919,8 @@ namespace CadViewer3D.Scene
                         .ThenBy(group => group.Key.PrimitiveType)
                         .ThenBy(group => group.Key.RenderKey.Role)
                         .ThenBy(group => group.Key.RenderKey.PointMarkerStyle)
-                        .ThenBy(group => group.Key.RenderKey.HasMaterial);
+                        .ThenBy(group => group.Key.RenderKey.HasMaterial)
+                        .ThenBy(group => group.Key.RenderKey.MaterialHasTransparency);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
 
@@ -915,6 +943,7 @@ namespace CadViewer3D.Scene
                                 MaterialSpecularColor = 0,
                                 MaterialGloss = 0.5f,
                                 HasMaterial = false,
+                                MaterialHasTransparency = false,
                                 Role = GeometryRenderRole.Standard,
                                 PointMarkerStyle = PointMarkerStyle.Native
                             },

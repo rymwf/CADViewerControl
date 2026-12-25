@@ -240,18 +240,41 @@ namespace CadViewer3D.Load
 
         private static bool ConvertPolyfaceMesh(SceneGraph scene, PolyfaceMesh polyFaceMesh, LoadContext context)
         {
-            var layer = GeometryWriter.GetLayer(scene, polyFaceMesh.Layer?.Name);
             var sourceVertices = polyFaceMesh.Vertices
                 .Select(vertex => DxfCoordinateMap.Map(vertex.Location))
                 .ToArray();
-            var visibleEdges = new List<Vec3>();
-            var fillLoaded = false;
+            var groupOrder = new List<(string LayerName, uint? ColorOverride)>();
+            var groups = new Dictionary<(string LayerName, uint? ColorOverride), (List<Vec3> Triangles, List<Vec3> Edges)>();
 
             foreach (var face in polyFaceMesh.Faces)
             {
                 var indexes = new[] { face.Index1, face.Index2, face.Index3, face.Index4 }
                     .Where(index => index != 0)
                     .ToArray();
+
+                var effectiveLayerName = !string.IsNullOrWhiteSpace(face.Layer?.Name)
+                    ? face.Layer!.Name
+                    : polyFaceMesh.Layer?.Name ?? "0";
+                var effectiveDxfLayer = face.Layer ?? polyFaceMesh.Layer;
+                uint? faceColorOverride = null;
+                if (!face.Color.IsByLayer && !face.Color.IsByBlock)
+                {
+                    faceColorOverride = StyleResolver.GetColor(face.Color, effectiveDxfLayer, face.Transparency);
+                }
+                else if (face.Color.IsByLayer && face.Layer != null &&
+                         !string.Equals(face.Layer.Name, polyFaceMesh.Layer?.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    faceColorOverride = StyleResolver.GetColor(ACadSharp.Color.ByLayer, face.Layer, face.Transparency);
+                }
+
+                var key = (effectiveLayerName, faceColorOverride);
+                if (!groups.TryGetValue(key, out var group))
+                {
+                    group = ([], []);
+                    groups[key] = group;
+                    groupOrder.Add(key);
+                }
+
                 var faceVertices = new List<Vec3>();
                 for (var i = 0; i < indexes.Length; i++)
                 {
@@ -265,28 +288,56 @@ namespace CadViewer3D.Load
                     faceVertices.Add(sourceVertices[currentIndex]);
                     if (current > 0)
                     {
-                        visibleEdges.Add(sourceVertices[currentIndex]);
-                        visibleEdges.Add(sourceVertices[nextIndex]);
+                        group.Edges.Add(sourceVertices[currentIndex]);
+                        group.Edges.Add(sourceVertices[nextIndex]);
                     }
                 }
 
                 if (faceVertices.Count >= 3)
                 {
-                    var triangles = new List<Vec3> { faceVertices[0], faceVertices[1], faceVertices[2] };
+                    group.Triangles.Add(faceVertices[0]);
+                    group.Triangles.Add(faceVertices[1]);
+                    group.Triangles.Add(faceVertices[2]);
                     if (faceVertices.Count >= 4)
-                        triangles.AddRange([faceVertices[0], faceVertices[2], faceVertices[3]]);
+                    {
+                        group.Triangles.Add(faceVertices[0]);
+                        group.Triangles.Add(faceVertices[2]);
+                        group.Triangles.Add(faceVertices[3]);
+                    }
+                }
+            }
+
+            var fillLoaded = false;
+            var edgesLoaded = false;
+            foreach (var key in groupOrder)
+            {
+                var (triangles, edges) = groups[key];
+                var groupLayer = GeometryWriter.GetLayer(scene, key.LayerName);
+                if (triangles.Count >= 3)
+                {
                     fillLoaded |= GeometryWriter.AddTriangles(
                         scene,
-                        layer,
+                        groupLayer,
                         triangles,
                         polyFaceMesh,
+                        color: key.ColorOverride,
                         generateMeshEdges: false,
                         context: context,
                         surfaceMeshFill: true);
                 }
+                if (edges.Count >= 2)
+                {
+                    edgesLoaded |= GeometryWriter.AddLineSegments(
+                        scene,
+                        groupLayer,
+                        edges,
+                        polyFaceMesh,
+                        GeometryRenderRole.SurfaceMeshEdge,
+                        color: key.ColorOverride,
+                        context: context);
+                }
             }
 
-            var edgesLoaded = GeometryWriter.AddLineSegments(scene, layer, visibleEdges, polyFaceMesh, GeometryRenderRole.SurfaceMeshEdge);
             return fillLoaded || edgesLoaded;
         }
 
@@ -373,8 +424,8 @@ namespace CadViewer3D.Load
             if (data.Vertices.Count >= 3 && data.Faces.Count > 0)
             {
                 var vertices = data.Vertices.Select(DxfCoordinateMap.Map).ToArray();
-                var edges = CollectFaceBoundaryEdges(data.Faces);
-                loaded |= AddIndexedSurfaceMesh(scene, layer, vertices, data.Faces, edges, modelerGeometry, context);
+                var edges = CollectFaceBoundaryEdges(data.Faces, data.FaceHoles);
+                loaded |= AddIndexedSurfaceMesh(scene, layer, vertices, data.Faces, edges, modelerGeometry, context, faceHoles: data.FaceHoles);
             }
 
             foreach (var (wirePoints, closed) in data.Wires)
@@ -450,7 +501,8 @@ namespace CadViewer3D.Load
                     triangles,
                     wipeout,
                     ViewportBackground.DefaultPackedColor,
-                    generateMeshEdges: false);
+                    generateMeshEdges: false,
+                    context: context);
             }
 
             // AutoCAD WIPEOUTFRAME 1/2: display frame. Role must stay Standard (not Wipeout)
@@ -474,13 +526,25 @@ namespace CadViewer3D.Load
             return loaded;
         }
 
-        private static List<(int Start, int End)> CollectFaceBoundaryEdges(IEnumerable<int[]> faces)
+        private static List<(int Start, int End)> CollectFaceBoundaryEdges(
+            IReadOnlyList<int[]> faces,
+            IReadOnlyDictionary<int, List<int[]>>? faceHoles = null)
         {
             var edges = new List<(int Start, int End)>();
-            foreach (var face in faces)
+            for (var faceIndex = 0; faceIndex < faces.Count; faceIndex++)
             {
+                var face = faces[faceIndex];
                 for (var index = 0; index < face.Length; index++)
                     edges.Add((face[index], face[(index + 1) % face.Length]));
+
+                if (faceHoles != null && faceHoles.TryGetValue(faceIndex, out var holes))
+                {
+                    foreach (var hole in holes)
+                    {
+                        for (var index = 0; index < hole.Length; index++)
+                            edges.Add((hole[index], hole[(index + 1) % hole.Length]));
+                    }
+                }
             }
             return edges;
         }
@@ -493,98 +557,387 @@ namespace CadViewer3D.Load
             IReadOnlyList<(int Start, int End)> edgeTopology,
             Entity entity,
             LoadContext context,
-            IReadOnlyList<Vec2>? sourceTextureCoordinates = null)
+            IReadOnlyList<Vec2>? sourceTextureCoordinates = null,
+            IReadOnlyDictionary<int, List<int[]>>? faceHoles = null)
         {
-            if (vertices.Count < 3 || vertices.Count > ushort.MaxValue + 1)
-            {
-                if (vertices.Count > ushort.MaxValue + 1)
-                    throw new InvalidDataException("Mesh exceeds the viewer's 16-bit index limit.");
+            if (vertices.Count < 3)
                 return false;
+
+            foreach (var (start, end) in edgeTopology)
+            {
+                if (start < 0 || end < 0 || start >= vertices.Count || end >= vertices.Count)
+                    throw new InvalidDataException("Mesh edge contains a vertex index outside its vertex list.");
             }
 
-            var triangles = new List<ushort>();
-            var surfaceFaceVertices = new List<ushort>();
-            var surfaceFaceCounts = new List<int>();
-            var normalSums = new Vec3[vertices.Count];
-            foreach (var face in faces)
+            var workingVertices = new List<Vec3>(vertices);
+            var hasSourceUvs = sourceTextureCoordinates?.Count == vertices.Count;
+            var workingUvs = hasSourceUvs ? new List<Vec2>(sourceTextureCoordinates!) : null;
+            var normalSums = new List<Vec3>(vertices.Count);
+            for (var i = 0; i < vertices.Count; i++)
+                normalSums.Add(Vec3.Zero);
+
+            var globalTriangles = new List<(int A, int B, int C)>();
+            var faceRecords = new List<(int[] Outer, int TriStart, int TriCount)>();
+
+            for (var faceIndex = 0; faceIndex < faces.Count; faceIndex++)
             {
+                var face = faces[faceIndex];
                 if (face.Length < 3)
                     continue;
                 if (face.Any(index => index < 0 || index >= vertices.Count))
                     throw new InvalidDataException("Mesh contains a face index outside its vertex list.");
 
-                var faceTriangleStart = triangles.Count;
-                for (var index = 1; index + 1 < face.Length; index++)
+                List<int[]>? holes = null;
+                if (faceHoles != null && faceHoles.TryGetValue(faceIndex, out var rawHoles) && rawHoles.Count > 0)
                 {
-                    var first = face[0];
-                    var second = face[index];
-                    var third = face[index + 1];
-                    var normal = Vec3.Cross(vertices[second] - vertices[first], vertices[third] - vertices[first]);
-                    if (normal.LengthSquared <= 1e-12f)
-                        continue;
-                    normalSums[first] += normal;
-                    normalSums[second] += normal;
-                    normalSums[third] += normal;
-                    triangles.Add((ushort)first);
-                    triangles.Add((ushort)second);
-                    triangles.Add((ushort)third);
+                    foreach (var hole in rawHoles)
+                    {
+                        if (hole.Any(index => index < 0 || index >= vertices.Count))
+                            throw new InvalidDataException("Mesh contains a hole index outside its vertex list.");
+                    }
+                    holes = rawHoles;
                 }
 
-                if (triangles.Count > faceTriangleStart)
+                var triStart = globalTriangles.Count;
+                if (face.Length == 3 && holes == null)
                 {
-                    surfaceFaceCounts.Add(face.Length);
-                    foreach (var vertexIndex in face)
-                        surfaceFaceVertices.Add((ushort)vertexIndex);
+                    var a = face[0];
+                    var b = face[1];
+                    var c = face[2];
+                    var normal = Vec3.Cross(workingVertices[b] - workingVertices[a], workingVertices[c] - workingVertices[a]);
+                    if (normal.LengthSquared > 1e-12f)
+                    {
+                        normalSums[a] += normal;
+                        normalSums[b] += normal;
+                        normalSums[c] += normal;
+                        globalTriangles.Add((a, b, c));
+                    }
                 }
+                else if (face.Length == 4 && holes == null && IsConvexQuad(workingVertices, face))
+                {
+                    for (var index = 1; index + 1 < 4; index++)
+                    {
+                        var a = face[0];
+                        var b = face[index];
+                        var c = face[index + 1];
+                        var normal = Vec3.Cross(workingVertices[b] - workingVertices[a], workingVertices[c] - workingVertices[a]);
+                        if (normal.LengthSquared <= 1e-12f)
+                            continue;
+                        normalSums[a] += normal;
+                        normalSums[b] += normal;
+                        normalSums[c] += normal;
+                        globalTriangles.Add((a, b, c));
+                    }
+                }
+                else
+                {
+                    TriangulateIndexedFace3D(face, holes, workingVertices, workingUvs, normalSums, globalTriangles);
+                }
+
+                var triCount = globalTriangles.Count - triStart;
+                if (triCount > 0)
+                    faceRecords.Add((face, triStart, triCount));
             }
 
-            if (triangles.Count == 0)
+            if (globalTriangles.Count == 0)
                 return false;
 
-            var mesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Triangles);
-            mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
-            mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
-            GeometryWriter.ApplyMaterial(scene, mesh, entity, context);
-            mesh.HasExplicitEdgeTopology = true;
-            if (surfaceFaceCounts.Count > 0)
+            const int MaxChunkVertices = ushort.MaxValue + 1;
+            var planarBounds = GeometryWriter.BoundsOf(workingVertices);
+
+            Vec3 ResolveNormal(int index)
             {
-                mesh.SurfaceFaces = new SurfaceFaceTopology
-                {
-                    VertexIndices = surfaceFaceVertices.ToArray(),
-                    FaceVertexCounts = surfaceFaceCounts.ToArray(),
-                };
-            }
-            mesh.ExplicitEdgeIndices = [];
-            foreach (var (start, end) in edgeTopology)
-            {
-                if (start < 0 || end < 0 || start >= vertices.Count || end >= vertices.Count)
-                    throw new InvalidDataException("Mesh edge contains a vertex index outside its vertex list.");
-                if (start == end)
-                    continue;
-                mesh.ExplicitEdgeIndices.Add((ushort)start);
-                mesh.ExplicitEdgeIndices.Add((ushort)end);
+                var n = normalSums[index];
+                return n.LengthSquared <= 1e-12f ? Vec3.UnitZ : n.Normalized();
             }
 
-            var useSourceTextureCoordinates = mesh.RenderState.MaterialTextureIndex >= 0 &&
-                                              sourceTextureCoordinates?.Count == vertices.Count;
-            var planarBounds = mesh.RenderState.MaterialTextureIndex >= 0 ? GeometryWriter.BoundsOf(vertices) : default;
-            foreach (var (position, index) in vertices.Select((position, index) => (position, index)))
+            if (workingVertices.Count <= MaxChunkVertices)
             {
-                var normal = normalSums[index];
-                if (normal.LengthSquared <= 1e-12f)
-                    normal = Vec3.UnitZ;
-                else
-                    normal = normal.Normalized();
-                var uv = useSourceTextureCoordinates
-                    ? sourceTextureCoordinates![index]
-                    : mesh.RenderState.MaterialTextureIndex >= 0 ? GeometryWriter.ProjectUv(position, planarBounds) : default;
-                scene.Vertices.Add(new ViewerVertex(position, normal, uv));
+                var mesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Triangles);
+                mesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
+                mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
+                GeometryWriter.ApplyMaterial(scene, mesh, entity, context);
+                mesh.HasExplicitEdgeTopology = true;
+
+                var surfaceFaceVertices = new List<ushort>();
+                var surfaceFaceCounts = new List<int>(faceRecords.Count);
+                foreach (var (outer, _, _) in faceRecords)
+                {
+                    surfaceFaceCounts.Add(outer.Length);
+                    foreach (var vertexIndex in outer)
+                        surfaceFaceVertices.Add((ushort)vertexIndex);
+                }
+                if (surfaceFaceCounts.Count > 0)
+                {
+                    mesh.SurfaceFaces = new SurfaceFaceTopology
+                    {
+                        VertexIndices = surfaceFaceVertices.ToArray(),
+                        FaceVertexCounts = surfaceFaceCounts.ToArray(),
+                    };
+                }
+
+                mesh.ExplicitEdgeIndices = [];
+                foreach (var (start, end) in edgeTopology)
+                {
+                    if (start == end)
+                        continue;
+                    mesh.ExplicitEdgeIndices.Add((ushort)start);
+                    mesh.ExplicitEdgeIndices.Add((ushort)end);
+                }
+
+                var useMaterialTexture = mesh.RenderState.MaterialTextureIndex >= 0;
+                var useUvs = useMaterialTexture && workingUvs != null && workingUvs.Count == workingVertices.Count;
+                for (var index = 0; index < workingVertices.Count; index++)
+                {
+                    var position = workingVertices[index];
+                    var uv = useUvs
+                        ? workingUvs![index]
+                        : useMaterialTexture ? GeometryWriter.ProjectUv(position, planarBounds) : default;
+                    scene.Vertices.Add(new ViewerVertex(position, ResolveNormal(index), uv));
+                }
+                mesh.vertexCount = (uint)workingVertices.Count;
+                mesh.firstIndex = (uint)scene.Indices.Count;
+                foreach (var (a, b, c) in globalTriangles)
+                {
+                    scene.Indices.Add((ushort)a);
+                    scene.Indices.Add((ushort)b);
+                    scene.Indices.Add((ushort)c);
+                }
+                mesh.indexCount = (uint)(globalTriangles.Count * 3);
+                return true;
             }
-            mesh.vertexCount = (uint)vertices.Count;
-            mesh.firstIndex = (uint)scene.Indices.Count;
-            scene.Indices.AddRange(triangles);
-            mesh.indexCount = (uint)triangles.Count;
-            return true;
+
+            // Multi-chunk path for meshes exceeding the 16-bit vertex index limit.
+            var emittedEdges = new bool[edgeTopology.Count];
+            var chunkIndex = 0;
+            var faceCursor = 0;
+            while (faceCursor < faceRecords.Count)
+            {
+                var localMap = new Dictionary<int, ushort>();
+                var localVerts = new List<int>();
+                var localTriangles = new List<ushort>();
+                var localFaceVerts = new List<ushort>();
+                var localFaceCounts = new List<int>();
+                var needed = new HashSet<int>();
+
+                while (faceCursor < faceRecords.Count)
+                {
+                    var (outer, triStart, triCount) = faceRecords[faceCursor];
+                    needed.Clear();
+                    foreach (var v in outer)
+                    {
+                        if (!localMap.ContainsKey(v))
+                            needed.Add(v);
+                    }
+                    for (var ti = triStart; ti < triStart + triCount; ti++)
+                    {
+                        var (a, b, c) = globalTriangles[ti];
+                        if (!localMap.ContainsKey(a)) needed.Add(a);
+                        if (!localMap.ContainsKey(b)) needed.Add(b);
+                        if (!localMap.ContainsKey(c)) needed.Add(c);
+                    }
+                    if (localVerts.Count > 0 && localVerts.Count + needed.Count > MaxChunkVertices)
+                        break;
+
+                    ushort MapVertex(int globalIdx)
+                    {
+                        if (!localMap.TryGetValue(globalIdx, out var localIdx))
+                        {
+                            localIdx = (ushort)localVerts.Count;
+                            localMap[globalIdx] = localIdx;
+                            localVerts.Add(globalIdx);
+                        }
+                        return localIdx;
+                    }
+
+                    localFaceCounts.Add(outer.Length);
+                    foreach (var v in outer)
+                        localFaceVerts.Add(MapVertex(v));
+                    for (var ti = triStart; ti < triStart + triCount; ti++)
+                    {
+                        var (a, b, c) = globalTriangles[ti];
+                        localTriangles.Add(MapVertex(a));
+                        localTriangles.Add(MapVertex(b));
+                        localTriangles.Add(MapVertex(c));
+                    }
+                    faceCursor++;
+                }
+
+                if (localTriangles.Count == 0)
+                    break;
+
+                var chunkMesh = GeometryWriter.BeginMesh(scene, layer, entity, GeometryPrimitive.Triangles);
+                chunkMesh.RenderState.Role = GeometryRenderRole.SurfaceMeshFill;
+                chunkMesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
+                GeometryWriter.ApplyMaterial(scene, chunkMesh, entity, context);
+                chunkMesh.HasExplicitEdgeTopology = true;
+                chunkMesh.SurfaceFaces = new SurfaceFaceTopology
+                {
+                    VertexIndices = localFaceVerts.ToArray(),
+                    FaceVertexCounts = localFaceCounts.ToArray(),
+                };
+                chunkMesh.ExplicitEdgeIndices = [];
+                for (var ei = 0; ei < edgeTopology.Count; ei++)
+                {
+                    if (emittedEdges[ei])
+                        continue;
+                    var (start, end) = edgeTopology[ei];
+                    if (start == end)
+                    {
+                        emittedEdges[ei] = true;
+                        continue;
+                    }
+                    if (localMap.TryGetValue(start, out var ls) && localMap.TryGetValue(end, out var le))
+                    {
+                        chunkMesh.ExplicitEdgeIndices.Add(ls);
+                        chunkMesh.ExplicitEdgeIndices.Add(le);
+                        emittedEdges[ei] = true;
+                    }
+                }
+
+                var useMaterialTexture = chunkMesh.RenderState.MaterialTextureIndex >= 0;
+                var useUvs = useMaterialTexture && workingUvs != null && workingUvs.Count == workingVertices.Count;
+                foreach (var globalIdx in localVerts)
+                {
+                    var position = workingVertices[globalIdx];
+                    var uv = useUvs
+                        ? workingUvs![globalIdx]
+                        : useMaterialTexture ? GeometryWriter.ProjectUv(position, planarBounds) : default;
+                    scene.Vertices.Add(new ViewerVertex(position, ResolveNormal(globalIdx), uv));
+                }
+                chunkMesh.vertexCount = (uint)localVerts.Count;
+                chunkMesh.firstIndex = (uint)scene.Indices.Count;
+                scene.Indices.AddRange(localTriangles);
+                chunkMesh.indexCount = (uint)localTriangles.Count;
+                chunkIndex++;
+            }
+
+            // Emit any cross-chunk boundary edges that did not fit inside a single chunk.
+            var remainingEdges = new List<Vec3>();
+            for (var ei = 0; ei < edgeTopology.Count; ei++)
+            {
+                if (emittedEdges[ei])
+                    continue;
+                var (start, end) = edgeTopology[ei];
+                if (start == end)
+                    continue;
+                remainingEdges.Add(workingVertices[start]);
+                remainingEdges.Add(workingVertices[end]);
+            }
+            if (remainingEdges.Count >= 2)
+                GeometryWriter.AddLineSegments(scene, layer, remainingEdges, entity, GeometryRenderRole.SurfaceMeshEdge, context: context);
+
+            return chunkIndex > 0;
+        }
+
+        private static bool IsConvexQuad(IReadOnlyList<Vec3> vertices, int[] face)
+        {
+            var n0 = Vec3.Cross(vertices[face[1]] - vertices[face[0]], vertices[face[2]] - vertices[face[1]]);
+            var n1 = Vec3.Cross(vertices[face[2]] - vertices[face[1]], vertices[face[3]] - vertices[face[2]]);
+            var n2 = Vec3.Cross(vertices[face[3]] - vertices[face[2]], vertices[face[0]] - vertices[face[3]]);
+            var n3 = Vec3.Cross(vertices[face[0]] - vertices[face[3]], vertices[face[1]] - vertices[face[0]]);
+            var refNormal = n0;
+            if (n1.LengthSquared > refNormal.LengthSquared) refNormal = n1;
+            if (n2.LengthSquared > refNormal.LengthSquared) refNormal = n2;
+            if (n3.LengthSquared > refNormal.LengthSquared) refNormal = n3;
+            if (refNormal.LengthSquared <= 1e-12f)
+                return false;
+            return Vec3.Dot(n0, refNormal) >= -1e-6f &&
+                   Vec3.Dot(n1, refNormal) >= -1e-6f &&
+                   Vec3.Dot(n2, refNormal) >= -1e-6f &&
+                   Vec3.Dot(n3, refNormal) >= -1e-6f;
+        }
+
+        private static void TriangulateIndexedFace3D(
+            int[] outer,
+            List<int[]>? holes,
+            List<Vec3> workingVertices,
+            List<Vec2>? workingUvs,
+            List<Vec3> normalSums,
+            List<(int A, int B, int C)> outputTriangles)
+        {
+            // Newell's method yields a robust plane normal even for concave 3D polygons.
+            var faceNormal = Vec3.Zero;
+            for (var i = 0; i < outer.Length; i++)
+            {
+                var curr = workingVertices[outer[i]];
+                var next = workingVertices[outer[(i + 1) % outer.Length]];
+                faceNormal += new Vec3(
+                    (curr.Y - next.Y) * (curr.Z + next.Z),
+                    (curr.Z - next.Z) * (curr.X + next.X),
+                    (curr.X - next.X) * (curr.Y + next.Y));
+            }
+            if (faceNormal.LengthSquared <= 1e-12f)
+                return;
+            faceNormal = faceNormal.Normalized();
+
+            var reference = MathF.Abs(faceNormal.X) < 0.9f ? Vec3.UnitX : Vec3.UnitY;
+            var uAxis = Vec3.Cross(reference, faceNormal).Normalized();
+            var vAxis = Vec3.Cross(faceNormal, uAxis).Normalized();
+            var origin = workingVertices[outer[0]];
+
+            var tess = new LibTessDotNet.Tess();
+            void AddLoop(int[] loop)
+            {
+                var contour = new LibTessDotNet.ContourVertex[loop.Length];
+                for (var i = 0; i < loop.Length; i++)
+                {
+                    var d = workingVertices[loop[i]] - origin;
+                    contour[i].Position = new LibTessDotNet.Vec3(Vec3.Dot(d, uAxis), Vec3.Dot(d, vAxis), 0f);
+                    contour[i].Data = loop[i];
+                }
+                tess.AddContour(contour, LibTessDotNet.ContourOrientation.Original);
+            }
+
+            AddLoop(outer);
+            if (holes != null)
+            {
+                foreach (var hole in holes)
+                {
+                    if (hole.Length >= 3)
+                        AddLoop(hole);
+                }
+            }
+
+            tess.Tessellate(LibTessDotNet.WindingRule.EvenOdd, LibTessDotNet.ElementType.Polygons, 3);
+            var elements = tess.Elements;
+            var tessVerts = tess.Vertices;
+
+            int ResolveVertex(int tessIndex)
+            {
+                var tv = tessVerts[tessIndex];
+                if (tv.Data is int originalIndex)
+                    return originalIndex;
+                var pos = origin + uAxis * tv.Position.X + vAxis * tv.Position.Y;
+                var newIndex = workingVertices.Count;
+                workingVertices.Add(pos);
+                normalSums.Add(Vec3.Zero);
+                if (workingUvs != null)
+                    workingUvs.Add(default);
+                tv.Data = newIndex;
+                return newIndex;
+            }
+
+            for (var i = 0; i + 2 < elements.Length; i += 3)
+            {
+                var a = ResolveVertex(elements[i]);
+                var b = ResolveVertex(elements[i + 1]);
+                var c = ResolveVertex(elements[i + 2]);
+                if (a == b || b == c || a == c)
+                    continue;
+                var triNormal = Vec3.Cross(workingVertices[b] - workingVertices[a], workingVertices[c] - workingVertices[a]);
+                if (triNormal.LengthSquared <= 1e-12f)
+                    continue;
+                if (Vec3.Dot(triNormal, faceNormal) < 0f)
+                {
+                    (b, c) = (c, b);
+                    triNormal = -triNormal;
+                }
+                normalSums[a] += triNormal;
+                normalSums[b] += triNormal;
+                normalSums[c] += triNormal;
+                outputTriangles.Add((a, b, c));
+            }
         }
 
         private static List<Vec3> TriangulatePolygon(

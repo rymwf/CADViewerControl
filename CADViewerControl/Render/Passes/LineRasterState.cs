@@ -41,11 +41,15 @@ namespace CadViewer3D.Render.Passes
             var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
             if (blendWasEnabled)
                 GL.Disable(EnableCap.Blend);
-
-            draw();
-
-            if (blendWasEnabled)
-                GL.Enable(EnableCap.Blend);
+            try
+            {
+                draw();
+            }
+            finally
+            {
+                if (blendWasEnabled)
+                    GL.Enable(EnableCap.Blend);
+            }
         }
 
         /// <summary>Allows expanded strokes to pass when they exactly match a coplanar face depth.</summary>

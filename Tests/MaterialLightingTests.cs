@@ -69,6 +69,132 @@ public sealed class MaterialLightingTests
         scene.Dispose();
     }
 
+    [Fact]
+    public void ByBlockMaterialWithByLayerInsertResolvesInsertLayerMaterial()
+    {
+        var insertLayerMaterial = new CadMaterial("InsertLayerMat")
+        {
+            ChannelFlags = MaterialChannelFlags.UseDiffuse,
+            DiffuseColorMethod = ColorMethod.Override,
+            DiffuseColor = new CadColor(200, 40, 20),
+            DiffuseColorFactor = 1.0,
+        };
+        var entityLayerMaterial = new CadMaterial("EntityLayerMat")
+        {
+            ChannelFlags = MaterialChannelFlags.UseDiffuse,
+            DiffuseColorMethod = ColorMethod.Override,
+            DiffuseColor = new CadColor(10, 20, 220),
+            DiffuseColorFactor = 1.0,
+        };
+
+        var owner = CreateEntity();
+        owner.Material = new CadMaterial("ByLayer");
+        owner.Layer = new ACadSharp.Tables.Layer("InsertLayer") { Material = insertLayerMaterial };
+
+        var (scene, _, geometry, entity) = CreateScene();
+        entity.Material = new CadMaterial("ByBlock");
+        entity.Layer = new ACadSharp.Tables.Layer("BlockEntityLayer") { Material = entityLayerMaterial };
+
+        MaterialSceneBinder.Apply(scene, geometry, entity, owner, Path.GetTempPath(), []);
+
+        Assert.True(geometry.RenderState.HasMaterial);
+        Assert.Equal(200u, geometry.RenderState.MaterialColor & 0xFF);
+        Assert.Equal(40u, (geometry.RenderState.MaterialColor >> 8) & 0xFF);
+        Assert.Equal(20u, (geometry.RenderState.MaterialColor >> 16) & 0xFF);
+        scene.Dispose();
+    }
+
+    [Fact]
+    public void OpacityOnlyMaterialPreservesOpacityMapDimensionsAndAlpha()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"mat-opacity-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var opacityFile = Path.Combine(tempDir, "cutout.png");
+            using (var bitmap = new System.Drawing.Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                for (var y = 0; y < 4; y++)
+                for (var x = 0; x < 4; x++)
+                {
+                    var isOpaque = (x + y) % 2 == 0;
+                    bitmap.SetPixel(x, y, isOpaque ? System.Drawing.Color.White : System.Drawing.Color.Black);
+                }
+                bitmap.Save(opacityFile, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            var material = new CadMaterial("CutoutOnly")
+            {
+                ChannelFlags = MaterialChannelFlags.UseOpacity,
+                OpacityMapSource = MapSource.UseImageFile,
+                OpacityMapFileName = "cutout.png",
+                OpacityMapBlendFactor = 1.0,
+            };
+            var (scene, _, geometry, entity) = CreateScene();
+            entity.Material = material;
+
+            MaterialSceneBinder.Apply(scene, geometry, entity, null, tempDir, []);
+
+            Assert.True(geometry.RenderState.MaterialHasTransparency);
+            Assert.True(geometry.RenderState.MaterialTextureIndex >= 0);
+            var texture = scene.ImageTextures[geometry.RenderState.MaterialTextureIndex];
+            Assert.Equal(4, texture.Width);
+            Assert.Equal(4, texture.Height);
+            Assert.Contains(Enumerable.Range(0, 16), i => texture.Pixels[i * 4 + 3] == 255);
+            Assert.Contains(Enumerable.Range(0, 16), i => texture.Pixels[i * 4 + 3] == 0);
+            scene.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MaterialTextureCacheReusesSingleTextureAcrossCalls()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"mat-cache-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var diffuseFile = Path.Combine(tempDir, "brick.png");
+            using (var bitmap = new System.Drawing.Bitmap(2, 2, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                bitmap.SetPixel(0, 0, System.Drawing.Color.Red);
+                bitmap.SetPixel(1, 0, System.Drawing.Color.Green);
+                bitmap.SetPixel(0, 1, System.Drawing.Color.Blue);
+                bitmap.SetPixel(1, 1, System.Drawing.Color.Yellow);
+                bitmap.Save(diffuseFile, System.Drawing.Imaging.ImageFormat.Png);
+            }
+
+            var material = new CadMaterial("Brick")
+            {
+                ChannelFlags = MaterialChannelFlags.UseDiffuse,
+                DiffuseMapSource = MapSource.UseImageFile,
+                DiffuseMapFileName = "brick.png",
+                DiffuseMapBlendFactor = 1.0,
+            };
+            var cache = new Dictionary<MaterialTextureCacheKey, int>();
+            var (scene, layer, geometry1, entity1) = CreateScene();
+            entity1.Material = material;
+            var geometry2 = new SceneGeometry { firstInstance = 0 };
+            layer.Drawables.Add(geometry2);
+            var entity2 = CreateEntity();
+            entity2.Material = material;
+
+            MaterialSceneBinder.Apply(scene, geometry1, entity1, null, tempDir, [], cache);
+            MaterialSceneBinder.Apply(scene, geometry2, entity2, null, tempDir, [], cache);
+
+            Assert.Single(scene.ImageTextures);
+            Assert.Equal(geometry1.RenderState.MaterialTextureIndex, geometry2.RenderState.MaterialTextureIndex);
+            scene.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static (Scene Scene, Layer Layer, SceneGeometry Geometry, ACadSharp.Entities.Mesh Entity) CreateScene()
     {
         var scene = new Scene();

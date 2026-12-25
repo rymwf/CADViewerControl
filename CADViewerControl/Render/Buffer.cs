@@ -39,12 +39,12 @@ namespace CadViewer3D.Render
         public void Bind(int Target, int index)
         {
             EnsureCreated();
-            GL.BindBuffersBase((BufferRangeTarget)Target, index, 1, [Handle]);
+            GL.BindBufferBase((BufferRangeTarget)Target, index, Handle);
         }
         public void Bind(int Target, int index, int offset, int size)
         {
             EnsureCreated();
-            GL.BindBuffersRange((BufferRangeTarget)Target, index, 1, [Handle], [offset], [size]);
+            GL.BindBufferRange((BufferRangeTarget)Target, index, Handle, (IntPtr)offset, (IntPtr)size);
         }
 
         public void Allocate(int size)
@@ -60,57 +60,86 @@ namespace CadViewer3D.Render
         {
             if (list.Count == 0) return;
 
-            var s = offset + Unsafe.SizeOf<T>() * list.Count;
+            var span = CollectionsMarshal.AsSpan(list);
+            var payloadSize = Unsafe.SizeOf<T>() * span.Length;
+            var requiredSize = offset + payloadSize;
             EnsureCreated();
-            GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
 
-            if (s > Size)
+            if (requiredSize > Size)
             {
-                Size = s;
-                List<T> list2;
                 if (offset > 0)
                 {
-                    list2 = new List<T>(offset / Unsafe.SizeOf<T>());
-                    list2.AddRange(list);
-                }
-                else list2 = list;
-                var arr = list2.ToArray();
-                GL.BufferData<T>(BufferTarget.ArrayBuffer, Size, arr, BufferUsageHint.StaticDraw);
-            }
-            else
-            {
-                var arr = list.ToArray();
-                GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, Unsafe.SizeOf<T>() * list.Count, arr);
-            }
-            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
-        }
-        public void Update<T>(T val, int offset = 0) where T : struct
-        {
-            EnsureCreated();
-            GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
-            var s = offset + Unsafe.SizeOf<T>();
-            if (s > Size)
-            {
-                Size = s;
-
-                List<T> list2;
-                if (offset > 0)
-                {
-                    list2 = new List<T>(offset / Unsafe.SizeOf<T>());
+                    GrowPreservingPrefix(requiredSize, offset);
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                    GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, payloadSize, ref MemoryMarshal.GetReference(span));
                 }
                 else
                 {
-                    list2 = new List<T>();
-                    list2.Add(val);
+                    Size = requiredSize;
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                    GL.BufferData<T>(BufferTarget.ArrayBuffer, Size, ref MemoryMarshal.GetReference(span), BufferUsageHint.StaticDraw);
                 }
-                var arr = list2.ToArray();
-                GL.BufferData<T>(BufferTarget.ArrayBuffer, Size, arr, BufferUsageHint.StaticDraw);
             }
             else
             {
-                GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, Unsafe.SizeOf<T>(), ref val);
+                GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, payloadSize, ref MemoryMarshal.GetReference(span));
             }
             GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        }
+
+        public void Update<T>(T val, int offset = 0) where T : struct
+        {
+            var payloadSize = Unsafe.SizeOf<T>();
+            var requiredSize = offset + payloadSize;
+            EnsureCreated();
+
+            if (requiredSize > Size)
+            {
+                if (offset > 0)
+                {
+                    GrowPreservingPrefix(requiredSize, offset);
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                    GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, payloadSize, ref val);
+                }
+                else
+                {
+                    Size = requiredSize;
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                    GL.BufferData<T>(BufferTarget.ArrayBuffer, Size, ref val, BufferUsageHint.StaticDraw);
+                }
+            }
+            else
+            {
+                GL.BindBuffer(BufferTarget.ArrayBuffer, Handle);
+                GL.BufferSubData<T>(BufferTarget.ArrayBuffer, offset, payloadSize, ref val);
+            }
+            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        }
+
+        private void GrowPreservingPrefix(int newSize, int offset)
+        {
+            var previousHandle = Handle;
+            var previousSize = Size;
+            var newHandle = GL.GenBuffer();
+            GL.BindBuffer(BufferTarget.CopyWriteBuffer, newHandle);
+            GL.BufferData(BufferTarget.CopyWriteBuffer, newSize, IntPtr.Zero, BufferUsageHint.StaticDraw);
+            var copyBytes = Math.Min(previousSize, offset);
+            if (copyBytes > 0)
+            {
+                GL.BindBuffer(BufferTarget.CopyReadBuffer, previousHandle);
+                GL.CopyBufferSubData(
+                    BufferTarget.CopyReadBuffer,
+                    BufferTarget.CopyWriteBuffer,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    copyBytes);
+                GL.BindBuffer(BufferTarget.CopyReadBuffer, 0);
+            }
+            GL.BindBuffer(BufferTarget.CopyWriteBuffer, 0);
+            GL.DeleteBuffer(previousHandle);
+            Handle = newHandle;
+            Size = newSize;
         }
     }
 }

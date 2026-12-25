@@ -197,33 +197,109 @@ namespace CadViewer3D.Scene
             return result;
         }
 
+        private static ushort[] BuildCanonicalVertexMap(Scene scene, SceneGeometry geometry, int limit)
+        {
+            var canonical = new ushort[limit];
+            var byPosition = new Dictionary<Vec3, ushort>(limit);
+            var vertexOffset = geometry.vertexOffset;
+            for (var i = 0; i < limit; i++)
+            {
+                var position = scene.Vertices[vertexOffset + i].Position;
+                if (!byPosition.TryGetValue(position, out var index))
+                {
+                    index = (ushort)i;
+                    byPosition[position] = index;
+                }
+                canonical[i] = index;
+            }
+            return canonical;
+        }
+
         private static Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> CollectTriangleEdgeNormals(
             Scene scene,
             SceneGeometry geometry)
         {
             var result = new Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)>();
-            if (geometry.primitiveType != GeometryPrimitive.Triangles || geometry.indexCount < 3)
+            if (!IsTriangleMesh(geometry.primitiveType))
                 return result;
 
-            var start = (int)geometry.firstIndex;
-            var count = (int)geometry.indexCount;
             var vertexOffset = geometry.vertexOffset;
-            for (var index = 0; index + 2 < count; index += 3)
+            void RecordTriangle(ushort first, ushort second, ushort third)
             {
-                var first = scene.Indices[start + index];
-                var second = scene.Indices[start + index + 1];
-                var third = scene.Indices[start + index + 2];
+                if (first == second || second == third || third == first)
+                    return;
                 var firstPosition = scene.Vertices[vertexOffset + first].Position;
                 var secondPosition = scene.Vertices[vertexOffset + second].Position;
                 var thirdPosition = scene.Vertices[vertexOffset + third].Position;
                 var normal = Vec3.Cross(secondPosition - firstPosition, thirdPosition - firstPosition);
                 if (normal.LengthSquared <= 1e-12f)
-                    continue;
+                    return;
 
                 normal = normal.Normalized();
                 AddEdgeNormal(result, EdgeKey(first, second), normal);
                 AddEdgeNormal(result, EdgeKey(second, third), normal);
                 AddEdgeNormal(result, EdgeKey(third, first), normal);
+            }
+
+            if (geometry.indexCount >= 3)
+            {
+                var start = (int)geometry.firstIndex;
+                var count = (int)geometry.indexCount;
+                if (geometry.primitiveType == GeometryPrimitive.Triangles)
+                {
+                    for (var i = 0; i + 2 < count; i += 3)
+                        RecordTriangle(scene.Indices[start + i], scene.Indices[start + i + 1], scene.Indices[start + i + 2]);
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleStrip)
+                {
+                    for (var i = 0; i + 2 < count; i++)
+                    {
+                        var i0 = scene.Indices[start + i];
+                        var i1 = scene.Indices[start + i + 1];
+                        var i2 = scene.Indices[start + i + 2];
+                        if ((i & 1) == 0)
+                            RecordTriangle(i0, i1, i2);
+                        else
+                            RecordTriangle(i0, i2, i1);
+                    }
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
+                {
+                    var hub = scene.Indices[start];
+                    for (var i = 1; i + 1 < count; i++)
+                        RecordTriangle(hub, scene.Indices[start + i], scene.Indices[start + i + 1]);
+                }
+                return result;
+            }
+
+            if (geometry.vertexCount >= 3)
+            {
+                var limit = Math.Min((int)geometry.vertexCount, ushort.MaxValue + 1);
+                var canonical = BuildCanonicalVertexMap(scene, geometry, limit);
+                if (geometry.primitiveType == GeometryPrimitive.Triangles)
+                {
+                    for (var i = 0; i + 2 < limit; i += 3)
+                        RecordTriangle(canonical[i], canonical[i + 1], canonical[i + 2]);
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleStrip)
+                {
+                    for (var i = 0; i + 2 < limit; i++)
+                    {
+                        var i0 = canonical[i];
+                        var i1 = canonical[i + 1];
+                        var i2 = canonical[i + 2];
+                        if ((i & 1) == 0)
+                            RecordTriangle(i0, i1, i2);
+                        else
+                            RecordTriangle(i0, i2, i1);
+                    }
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
+                {
+                    var hub = canonical[0];
+                    for (var i = 1; i + 1 < limit; i++)
+                        RecordTriangle(hub, canonical[i], canonical[i + 1]);
+                }
             }
 
             return result;
@@ -332,17 +408,45 @@ namespace CadViewer3D.Scene
                     }
                 }
             }
-            else if (geometry.vertexCount >= 3 && geometry.primitiveType == GeometryPrimitive.Triangles)
+            else if (geometry.vertexCount >= 3)
             {
-                var count = (int)geometry.vertexCount;
-                for (var i = 0; i + 2 < count; i += 3)
+                var limit = Math.Min((int)geometry.vertexCount, ushort.MaxValue + 1);
+                var canonical = BuildCanonicalVertexMap(scene, geometry, limit);
+                if (geometry.primitiveType == GeometryPrimitive.Triangles)
                 {
-                    var i0 = (ushort)i;
-                    var i1 = (ushort)(i + 1);
-                    var i2 = (ushort)(i + 2);
-                    AddEdge(i0, i1);
-                    AddEdge(i1, i2);
-                    AddEdge(i2, i0);
+                    for (var i = 0; i + 2 < limit; i += 3)
+                    {
+                        var i0 = canonical[i];
+                        var i1 = canonical[i + 1];
+                        var i2 = canonical[i + 2];
+                        AddEdge(i0, i1);
+                        AddEdge(i1, i2);
+                        AddEdge(i2, i0);
+                    }
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleStrip)
+                {
+                    for (var i = 0; i + 2 < limit; i++)
+                    {
+                        var i0 = canonical[i];
+                        var i1 = canonical[i + 1];
+                        var i2 = canonical[i + 2];
+                        AddEdge(i0, i1);
+                        AddEdge(i1, i2);
+                        AddEdge(i2, i0);
+                    }
+                }
+                else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
+                {
+                    var hub = canonical[0];
+                    for (var i = 1; i + 1 < limit; i++)
+                    {
+                        var i1 = canonical[i];
+                        var i2 = canonical[i + 1];
+                        AddEdge(hub, i1);
+                        AddEdge(i1, i2);
+                        AddEdge(i2, hub);
+                    }
                 }
             }
 

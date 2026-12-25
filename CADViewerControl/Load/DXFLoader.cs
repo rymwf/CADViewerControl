@@ -107,30 +107,8 @@ namespace CadViewer3D.Load
                     : 1.0;
 
                 var xclipFilters = XClipConversion.ReadXClipFilters(file, cancellationToken);
-                // ACadSharp stores ATTRIB and SEQEND as owned entities in the model-space collection;
-                // some files retain them as consecutive top-level records, so associate the sequence by order.
-                var modelSpaceRecords = document.ModelSpace.Entities.ToArray();
-                Insert? attributeOwner = null;
-                foreach (var entity in modelSpaceRecords)
-                {
-                    if (entity is Insert insert)
-                    {
-                        attributeOwner = insert;
-                    }
-                    else if (entity is AttributeEntity attribute && attributeOwner != null)
-                    {
-                        document.ModelSpace.Entities.Remove(attribute);
-                        attributeOwner.Attributes.Add(attribute);
-                    }
-                    else if (entity is Seqend)
-                    {
-                        attributeOwner = null;
-                    }
-                    else
-                    {
-                        attributeOwner = null;
-                    }
-                }
+                HatchConversion.ApplyRawHatchStyles(document, file, cancellationToken);
+                AssociateSequentialInsertAttributes(document.ModelSpace);
 
                 var modelSpaceEntities = BlockInstancing.GetBlockEntitiesInDrawOrder(
                         document.ModelSpace,
@@ -422,6 +400,15 @@ namespace CadViewer3D.Load
                 {
                     DisplayLineWeight = paperScene.DisplayLineWeight
                 };
+                foreach (var dxfLayer in document.Layers)
+                {
+                    borderScene.Layers.Add(new ViewerLayer(dxfLayer.Name)
+                    {
+                        LineType = StyleResolver.MapLineType(dxfLayer.LineType),
+                        Enable = dxfLayer.IsOn,
+                        Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen)
+                    });
+                }
                 pendingBorderScene = borderScene;
                 var layoutIssues = new List<DxfLoadIssue>();
                 var context = new LoadContext(
@@ -443,6 +430,7 @@ namespace CadViewer3D.Load
                     AttributeVisibility = document.Header.AttributeVisibility
                 };
 
+                AssociateSequentialInsertAttributes(layout.AssociatedBlock);
                 var entities = BlockInstancing.GetBlockEntitiesInDrawOrder(
                         layout.AssociatedBlock,
                         excludeAttributeDefinitions: false)
@@ -762,16 +750,51 @@ namespace CadViewer3D.Load
             return double.IsFinite(directionLengthSquared) && directionLengthSquared > 1e-12;
         }
 
-        private static bool IsDrawableViewport(Viewport viewport) =>
-            IsFiniteFloatValue(viewport.Center.X) && IsFiniteFloatValue(viewport.Center.Y) &&
-            IsFiniteFloatValue(viewport.Width) && IsFiniteFloatValue(viewport.Height) &&
-            IsFiniteFloatValue(viewport.ViewCenter.X) && IsFiniteFloatValue(viewport.ViewCenter.Y) &&
-            IsFiniteFloatValue(viewport.ViewHeight) &&
-            IsFiniteFloatValue(viewport.ViewTarget.X) && IsFiniteFloatValue(viewport.ViewTarget.Y) &&
-            IsFiniteFloatValue(viewport.ViewTarget.Z) &&
-            IsFiniteFloatValue(viewport.ViewDirection.X) && IsFiniteFloatValue(viewport.ViewDirection.Y) &&
-            IsFiniteFloatValue(viewport.ViewDirection.Z) && IsFiniteFloatValue(viewport.TwistAngle) &&
-            viewport.Width > 0 && viewport.Height > 0 && viewport.ViewHeight > 0;
+        private static void AssociateSequentialInsertAttributes(ACadSharp.Tables.BlockRecord block)
+        {
+            // ACadSharp stores ATTRIB and SEQEND as owned entities in the block collection;
+            // some files retain them as consecutive top-level records, so associate the sequence by order.
+            var records = block.Entities.ToArray();
+            Insert? attributeOwner = null;
+            foreach (var entity in records)
+            {
+                if (entity is Insert insert)
+                {
+                    attributeOwner = insert;
+                }
+                else if (entity is AttributeEntity attribute && attributeOwner != null)
+                {
+                    block.Entities.Remove(attribute);
+                    attributeOwner.Attributes.Add(attribute);
+                }
+                else
+                {
+                    attributeOwner = null;
+                }
+            }
+        }
+
+        private static bool IsDrawableViewport(Viewport viewport)
+        {
+            if (!IsFiniteFloatValue(viewport.Center.X) || !IsFiniteFloatValue(viewport.Center.Y) ||
+                !IsFiniteFloatValue(viewport.Width) || !IsFiniteFloatValue(viewport.Height) ||
+                !IsFiniteFloatValue(viewport.ViewCenter.X) || !IsFiniteFloatValue(viewport.ViewCenter.Y) ||
+                !IsFiniteFloatValue(viewport.ViewHeight) ||
+                !IsFiniteFloatValue(viewport.ViewTarget.X) || !IsFiniteFloatValue(viewport.ViewTarget.Y) ||
+                !IsFiniteFloatValue(viewport.ViewTarget.Z) ||
+                !IsFiniteFloatValue(viewport.ViewDirection.X) || !IsFiniteFloatValue(viewport.ViewDirection.Y) ||
+                !IsFiniteFloatValue(viewport.ViewDirection.Z) || !IsFiniteFloatValue(viewport.TwistAngle) ||
+                viewport.Width <= 0 || viewport.Height <= 0 || viewport.ViewHeight <= 0)
+            {
+                return false;
+            }
+
+            var directionLengthSquared =
+                viewport.ViewDirection.X * viewport.ViewDirection.X +
+                viewport.ViewDirection.Y * viewport.ViewDirection.Y +
+                viewport.ViewDirection.Z * viewport.ViewDirection.Z;
+            return double.IsFinite(directionLengthSquared) && directionLengthSquared > 1e-12;
+        }
 
         private static bool IsFiniteFloatValue(double value) =>
             double.IsFinite(value) && Math.Abs(value) <= float.MaxValue;

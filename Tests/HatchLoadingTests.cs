@@ -1036,6 +1036,261 @@ public sealed class HatchLoadingTests : IDisposable
         }
     }
 
+    [Fact]
+    public void IgnoreSolidHatchFillsSingleLoopAndUnionWithInnerIsland()
+    {
+        var single = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Ignore,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [Rectangle(0, 0, 10, 10)]
+        };
+
+        var outer = Rectangle(0, 0, 20, 20);
+        var islandCcw = Rectangle(4, 4, 16, 16);
+        var islandCw = new HatchBoundaryPath([new DxfTestPolyline2D(
+            [new XY(4, 4), new XY(4, 16), new XY(16, 16), new XY(16, 4)], true)]);
+
+        var unionCcw = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Ignore,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [outer, islandCcw]
+        };
+        var unionCw = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Ignore,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [outer.Clone(), islandCw]
+        };
+
+        var drawing = Save(single, unionCcw, unionCw);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        Assert.InRange(Math.Abs(HatchTriangleArea(scene, single.Handle.ToString("X")) - 100.0), 0, 0.05);
+        Assert.InRange(Math.Abs(HatchTriangleArea(scene, unionCcw.Handle.ToString("X")) - 400.0), 0, 0.05);
+        Assert.InRange(Math.Abs(HatchTriangleArea(scene, unionCw.Handle.ToString("X")) - 400.0), 0, 0.05);
+    }
+
+    [Fact]
+    public void IgnorePatternHatchDrawsStraightThroughInnerIsland()
+    {
+        var hatch = new DxfHatch
+        {
+            IsSolid = false,
+            Style = HatchStyleType.Ignore,
+            Pattern = new DxfPattern("IGNORE_PAT"),
+            PatternType = HatchPatternType.UserDefined,
+            PatternScale = 1,
+            Paths = [Rectangle(0, 0, 20, 20), Rectangle(6, 6, 14, 14)]
+        };
+        hatch.Pattern.Lines.Add(new DxfPattern.Line { BasePoint = new XY(0, 10), Offset = new XY(0, 20) });
+
+        var drawing = Save(hatch);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        var segments = HatchSegments(scene, hatch.Handle.ToString("X"));
+        Assert.Contains(segments, s => SegmentMatches(s, 0, 10, 6, 10));
+        Assert.Contains(segments, s => SegmentMatches(s, 6, 10, 14, 10));
+        Assert.Contains(segments, s => SegmentMatches(s, 14, 10, 20, 10));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IgnoreSolidHatchInBlockInsertPreservesStyle(bool withAttribute)
+    {
+        var block = new BlockRecord("IgnoreHatchBlock");
+        var hatch = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Ignore,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [Rectangle(0, 0, 20, 20), Rectangle(4, 4, 16, 16)]
+        };
+        block.Entities.Add(hatch);
+        if (withAttribute)
+        {
+            block.Entities.Add(new ACadSharp.Entities.AttributeDefinition
+            {
+                Tag = "LBL",
+                Value = "Ignore",
+                Height = 1
+            });
+        }
+        var insert = new Insert(block) { InsertPoint = XYZ.Zero };
+
+        var drawing = Save(document =>
+        {
+            document.BlockRecords.Add(block);
+            document.Entities.Add(insert);
+        });
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        Assert.InRange(Math.Abs(HatchTriangleArea(scene, insert.Handle.ToString("X")) - 400.0), 0, 0.05);
+    }
+
+    [Fact]
+    public void NormalSolidHatchWithOutermostFlagKeepsThreeLevelParity()
+    {
+        var outer = Rectangle(0, 0, 20, 20);
+        outer.Flags |= BoundaryPathFlags.External;
+        var level1 = Rectangle(2, 2, 18, 18);
+        level1.Flags |= BoundaryPathFlags.Outermost;
+        var level2 = Rectangle(6, 6, 14, 14);
+        level2.Flags = BoundaryPathFlags.Polyline;
+
+        var hatch = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Normal,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [outer, level1, level2]
+        };
+
+        var drawing = Save(hatch);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        // Odd-parity area: 20^2 - 16^2 + 8^2 = 400 - 256 + 64 = 208.
+        Assert.InRange(Math.Abs(HatchTriangleArea(scene, hatch.Handle.ToString("X")) - 208.0), 0, 0.05);
+    }
+
+    [Fact]
+    public void ClockwiseArcAndEllipseHatchBoundariesPreserveDirection()
+    {
+        var arcPath = new DxfHatch.BoundaryPath { Flags = BoundaryPathFlags.External };
+        arcPath.Edges.Add(new DxfHatch.BoundaryPath.Line { Start = new XY(10, 0), End = new XY(-10, 0) });
+        arcPath.Edges.Add(new DxfHatch.BoundaryPath.Arc
+        {
+            Center = XY.Zero,
+            Radius = 10,
+            StartAngle = Math.PI,
+            EndAngle = Math.PI * 2,
+            CounterClockWise = false
+        });
+        var arcHatch = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Normal,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [arcPath]
+        };
+
+        var ellipsePath = new DxfHatch.BoundaryPath { Flags = BoundaryPathFlags.External };
+        ellipsePath.Edges.Add(new DxfHatch.BoundaryPath.Line { Start = new XY(10, 0), End = new XY(-10, 0) });
+        ellipsePath.Edges.Add(new DxfHatch.BoundaryPath.Ellipse
+        {
+            Center = XY.Zero,
+            MajorAxisEndPoint = new XY(10, 0),
+            RadiusRatio = 0.5,
+            StartAngle = Math.PI,
+            EndAngle = Math.PI * 2,
+            CounterClockWise = false
+        });
+        var ellipseHatch = new DxfHatch
+        {
+            IsSolid = true,
+            Style = HatchStyleType.Normal,
+            Pattern = new DxfPattern("SOLID"),
+            PatternType = HatchPatternType.Predefined,
+            PatternScale = 1,
+            Paths = [ellipsePath]
+        };
+
+        var drawing = Save(arcHatch, ellipseHatch);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        var arcVerts = HatchTriangleVertices(scene, arcHatch.Handle.ToString("X"));
+        Assert.NotEmpty(arcVerts);
+        Assert.All(arcVerts, v => Assert.True(v.Y >= -1e-3f, $"Expected upper semicircle vertex, got Y={v.Y}"));
+        Assert.True(arcVerts.Max(v => v.Y) >= 9.5f);
+        Assert.InRange(Math.Abs(TriangleListArea(arcVerts) - Math.PI * 100.0 / 2.0), 0, 1.5);
+
+        var ellipseVerts = HatchTriangleVertices(scene, ellipseHatch.Handle.ToString("X"));
+        Assert.NotEmpty(ellipseVerts);
+        Assert.All(ellipseVerts, v => Assert.True(v.Y >= -1e-3f, $"Expected upper semi-ellipse vertex, got Y={v.Y}"));
+        Assert.True(ellipseVerts.Max(v => v.Y) >= 4.7f);
+        Assert.InRange(Math.Abs(TriangleListArea(ellipseVerts) - Math.PI * 10.0 * 5.0 / 2.0), 0, 1.0);
+    }
+
+    [Fact]
+    public void EmbeddedHatchPatternWithZeroPatternScaleStillRenders()
+    {
+        var hatch = new DxfHatch
+        {
+            IsSolid = false,
+            Pattern = new DxfPattern("ZERO_SCALE"),
+            PatternType = HatchPatternType.UserDefined,
+            PatternScale = 0,
+            Paths = [Rectangle(0, 0, 20, 10)]
+        };
+        hatch.Pattern.Lines.Add(new DxfPattern.Line { BasePoint = new XY(0, 5), Offset = new XY(0, 10) });
+
+        var drawing = Save(hatch);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.Empty(outcome.Result.Issues);
+
+        var segments = HatchSegments(scene, hatch.Handle.ToString("X"));
+        Assert.Contains(segments, s => SegmentMatches(s, 0, 5, 20, 5));
+    }
+
+    private static List<Vec3> HatchTriangleVertices(Scene scene, string handle)
+    {
+        var result = new List<Vec3>();
+        foreach (var mesh in scene.Layers.SelectMany(layer => layer.Drawables).Where(m => m.primitiveType == GeometryPrimitive.Triangles))
+        {
+            foreach (var range in mesh.EntityRanges.Where(r => r.Entity.Handle == handle))
+            {
+                var first = mesh.vertexOffset + (int)range.FirstVertex;
+                for (var i = first; i < first + (int)range.VertexCount; i++)
+                    result.Add(scene.Vertices[i].Position);
+            }
+        }
+        return result;
+    }
+
+    private static double TriangleListArea(IReadOnlyList<Vec3> vertices)
+    {
+        var area = 0.0;
+        for (var i = 0; i + 2 < vertices.Count; i += 3)
+        {
+            var a = vertices[i];
+            var b = vertices[i + 1];
+            var c = vertices[i + 2];
+            area += Math.Abs((b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X)) / 2.0;
+        }
+        return area;
+    }
+
+    private static double HatchTriangleArea(Scene scene, string handle) =>
+        TriangleListArea(HatchTriangleVertices(scene, handle));
+
     private static List<(Vec3 Start, Vec3 End, uint Color)> HatchSegments(Scene scene, string? handle = null)
     {
         var result = new List<(Vec3, Vec3, uint)>();

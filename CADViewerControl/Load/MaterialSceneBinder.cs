@@ -12,6 +12,12 @@ using SceneData = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Load;
 
+internal readonly record struct MaterialTextureCacheKey(
+    string? DiffusePath,
+    string? OpacityPath,
+    byte DiffuseBlend,
+    byte OpacityBlend);
+
 /// <summary>Resolves DXF material color and image channels into renderer-owned scene data.</summary>
 internal static class MaterialSceneBinder
 {
@@ -21,7 +27,8 @@ internal static class MaterialSceneBinder
         Entity entity,
         Entity? sourceEntity,
         string baseDirectory,
-        List<DxfLoadIssue> issues)
+        List<DxfLoadIssue> issues,
+        Dictionary<MaterialTextureCacheKey, int>? textureCache = null)
     {
         var assignedMaterial = entity.Material;
         geometry.RenderState.MaterialIsByBlock = IsNamed(assignedMaterial, "ByBlock");
@@ -63,7 +70,7 @@ internal static class MaterialSceneBinder
             255);
         geometry.RenderState.MaterialGloss = (float)Math.Clamp(material.SpecularGlossFactor, 0, 1);
         geometry.RenderState.HasMaterial = true;
-        geometry.RenderState.MaterialTextureIndex = LoadTexture(scene, material, entity, sourceEntity, baseDirectory, issues);
+        geometry.RenderState.MaterialTextureIndex = LoadTexture(scene, material, entity, sourceEntity, baseDirectory, issues, textureCache);
         geometry.RenderState.MaterialHasTransparency = alpha < 255 ||
             geometry.RenderState.MaterialTextureIndex >= 0 &&
             TextureHasTransparency(scene.ImageTextures[geometry.RenderState.MaterialTextureIndex]);
@@ -75,11 +82,13 @@ internal static class MaterialSceneBinder
         if (IsNamed(material, "ByBlock"))
         {
             material = sourceEntity?.Material;
-            if (material == null || IsNamed(material, "ByBlock"))
+            if (material == null || IsNamed(material, "ByBlock") || IsNamed(material, "ByLayer"))
                 material = sourceEntity?.Layer?.Material;
         }
-        if (material == null || IsNamed(material, "ByLayer"))
+        else if (material == null || IsNamed(material, "ByLayer"))
+        {
             material = entity.Layer?.Material;
+        }
         if (IsNamed(material, "ByBlock"))
             material = sourceEntity?.Layer?.Material;
         return IsNamed(material, "ByBlock") || IsNamed(material, "ByLayer") || IsNamed(material, "Global")
@@ -93,7 +102,8 @@ internal static class MaterialSceneBinder
         Entity entity,
         Entity? sourceEntity,
         string baseDirectory,
-        List<DxfLoadIssue> issues)
+        List<DxfLoadIssue> issues,
+        Dictionary<MaterialTextureCacheKey, int>? textureCache)
     {
         var hasDiffuse = material.ChannelFlags.HasFlag(MaterialChannelFlags.UseDiffuse) &&
                          material.DiffuseMapSource == MapSource.UseImageFile &&
@@ -114,14 +124,28 @@ internal static class MaterialSceneBinder
 
         var diffusePath = hasDiffuse ? ResolvePath(baseDirectory, material.DiffuseMapFileName) : null;
         var opacityPath = hasOpacity ? ResolvePath(baseDirectory, material.OpacityMapFileName) : null;
+        var diffuseBlend = Math.Clamp(material.DiffuseMapBlendFactor, 0, 1);
+        var opacityBlend = Math.Clamp(material.OpacityMapBlendFactor, 0, 1);
+        var cacheKey = new MaterialTextureCacheKey(
+            diffusePath?.ToUpperInvariant(),
+            opacityPath?.ToUpperInvariant(),
+            (byte)Math.Round(diffuseBlend * 255),
+            (byte)Math.Round(opacityBlend * 255));
+        if (textureCache != null && textureCache.TryGetValue(cacheKey, out var cachedIndex))
+            return cachedIndex;
+
         var diffuse = TryLoadTexture(diffusePath, entity, sourceEntity, material.DiffuseMapFileName, issues);
         var opacity = TryLoadTexture(opacityPath, entity, sourceEntity, material.OpacityMapFileName, issues);
         if (diffuse == null && opacity == null)
             return -1;
-        diffuse ??= new SceneImageTexture(1, 1, [255, 255, 255, 255]);
+        if (diffuse == null && opacity != null)
+        {
+            var white = new byte[opacity.Width * opacity.Height * 4];
+            Array.Fill(white, (byte)255);
+            diffuse = new SceneImageTexture(opacity.Width, opacity.Height, white);
+        }
 
-        var pixels = (byte[])diffuse.Pixels.Clone();
-        var diffuseBlend = Math.Clamp(material.DiffuseMapBlendFactor, 0, 1);
+        var pixels = (byte[])diffuse!.Pixels.Clone();
         for (var index = 0; index + 3 < pixels.Length; index += 4)
         {
             pixels[index] = Blend(255, pixels[index], diffuseBlend);
@@ -140,11 +164,13 @@ internal static class MaterialSceneBinder
                 opacity.Pixels[opacityIndex + 1] * 0.587 +
                 opacity.Pixels[opacityIndex + 2] * 0.114);
             var mappedAlpha = luminance * opacity.Pixels[opacityIndex + 3] / 255;
-            pixels[index + 3] = Blend(pixels[index + 3], (byte)mappedAlpha, Math.Clamp(material.OpacityMapBlendFactor, 0, 1));
+            pixels[index + 3] = Blend(pixels[index + 3], (byte)mappedAlpha, opacityBlend);
         }
 
         var textureIndex = scene.ImageTextures.Count;
         scene.ImageTextures.Add(new SceneImageTexture(diffuse.Width, diffuse.Height, pixels));
+        if (textureCache != null)
+            textureCache[cacheKey] = textureIndex;
         return textureIndex;
     }
 

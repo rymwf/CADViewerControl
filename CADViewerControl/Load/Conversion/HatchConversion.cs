@@ -3,8 +3,10 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Extensions;
@@ -45,6 +47,132 @@ namespace CadViewer3D.Load
         }
         private const int HatchGradientTextureSize = 256;
 
+        /// <summary>
+        /// Hydrates DXF group code 75 (<see cref="Hatch.Style"/>) from text DXF files.
+        /// ACadSharp discards group 75 on read, leaving every loaded hatch at <see cref="HatchStyleType.Normal"/>.
+        /// Binary DXF is left on the existing ACadSharp load path.
+        /// </summary>
+        internal static void ApplyRawHatchStyles(
+            CadDocument document,
+            string file,
+            CancellationToken cancellationToken)
+        {
+            using var stream = File.OpenRead(file);
+            var signature = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1A\0");
+            var header = new byte[signature.Length];
+            var headerLength = 0;
+            while (headerLength < header.Length)
+            {
+                var read = stream.Read(header, headerLength, header.Length - headerLength);
+                if (read == 0)
+                    break;
+                headerLength += read;
+            }
+
+            if (headerLength == signature.Length &&
+                Encoding.ASCII.GetString(header) == "AutoCAD Binary DXF\r\n\x1A\0")
+            {
+                return;
+            }
+
+            stream.Position = 0;
+            using var reader = new StreamReader(stream);
+            var section = string.Empty;
+            var expectingSectionName = false;
+            var inHatch = false;
+            var inHatchSubclass = false;
+            var insideAppGroup = false;
+            ulong? handle = null;
+            HatchStyleType? style = null;
+
+            void FlushHatch()
+            {
+                if (inHatch && handle.HasValue && style.HasValue &&
+                    document.TryGetCadObject<Hatch>(handle.Value, out var hatch))
+                {
+                    hatch.Style = style.Value;
+                }
+
+                inHatch = false;
+                inHatchSubclass = false;
+                insideAppGroup = false;
+                handle = null;
+                style = null;
+            }
+
+            while (reader.ReadLine() is { } codeLine)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var valueLine = reader.ReadLine();
+                if (valueLine is null ||
+                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var groupCode))
+                {
+                    break;
+                }
+
+                var value = valueLine.Trim();
+                if (groupCode == 0)
+                {
+                    FlushHatch();
+                    if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    {
+                        expectingSectionName = true;
+                    }
+                    else if (value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
+                    {
+                        section = string.Empty;
+                        expectingSectionName = false;
+                    }
+                    else
+                    {
+                        expectingSectionName = false;
+                        var relevantSection = section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
+                                              section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase);
+                        inHatch = relevantSection && value.Equals("HATCH", StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    continue;
+                }
+
+                if (expectingSectionName && groupCode == 2)
+                {
+                    section = value;
+                    expectingSectionName = false;
+                    continue;
+                }
+
+                if (!inHatch)
+                    continue;
+
+                if (groupCode == 102)
+                {
+                    if (value.StartsWith("{", StringComparison.Ordinal))
+                        insideAppGroup = true;
+                    else if (value == "}")
+                        insideAppGroup = false;
+                }
+                else if (groupCode == 5 && !insideAppGroup)
+                {
+                    if (ulong.TryParse(value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsedHandle))
+                        handle = parsedHandle;
+                }
+                else if (groupCode == 100 && !insideAppGroup)
+                {
+                    inHatchSubclass = value.Equals("AcDbHatch", StringComparison.OrdinalIgnoreCase);
+                }
+                else if (groupCode == 75 && inHatchSubclass && !insideAppGroup)
+                {
+                    if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var styleCode) &&
+                        styleCode is 0 or 1 or 2)
+                    {
+                        style = (HatchStyleType)styleCode;
+                    }
+                }
+            }
+
+            FlushHatch();
+        }
+
         internal static bool Convert(SceneGraph scene, Hatch hatch, LoadContext context)
         {
             // FILLMODE controls all HATCH fill geometry, including solid fills and pattern strokes.
@@ -65,14 +193,16 @@ namespace CadViewer3D.Load
                 // existing hatch fill, then creates an island when it lies inside a hatch hole.
                 if (boundary.Flags.HasFlag(BoundaryPathFlags.Textbox) && !isAssociatedTextBox)
                     continue;
-                // DXF Outermost loops bound a single filled region; deeper derived loops are not holes in that region.
-                if (!isAssociatedTextBox && hasOutermostLoops &&
+                // DXF Outermost loops bound a single filled region for HatchStyleType.Outer only.
+                // AutoCAD also sets Outermost (16) on depth-1 islands in Normal (odd-parity) hatches.
+                if (!isAssociatedTextBox && hatch.Style == HatchStyleType.Outer && hasOutermostLoops &&
                     !boundary.Flags.HasFlag(BoundaryPathFlags.External) &&
                     !boundary.Flags.HasFlag(BoundaryPathFlags.Outermost))
                     continue;
 
-                // Edges are the serialized HATCH boundary; associated source entities are optional.
-                var points = boundary.Edges.Any(edge => edge is Hatch.BoundaryPath.Spline)
+                // Edges are the serialized HATCH boundary; prefer direct edge sampling so CW
+                // circular/elliptic arcs preserve their true direction instead of reversing.
+                var points = boundary.Edges.Count > 0
                     ? GetBoundaryEdgePoints(boundary)
                     : boundary.GetPoints(DxfLoadTessellation.Precision)
                         .Select(point => new XY(point.X, point.Y))
@@ -132,7 +262,11 @@ namespace CadViewer3D.Load
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 }
                 else if (hatch.Style == HatchStyleType.Ignore)
-                    windingRule = LibTessDotNet.WindingRule.AbsGeqTwo;
+                {
+                    // Ignore fills the union of all loops regardless of island nesting or original winding.
+                    solidContours = NormalizeContoursCounterClockwise(solidContours);
+                    windingRule = LibTessDotNet.WindingRule.Positive;
+                }
                 else
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 Common.Triangulate(solidContours, windingRule, out var tessellated);
@@ -207,8 +341,7 @@ namespace CadViewer3D.Load
                 return;
             }
 
-            if (!double.IsFinite(hatch.PatternScale) || Math.Abs(hatch.PatternScale) <= Epsilon ||
-                !double.IsFinite(hatch.PatternAngle))
+            if (!double.IsFinite(hatch.PatternAngle))
             {
                 unsupported = true;
                 return;
@@ -631,6 +764,33 @@ namespace CadViewer3D.Load
             return result;
         }
 
+        private static List<List<PointF>> NormalizeContoursCounterClockwise(IReadOnlyList<List<PointF>> contours)
+        {
+            var result = new List<List<PointF>>(contours.Count);
+            foreach (var contour in contours)
+            {
+                var signedArea = 0.0;
+                for (var i = 0; i < contour.Count; i++)
+                {
+                    var current = contour[i];
+                    var next = contour[(i + 1) % contour.Count];
+                    signedArea += (double)current.X * next.Y - (double)next.X * current.Y;
+                }
+
+                if (signedArea < 0)
+                {
+                    var reversed = new List<PointF>(contour);
+                    reversed.Reverse();
+                    result.Add(reversed);
+                }
+                else
+                {
+                    result.Add(contour);
+                }
+            }
+            return result;
+        }
+
         private static bool IsInsideContour(PointF point, IReadOnlyList<PointF> contour)
         {
             var inside = false;
@@ -698,13 +858,15 @@ namespace CadViewer3D.Load
                     AppendArc(points, new XY(arc.Center.X, arc.Center.Y), arc.Radius, startAngle, endAngle, arc.CounterClockWise);
                     break;
                 case Hatch.BoundaryPath.Ellipse ellipse:
+                    var ellipseStart = Common.Rad2Deg(ellipse.CounterClockWise ? ellipse.StartAngle : -ellipse.StartAngle);
+                    var ellipseEnd = Common.Rad2Deg(ellipse.CounterClockWise ? ellipse.EndAngle : -ellipse.EndAngle);
                     AppendEllipse(
                         points,
                         new XY(ellipse.Center.X, ellipse.Center.Y),
                         new XY(ellipse.MajorAxisEndPoint.X, ellipse.MajorAxisEndPoint.Y),
                         ellipse.RadiusRatio,
-                        Common.Rad2Deg(ellipse.StartAngle),
-                        Common.Rad2Deg(ellipse.EndAngle),
+                        ellipseStart,
+                        ellipseEnd,
                         ellipse.CounterClockWise);
                     break;
                 case Hatch.BoundaryPath.Polyline polyline:
@@ -785,6 +947,8 @@ namespace CadViewer3D.Load
             {
                 while (delta > 0) delta -= Math.PI * 2;
             }
+            if (Math.Abs(end - start) > Epsilon && Math.Abs(delta) < Epsilon)
+                delta = counterClockwise ? Math.PI * 2 : -Math.PI * 2;
             var count = Math.Max(2, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * DxfLoadTessellation.Precision));
             for (var i = 0; i <= count; i++)
             {
@@ -813,6 +977,8 @@ namespace CadViewer3D.Load
             {
                 while (delta > 0) delta -= Math.PI * 2;
             }
+            if (Math.Abs(end - start) > Epsilon && Math.Abs(delta) < Epsilon)
+                delta = counterClockwise ? Math.PI * 2 : -Math.PI * 2;
             var minorAxis = new XY(-majorAxis.Y * minorRatio, majorAxis.X * minorRatio);
             var count = Math.Max(4, (int)Math.Ceiling(Math.Abs(delta) / (Math.PI * 2) * DxfLoadTessellation.Precision));
             for (var i = 0; i <= count; i++)
