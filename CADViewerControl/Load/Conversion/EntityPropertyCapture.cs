@@ -44,6 +44,13 @@ namespace CadViewer3D.Load
                 case ACadSharp.Entities.Point point:
                     Add("Position", FormatVector3(point.Location));
                     break;
+                case AttributeBase attribute:
+                    Add("Tag", attribute.Tag);
+                    Add("Text", attribute.Value);
+                    Add("Position", FormatVector3(attribute.InsertPoint));
+                    Add("Height", Format(attribute.Height));
+                    Add("Rotation", Format(attribute.Rotation));
+                    break;
                 case TextEntity text:
                     Add("Text", text.Value);
                     Add("Position", FormatVector3(text.InsertPoint));
@@ -74,19 +81,7 @@ namespace CadViewer3D.Load
             return properties;
         }
 
-        internal static IReadOnlyList<ViewerEntityProperty> Capture(AttributeDefinition attribute)
-        {
-            var properties = new List<ViewerEntityProperty>
-            {
-                new("Tag", attribute.Tag),
-                new("Text", attribute.Value),
-                new("Position", $"({attribute.InsertPoint.X.ToString("G6", CultureInfo.InvariantCulture)}, " +
-                    $"{attribute.InsertPoint.Y.ToString("G6", CultureInfo.InvariantCulture)}, " +
-                    $"{attribute.InsertPoint.Z.ToString("G6", CultureInfo.InvariantCulture)})"),
-                new("Height", attribute.Height.ToString("G6", CultureInfo.InvariantCulture)),
-                new("Rotation", attribute.Rotation.ToString("G6", CultureInfo.InvariantCulture))
-            };
-            return properties.Where(property => !string.IsNullOrWhiteSpace(property.Value)).ToArray();
-        }
+        internal static IReadOnlyList<ViewerEntityProperty> Capture(AttributeDefinition attribute) =>
+            Capture((Entity)attribute);
     }
 }

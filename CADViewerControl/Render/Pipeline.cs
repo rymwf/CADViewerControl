@@ -488,6 +488,12 @@ uniform int uHasColorOverride;
 uniform uint uColorOverride;
 uniform int uEdgeRole;
 
+vec3 safeNormalize(vec3 v, vec3 fallback)
+{
+    float len = length(v);
+    return len > 1e-5 ? (v / len) : fallback;
+}
+
 vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 {
     float nLen = length(normal);
@@ -495,7 +501,9 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         return color;
 
     vec3 N = normal / nLen;
-    vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+    vec3 V = isOrtho != 0
+        ? safeNormalize(cameraBack.xyz, vec3(0.0, 0.0, 1.0))
+        : safeNormalize(eyePos - position, vec3(0.0, 0.0, 1.0));
     vec3 specularColor = unpackUnorm4x8(uMaterialSpecularColor).rgb;
     float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
     vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
@@ -512,11 +520,17 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 
         if (type == 0)
         {
-            L = normalize(light.positionType.xyz);
+            float lLen = length(light.positionType.xyz);
+            if (lLen <= 1e-5)
+                continue;
+            L = light.positionType.xyz / lLen;
         }
         else if (type == 1)
         {
-            L = normalize(-light.directionIntensity.xyz);
+            float lLen = length(light.directionIntensity.xyz);
+            if (lLen <= 1e-5)
+                continue;
+            L = -light.directionIntensity.xyz / lLen;
             intensity *= unitScale;
         }
         else
@@ -546,8 +560,11 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 
             if (type == 3)
             {
-                vec3 fromLight = normalize(position - light.positionType.xyz);
-                float coneCosine = dot(fromLight, normalize(light.directionIntensity.xyz));
+                vec3 fromLight = -L;
+                float spotDirLen = length(light.directionIntensity.xyz);
+                if (spotDirLen <= 1e-5)
+                    continue;
+                float coneCosine = dot(fromLight, light.directionIntensity.xyz / spotDirLen);
                 float outerCosine = min(light.parameters.y, light.parameters.x);
                 float innerCosine = max(light.parameters.y, light.parameters.x);
                 if (coneCosine <= outerCosine)
@@ -564,9 +581,14 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         result += color * lightColor * contribution * ndotl;
         if (ndotl > 0.0 && dot(specularColor, specularColor) > 1e-6)
         {
-            vec3 H = normalize(L + V);
-            float specular = pow(max(dot(N, H), 0.0), specularExponent);
-            result += specularColor * lightColor * contribution * specular;
+            vec3 halfSum = L + V;
+            float hLen = length(halfSum);
+            if (hLen > 1e-5)
+            {
+                vec3 H = halfSum / hLen;
+                float specular = pow(max(dot(N, H), 0.0), specularExponent);
+                result += specularColor * lightColor * contribution * specular;
+            }
         }
     }
 
@@ -578,9 +600,11 @@ const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
 
 vec3 defaultLightDirection(vec3 viewDirection)
 {
-    return normalize(cameraRight.xyz * viewDirection.x +
-                     cameraUp.xyz * viewDirection.y +
-                     cameraBack.xyz * viewDirection.z);
+    return safeNormalize(
+        cameraRight.xyz * viewDirection.x +
+        cameraUp.xyz * viewDirection.y +
+        cameraBack.xyz * viewDirection.z,
+        vec3(0.0, 0.0, 1.0));
 }
 
 vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
@@ -602,12 +626,24 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
         vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
         if (uSpecularPrimary > 0.0 || uSpecularSecondary > 0.0)
         {
-            vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+            vec3 V = isOrtho != 0
+                ? safeNormalize(cameraBack.xyz, vec3(0.0, 0.0, 1.0))
+                : safeNormalize(eyePos - position, vec3(0.0, 0.0, 1.0));
             float specular = 0.0;
             if (nl1 > 0.0)
-                specular += pow(max(dot(N, normalize(L1 + V)), 0.0), uSpecularExponent) * uSpecularPrimary;
+            {
+                vec3 h1Sum = L1 + V;
+                float h1Len = length(h1Sum);
+                if (h1Len > 1e-5)
+                    specular += pow(max(dot(N, h1Sum / h1Len), 0.0), uSpecularExponent) * uSpecularPrimary;
+            }
             if (nl2 > 0.0)
-                specular += pow(max(dot(N, normalize(L2 + V)), 0.0), uSpecularExponent) * uSpecularSecondary;
+            {
+                vec3 h2Sum = L2 + V;
+                float h2Len = length(h2Sum);
+                if (h2Len > 1e-5)
+                    specular += pow(max(dot(N, h2Sum / h2Len), 0.0), uSpecularExponent) * uSpecularSecondary;
+            }
             lit += vec3(specular);
         }
         return lit;
@@ -1059,6 +1095,12 @@ uniform int uHasMaterial;
 uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
 
+vec3 safeNormalize(vec3 v, vec3 fallback)
+{
+    float len = length(v);
+    return len > 1e-5 ? (v / len) : fallback;
+}
+
 vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 {
     float nLen = length(normal);
@@ -1066,7 +1108,9 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         return color;
 
     vec3 N = normal / nLen;
-    vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+    vec3 V = isOrtho != 0
+        ? safeNormalize(cameraBack.xyz, vec3(0.0, 0.0, 1.0))
+        : safeNormalize(eyePos - position, vec3(0.0, 0.0, 1.0));
     vec3 specularColor = unpackUnorm4x8(uMaterialSpecularColor).rgb;
     float specularExponent = mix(4.0, 128.0, clamp(uMaterialGloss, 0.0, 1.0));
     vec3 result = color * lighting.ambientColorIntensity.rgb * lighting.ambientColorIntensity.a;
@@ -1083,11 +1127,17 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 
         if (type == 0)
         {
-            L = normalize(light.positionType.xyz);
+            float lLen = length(light.positionType.xyz);
+            if (lLen <= 1e-5)
+                continue;
+            L = light.positionType.xyz / lLen;
         }
         else if (type == 1)
         {
-            L = normalize(-light.directionIntensity.xyz);
+            float lLen = length(light.directionIntensity.xyz);
+            if (lLen <= 1e-5)
+                continue;
+            L = -light.directionIntensity.xyz / lLen;
             intensity *= unitScale;
         }
         else
@@ -1117,8 +1167,11 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
 
             if (type == 3)
             {
-                vec3 fromLight = normalize(position - light.positionType.xyz);
-                float coneCosine = dot(fromLight, normalize(light.directionIntensity.xyz));
+                vec3 fromLight = -L;
+                float spotDirLen = length(light.directionIntensity.xyz);
+                if (spotDirLen <= 1e-5)
+                    continue;
+                float coneCosine = dot(fromLight, light.directionIntensity.xyz / spotDirLen);
                 float outerCosine = min(light.parameters.y, light.parameters.x);
                 float innerCosine = max(light.parameters.y, light.parameters.x);
                 if (coneCosine <= outerCosine)
@@ -1135,9 +1188,14 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
         result += color * lightColor * contribution * ndotl;
         if (ndotl > 0.0 && dot(specularColor, specularColor) > 1e-6)
         {
-            vec3 H = normalize(L + V);
-            float specular = pow(max(dot(N, H), 0.0), specularExponent);
-            result += specularColor * lightColor * contribution * specular;
+            vec3 halfSum = L + V;
+            float hLen = length(halfSum);
+            if (hLen > 1e-5)
+            {
+                vec3 H = halfSum / hLen;
+                float specular = pow(max(dot(N, H), 0.0), specularExponent);
+                result += specularColor * lightColor * contribution * specular;
+            }
         }
     }
 
@@ -1149,9 +1207,11 @@ const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
 
 vec3 defaultLightDirection(vec3 viewDirection)
 {
-    return normalize(cameraRight.xyz * viewDirection.x +
-                     cameraUp.xyz * viewDirection.y +
-                     cameraBack.xyz * viewDirection.z);
+    return safeNormalize(
+        cameraRight.xyz * viewDirection.x +
+        cameraUp.xyz * viewDirection.y +
+        cameraBack.xyz * viewDirection.z,
+        vec3(0.0, 0.0, 1.0));
 }
 
 vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
@@ -1173,12 +1233,24 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
         vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
         if (uSpecularPrimary > 0.0 || uSpecularSecondary > 0.0)
         {
-            vec3 V = isOrtho != 0 ? cameraBack.xyz : normalize(eyePos - position);
+            vec3 V = isOrtho != 0
+                ? safeNormalize(cameraBack.xyz, vec3(0.0, 0.0, 1.0))
+                : safeNormalize(eyePos - position, vec3(0.0, 0.0, 1.0));
             float specular = 0.0;
             if (nl1 > 0.0)
-                specular += pow(max(dot(N, normalize(L1 + V)), 0.0), uSpecularExponent) * uSpecularPrimary;
+            {
+                vec3 h1Sum = L1 + V;
+                float h1Len = length(h1Sum);
+                if (h1Len > 1e-5)
+                    specular += pow(max(dot(N, h1Sum / h1Len), 0.0), uSpecularExponent) * uSpecularPrimary;
+            }
             if (nl2 > 0.0)
-                specular += pow(max(dot(N, normalize(L2 + V)), 0.0), uSpecularExponent) * uSpecularSecondary;
+            {
+                vec3 h2Sum = L2 + V;
+                float h2Len = length(h2Sum);
+                if (h2Len > 1e-5)
+                    specular += pow(max(dot(N, h2Sum / h2Len), 0.0), uSpecularExponent) * uSpecularSecondary;
+            }
             lit += vec3(specular);
         }
         return lit;

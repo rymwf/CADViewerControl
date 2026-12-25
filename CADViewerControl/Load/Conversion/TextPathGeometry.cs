@@ -237,7 +237,9 @@ namespace CadViewer3D.Load
                     color,
                     keepFilledInWireframe: true,
                     styleEntity: styleEntity,
-                    inheritLayerStyle: styleEntity != null);
+                    inheritLayerStyle: styleEntity != null,
+                    drawOrderKey: drawOrderKey,
+                    isPlanar2D: isPlanar2D);
             }
 
             if (geometry.ShapeLineSegments.Length >= 4)

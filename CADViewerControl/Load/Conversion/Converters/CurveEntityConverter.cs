@@ -123,12 +123,18 @@ namespace CadViewer3D.Load
         private static bool Convert(SceneGraph scene, Spline spline, LoadContext context)
         {
             var points = SplineTessellation.GetSplinePoints(spline).Select(DxfCoordinateMap.Map).ToList();
+            var rawNormal = spline.Normal;
+            var normalLength = Math.Sqrt(
+                rawNormal.X * rawNormal.X + rawNormal.Y * rawNormal.Y + rawNormal.Z * rawNormal.Z);
+            var normal = double.IsFinite(normalLength) && normalLength > Epsilon
+                ? rawNormal
+                : XYZ.AxisZ;
             return WidePolylineGeometry.AddPathWithOptionalComplexLinetype(
                 scene,
                 GeometryWriter.GetLayer(scene, spline.Layer?.Name),
                 points,
                 spline,
-                XYZ.AxisZ,
+                normal,
                 context,
                 close: spline.IsClosed || spline.IsPeriodic,
                 role: GeometryRenderRole.CurveStroke);

@@ -317,6 +317,12 @@ namespace CadViewer3D.Scene
             hasTransparentMaterials = false;
             hasTransparentInstances = false;
             hasWipeouts = false;
+            pickCandidates.Clear();
+            infiniteLineGeometries.Clear();
+            indexedInfiniteLineLayers = null;
+            indexedInfiniteLineDrawableCounts = null;
+            lastInfiniteLineFrustum = null;
+            InfiniteLineClipPassCount = 0;
             ResetSurfaceSilhouetteCache();
             SurfaceSilhouetteUpdatePassCount = 0;
         }

@@ -17,8 +17,10 @@ namespace CadViewer3D.Render.Passes
 
             // Shown DXF weights and Sketchy pencil passes are expanded to quads by their
             // pipelines; hardware width stays a hairline.
-            var offsetFill = descriptor.FaceMode == FaceMode.Solid && descriptor.ShowLineweightAndLinetype;
-            var offsetLine = descriptor.FaceMode == FaceMode.Solid && !descriptor.ShowLineweightAndLinetype;
+            // PolygonOffsetFill only affects triangle/quad-expanded edges (shown lineweights or Sketchy).
+            // OpenGL §14.6.5 specifies GL_POLYGON_OFFSET_LINE does not affect GL_LINES; FacePass already
+            // pushes solid faces back via PolygonOffsetFill(1f, 1f).
+            var offsetFill = descriptor.FaceMode == FaceMode.Solid && (descriptor.ShowLineweightAndLinetype || plan.IsSketchy);
             var depthWasEnabled = GL.IsEnabled(EnableCap.DepthTest);
             var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
             GL.GetInteger(GetPName.BlendSrcRgb, out var previousBlendSourceRgb);
@@ -30,11 +32,9 @@ namespace CadViewer3D.Render.Passes
             try
             {
                 LineRasterState.SetWidth(1f);
-                // Keep edges slightly in front of shaded faces when both are drawn.
-                // Wide edges are triangles, so they need fill offset rather than line offset.
-                if (offsetFill || offsetLine)
+                if (offsetFill)
                 {
-                    GL.Enable(offsetFill ? EnableCap.PolygonOffsetFill : EnableCap.PolygonOffsetLine);
+                    GL.Enable(EnableCap.PolygonOffsetFill);
                     GL.PolygonOffset(-1f, -1f);
                 }
 
@@ -48,9 +48,9 @@ namespace CadViewer3D.Render.Passes
                 // Opaque wireframe/edges: avoid SrcAlpha blend darkening into black clear.
                 // X-ray and transparent instances keep blend so translucent colors composite.
                 GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunc);
-                GL.DepthFunc(DepthFunction.Lequal);
                 try
                 {
+                    GL.DepthFunc(DepthFunction.Lequal);
                     if (!enableAlphaBlend)
                     {
                         if (blendWasEnabled)
@@ -78,10 +78,10 @@ namespace CadViewer3D.Render.Passes
                 if (plan.IsSketchy)
                     renderer.Pipelines.ApplyDescriptor(descriptor);
 
-                if (offsetFill || offsetLine)
+                if (offsetFill)
                 {
                     GL.PolygonOffset(0f, 0f);
-                    GL.Disable(offsetFill ? EnableCap.PolygonOffsetFill : EnableCap.PolygonOffsetLine);
+                    GL.Disable(EnableCap.PolygonOffsetFill);
                 }
 
                 GL.BlendFuncSeparate(
@@ -89,12 +89,16 @@ namespace CadViewer3D.Render.Passes
                     (BlendingFactorDest)previousBlendDestinationRgb,
                     (BlendingFactorSrc)previousBlendSourceAlpha,
                     (BlendingFactorDest)previousBlendDestinationAlpha);
-                if (!blendWasEnabled)
+                if (blendWasEnabled)
+                    GL.Enable(EnableCap.Blend);
+                else
                     GL.Disable(EnableCap.Blend);
 
                 LineRasterState.SetWidth(1f);
 
-                if (!depthWasEnabled)
+                if (depthWasEnabled)
+                    GL.Enable(EnableCap.DepthTest);
+                else
                     GL.Disable(EnableCap.DepthTest);
             }
         }

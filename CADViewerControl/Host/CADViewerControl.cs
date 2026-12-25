@@ -209,7 +209,11 @@ namespace CadViewer3D
             get
             {
                 VerifyDispatcherAccess();
-                var scale = GridScale.ForCamera(InteractionCamera);
+                var scale = enteredViewport != null && enteredViewportCamera != null
+                    ? GridScaleFor(enteredViewportCamera, enteredViewport.Data.Grid)
+                    : activeLayout != null
+                        ? GridScaleFor(activeLayout.PaperCamera, activeLayout.Data.PaperGrid)
+                        : GridScale.ForCamera(InteractionCamera);
                 return new GridSpacingInfo(scale.MinorStep, scale.MajorStep);
             }
         }
@@ -902,21 +906,17 @@ namespace CadViewer3D
 
         protected override void OnDrop(DragEventArgs e)
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (e.Data?.GetDataPresent(DataFormats.FileDrop) != true)
+                return;
+
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files &&
+                !string.IsNullOrWhiteSpace(files[0]))
             {
-                string[] files = (string[])e.Data.GetData(DataFormats.FileDrop);
-                if (files.Length > 0)
-                {
-                    string fileName = files[0];
-                    if (fileName.ToLower().EndsWith(".dxf"))
-                    {
-                        _ = LoadDxfAsync(fileName);
-                    }
-                    else
-                    {
-                        Debug.Fail($"======only accept dxf file");
-                    }
-                }
+                var fileName = files[0];
+                if (fileName.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase))
+                    _ = LoadDxfAsync(fileName);
+                else
+                    Trace.WriteLine($"Ignoring dropped non-DXF file: {fileName}");
             }
         }
         protected override void OnKeyDown(KeyEventArgs e)

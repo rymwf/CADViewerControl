@@ -305,10 +305,6 @@ namespace CadViewer3D.Load
                         lastTrackedAdvance = scaledAdvance;
                         lastInkRight = runeInkRight.Value;
                     }
-                    else if (hasLastVisible)
-                    {
-                        lastTrackedAdvance += scaledAdvance;
-                    }
                 }
 
                 if (!includeInkEdge || !hasLastVisible)

@@ -14,13 +14,13 @@ namespace CadViewer3D.Render.Passes
             var descriptor = plan.Descriptor;
             if (depthOnly)
             {
-                GL.ColorMask(false, false, false, false);
-                // Push face depth slightly away from the view so source edges lying on
-                // the surface survive the hidden-line depth test instead of z-fighting.
-                GL.Enable(EnableCap.PolygonOffsetFill);
-                GL.PolygonOffset(1f, 1f);
                 try
                 {
+                    GL.ColorMask(false, false, false, false);
+                    // Push face depth slightly away from the view so source edges lying on
+                    // the surface survive the hidden-line depth test instead of z-fighting.
+                    GL.Enable(EnableCap.PolygonOffsetFill);
+                    GL.PolygonOffset(1f, 1f);
                     scene.Draw(renderer, frustum, plan.DepthPrepassFilter);
                 }
                 finally
@@ -39,12 +39,16 @@ namespace CadViewer3D.Render.Passes
                 // Shown lineweights are screen-space quads; GL.LineWidth stays a hairline.
                 // Sketchy strokes are expanded by GraphicsPipelineSketchyLine, so native
                 // lines (curves, annotations) keep the 1 px hairline in every style.
-                LineRasterState.SetWidth(1f);
                 GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunc);
                 var nativeBlendWasEnabled = GL.IsEnabled(EnableCap.Blend);
-                GL.DepthFunc(DepthFunction.Lequal);
+                GL.GetInteger(GetPName.BlendSrcRgb, out var nativeBlendSrcRgb);
+                GL.GetInteger(GetPName.BlendDstRgb, out var nativeBlendDstRgb);
+                GL.GetInteger(GetPName.BlendSrcAlpha, out var nativeBlendSrcAlpha);
+                GL.GetInteger(GetPName.BlendDstAlpha, out var nativeBlendDstAlpha);
                 try
                 {
+                    LineRasterState.SetWidth(1f);
+                    GL.DepthFunc(DepthFunction.Lequal);
                     if (scene.Data.HasTransparentInstances)
                     {
                         GL.Enable(EnableCap.Blend);
@@ -65,12 +69,17 @@ namespace CadViewer3D.Render.Passes
                 finally
                 {
                     GL.DepthFunc((DepthFunction)previousDepthFunc);
+                    GL.BlendFuncSeparate(
+                        (BlendingFactorSrc)nativeBlendSrcRgb,
+                        (BlendingFactorDest)nativeBlendDstRgb,
+                        (BlendingFactorSrc)nativeBlendSrcAlpha,
+                        (BlendingFactorDest)nativeBlendDstAlpha);
                     if (nativeBlendWasEnabled)
                         GL.Enable(EnableCap.Blend);
                     else
                         GL.Disable(EnableCap.Blend);
+                    LineRasterState.SetWidth(1f);
                 }
-                LineRasterState.SetWidth(1f);
 
                 // TEXT/MTEXT stay filled and unstyled (no sketchy / x-ray) in every mode.
                 // Planar annotation fills are omitted from chunk batches and drawn by WipeoutPass;
@@ -107,9 +116,9 @@ namespace CadViewer3D.Render.Passes
                     ? plan.FaceFilter() with { ExcludeWidePolylineOutline = true }
                     : plan.FaceFilter();
                 GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunc);
-                GL.DepthFunc(DepthFunction.Lequal);
                 try
                 {
+                    GL.DepthFunc(DepthFunction.Lequal);
                     if (xray)
                     {
                         GL.DepthMask(false);
@@ -161,8 +170,11 @@ namespace CadViewer3D.Render.Passes
                     (BlendingFactorDest)previousBlendDestinationRgb,
                     (BlendingFactorSrc)previousBlendSourceAlpha,
                     (BlendingFactorDest)previousBlendDestinationAlpha);
-                if (!blendWasEnabled)
+                if (blendWasEnabled)
+                    GL.Enable(EnableCap.Blend);
+                else
                     GL.Disable(EnableCap.Blend);
+                LineRasterState.SetWidth(1f);
             }
 
             static void EnableAlphaBlend()
@@ -194,9 +206,9 @@ namespace CadViewer3D.Render.Passes
         {
             var descriptor = plan.Descriptor;
             GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
-            GL.DepthFunc(DepthFunction.Lequal);
             try
             {
+                GL.DepthFunc(DepthFunction.Lequal);
                 DrawFilledAnnotationFilter(
                     renderer,
                     scene,
@@ -205,13 +217,13 @@ namespace CadViewer3D.Render.Passes
                     plan.FilledAnnotationsFilter with { ExcludeWidePolylineFill = true });
                 if (plan.ShowWidePolylineFill)
                 {
-                    if (plan.ShowWidePolylineOutline)
-                    {
-                        GL.Enable(EnableCap.PolygonOffsetFill);
-                        GL.PolygonOffset(1f, 1f);
-                    }
                     try
                     {
+                        if (plan.ShowWidePolylineOutline)
+                        {
+                            GL.Enable(EnableCap.PolygonOffsetFill);
+                            GL.PolygonOffset(1f, 1f);
+                        }
                         DrawFilledAnnotationFilter(
                             renderer,
                             scene,
@@ -230,11 +242,15 @@ namespace CadViewer3D.Render.Passes
 
                     if (plan.DrawModelFaces && plan.ShowWidePolylineOutline)
                     {
-                        renderer.Pipelines.ApplyDescriptor(descriptor);
-                        LineRasterState.SetWidth(1f);
                         var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
+                        GL.GetInteger(GetPName.BlendSrcRgb, out var prevBlendSrcRgb);
+                        GL.GetInteger(GetPName.BlendDstRgb, out var prevBlendDstRgb);
+                        GL.GetInteger(GetPName.BlendSrcAlpha, out var prevBlendSrcAlpha);
+                        GL.GetInteger(GetPName.BlendDstAlpha, out var prevBlendDstAlpha);
                         try
                         {
+                            renderer.Pipelines.ApplyDescriptor(descriptor);
+                            LineRasterState.SetWidth(1f);
                             if (descriptor.FaceOpacity < 0.999f || scene.Data.HasTransparentInstances)
                             {
                                 GL.Enable(EnableCap.Blend);
@@ -252,10 +268,16 @@ namespace CadViewer3D.Render.Passes
                         }
                         finally
                         {
+                            GL.BlendFuncSeparate(
+                                (BlendingFactorSrc)prevBlendSrcRgb,
+                                (BlendingFactorDest)prevBlendDstRgb,
+                                (BlendingFactorSrc)prevBlendSrcAlpha,
+                                (BlendingFactorDest)prevBlendDstAlpha);
                             if (blendWasEnabled)
                                 GL.Enable(EnableCap.Blend);
                             else
                                 GL.Disable(EnableCap.Blend);
+                            LineRasterState.SetWidth(1f);
                         }
                     }
                 }
@@ -279,16 +301,18 @@ namespace CadViewer3D.Render.Passes
             if (!translucent && !scene.Data.HasTransparentInstances && scene.Data.ImageTextures.Count == 0)
             {
                 var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
-                if (blendWasEnabled)
-                    GL.Disable(EnableCap.Blend);
                 try
                 {
+                    if (blendWasEnabled)
+                        GL.Disable(EnableCap.Blend);
                     scene.Draw(renderer, frustum, filter);
                 }
                 finally
                 {
                     if (blendWasEnabled)
                         GL.Enable(EnableCap.Blend);
+                    else
+                        GL.Disable(EnableCap.Blend);
                 }
                 return;
             }
@@ -329,7 +353,9 @@ namespace CadViewer3D.Render.Passes
                     (BlendingFactorDest)previousBlendDestinationRgb,
                     (BlendingFactorSrc)previousBlendSourceAlpha,
                     (BlendingFactorDest)previousBlendDestinationAlpha);
-                if (!blendWasEnabled)
+                if (blendWasEnabled)
+                    GL.Enable(EnableCap.Blend);
+                else
                     GL.Disable(EnableCap.Blend);
             }
         }

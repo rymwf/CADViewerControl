@@ -235,7 +235,9 @@ namespace CadViewer3D.Load
             int textureIndex = -1,
             AABB? textureBounds = null,
             IReadOnlyList<Vec2>? textureCoordinates = null,
-            bool isWipeout = false)
+            bool isWipeout = false,
+            CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
+            bool isPlanar2D = false)
         {
             if (points.Count < 3)
                 return false;
@@ -245,6 +247,10 @@ namespace CadViewer3D.Load
                 return false;
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? entity, GeometryPrimitive.Triangles, color);
+            if (drawOrderKey is { } explicitDrawOrderKey)
+                mesh.DrawOrderKey = explicitDrawOrderKey;
+            if (isPlanar2D)
+                mesh.IsPlanar2D = true;
             mesh.RenderState.TextureIndex = textureIndex;
             if (isWipeout)
                 mesh.RenderState.Role = GeometryRenderRole.Wipeout;

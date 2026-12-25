@@ -39,10 +39,10 @@ namespace CadViewer3D.Render.Passes
         public static void DrawOpaque(Action draw)
         {
             var blendWasEnabled = GL.IsEnabled(EnableCap.Blend);
-            if (blendWasEnabled)
-                GL.Disable(EnableCap.Blend);
             try
             {
+                if (blendWasEnabled)
+                    GL.Disable(EnableCap.Blend);
                 draw();
             }
             finally
@@ -56,9 +56,9 @@ namespace CadViewer3D.Render.Passes
         public static void DrawWithLequalDepth(Action draw)
         {
             GL.GetInteger(GetPName.DepthFunc, out var previousDepthFunction);
-            GL.DepthFunc(DepthFunction.Lequal);
             try
             {
+                GL.DepthFunc(DepthFunction.Lequal);
                 draw();
             }
             finally

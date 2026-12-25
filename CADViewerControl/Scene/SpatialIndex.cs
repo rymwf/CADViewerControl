@@ -180,6 +180,10 @@ namespace CadViewer3D.Scene
     /// One planar entity range (plus optional mesh-edge follow-up) sorted once at index build.
     /// Per-frame ordered collection filters this table without re-sorting.
     /// </summary>
+    internal readonly record struct OrderedEdgeCommand(
+        DrawBatchKey Key,
+        ChunkDrawElementsCommand Command);
+
     internal sealed class OrderedPlanarEntry
     {
         internal required int ChunkId { get; init; }
@@ -191,9 +195,7 @@ namespace CadViewer3D.Scene
         internal required bool BoundsFinite { get; init; }
         internal ChunkDrawArraysCommand ArrayCommand { get; init; }
         internal ChunkDrawElementsCommand ElementCommand { get; init; }
-        internal bool HasEdgeCommand { get; init; }
-        internal DrawBatchKey EdgeKey { get; init; }
-        internal ChunkDrawElementsCommand EdgeCommand { get; init; }
+        internal OrderedEdgeCommand[]? EdgeCommands { get; init; }
     }
 
     internal readonly record struct DrawBatchKey(
@@ -587,10 +589,11 @@ namespace CadViewer3D.Scene
                 else
                     AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, arrayCommands, entry.ArrayCommand);
 
-                if (!entry.HasEdgeCommand)
+                if (entry.EdgeCommands is not { Length: > 0 } edgeCommands)
                     continue;
 
-                AppendOrderedElementCommand(ref currentBatch, entry.EdgeKey, entry.Layer, output, elementCommands, entry.EdgeCommand);
+                foreach (var edge in edgeCommands)
+                    AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, output, elementCommands, edge.Command);
             }
 
             FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
@@ -726,30 +729,55 @@ namespace CadViewer3D.Scene
                     item.Geometry.RenderState.CreateBatchKey(item.Layer),
                     item.Geometry.primitiveType,
                     usesIndices);
-                var hasEdgeCommand = item.Geometry.HasMeshEdges &&
-                                     item.Geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Generate;
-                DrawBatchKey edgeKey = default;
-                ChunkDrawElementsCommand edgeCommand = default;
-                if (hasEdgeCommand)
+                OrderedEdgeCommand[]? edgeCommands = null;
+                if (item.Geometry.HasMeshEdges &&
+                    item.Geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Generate)
                 {
-                    edgeKey = new DrawBatchKey(
+                    var baseEdgeKey = new DrawBatchKey(
                         item.Geometry.RenderState.CreateBatchKey(item.Layer) with
                         {
                             TextureIndex = -1,
+                            MaterialTextureIndex = -1,
+                            MaterialColor = 0,
+                            MaterialSpecularColor = 0,
+                            MaterialGloss = 0.5f,
+                            HasMaterial = false,
+                            MaterialHasTransparency = false,
                             Role = GeometryRenderRole.Standard,
                             PointMarkerStyle = PointMarkerStyle.Native
                         },
                         GeometryPrimitive.Lines,
                         true,
                         DrawBatchKind.MeshEdges);
-                    edgeCommand = new ChunkDrawElementsCommand
+
+                    if (item.Geometry.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
                     {
-                        IndexCount = item.Geometry.edgeIndexCount,
-                        InstanceCount = item.Geometry.instanceCount,
-                        FirstIndex = item.Geometry.edgeFirstIndex,
-                        VertexOffset = item.Geometry.vertexOffset,
-                        FirstInstance = item.Geometry.firstInstance
-                    };
+                        var collected = new List<OrderedEdgeCommand>(3);
+                        AddSurfaceEdgeCommand(collected, baseEdgeKey, item.Geometry, GeometryRenderRole.SurfaceMeshIsoline,
+                            item.Geometry.edgeFirstIndex, item.Geometry.edgeIndexCount);
+                        AddSurfaceEdgeCommand(collected, baseEdgeKey, item.Geometry, GeometryRenderRole.SurfaceMeshFacetEdge,
+                            item.Geometry.facetEdgeFirstIndex, item.Geometry.facetEdgeIndexCount);
+                        AddSurfaceEdgeCommand(collected, baseEdgeKey, item.Geometry, GeometryRenderRole.SurfaceMeshSilhouetteEdge,
+                            item.Geometry.silhouetteEdgeFirstIndex, item.Geometry.silhouetteEdgeIndexCount);
+                        if (collected.Count > 0)
+                            edgeCommands = collected.ToArray();
+                    }
+                    else if (item.Geometry.edgeIndexCount >= 2)
+                    {
+                        edgeCommands =
+                        [
+                            new OrderedEdgeCommand(
+                                baseEdgeKey,
+                                new ChunkDrawElementsCommand
+                                {
+                                    IndexCount = item.Geometry.edgeIndexCount,
+                                    InstanceCount = item.Geometry.instanceCount,
+                                    FirstIndex = item.Geometry.edgeFirstIndex,
+                                    VertexOffset = item.Geometry.vertexOffset,
+                                    FirstInstance = item.Geometry.firstInstance
+                                })
+                        ];
+                    }
                 }
 
                 orderedPlanarEntries.Add(new OrderedPlanarEntry
@@ -780,10 +808,31 @@ namespace CadViewer3D.Scene
                             FirstInstance = item.Geometry.firstInstance
                         }
                         : default,
-                    HasEdgeCommand = hasEdgeCommand,
-                    EdgeKey = edgeKey,
-                    EdgeCommand = edgeCommand
+                    EdgeCommands = edgeCommands
                 });
+
+                static void AddSurfaceEdgeCommand(
+                    List<OrderedEdgeCommand> list,
+                    DrawBatchKey baseKey,
+                    SceneGeometry geometry,
+                    GeometryRenderRole role,
+                    uint firstIndex,
+                    uint indexCount)
+                {
+                    if (indexCount < 2)
+                        return;
+                    var key = baseKey with { RenderKey = baseKey.RenderKey with { Role = role } };
+                    list.Add(new OrderedEdgeCommand(
+                        key,
+                        new ChunkDrawElementsCommand
+                        {
+                            IndexCount = indexCount,
+                            InstanceCount = geometry.instanceCount,
+                            FirstIndex = firstIndex,
+                            VertexOffset = geometry.vertexOffset,
+                            FirstInstance = geometry.firstInstance
+                        }));
+                }
             }
 
             BuildFullOrderedCommandBuffers();
@@ -804,11 +853,12 @@ namespace CadViewer3D.Scene
                     AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
                         fullOrderedArrayCommands, entry.ArrayCommand);
 
-                if (!entry.HasEdgeCommand)
+                if (entry.EdgeCommands is not { Length: > 0 } edgeCommands)
                     continue;
 
-                AppendOrderedElementCommand(ref currentBatch, entry.EdgeKey, entry.Layer, fullOrderedBatches,
-                    fullOrderedElementCommands, entry.EdgeCommand);
+                foreach (var edge in edgeCommands)
+                    AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, fullOrderedBatches,
+                        fullOrderedElementCommands, edge.Command);
             }
 
             FinalizeOrderedBatchOffsets(fullOrderedBatches, fullOrderedArrayCommands.Count);

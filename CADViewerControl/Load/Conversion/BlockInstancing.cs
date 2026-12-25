@@ -1093,6 +1093,7 @@ namespace CadViewer3D.Load
             AddXClipFrameLoop(
                 scene,
                 layer,
+                insert,
                 transform,
                 arrayOffset,
                 visibleBoundary,
@@ -1103,6 +1104,7 @@ namespace CadViewer3D.Load
         private static void AddXClipFrameLoop(
             SceneGraph scene,
             ViewerLayer layer,
+            Insert insert,
             CSMath.Transform transform,
             XYZ arrayOffset,
             IReadOnlyList<Vec2> boundary,
@@ -1123,6 +1125,8 @@ namespace CadViewer3D.Load
                 IsPlanar2D = true
             };
             layer.Drawables.Add(frame);
+            if (context.CaptureBlockStyleInheritance)
+                context.BlockStyleByGeometry[frame] = BlockStyleInheritance.FromEntity(insert);
 
             foreach (var point in boundary)
             {
@@ -1133,8 +1137,8 @@ namespace CadViewer3D.Load
             frame.vertexCount = (uint)boundary.Count;
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
             {
-                Color = 0xffffffff,
-                LineWidth = 1,
+                Color = StyleResolver.GetEntityColor(insert),
+                LineWidth = StyleResolver.GetLineWidth(insert.LineWeight, insert.Layer),
                 primitiveType = (int)GeometryPrimitive.LineLoop
             });
         }

@@ -210,7 +210,7 @@ namespace CadViewer3D.Load
                 if (points.Count == 0)
                 {
                     foreach (var entity in boundary.Entities)
-                        AppendBoundaryEntity(points, entity);
+                        AppendBoundaryEntity(points, entity, hatch.Normal);
                 }
                 RemoveAdjacentDuplicates(points);
                 if (points.Count >= 3)
@@ -232,16 +232,14 @@ namespace CadViewer3D.Load
             if (isGradient)
             {
                 var name = string.IsNullOrWhiteSpace(gradient.Name) ? "(unnamed)" : gradient.Name;
-                if (!HatchConversion.TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported))
+                if (!HatchConversion.TryGetHatchGradientTexture(scene, context, gradient, out gradientTextureIndex, out var unsupported, hatch.Layer))
                 {
                     var alpha = StyleResolver.GetAlpha(hatch.Layer, hatch.Transparency);
-                    gradientFallbackColor = gradient.Colors.Count > 0
-                        ? Common.PackUnorm4x8(
-                            gradient.Colors[0].Color.R,
-                            gradient.Colors[0].Color.G,
-                            gradient.Colors[0].Color.B,
-                            alpha)
-                        : null;
+                    if (gradient.Colors.Count > 0)
+                    {
+                        var fallbackRgb = ResolveGradientStopColor(gradient.Colors[0].Color, hatch.Layer);
+                        gradientFallbackColor = Common.PackUnorm4x8(fallbackRgb.R, fallbackRgb.G, fallbackRgb.B, alpha);
+                    }
                     GeometryWriter.AddIssue(context, hatch, hatch, DxfLoadIssueKind.StyleDegraded,
                         $"HATCH gradient '{name}' was rendered with a solid color because {unsupported}.");
                 }
@@ -889,43 +887,95 @@ namespace CadViewer3D.Load
             return points;
         }
 
-        private static void AppendBoundaryEntity(List<XY> points, Entity entity)
+        private static void AppendBoundaryEntity(List<XY> points, Entity entity, XYZ hatchNormal)
         {
             switch (entity)
             {
                 case Line line:
-                    AppendPoint(points, new XY(line.StartPoint.X, line.StartPoint.Y));
-                    AppendPoint(points, new XY(line.EndPoint.X, line.EndPoint.Y));
+                    AppendWorldPoint(points, line.StartPoint, hatchNormal);
+                    AppendWorldPoint(points, line.EndPoint, hatchNormal);
                     break;
                 case Arc arc:
+                {
+                    var arcPoints = new List<XY>();
                     AppendArc(
-                        points,
+                        arcPoints,
                         new XY(arc.Center.X, arc.Center.Y),
                         arc.Radius,
                         Common.Rad2Deg(arc.StartAngle),
                         Common.Rad2Deg(arc.EndAngle),
                         true);
+                    AppendOcsPoints(points, arcPoints, arc.Center.Z, arc.Normal, hatchNormal);
                     break;
+                }
                 case Circle circle:
-                    AppendArc(points, new XY(circle.Center.X, circle.Center.Y), circle.Radius, 0, 360, true);
+                {
+                    var circlePoints = new List<XY>();
+                    AppendArc(circlePoints, new XY(circle.Center.X, circle.Center.Y), circle.Radius, 0, 360, true);
+                    AppendOcsPoints(points, circlePoints, circle.Center.Z, circle.Normal, hatchNormal);
                     break;
+                }
                 case Ellipse ellipse:
                     foreach (var point in ellipse.PolygonalVertexes(DxfLoadTessellation.Precision))
-                        AppendPoint(points, new XY(point.X, point.Y));
+                        AppendWorldPoint(points, point, hatchNormal);
                     break;
                 case Polyline2D polyline:
-                    foreach (var point in polyline.GetPoints<XY>(DxfLoadTessellation.Precision))
-                        AppendPoint(points, point);
+                    AppendOcsPoints(
+                        points,
+                        polyline.GetPoints<XY>(DxfLoadTessellation.Precision).ToList(),
+                        polyline.Elevation,
+                        polyline.Normal,
+                        hatchNormal);
                     break;
                 case LwPolyline polyline:
-                    foreach (var point in polyline.GetPoints<XY>(DxfLoadTessellation.Precision))
-                        AppendPoint(points, point);
+                    AppendOcsPoints(
+                        points,
+                        polyline.GetPoints<XY>(DxfLoadTessellation.Precision).ToList(),
+                        polyline.Elevation,
+                        polyline.Normal,
+                        hatchNormal);
                     break;
                 case Spline spline:
                     foreach (var point in SplineTessellation.GetSplinePoints(spline))
-                        AppendPoint(points, new XY(point.X, point.Y));
+                        AppendWorldPoint(points, point, hatchNormal);
                     break;
             }
+        }
+
+        private static void AppendWorldPoint(List<XY> points, XYZ world, XYZ hatchNormal)
+        {
+            var ocs = DxfGeometryTransform.WorldToOcs(world, hatchNormal);
+            AppendPoint(points, new XY(ocs.X, ocs.Y));
+        }
+
+        private static void AppendOcsPoints(
+            List<XY> points,
+            IReadOnlyList<XY> entityPoints,
+            double elevation,
+            XYZ entityNormal,
+            XYZ hatchNormal)
+        {
+            if (NormalsMatch(entityNormal, hatchNormal))
+            {
+                foreach (var point in entityPoints)
+                    AppendPoint(points, point);
+                return;
+            }
+
+            foreach (var point in entityPoints)
+            {
+                var world = DxfGeometryTransform.OcsToWorld(new XYZ(point.X, point.Y, elevation), entityNormal);
+                AppendWorldPoint(points, world, hatchNormal);
+            }
+        }
+
+        private static bool NormalsMatch(XYZ a, XYZ b)
+        {
+            var aLen = Math.Sqrt(a.X * a.X + a.Y * a.Y + a.Z * a.Z);
+            var bLen = Math.Sqrt(b.X * b.X + b.Y * b.Y + b.Z * b.Z);
+            var na = double.IsFinite(aLen) && aLen > Epsilon ? new XYZ(a.X / aLen, a.Y / aLen, a.Z / aLen) : XYZ.AxisZ;
+            var nb = double.IsFinite(bLen) && bLen > Epsilon ? new XYZ(b.X / bLen, b.Y / bLen, b.Z / bLen) : XYZ.AxisZ;
+            return na.X * nb.X + na.Y * nb.Y + na.Z * nb.Z > 1.0 - 1e-9;
         }
 
         private static void AppendArc(
@@ -1016,7 +1066,8 @@ namespace CadViewer3D.Load
             LoadContext context,
             HatchGradientPattern gradient,
             out int textureIndex,
-            out string unsupported)
+            out string unsupported,
+            ACadSharp.Tables.Layer? layer = null)
         {
             textureIndex = -1;
             var profile = (gradient.Name ?? string.Empty).Trim().ToUpperInvariant();
@@ -1043,8 +1094,12 @@ namespace CadViewer3D.Load
 
             // AutoCAD 2026 treats non-zero group 461 values as the shifted definition across [0.01, 1.0].
             var shifted = gradient.Shift > Epsilon;
-            var first = PackRgb(gradient.Colors[0].Color);
-            var second = PackRgb(gradient.Colors[1].Color);
+            var firstColor = ResolveGradientStopColor(gradient.Colors[0].Color, layer);
+            var secondColor = ResolveGradientStopColor(gradient.Colors[1].Color, layer);
+            var firstStop = gradient.Colors[0].Value;
+            var secondStop = gradient.Colors[1].Value;
+            var first = PackRgb(firstColor);
+            var second = PackRgb(secondColor);
             var shiftOptions = context.GradientShiftOptions;
             var key = new HatchGradientTextureKey(
                 profile,
@@ -1054,7 +1109,9 @@ namespace CadViewer3D.Load
                 shiftOptions.CenteredPosition,
                 shiftOptions.MaximumOffsetFraction,
                 shiftOptions.RadialStartTangent,
-                shiftOptions.RadialEndTangent);
+                shiftOptions.RadialEndTangent,
+                firstStop,
+                secondStop);
             if (context.HatchGradientTextureIndexes.TryGetValue(key, out textureIndex))
             {
                 unsupported = string.Empty;
@@ -1063,15 +1120,29 @@ namespace CadViewer3D.Load
 
             var pixels = GenerateHatchGradientPixels(
                 profile,
-                gradient.Colors[0].Color,
-                gradient.Colors[1].Color,
+                firstColor,
+                secondColor,
                 shifted,
-                shiftOptions);
+                shiftOptions,
+                firstStop,
+                secondStop);
             textureIndex = scene.ImageTextures.Count;
             scene.ImageTextures.Add(new ViewerImageTexture(HatchGradientTextureSize, HatchGradientTextureSize, pixels));
             context.HatchGradientTextureIndexes.Add(key, textureIndex);
             unsupported = string.Empty;
             return true;
+        }
+
+        private static ACadSharp.Color ResolveGradientStopColor(
+            ACadSharp.Color color,
+            ACadSharp.Tables.Layer? layer)
+        {
+            var resolved = color;
+            if (resolved.IsByLayer)
+                resolved = layer?.Color ?? ACadSharp.Color.Default;
+            if (resolved.IsByLayer || resolved.IsByBlock)
+                resolved = ACadSharp.Color.Default;
+            return resolved;
         }
 
         private static uint PackRgb(ACadSharp.Color color) =>
@@ -1156,7 +1227,9 @@ namespace CadViewer3D.Load
             ACadSharp.Color first,
             ACadSharp.Color second,
             bool shifted,
-            HatchGradientShiftOptions shiftOptions)
+            HatchGradientShiftOptions shiftOptions,
+            double firstStop = 0.0,
+            double secondStop = 1.0)
         {
             var pixels = new byte[HatchGradientTextureSize * HatchGradientTextureSize * 4];
             var useCustomHermite =
@@ -1215,10 +1288,14 @@ namespace CadViewer3D.Load
                 {
                     var u = (x + 0.5) / HatchGradientTextureSize;
                     var amount = Math.Clamp(EvaluateAmount(u, v), 0.0, 1.0);
+                    var span = secondStop - firstStop;
+                    var stopAmount = Math.Abs(span) <= Epsilon
+                        ? (amount < firstStop ? 0.0 : 1.0)
+                        : Math.Clamp((amount - firstStop) / span, 0.0, 1.0);
                     var offset = (y * HatchGradientTextureSize + x) * 4;
-                    pixels[offset] = Interpolate(first.R, second.R, amount);
-                    pixels[offset + 1] = Interpolate(first.G, second.G, amount);
-                    pixels[offset + 2] = Interpolate(first.B, second.B, amount);
+                    pixels[offset] = Interpolate(first.R, second.R, stopAmount);
+                    pixels[offset + 1] = Interpolate(first.G, second.G, stopAmount);
+                    pixels[offset + 2] = Interpolate(first.B, second.B, stopAmount);
                     pixels[offset + 3] = 255;
                 }
             }

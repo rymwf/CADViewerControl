@@ -10,5 +10,7 @@ namespace CadViewer3D.Load
         double CenteredPosition,
         double MaximumOffsetFraction,
         double RadialStartTangent,
-        double RadialEndTangent);
+        double RadialEndTangent,
+        double FirstStop = 0.0,
+        double SecondStop = 1.0);
 }
