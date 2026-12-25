@@ -279,6 +279,7 @@ namespace CadViewer3D.Load
             var fonts = context.Fonts;
             var fontName = fonts.GetFontName(mtext.Style);
             var cjkFontName = fonts.GetCjkFontName(mtext.Style);
+            var widthFactor = mtext.Style?.Width > 1e-8 ? mtext.Style.Width : 1.0;
             var linePitch = MeasureMTextLinePitch(mtext.Height, mtext.LineSpacing);
             var textColumns = hasUsableColumnLayout
                 ? parsedColumnTexts
@@ -288,7 +289,7 @@ namespace CadViewer3D.Load
                 ? (float)columnLayout!.ColumnWidth
                 : (float)mtext.RectangleWidth;
             var linesByColumn = textColumns
-                .Select(column => WrapMText(column, fontName, cjkFontName, (float)mtext.Height, wrapWidth, fonts))
+                .Select(column => WrapMText(column, fontName, cjkFontName, (float)mtext.Height, wrapWidth, fonts, widthFactor))
                 .ToList();
             if (hasUsableColumnLayout)
                 linesByColumn = DistributeMTextColumnLines(linesByColumn, columnLayout!, mtext.Height, linePitch);
@@ -320,17 +321,23 @@ namespace CadViewer3D.Load
                     fontName,
                     cjkFontName,
                     StyleResolver.GetEntityColor(mtext),
-                    fonts);
+                    fonts,
+                    context);
             }
 
             if (HasRichMTextFormatting(sourceValue))
-                return AddRichMText(scene, layer, mtext, sourceValue, hasUsableColumnLayout ? columnLayout : null, fonts);
+                return AddRichMText(scene, layer, mtext, sourceValue, hasUsableColumnLayout ? columnLayout : null, fonts, context);
 
-            var widthFactor = mtext.Style?.Width ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
             var orientation = GetMTextPlanarOrientation(mtext);
             var loaded = false;
             var columnPitch = hasUsableColumnLayout ? columnLayout!.ColumnWidth + columnLayout.GutterWidth : 0.0;
+            var hasBackgroundMask = mtext.BackgroundFillFlags != BackgroundFillFlags.None;
+            var maskMinX = double.PositiveInfinity;
+            var maskMaxX = double.NegativeInfinity;
+            var maskMinY = double.PositiveInfinity;
+            var maskMaxY = double.NegativeInfinity;
+            var placements = new List<(string Text, double LocalX, double LocalY)>();
             for (var columnIndex = 0; columnIndex < linesByColumn.Count; columnIndex++)
             {
                 var lines = linesByColumn[columnIndex];
@@ -344,7 +351,7 @@ namespace CadViewer3D.Load
                     layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
 
                 var lineWidths = lines
-                    .Select(line => FontLoader.MeasureWidth(line, fontName, cjkFontName, (float)mtext.Height, fonts) * widthFactor)
+                    .Select(line => FontLoader.MeasureWidth(ToMeasurableMText(line), fontName, cjkFontName, (float)mtext.Height, fonts) * widthFactor)
                     .ToArray();
                 var glyphAscent = FontLoader.GetBaselineAscent(
                     string.Concat(lines), fontName, cjkFontName, (float)mtext.Height, fonts);
@@ -363,13 +370,29 @@ namespace CadViewer3D.Load
                         : 0.0;
                     var localX = horizontalOffset + layoutColumn * columnPitch;
                     var localY = verticalOffset - lineIndex * linePitch;
-                    var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
-                    loaded |= TextPathGeometry.AddTextPath(scene, layer, lines[lineIndex], position, mtext.Height, orientation.Rotation, widthFactor,
-                        StyleResolver.GetEntityColor(mtext), mtext.Style, fonts,
-                        mirrorY: orientation.MirrorY,
-                        normal: GetMTextPathNormal(mtext),
-                        styleEntity: mtext);
+                    placements.Add((ToMeasurableMText(lines[lineIndex]), localX, localY));
+                    if (hasBackgroundMask)
+                    {
+                        var boxRight = localX + (mtext.RectangleWidth > 1e-8 && !hasUsableColumnLayout ? mtext.RectangleWidth : lineWidths[lineIndex]);
+                        maskMinX = Math.Min(maskMinX, localX);
+                        maskMaxX = Math.Max(maskMaxX, Math.Max(localX + lineWidths[lineIndex], boxRight));
+                        maskMinY = Math.Min(maskMinY, localY + lineBoxBottom);
+                        maskMaxY = Math.Max(maskMaxY, localY + glyphAscent);
+                    }
                 }
+            }
+
+            if (hasBackgroundMask && maskMaxX > maskMinX + 1e-8 && maskMaxY > maskMinY + 1e-8)
+                loaded |= AddMTextBackgroundMask(scene, layer, mtext, maskMinX, maskMaxX, maskMinY, maskMaxY, orientation, context);
+
+            foreach (var (text, localX, localY) in placements)
+            {
+                var position = GetMTextWorldPosition(mtext, localX, localY, orientation);
+                loaded |= TextPathGeometry.AddTextPath(scene, layer, text, position, mtext.Height, orientation.Rotation, widthFactor,
+                    StyleResolver.GetEntityColor(mtext), mtext.Style, fonts,
+                    mirrorY: orientation.MirrorY,
+                    normal: GetMTextPathNormal(mtext),
+                    styleEntity: mtext);
             }
             return loaded;
         }
@@ -506,12 +529,86 @@ namespace CadViewer3D.Load
         private static (double Rotation, bool MirrorY) GetMTextPlanarOrientation(MText mtext)
         {
             var normal = mtext.Normal;
-            if (Math.Abs(normal.X) > 1e-8 || Math.Abs(normal.Y) > 1e-8 || normal.Z >= 0)
-                return (Common.Rad2Deg(mtext.Rotation), false);
+            if (UsesWorldXYPlane(normal))
+            {
+                // A -Z normal reverses the OCS frame's handedness in world XY; preserve that reflection with a local Y mirror.
+                return (Common.Rad2Deg(mtext.Rotation), normal.Z < 0);
+            }
 
-            // A -Z normal reverses the OCS frame's handedness in world XY; preserve that reflection with a local Y mirror.
-            return (Common.Rad2Deg(mtext.Rotation), true);
+            // For tilted planes, DXF group 11/21/31 (AlignmentPoint) is the WCS X-axis direction.
+            // Project it into the MTEXT's OCS plane rather than using WCS XY arctangent.
+            var ocsDirection = DxfGeometryTransform.WorldToOcs(mtext.AlignmentPoint, normal);
+            var lengthSquared = ocsDirection.X * ocsDirection.X + ocsDirection.Y * ocsDirection.Y;
+            var rotation = lengthSquared > 1e-16
+                ? Math.Atan2(ocsDirection.Y, ocsDirection.X) * 180.0 / Math.PI
+                : 0.0;
+            return (rotation, false);
         }
+
+        private static bool AddMTextBackgroundMask(
+            SceneGraph scene,
+            ViewerLayer layer,
+            MText mtext,
+            double minX,
+            double maxX,
+            double minY,
+            double maxY,
+            (double Rotation, bool MirrorY) orientation,
+            LoadContext context)
+        {
+            var flags = mtext.BackgroundFillFlags;
+            if (flags == BackgroundFillFlags.None || maxX <= minX + 1e-8 || maxY <= minY + 1e-8)
+                return false;
+
+            // DXF group 45: Border offset factor in [1.0, 5.0]; margin = (factor - 1.0) * textHeight.
+            var borderFactor = double.IsFinite(mtext.BackgroundScale) && mtext.BackgroundScale >= 1.0
+                ? Math.Min(mtext.BackgroundScale, 5.0)
+                : 1.5;
+            var margin = (borderFactor - 1.0) * Math.Max(mtext.Height, 0.0);
+            var p0 = DxfCoordinateMap.Map(GetMTextWorldPosition(mtext, minX - margin, minY - margin, orientation));
+            var p1 = DxfCoordinateMap.Map(GetMTextWorldPosition(mtext, maxX + margin, minY - margin, orientation));
+            var p2 = DxfCoordinateMap.Map(GetMTextWorldPosition(mtext, maxX + margin, maxY + margin, orientation));
+            var p3 = DxfCoordinateMap.Map(GetMTextWorldPosition(mtext, minX - margin, maxY + margin, orientation));
+
+            var loaded = false;
+            var useWindowColor = flags.HasFlag(BackgroundFillFlags.UseDrawingWindowColor);
+            var useFillColor = flags.HasFlag(BackgroundFillFlags.UseBackgroundFillColor);
+            if (useWindowColor || useFillColor)
+            {
+                var fillColor = useWindowColor
+                    ? CadViewer3D.Render.ViewportBackground.DefaultPackedColor
+                    : StyleResolver.GetColor(mtext.BackgroundColor, mtext.Layer, mtext.BackgroundTransparency);
+                loaded |= GeometryWriter.AddTriangles(
+                    scene,
+                    layer,
+                    [p0, p1, p2, p0, p2, p3],
+                    mtext,
+                    fillColor,
+                    generateMeshEdges: false,
+                    styleEntity: mtext,
+                    context: context,
+                    isWipeout: true);
+            }
+
+            if (flags.HasFlag(BackgroundFillFlags.TextFrame))
+            {
+                loaded |= GeometryWriter.AddLineSegments(
+                    scene,
+                    layer,
+                    [p0, p1, p1, p2, p2, p3, p3, p0],
+                    mtext,
+                    CadViewer3D.Scene.GeometryRenderRole.AnnotationLine,
+                    StyleResolver.GetEntityColor(mtext));
+            }
+
+            return loaded;
+        }
+
+        private static bool IsBreakableMTextWhitespace(char character) =>
+            char.IsWhiteSpace(character) && character != '\u00A0';
+
+        private static string ToMeasurableMText(string text) =>
+            text.Contains('\u00A0') ? text.Replace('\u00A0', ' ') : text;
 
         private static bool UsesWorldXYPlane(XYZ normal) =>
             Math.Abs(normal.X) <= 1e-8 && Math.Abs(normal.Y) <= 1e-8;
@@ -543,13 +640,14 @@ namespace CadViewer3D.Load
             string fontName,
             string cjkFontName,
             uint color,
-            FontCatalog fonts)
+            FontCatalog fonts,
+            LoadContext context)
         {
             if (paragraphs.Count == 0)
                 return false;
 
             if (FontLoader.UsesShapeFont(fontName, fonts))
-                return AddVerticalShapeMText(scene, layer, mtext, paragraphs, columnPitch, fontName, cjkFontName, color, fonts);
+                return AddVerticalShapeMText(scene, layer, mtext, paragraphs, columnPitch, fontName, cjkFontName, color, fonts, context);
 
             var widthFactor = mtext.Style?.Width ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
@@ -576,6 +674,8 @@ namespace CadViewer3D.Load
                 : blockHeight - glyphAscent;
             var orientation = GetMTextPlanarOrientation(mtext);
             var loaded = false;
+            if (mtext.BackgroundFillFlags != BackgroundFillFlags.None)
+                loaded |= AddMTextBackgroundMask(scene, layer, mtext, horizontalOffset, horizontalOffset + blockWidth, verticalOffset + glyphAscent - blockHeight, verticalOffset + glyphAscent, orientation, context);
 
             for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
             {
@@ -627,7 +727,8 @@ namespace CadViewer3D.Load
             string fontName,
             string cjkFontName,
             uint color,
-            FontCatalog fonts)
+            FontCatalog fonts,
+            LoadContext context)
         {
             var widthFactor = mtext.Style?.Width ?? 1.0;
             var anchor = mtext.AttachmentPoint.ToString();
@@ -667,6 +768,8 @@ namespace CadViewer3D.Load
                 : 0.0;
             var orientation = GetMTextPlanarOrientation(mtext);
             var loaded = false;
+            if (mtext.BackgroundFillFlags != BackgroundFillFlags.None)
+                loaded |= AddMTextBackgroundMask(scene, layer, mtext, horizontalOffset, horizontalOffset + blockWidth, verticalOffset + lowest, verticalOffset, orientation, context);
 
             for (var columnIndex = 0; columnIndex < columns.Length; columnIndex++)
             {
@@ -724,19 +827,26 @@ namespace CadViewer3D.Load
             MText mtext,
             string sourceValue,
             MTextColumnLayout? columnLayout,
-            FontCatalog fonts)
+            FontCatalog fonts,
+            LoadContext context)
         {
             var baseColor = StyleResolver.GetEntityColor(mtext);
             var hasUsableColumnLayout = columnLayout is { ColumnCount: > 0, ColumnWidth: > 1e-8 };
+            var anchor = mtext.AttachmentPoint.ToString();
+            var defaultAlignment = anchor.EndsWith("Center", StringComparison.Ordinal) ? MTextParagraphAlignment.Center
+                : anchor.EndsWith("Right", StringComparison.Ordinal) ? MTextParagraphAlignment.Right
+                : MTextParagraphAlignment.Left;
+            var baseWidthFactor = mtext.Style?.Width > 1e-8 ? mtext.Style.Width : 1.0;
             var sourceColumns = ParseMTextInlineContent(
                 sourceValue,
                 baseColor,
                 fonts.GetFontName(mtext.Style),
                 mtext,
                 fonts,
-                splitColumnsOnBreak: hasUsableColumnLayout);
+                splitColumnsOnBreak: hasUsableColumnLayout,
+                defaultAlignment: defaultAlignment,
+                baseWidthFactor: baseWidthFactor);
             var cjkFontName = fonts.GetCjkFontName(mtext.Style);
-            var baseWidthFactor = mtext.Style?.Width ?? 1.0;
             var alignmentWidth = hasUsableColumnLayout ? columnLayout!.ColumnWidth : mtext.RectangleWidth;
             var wrapWidth = (float)alignmentWidth;
             var wrappedSourceColumns = new List<List<MTextLayoutLine>>(sourceColumns.Count);
@@ -757,13 +867,59 @@ namespace CadViewer3D.Load
             var columnsToRender = hasUsableColumnLayout
                 ? DistributeRichMTextColumnLines(wrappedSourceColumns, columnLayout!, mtext.Height, defaultLinePitch, cjkFontName, fonts)
                 : [wrappedSourceColumns.SelectMany(column => column).ToList()];
-            var anchor = mtext.AttachmentPoint.ToString();
-            var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -alignmentWidth / 2.0
-                : anchor.EndsWith("Right", StringComparison.Ordinal) ? -alignmentWidth
-                : 0.0;
             var columnPitch = hasUsableColumnLayout ? columnLayout!.ColumnWidth + columnLayout.GutterWidth : 0.0;
             var orientation = GetMTextPlanarOrientation(mtext);
             var loaded = false;
+
+            var hasBackgroundMask = mtext.BackgroundFillFlags != BackgroundFillFlags.None;
+            if (hasBackgroundMask)
+            {
+                var maskMinX = double.PositiveInfinity;
+                var maskMaxX = double.NegativeInfinity;
+                var maskMinY = double.PositiveInfinity;
+                var maskMaxY = double.NegativeInfinity;
+                for (var columnIndex = 0; columnIndex < columnsToRender.Count; columnIndex++)
+                {
+                    var lines = columnsToRender[columnIndex];
+                    if (lines.Count == 0)
+                        continue;
+
+                    var layoutColumn = hasUsableColumnLayout
+                        ? Math.Min(columnIndex, columnLayout!.ColumnCount - 1)
+                        : 0;
+                    if (hasUsableColumnLayout && columnLayout!.ReversedColumnFlow)
+                        layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
+
+                    var lineWidths = lines
+                        .Select(line => MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName, fonts))
+                        .ToArray();
+                    var effectiveAlignmentWidth = alignmentWidth > 1e-8
+                        ? alignmentWidth
+                        : lineWidths.Length > 0 ? lineWidths.Max() : 0.0;
+                    var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -effectiveAlignmentWidth / 2.0
+                        : anchor.EndsWith("Right", StringComparison.Ordinal) ? -effectiveAlignmentWidth
+                        : 0.0;
+                    var lineMetrics = lines.Select(line => MeasureMTextLineMetrics(line, mtext.Height, cjkFontName, fonts)).ToArray();
+                    var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
+                        .Select(index => Math.Max(defaultLinePitch, Math.Max(lineMetrics[index].Height, lineMetrics[index + 1].Height)))
+                        .ToArray();
+                    var totalPitch = linePitch.Sum();
+                    var verticalOffset = anchor.StartsWith("Top", StringComparison.Ordinal) ? -lineMetrics[0].Top
+                        : anchor.StartsWith("Middle", StringComparison.Ordinal)
+                            ? -(lineMetrics[0].Top + lineMetrics[^1].Bottom - totalPitch) / 2.0
+                            : totalPitch - lineMetrics[^1].Bottom;
+
+                    var colLeft = horizontalAnchorOffset + layoutColumn * columnPitch;
+                    var colRight = colLeft + Math.Max(effectiveAlignmentWidth, lineWidths.Length > 0 ? lineWidths.Max() : 0.0);
+                    maskMinX = Math.Min(maskMinX, colLeft);
+                    maskMaxX = Math.Max(maskMaxX, colRight);
+                    maskMinY = Math.Min(maskMinY, verticalOffset - totalPitch + lineMetrics[^1].Bottom);
+                    maskMaxY = Math.Max(maskMaxY, verticalOffset + lineMetrics[0].Top);
+                }
+
+                if (maskMaxX > maskMinX + 1e-8 && maskMaxY > maskMinY + 1e-8)
+                    loaded |= AddMTextBackgroundMask(scene, layer, mtext, maskMinX, maskMaxX, maskMinY, maskMaxY, orientation, context);
+            }
 
             for (var columnIndex = 0; columnIndex < columnsToRender.Count; columnIndex++)
             {
@@ -777,6 +933,15 @@ namespace CadViewer3D.Load
                 if (hasUsableColumnLayout && columnLayout!.ReversedColumnFlow)
                     layoutColumn = columnLayout.ColumnCount - 1 - layoutColumn;
 
+                var lineWidths = lines
+                    .Select(line => MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName, fonts))
+                    .ToArray();
+                var effectiveAlignmentWidth = alignmentWidth > 1e-8
+                    ? alignmentWidth
+                    : lineWidths.Length > 0 ? lineWidths.Max() : 0.0;
+                var horizontalAnchorOffset = anchor.EndsWith("Center", StringComparison.Ordinal) ? -effectiveAlignmentWidth / 2.0
+                    : anchor.EndsWith("Right", StringComparison.Ordinal) ? -effectiveAlignmentWidth
+                    : 0.0;
                 var lineMetrics = lines.Select(line => MeasureMTextLineMetrics(line, mtext.Height, cjkFontName, fonts)).ToArray();
                 var linePitch = Enumerable.Range(0, Math.Max(0, lines.Count - 1))
                     .Select(index => Math.Max(defaultLinePitch, Math.Max(lineMetrics[index].Height, lineMetrics[index + 1].Height)))
@@ -790,15 +955,15 @@ namespace CadViewer3D.Load
                 for (var lineIndex = 0; lineIndex < lines.Count; lineIndex++)
                 {
                     var line = lines[lineIndex];
-                    var lineWidth = MeasureMTextLineWidth(line, mtext.Height, baseWidthFactor, cjkFontName, fonts);
+                    var lineWidth = lineWidths[lineIndex];
                     var leftIndent = line.LeftIndent * mtext.Height;
                     var rightIndent = line.RightIndent * mtext.Height;
                     var firstIndent = line.FirstInParagraph ? line.FirstLineIndent * mtext.Height : 0.0;
-                    var availableWidth = Math.Max(0, alignmentWidth - leftIndent - rightIndent);
+                    var availableWidth = Math.Max(0, effectiveAlignmentWidth - leftIndent - rightIndent);
                     var paragraphOffset = line.Alignment switch
                     {
                         MTextParagraphAlignment.Center => leftIndent + (availableWidth - lineWidth) / 2.0 + firstIndent,
-                        MTextParagraphAlignment.Right => alignmentWidth - rightIndent - lineWidth,
+                        MTextParagraphAlignment.Right => effectiveAlignmentWidth - rightIndent - lineWidth,
                         _ => leftIndent + firstIndent
                     };
                     var spaces = line.Runs.Sum(run => run.Text.Count(character => character == ' '));
@@ -817,11 +982,13 @@ namespace CadViewer3D.Load
                     var runWidthFactor = baseWidthFactor * run.WidthFactor;
                     var runY = run.Stack != null ? localY : localY + (runOffsets?[runIndex] ?? 0);
                     var runStartX = cursorX;
+                    var runDecorationEndX = runStartX;
                     foreach (var token in SplitMTextRunIntoWords(run))
                     {
                         if (token.IsTab)
                         {
                             cursorX += GetNextMTextTabAdvance(line, cursorX, mtext.Height, token, baseWidthFactor, cjkFontName, fonts);
+                            runDecorationEndX = cursorX;
                             continue;
                         }
 
@@ -844,6 +1011,7 @@ namespace CadViewer3D.Load
                                 token.Color, mtext.Style, fonts, token.FontName,
                                 mirrorY: orientation.MirrorY,
                                 obliqueAngle: token.ObliqueAngle,
+                                styleEntity: mtext,
                                 normal: GetMTextPathNormal(mtext),
                                 fontStyle: token.FontStyle,
                                 tracking: (float)token.Tracking);
@@ -852,6 +1020,7 @@ namespace CadViewer3D.Load
                                 token.Color, mtext.Style, fonts, token.FontName,
                                 mirrorY: orientation.MirrorY,
                                 obliqueAngle: token.ObliqueAngle,
+                                styleEntity: mtext,
                                 normal: GetMTextPathNormal(mtext),
                                 fontStyle: token.FontStyle,
                                 tracking: (float)token.Tracking);
@@ -863,44 +1032,50 @@ namespace CadViewer3D.Load
                             }
 
                             cursorX += stackLayout.Width;
+                            runDecorationEndX = cursorX;
                             continue;
                         }
 
+                        var renderText = ToMeasurableMText(token.Text);
                         var position = GetMTextWorldPosition(mtext, localX + cursorX, runY, orientation);
-                        loaded |= TextPathGeometry.AddTextPath(scene, layer, token.Text, position, runHeight, orientation.Rotation, runWidthFactor,
+                        loaded |= TextPathGeometry.AddTextPath(scene, layer, renderText, position, runHeight, orientation.Rotation, runWidthFactor,
                             token.Color, mtext.Style, fonts, token.FontName,
                             mirrorY: orientation.MirrorY,
                             obliqueAngle: token.ObliqueAngle,
+                            styleEntity: mtext,
                             normal: GetMTextPathNormal(mtext),
                             fontStyle: token.FontStyle,
                             tracking: (float)token.Tracking);
-                        cursorX += MeasureMTextRunAdvanceWidth(token, mtext.Height, baseWidthFactor, cjkFontName, fonts);
-                        if (justificationGap > 0 && token.Text.All(char.IsWhiteSpace))
+                        var isBreakableSpace = token.Text.All(IsBreakableMTextWhitespace);
+                        var tokenAdvance = MeasureMTextRunAdvanceWidth(token, mtext.Height, baseWidthFactor, cjkFontName, fonts);
+                        if (!isBreakableSpace)
+                            runDecorationEndX = cursorX + MeasureMTextRunWidth(token, mtext.Height, baseWidthFactor, cjkFontName, fonts);
+                        cursorX += tokenAdvance;
+                        if (justificationGap > 0 && isBreakableSpace)
                             cursorX += justificationGap;
                     }
 
-                    if (!run.IsTab && run.Stack == null && (run.Underline || run.Overline || run.Strikethrough) && cursorX > runStartX + 1e-6)
+                    if (runDecorationEndX <= runStartX + 1e-6 && cursorX > runStartX + 1e-6)
+                        runDecorationEndX = cursorX;
+
+                    if (run.Stack == null && (run.Underline || run.Overline || run.Strikethrough) && runDecorationEndX > runStartX + 1e-6)
                     {
-                        var decorationEndX = runStartX + MeasureMTextRunWidth(run, mtext.Height, baseWidthFactor, cjkFontName, fonts);
-                        if (decorationEndX > runStartX + 1e-6)
-                        {
-                            // Verified against AutoCAD 2026 (acad_9A.png): overline +1.29H, strike +0.49H, underline -0.26H.
-                            if (run.Overline)
-                                loaded |= AddMTextLineSegment(scene, layer, mtext,
-                                    GetMTextWorldPosition(mtext, localX + runStartX, runY + 1.25 * runHeight, orientation),
-                                    GetMTextWorldPosition(mtext, localX + decorationEndX, runY + 1.25 * runHeight, orientation),
-                                    run.Color);
-                            if (run.Strikethrough)
-                                loaded |= AddMTextLineSegment(scene, layer, mtext,
-                                    GetMTextWorldPosition(mtext, localX + runStartX, runY + 0.50 * runHeight, orientation),
-                                    GetMTextWorldPosition(mtext, localX + decorationEndX, runY + 0.50 * runHeight, orientation),
-                                    run.Color);
-                            if (run.Underline)
-                                loaded |= AddMTextLineSegment(scene, layer, mtext,
-                                    GetMTextWorldPosition(mtext, localX + runStartX, runY - 0.25 * runHeight, orientation),
-                                    GetMTextWorldPosition(mtext, localX + decorationEndX, runY - 0.25 * runHeight, orientation),
-                                    run.Color);
-                        }
+                        // Verified against AutoCAD 2026 (acad_9A.png): overline +1.29H, strike +0.49H, underline -0.26H.
+                        if (run.Overline)
+                            loaded |= AddMTextLineSegment(scene, layer, mtext,
+                                GetMTextWorldPosition(mtext, localX + runStartX, runY + 1.25 * runHeight, orientation),
+                                GetMTextWorldPosition(mtext, localX + runDecorationEndX, runY + 1.25 * runHeight, orientation),
+                                run.Color);
+                        if (run.Strikethrough)
+                            loaded |= AddMTextLineSegment(scene, layer, mtext,
+                                GetMTextWorldPosition(mtext, localX + runStartX, runY + 0.50 * runHeight, orientation),
+                                GetMTextWorldPosition(mtext, localX + runDecorationEndX, runY + 0.50 * runHeight, orientation),
+                                run.Color);
+                        if (run.Underline)
+                            loaded |= AddMTextLineSegment(scene, layer, mtext,
+                                GetMTextWorldPosition(mtext, localX + runStartX, runY - 0.25 * runHeight, orientation),
+                                GetMTextWorldPosition(mtext, localX + runDecorationEndX, runY - 0.25 * runHeight, orientation),
+                                run.Color);
                     }
                 }
                 }
@@ -1059,7 +1234,7 @@ namespace CadViewer3D.Load
             {
                 foreach (var token in SplitMTextRunIntoWords(run))
                 {
-                    var isWhitespace = !token.IsTab && token.Stack == null && token.Text.All(char.IsWhiteSpace);
+                    var isWhitespace = !token.IsTab && token.Stack == null && token.Text.All(IsBreakableMTextWhitespace);
                     var availableWidth = Math.Max(0, rectangleWidth -
                         (currentLine.LeftIndent + (currentLine.FirstInParagraph ? currentLine.FirstLineIndent : 0) + currentLine.RightIndent) * textHeight);
                     var parts = isWhitespace || token.IsTab || token.Stack != null
@@ -1067,7 +1242,7 @@ namespace CadViewer3D.Load
                         : SplitMTextTokenToFit(token, availableWidth, textHeight, baseWidthFactor, cjkFontName, fonts);
                     foreach (var part in parts)
                     {
-                        var partIsWhitespace = part.IsTab || (part.Stack == null && part.Text.All(char.IsWhiteSpace));
+                        var partIsWhitespace = part.IsTab || (part.Stack == null && part.Text.All(IsBreakableMTextWhitespace));
                         var partWidth = part.IsTab
                             ? 0.0
                             : MeasureMTextRunWidth(part, textHeight, baseWidthFactor, cjkFontName, fonts);
@@ -1132,7 +1307,7 @@ namespace CadViewer3D.Load
             var whitespace = false;
             for (var index = 0; index < run.Text.Length; index++)
             {
-                var currentWhitespace = char.IsWhiteSpace(run.Text[index]);
+                var currentWhitespace = IsBreakableMTextWhitespace(run.Text[index]);
                 if (index > start && currentWhitespace != whitespace)
                 {
                     yield return run with { Text = run.Text[start..index] };
@@ -1157,7 +1332,10 @@ namespace CadViewer3D.Load
             if (last.Stack != null || last.IsTab)
                 return;
 
-            var trimmed = last.Text.TrimEnd();
+            var trimEnd = last.Text.Length;
+            while (trimEnd > 0 && IsBreakableMTextWhitespace(last.Text[trimEnd - 1]))
+                trimEnd--;
+            var trimmed = trimEnd == last.Text.Length ? last.Text : last.Text[..trimEnd];
             if (trimmed.Length == 0)
                 runs.RemoveAt(runs.Count - 1);
             else if (trimmed.Length != last.Text.Length)
@@ -1343,7 +1521,7 @@ namespace CadViewer3D.Load
             if (run.IsTab)
                 return FontLoader.MeasureAdvanceWidth(" ", run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking)
                        * baseWidthFactor * run.WidthFactor;
-            var width = FontLoader.MeasureWidth(run.Text, run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking);
+            var width = FontLoader.MeasureWidth(ToMeasurableMText(run.Text), run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking);
             return width * baseWidthFactor * run.WidthFactor;
         }
 
@@ -1361,7 +1539,7 @@ namespace CadViewer3D.Load
             if (run.IsTab)
                 return FontLoader.MeasureAdvanceWidth(" ", run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking)
                        * baseWidthFactor * run.WidthFactor;
-            var width = FontLoader.MeasureAdvanceWidth(run.Text, run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking);
+            var width = FontLoader.MeasureAdvanceWidth(ToMeasurableMText(run.Text), run.FontName, cjkFontName, runHeight, fonts, run.FontStyle, (float)run.Tracking);
             return width * baseWidthFactor * run.WidthFactor;
         }
 
@@ -1381,10 +1559,12 @@ namespace CadViewer3D.Load
             string defaultFontName,
             MText mtext,
             FontCatalog fonts,
-            bool splitColumnsOnBreak)
+            bool splitColumnsOnBreak,
+            MTextParagraphAlignment defaultAlignment = MTextParagraphAlignment.Left,
+            double baseWidthFactor = 1.0)
         {
             var style = new MTextInlineStyle(defaultColor, defaultFontName, 1, 1,
-                MTextInlineVerticalAlignment.Baseline, MTextParagraphAlignment.Left, 0, 0, 0,
+                MTextInlineVerticalAlignment.Baseline, defaultAlignment, 0, 0, 0,
                 System.Drawing.FontStyle.Regular, 0, 1, false, false, false, []);
             var stack = new Stack<MTextInlineStyle>();
             var paragraphs = new List<MTextInlineParagraph> { new(style) };
@@ -1463,16 +1643,45 @@ namespace CadViewer3D.Load
                     index++;
                     continue;
                 }
-                if (current == '^' && index + 1 < value.Length && value[index + 1] == 'I')
+                if (current == '^' && index + 1 < value.Length)
                 {
-                    AppendTab();
-                    index += 2;
-                    continue;
-                }
-                if (IsMTextCaretEscapedAlignment(value, index))
-                {
-                    index += 2;
-                    continue;
+                    var caretNext = value[index + 1];
+                    if (caretNext == 'I')
+                    {
+                        AppendTab();
+                        index += 2;
+                        continue;
+                    }
+                    if (caretNext == 'J')
+                    {
+                        BeginParagraph();
+                        index += 2;
+                        continue;
+                    }
+                    if (caretNext is 'M' or '?')
+                    {
+                        index += 2;
+                        continue;
+                    }
+                    if (IsMTextCaretEscapedAlignment(value, index))
+                    {
+                        index += 2;
+                        continue;
+                    }
+                    if (caretNext is ' ' or '^')
+                    {
+                        Append("^");
+                        index += 2;
+                        continue;
+                    }
+                    if (caretNext is >= '@' and <= '~')
+                    {
+                        var decodedCaret = (char)(caretNext - 64);
+                        if (!char.IsControl(decodedCaret))
+                            Append(decodedCaret.ToString());
+                        index += 2;
+                        continue;
+                    }
                 }
                 if (current != '\\' || index + 1 >= value.Length)
                 {
@@ -1516,14 +1725,15 @@ namespace CadViewer3D.Load
                                         : StyleResolver.GetColor(new ACadSharp.Color((short)Math.Clamp(colorValue, 1, 255)), mtext.Layer, mtext.Transparency)
                                 };
                             }
-                            else
+                            else if (colorValue is >= 0 and <= 0xFFFFFF)
                             {
-                                var trueColor = ACadSharp.Color.FromTrueColor((uint)colorValue);
-                                var rgb = trueColor.GetRgb();
+                                var red = colorValue & 0xFF;
+                                var green = (colorValue >> 8) & 0xFF;
+                                var blue = (colorValue >> 16) & 0xFF;
                                 style = style with
                                 {
                                     Color = PackMTextTrueColor(
-                                        System.Drawing.Color.FromArgb(rgb[0], rgb[1], rgb[2]),
+                                        System.Drawing.Color.FromArgb(red, green, blue),
                                         StyleResolver.GetAlpha(mtext.Layer, mtext.Transparency))
                                 };
                             }
@@ -1531,13 +1741,25 @@ namespace CadViewer3D.Load
                         ConsumeOptionalMTextTerminator(value, ref index);
                         break;
                     case 'H':
-                        if (TryReadMTextNumber(value, ref index, out var heightValue, out var relativeHeight))
-                            style = style with { HeightScale = relativeHeight ? style.HeightScale * heightValue : heightValue };
+                        if (TryReadMTextNumber(value, ref index, out var heightValue, out var relativeHeight) &&
+                            double.IsFinite(heightValue) && heightValue > 0)
+                        {
+                            var nextHeightScale = relativeHeight
+                                ? style.HeightScale * heightValue
+                                : (mtext.Height > 1e-8 ? heightValue / mtext.Height : heightValue);
+                            style = style with { HeightScale = nextHeightScale };
+                        }
                         ConsumeOptionalMTextTerminator(value, ref index);
                         break;
                     case 'W':
-                        if (TryReadMTextNumber(value, ref index, out var widthValue, out var relativeWidth))
-                            style = style with { WidthFactor = relativeWidth ? style.WidthFactor * widthValue : widthValue };
+                        if (TryReadMTextNumber(value, ref index, out var widthValue, out var relativeWidth) &&
+                            double.IsFinite(widthValue) && widthValue > 0)
+                        {
+                            var nextWidthFactor = relativeWidth
+                                ? style.WidthFactor * widthValue
+                                : (baseWidthFactor > 1e-8 ? widthValue / baseWidthFactor : widthValue);
+                            style = style with { WidthFactor = nextWidthFactor };
+                        }
                         ConsumeOptionalMTextTerminator(value, ref index);
                         break;
                     case 'Q':
@@ -1578,12 +1800,12 @@ namespace CadViewer3D.Load
                         var fontStyle = ParseMTextFontStyle(fontParts);
                         style = style with
                         {
-                            FontName = !string.IsNullOrWhiteSpace(fontName) ? fonts.ResolvePrimaryFontName(fontName) : style.FontName,
+                            FontName = !string.IsNullOrWhiteSpace(fontName) ? fonts.ResolveInlineFontName(fontName) : style.FontName,
                             FontStyle = fontStyle
                         };
                         break;
                     case 'p':
-                        style = ApplyMTextParagraphProperties(style, ReadMTextExpression(value, ref index));
+                        style = ApplyMTextParagraphProperties(style, ReadMTextExpression(value, ref index), defaultAlignment);
                         SyncParagraphStyle(paragraphs[^1]);
                         break;
                     case 'S':
@@ -1706,7 +1928,7 @@ namespace CadViewer3D.Load
                 index++;
         }
 
-        private static MTextInlineStyle ApplyMTextParagraphProperties(MTextInlineStyle style, string expression)
+        private static MTextInlineStyle ApplyMTextParagraphProperties(MTextInlineStyle style, string expression, MTextParagraphAlignment defaultAlignment = MTextParagraphAlignment.Left)
         {
             var index = 0;
             while (index < expression.Length)
@@ -1737,6 +1959,7 @@ namespace CadViewer3D.Load
                                 'c' => MTextParagraphAlignment.Center,
                                 'r' => MTextParagraphAlignment.Right,
                                 'j' or 'd' => MTextParagraphAlignment.Justified,
+                                '*' => defaultAlignment,
                                 _ => MTextParagraphAlignment.Left
                             }
                         };
@@ -1914,12 +2137,12 @@ namespace CadViewer3D.Load
             return 1 + (int)Math.Floor((columnHeight - effectiveTextHeight + 1e-8) / Math.Max(linePitch, 1e-8));
         }
 
-        private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height, FontCatalog fonts)
+        private static float MeasureMTextWrappingWidth(string value, string fontName, string cjkFontName, float height, FontCatalog fonts, double widthFactor = 1.0)
         {
-            return FontLoader.MeasureWidth(value, fontName, cjkFontName, height, fonts);
+            return FontLoader.MeasureWidth(ToMeasurableMText(value), fontName, cjkFontName, height, fonts) * (float)widthFactor;
         }
 
-        private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth, FontCatalog fonts)
+        private static List<string> WrapMText(string value, string fontName, string cjkFontName, float height, float rectangleWidth, FontCatalog fonts, double widthFactor = 1.0)
         {
             var wrapped = new List<string>();
             foreach (var paragraph in value.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n').Split('\n'))
@@ -1934,9 +2157,9 @@ namespace CadViewer3D.Load
                 var pendingWhitespace = new StringBuilder();
                 for (var index = 0; index < paragraph.Length;)
                 {
-                    var isWhitespace = char.IsWhiteSpace(paragraph[index]);
+                    var isWhitespace = IsBreakableMTextWhitespace(paragraph[index]);
                     var end = index + 1;
-                    while (end < paragraph.Length && char.IsWhiteSpace(paragraph[end]) == isWhitespace)
+                    while (end < paragraph.Length && IsBreakableMTextWhitespace(paragraph[end]) == isWhitespace)
                         end++;
                     var token = paragraph[index..end];
 
@@ -1947,7 +2170,7 @@ namespace CadViewer3D.Load
                     else
                     {
                         var candidateWidth = MeasureMTextWrappingWidth(
-                            current.ToString() + pendingWhitespace + token, fontName, cjkFontName, height, fonts);
+                            current.ToString() + pendingWhitespace + token, fontName, cjkFontName, height, fonts, widthFactor);
                         // Wrap on word boundaries. An overlong word starts a new line by itself and may
                         // overflow the defined width (AutoCAD does not break Latin words mid-glyph).
                         if ((current.Length > 0 || pendingWhitespace.Length > 0) && candidateWidth > rectangleWidth)

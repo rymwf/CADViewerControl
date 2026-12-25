@@ -17,6 +17,7 @@ namespace CadViewer3D.Load
     internal sealed class FontCatalog : IDisposable
     {
         private const string PrivateFontIdentityPrefix = "\u001fprivate-font:";
+        private static readonly Lazy<Dictionary<string, string>> InstalledFamilyNames = new(LoadInstalledFamilyNames);
         private readonly string baseDirectory;
         private readonly FontOptions options;
         private readonly List<DxfLoadIssue> issues;
@@ -25,6 +26,7 @@ namespace CadViewer3D.Load
         private readonly Dictionary<string, (string? FaceKey, string ActualName)> outlineFallbacks = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, PrivateFontCollection> privateFontsByPath = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FontFamily> privateFontFamiliesByIdentity = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FontFamily> systemFontFamiliesByName = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, float> privateFontCapHeightFractions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string?> searchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> reportedMissing = new(StringComparer.OrdinalIgnoreCase);
@@ -48,7 +50,11 @@ namespace CadViewer3D.Load
 
         internal string FallbackCjk => options.FallbackCjkFontFamily;
 
-        internal string GetFontName(TextStyle? style) => ResolvePrimaryFontName(GetPrimaryFontName(style));
+        internal string GetFontName(TextStyle? style)
+        {
+            var primary = GetPrimaryFontName(style, out var isExplicitTrueTypeFamily);
+            return ResolvePrimaryFontName(primary, reportMissingFamily: isExplicitTrueTypeFamily);
+        }
 
         internal string GetCjkFontName(TextStyle? style)
         {
@@ -74,16 +80,17 @@ namespace CadViewer3D.Load
                 return ResolveOutlineFamilyName(substituted, FallbackCjk, bigFont);
             }
 
-            var primary = GetSubstitutedPrimaryFontName(GetPrimaryFontName(style), out var requested);
+            var primary = GetSubstitutedPrimaryFontName(GetPrimaryFontName(style, out var isExplicitTrueTypeFamily), out var requested);
             if (string.Equals(primary, requested, StringComparison.OrdinalIgnoreCase))
                 primary = ResolveExtensionlessShxName(primary);
             return IsShxFileName(primary) || BundledStrokeFonts.Contains(primary)
                 ? ResolveStrokeCjkFallback()
-                : ResolveOutlineFamilyName(primary, FallbackCjk, requested);
+                : ResolveOutlineFamilyName(primary, FallbackCjk, requested, reportMissingFamily: isExplicitTrueTypeFamily);
         }
 
-        private static string? GetPrimaryFontName(TextStyle? style)
+        private static string? GetPrimaryFontName(TextStyle? style, out bool isExplicitTrueTypeFamily)
         {
+            isExplicitTrueTypeFamily = false;
             if (style is null)
                 return null;
 
@@ -101,15 +108,23 @@ namespace CadViewer3D.Load
                 return null;
 
             var fontName = typeface.Value.Trim();
-            return fontName.Length == 0 ? null : fontName;
+            if (fontName.Length == 0)
+                return null;
+
+            isExplicitTrueTypeFamily = true;
+            return fontName;
         }
 
         private string ResolveStrokeCjkFallback() => options.UseBundledCjkStrokeFallback
             ? BundledStrokeFonts.Cjk
             : ResolveOutlineFamilyName(FallbackCjk, FallbackCjk);
 
+        /// <summary>Resolves an MTEXT <c>\f</c> inline font expression and diagnoses missing families.</summary>
+        internal string ResolveInlineFontName(string? fontName) =>
+            ResolvePrimaryFontName(fontName, reportMissingFamily: !string.IsNullOrWhiteSpace(fontName));
+
         /// <summary>Resolves an MTEXT <c>\f</c> font expression or STYLE primary file name.</summary>
-        internal string ResolvePrimaryFontName(string? fontName)
+        internal string ResolvePrimaryFontName(string? fontName, bool reportMissingFamily = false)
         {
             var substituted = GetSubstitutedPrimaryFontName(fontName, out var requested);
             if (string.Equals(substituted, requested, StringComparison.OrdinalIgnoreCase))
@@ -122,7 +137,7 @@ namespace CadViewer3D.Load
             if (BundledStrokeFonts.Contains(substituted))
                 return substituted;
 
-            return ResolveOutlineFamilyName(substituted, FallbackLatin, requested);
+            return ResolveOutlineFamilyName(substituted, FallbackLatin, requested, reportMissingFamily);
         }
 
         private string GetSubstitutedPrimaryFontName(string? fontName, out string requested)
@@ -162,13 +177,52 @@ namespace CadViewer3D.Load
         internal bool HasGlyph(string fontName, int codePoint) =>
             FindStrokeFont(fontName)?.HasGlyph(codePoint) == true;
 
+        internal static bool TryResolveInstalledFamilyName(string fontName, out string actualName)
+        {
+            var names = InstalledFamilyNames.Value;
+            if (names.TryGetValue(fontName, out actualName!))
+                return true;
+
+            foreach (var aliasGroup in FontFamilyAliases.Groups)
+            {
+                if (!aliasGroup.Any(alias => string.Equals(alias, fontName, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                foreach (var alias in aliasGroup)
+                {
+                    if (names.TryGetValue(alias, out actualName!))
+                        return true;
+                }
+            }
+
+            actualName = string.Empty;
+            return false;
+        }
+
         internal FontFamily? FindOutlineFamily(string fontName)
         {
             EnsureNotDisposed();
             lock (gate)
             {
-                using var installed = new InstalledFontCollection();
-                return FindFamily(fontName, installed);
+                if (privateFontFamiliesByIdentity.TryGetValue(fontName, out var privateFamily))
+                    return privateFamily;
+
+                if (!TryResolveInstalledFamilyName(fontName, out var actualName))
+                    return null;
+
+                if (systemFontFamiliesByName.TryGetValue(actualName, out var cached))
+                    return cached;
+
+                try
+                {
+                    var family = new FontFamily(actualName);
+                    systemFontFamiliesByName[actualName] = family;
+                    return family;
+                }
+                catch (ArgumentException)
+                {
+                    return null;
+                }
             }
         }
 
@@ -179,10 +233,15 @@ namespace CadViewer3D.Load
                 if (disposed)
                     return;
                 disposed = true;
+                foreach (var family in systemFontFamiliesByName.Values)
+                    family.Dispose();
+                systemFontFamiliesByName.Clear();
+                foreach (var family in privateFontFamiliesByIdentity.Values)
+                    family.Dispose();
+                privateFontFamiliesByIdentity.Clear();
                 foreach (var privateFont in privateFontsByPath.Values)
                     privateFont.Dispose();
                 privateFontsByPath.Clear();
-                privateFontFamiliesByIdentity.Clear();
                 privateFontCapHeightFractions.Clear();
             }
         }
@@ -243,7 +302,7 @@ namespace CadViewer3D.Load
             return BundledStrokeFonts.Latin;
         }
 
-        private string ResolveOutlineFamilyName(string fontNameOrFile, string fallback, string? requested = null)
+        private string ResolveOutlineFamilyName(string fontNameOrFile, string fallback, string? requested = null, bool reportMissingFamily = false)
         {
             lock (gate)
             {
@@ -260,7 +319,7 @@ namespace CadViewer3D.Load
                     ? ResolveOutlineFallback(fallback)
                     : (null, privateFontFamiliesByIdentity[resolved.FaceKey].Name);
                 var substituted = !string.Equals(requested, fontNameOrFile, StringComparison.OrdinalIgnoreCase);
-                if (requested != null && (resolved.Problem != null || substituted || IsOutlineFileName(fontNameOrFile)))
+                if (requested != null && (resolved.Problem != null || substituted || IsOutlineFileName(fontNameOrFile) || reportMissingFamily))
                 {
                     var request = substituted
                         ? $"'{requested}' (substituted with '{fontNameOrFile}')"
@@ -280,8 +339,7 @@ namespace CadViewer3D.Load
         {
             if (!IsOutlineFileName(fontNameOrFile))
             {
-                using var installed = new InstalledFontCollection();
-                return new(FindFamily(fontNameOrFile, installed) != null ? fontNameOrFile : null);
+                return new(TryResolveInstalledFamilyName(fontNameOrFile, out _) ? fontNameOrFile : null);
             }
 
             var fileName = Path.GetFileName(fontNameOrFile);
@@ -318,12 +376,36 @@ namespace CadViewer3D.Load
             if (outlineFallbacks.TryGetValue(fallback, out var cached))
                 return cached;
 
-            using var installed = new InstalledFontCollection();
-            var primary = FindFamily(fallback, installed);
-            var actual = primary ?? FindFamily(FallbackCjk, installed) ?? FontFamily.GenericSansSerif;
-            var resolved = (primary == null ? null : fallback, actual.Name);
+            var hasPrimary = TryResolveInstalledFamilyName(fallback, out var primaryName);
+            string actualName;
+            if (hasPrimary)
+                actualName = primaryName;
+            else if (TryResolveInstalledFamilyName(FallbackCjk, out var cjkName))
+                actualName = cjkName;
+            else
+                actualName = FontFamily.GenericSansSerif.Name;
+
+            var resolved = (hasPrimary ? fallback : null, actualName);
             outlineFallbacks.Add(fallback, resolved);
             return resolved;
+        }
+
+        private static Dictionary<string, string> LoadInstalledFamilyNames()
+        {
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            using var installed = new InstalledFontCollection();
+            foreach (var family in installed.Families)
+            {
+                try
+                {
+                    names.TryAdd(family.Name, family.Name);
+                }
+                finally
+                {
+                    family.Dispose();
+                }
+            }
+            return names;
         }
 
         private static Dictionary<string, HashSet<string>> IndexInstalledOutlineFiles()
@@ -472,37 +554,14 @@ namespace CadViewer3D.Load
             return fontName;
         }
 
-        private FontFamily? FindFamily(string fontName, InstalledFontCollection installed)
-        {
-            if (privateFontFamiliesByIdentity.TryGetValue(fontName, out var privateFamily))
-                return privateFamily;
-
-            foreach (var family in installed.Families)
-            {
-                if (string.Equals(family.Name, fontName, StringComparison.OrdinalIgnoreCase))
-                    return family;
-            }
-
-            foreach (var aliasGroup in FontFamilyAliases.Groups)
-            {
-                if (!aliasGroup.Any(alias => string.Equals(alias, fontName, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                foreach (var family in installed.Families)
-                {
-                    if (aliasGroup.Any(alias => string.Equals(family.Name, alias, StringComparison.OrdinalIgnoreCase)))
-                        return family;
-                }
-            }
-
-            return null;
-        }
-
         private void ReportOnce(string key, DxfLoadIssueKind kind, string message)
         {
-            if (!reportedMissing.Add(key))
-                return;
-            issues.Add(new DxfLoadIssue("STYLE", null, kind, message));
+            lock (gate)
+            {
+                if (!reportedMissing.Add(key))
+                    return;
+                issues.Add(new DxfLoadIssue("STYLE", null, kind, message));
+            }
         }
 
         private void EnsureNotDisposed()

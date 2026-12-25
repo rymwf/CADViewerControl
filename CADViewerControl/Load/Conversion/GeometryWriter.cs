@@ -234,7 +234,8 @@ namespace CadViewer3D.Load
             bool fill2D = false,
             int textureIndex = -1,
             AABB? textureBounds = null,
-            IReadOnlyList<Vec2>? textureCoordinates = null)
+            IReadOnlyList<Vec2>? textureCoordinates = null,
+            bool isWipeout = false)
         {
             if (points.Count < 3)
                 return false;
@@ -245,6 +246,8 @@ namespace CadViewer3D.Load
 
             var mesh = BeginMesh(scene, layer, styleEntity ?? entity, GeometryPrimitive.Triangles, color);
             mesh.RenderState.TextureIndex = textureIndex;
+            if (isWipeout)
+                mesh.RenderState.Role = GeometryRenderRole.Wipeout;
             if (!mesh.RenderState.IsWipeout)
             {
                 if (isFace3DFill)

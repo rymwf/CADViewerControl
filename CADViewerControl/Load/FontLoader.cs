@@ -16,8 +16,7 @@ namespace CadViewer3D.Load
         {
             if (catalog?.FindOutlineFamily(font) != null)
                 return true;
-            using var fonts = new InstalledFontCollection();
-            return FindFontFamily(fonts, font) != null;
+            return FontCatalog.TryResolveInstalledFamilyName(font, out _);
         }
 
         public static Font GetFont(string font, float size, FontCatalog? catalog = null)
@@ -27,40 +26,54 @@ namespace CadViewer3D.Load
 
         public static Font GetFont(string font, float size, string fallbackFont, FontCatalog? catalog = null)
         {
-            using var fonts = new InstalledFontCollection();
-            var family = FindFontFamily(fonts, font, catalog)
-                ?? FindFontFamily(fonts, fallbackFont, catalog)
-                ?? FindFontFamily(fonts, catalog?.FallbackCjk ?? "FangSong", catalog);
-            return family == null
-                ? new Font(FontFamily.GenericSansSerif, size)
-                : new Font(family, size);
-        }
-
-        private static FontFamily? FindFontFamily(InstalledFontCollection fonts, string font, FontCatalog? catalog = null)
-        {
-            var fromCatalog = catalog?.FindOutlineFamily(font);
-            if (fromCatalog != null)
-                return fromCatalog;
-
-            foreach (var family in fonts.Families)
+            if (TryAcquireFontFamily(font, catalog, out var family, out var ownsFamily) ||
+                TryAcquireFontFamily(fallbackFont, catalog, out family, out ownsFamily) ||
+                TryAcquireFontFamily(catalog?.FallbackCjk ?? "FangSong", catalog, out family, out ownsFamily))
             {
-                if (string.Equals(family.Name, font, StringComparison.OrdinalIgnoreCase))
-                    return family;
-            }
-
-            foreach (var aliasGroup in FontFamilyAliases.Groups)
-            {
-                if (!aliasGroup.Any(alias => string.Equals(alias, font, StringComparison.OrdinalIgnoreCase)))
-                    continue;
-
-                foreach (var family in fonts.Families)
+                try
                 {
-                    if (aliasGroup.Any(alias => string.Equals(family.Name, alias, StringComparison.OrdinalIgnoreCase)))
-                        return family;
+                    return new Font(family!, size);
+                }
+                finally
+                {
+                    if (ownsFamily)
+                        family!.Dispose();
                 }
             }
 
-            return null;
+            return new Font(FontFamily.GenericSansSerif, size);
+        }
+
+        private static bool TryAcquireFontFamily(
+            string font,
+            FontCatalog? catalog,
+            out FontFamily? family,
+            out bool ownsFamily)
+        {
+            var fromCatalog = catalog?.FindOutlineFamily(font);
+            if (fromCatalog != null)
+            {
+                family = fromCatalog;
+                ownsFamily = false;
+                return true;
+            }
+
+            if (FontCatalog.TryResolveInstalledFamilyName(font, out var actualName))
+            {
+                try
+                {
+                    family = new FontFamily(actualName);
+                    ownsFamily = true;
+                    return true;
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+
+            family = null;
+            ownsFamily = false;
+            return false;
         }
 
         private static StrokeFont? GetShapeFont(string fontName, FontCatalog? catalog) =>
@@ -243,10 +256,9 @@ namespace CadViewer3D.Load
             if (!includeInkEdge && !useTracking && strokeFonts.SingleFace(text) is { } face)
                 return face.MeasureAdvance(text, size);
 
-            using var fonts = new InstalledFontCollection();
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
+            using var latinFont = CreateFont(effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
+            using var cjkFont = CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
@@ -444,16 +456,14 @@ namespace CadViewer3D.Load
             if (usesLatinFont)
             {
                 ascent = Math.Max(ascent, size);
-                using var fonts = new InstalledFontCollection();
                 var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-                using var font = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
+                using var font = CreateFont(effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
                 descent = Math.Max(descent, CellDescent(font));
             }
 
             if (usesCjkFont)
             {
-                using var fonts = new InstalledFontCollection();
-                using var font = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
+                using var font = CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
                 ascent = Math.Max(ascent, GetFontBaselineAscent(font));
                 descent = Math.Max(descent, CellDescent(font));
             }
@@ -525,10 +535,9 @@ namespace CadViewer3D.Load
                 }
             }
 
-            using var fonts = new InstalledFontCollection();
             using var font = cjkOnly
-                ? CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle)
-                : CreateFont(fonts, latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName, fontStyle: fontStyle);
+                ? CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle)
+                : CreateFont(latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName, fontStyle: fontStyle);
             return CellDescent(font);
         }
 
@@ -605,10 +614,9 @@ namespace CadViewer3D.Load
                 return path;
             }
 
-            using var fonts = new InstalledFontCollection();
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
-            using var latinFont = CreateFont(fonts, effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
-            using var cjkFont = CreateFont(fonts, cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
+            using var latinFont = CreateFont(effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
+            using var cjkFont = CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
             using var bitmap = new Bitmap(1, 1);
             using var graphics = Graphics.FromImage(bitmap);
             using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
@@ -741,7 +749,6 @@ namespace CadViewer3D.Load
         }
 
         private static Font CreateFont(
-            InstalledFontCollection fonts,
             string fontName,
             float size,
             string fallbackFont,
@@ -750,17 +757,26 @@ namespace CadViewer3D.Load
             string? faceKey = null,
             FontStyle fontStyle = FontStyle.Regular)
         {
-            var family = FindFontFamily(fonts, fontName, catalog)
-                ?? FindFontFamily(fonts, fallbackFont, catalog)
-                ?? FindFontFamily(fonts, CjkFallback(catalog), catalog);
-            if (family == null)
+            if (!TryAcquireFontFamily(fontName, catalog, out var family, out var ownsFamily) &&
+                !TryAcquireFontFamily(fallbackFont, catalog, out family, out ownsFamily) &&
+                !TryAcquireFontFamily(CjkFallback(catalog), catalog, out family, out ownsFamily))
+            {
                 return new Font(FontFamily.GenericSansSerif, size, ResolveAvailableFontStyle(FontFamily.GenericSansSerif, fontStyle));
+            }
 
-            var emSize = scaleToCapHeight ? EmSizeForCapHeight(family, size, faceKey ?? fontName, catalog) : size;
-            var resolvedStyle = ResolveAvailableFontStyle(family, fontStyle);
-            if (!family.IsStyleAvailable(resolvedStyle))
-                return new Font(FontFamily.GenericSansSerif, size, ResolveAvailableFontStyle(FontFamily.GenericSansSerif, fontStyle));
-            return new Font(family, emSize, resolvedStyle);
+            try
+            {
+                var emSize = scaleToCapHeight ? EmSizeForCapHeight(family!, size, faceKey ?? fontName, catalog) : size;
+                var resolvedStyle = ResolveAvailableFontStyle(family!, fontStyle);
+                if (!family!.IsStyleAvailable(resolvedStyle))
+                    return new Font(FontFamily.GenericSansSerif, size, ResolveAvailableFontStyle(FontFamily.GenericSansSerif, fontStyle));
+                return new Font(family, emSize, resolvedStyle);
+            }
+            finally
+            {
+                if (ownsFamily)
+                    family!.Dispose();
+            }
         }
 
         private static FontStyle ResolveAvailableFontStyle(FontFamily family, FontStyle requested)
