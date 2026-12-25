@@ -384,6 +384,7 @@ namespace CadViewer3D.Load
                         IsPlanar2D = mesh.IsPlanar2D,
                         ExplicitEdgeIndices = mesh.ExplicitEdgeIndices is null ? null : new List<ushort>(mesh.ExplicitEdgeIndices),
                         HasExplicitEdgeTopology = mesh.HasExplicitEdgeTopology,
+                        SurfaceFaces = mesh.SurfaceFaces?.Clone(),
                         IsDeferredLinetypePath = deferred.HasValue,
                         LineTypeScale = deferred?.LineTypeScale ?? 1.0,
                         EntityNormal = deferred?.EntityNormal ?? XYZ.AxisZ,
@@ -573,6 +574,7 @@ namespace CadViewer3D.Load
                     RenderState = renderState,
                     ExplicitEdgeIndices = piece.ExplicitEdgeIndices is null ? null : new List<ushort>(piece.ExplicitEdgeIndices),
                     HasExplicitEdgeTopology = piece.HasExplicitEdgeTopology,
+                    SurfaceFaces = clipBoundary is null ? piece.SurfaceFaces?.Clone() : null,
                     DrawOrderKey = drawOrderKey,
                     IsPlanar2D = piece.IsPlanar2D,
                 };

@@ -63,7 +63,9 @@ AutoCAD 2026 打开仓库样例 `Tests/Fixtures/sample.dxf`（`$FILLMODE=1`，�
 
 轮廓可见性与 `VISUALSTYLE` 的 `EdgeStyleModel`（DXF 组码 `74`：`0=No edges`、`1=Isolines`、`2=Facet edges`）一致：样例中 `2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray` 为 `1`，`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 为 `2`，`Shaded`、`Realistic` 为 `0`。因此宽多段线轮廓应跟随视觉样式的边显示开关，而填充要同时满足二维填充显示和面显示；使用 `DrawModelEdges` 或简单全开/全关都会在 Conceptual、Shades of Gray、X-Ray 或 Shaded/Realistic 上得到错误结果。
 
-`EdgeStyleModel` 同时决定曲面/网格实体的网格边显示方式：`Isolines` 显示网格线（`2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray`）；`Facet edges` 只显示超过样式 crease angle 的折边，并叠加轮廓边（`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy`）；`None` 不显示模型边（`Shaded`、`Realistic`）。样例 `VISUALSTYLE` 记录中 `Facet edges` 样式的 crease angle 为 `40` 度。AutoCAD 2026 截图核对结果：`PolygonMesh 1A66` 的平滑拟合网格内部二面角最大约 `33.3°`，`MESH 504` 的 UV 球内部二面角最大约 `30.5°`，均小于 `40°`，所以两者在 `Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 下只显示轮廓（`1A66` 为矩形外边界，`504` 为赤道轮廓环）；在 `Isolines` 样式下则显示完整网格线。
+`EdgeStyleModel` 同时决定曲面/网格实体的网格边显示方式：`Isolines` 显示网格线（`2dWireframe`、`Wireframe`、`Shaded with edges`、`X-Ray`）；`Facet edges` 只显示超过样式 crease angle 的折边，并叠加轮廓边（`Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy`）；`None` 不显示模型边（`Shaded`、`Realistic`）。样例 `VISUALSTYLE` 记录中 `Facet edges` 样式的 crease angle 为 `40` 度。AutoCAD 2026 截图核对结果：`PolygonMesh 1A66` 的平滑拟合网格内部二面角最大约 `33.3°`，`MESH 504` 的控制网格内部二面角最大约 `30.5°`，均小于 `40°`，所以两者在 `Hidden`、`Conceptual`、`Shades of Gray`、`Sketchy` 下只显示轮廓（`1A66` 为矩形外边界，`504` 为赤道轮廓环）；在 `Isolines` 样式下则显示网格线。
+
+`MESH` 实体的 DXF 组码 `91` 是细分级别（样例 `504` 为 `2`；组码 `71` 是 version，样例同样为 `2`）。AutoCAD 2026 截图核对：`504` 在 `Isolines` 样式下显示按细分级别平滑后的 level-0 拓扑边（12 条经线 × 5 圈纬线，均为曲线），在 `Facet edges`/`None` 样式下轮廓为平滑圆而非 12 边形折线。当前实现在加载时对 `SubdivisionLevel > 0` 的 `MESH` 执行 Catmull-Clark 细分（`MeshSubdivision`）：显示面使用细分后的四边形（三角化后写入顶点与平均法线，同时保留细分前多边形面边界 `SurfaceFaces`）；等参线取 level-0 拓扑边在细分面上的极限曲线链；折边/轮廓分类基于 `SurfaceFaces` 中的显示面边，不含三角化对角线，因此轮廓可在任意视点沿细分曲面连续采样。上限与降级：下一级顶点数超过 16 位索引上限（`65536`）或显示三角形超过 `250000` 时停止继续细分并记录 `StyleDegraded` 诊断；存在非零 crease（组码 `140`，含正值有限折痕与 `-1` “Always” 永久折痕）、逐顶点纹理坐标、非面源边或非法控制笼时保留 level-0 控制网格并记录 `StyleDegraded` 诊断（样例 `504` 的 crease 全为 `0.0`，无纹理坐标）。开放边界角点采用 `(v_prev + 6P + v_next) / 8` 平滑规则，该行为尚未与 AutoCAD 对照证实。
 
 样例 `VISUALSTYLE` 记录的 `FaceLightingModel` 为：`Shaded`、`Shaded with edges`、`Shades of Gray`、`X-Ray` 是 `2`（Phong，逐顶点），`Conceptual` 是 `3`（Gooch），`Realistic` 使用材质；因此这些样式不应按无光照平面色绘制。
 
@@ -111,7 +113,7 @@ AutoCAD 2026 打开 `sample.dxf` 的 Sketchy 截图与 2D Wireframe 同区域对
 
 面光照按样例 `VISUALSTYLE` 的 `FaceLightingModel` 与 AutoCAD 2026 截图校准：样例 `VPORT` 为默认照明开启且 `TwoDistantLights`。由 `504` 球体、`1A66` 和 `3DFACE 23B` 的截图反推出两条跟随相机视点的默认光方向（相机空间 `+X` 右、`+Y` 上、`+Z` 朝向观察者）约 `(-0.583, 0.497, 0.643)` 和 `(0.873, -0.347, 0.343)`；当前实现将该相机基与方向传入 shader，`Shaded`/`ShadedWithEdges` 使用校准的环境/漫反射/高光权重与 `FaceSpecularLevel=30` 对应的高光指数近似，`Grayscale` 使用无高光的漫反射权重后进行灰度转换，`X-Ray` 使用 `FaceOpacity=0.5`、无高光漫反射权重并对透明背面翻转法线做双面照明，`Conceptual` 使用基于主光方向 `N·L1` 的 Gooch 线性冷暖色调映射（对象颜色保留约 `10%`，其余为暖色/冷色 tone），`Realistic` 通过 `SceneLighting` 的两条校准默认光和默认材质高光运行时参数进入材质 shader（实体显式材质仍优先使用自身漫反射/贴图/高光/透明度）。
 
-`3DFACE 23B` 的平面基准色在五种样式下与 AutoCAD 截图仅差数级以内（例如 Shaded `(208,160,15)` 对 `(215,166,20)`、Conceptual `(218,212,78)` 对 `(219,212,77)`、Grayscale 约 `127` 对 `(127,129,127)`、X-Ray `(105,87,24)` 附近），`504` 球体的平均色与高光位置、`1A66` 的明暗分布也已对齐截图。剩余差异主要是精确颜色管理、非默认用户灯光/太阳下的非材质样式、`MESH 504` 轮廓曲线平滑度（当前轮廓来自 12 段源边而非更平滑曲线）以及未逐像素校验的局部高光细节。
+`3DFACE 23B` 的平面基准色在五种样式下与 AutoCAD 截图仅差数级以内（例如 Shaded `(208,160,15)` 对 `(215,166,20)`、Conceptual `(218,212,78)` 对 `(219,212,77)`、Grayscale 约 `127` 对 `(127,129,127)`、X-Ray `(105,87,24)` 附近），`504` 球体的平均色与高光位置、`1A66` 的明暗分布也已对齐截图。剩余差异主要是精确颜色管理、非默认用户灯光/太阳下的非材质样式、AutoCAD 着色样式中 `MESH 504` 控制网格面片的明暗分带（当前实现按细分曲面做平滑着色）以及未逐像素校验的局部高光细节。
 
 ## 视觉样式定义
 

@@ -246,13 +246,21 @@ public sealed class MeshTopologyTests
         Assert.Equal(0u, sphereMesh.facetEdgeIndexCount);
         Assert.True(polygonMesh.silhouetteEdgeIndexCount > 0);
         Assert.True(sphereMesh.silhouetteEdgeIndexCount > 0);
+        // MESH 504 stores subdivision level 2 (DXF group 91); AutoCAD displays the
+        // Catmull-Clark surface rather than the 62-vertex level-0 control cage.
+        Assert.True(sphereMesh.vertexCount > 1000,
+            $"MESH 504 must display the subdivided surface (vertices={sphereMesh.vertexCount}).");
+        // 132 level-0 source edges become limit-curve chains of 4 segments each
+        // (2 * level + 1 vertices per chain) for isolines in Wireframe/Isolines styles.
+        Assert.Equal(1056u, sphereMesh.edgeIndexCount);
 
         var changed = new List<SceneGeometry>();
         scene.UpdateSurfaceSilhouetteGeometry(new Vec3(0, 0, 1000), new Vec3(0, 0, -1), true, changed);
         Assert.Contains(polygonMesh, changed);
         Assert.Contains(sphereMesh, changed);
         Assert.Equal(56, CountActiveSilhouetteEdges(scene, polygonMesh));
-        Assert.Equal(12, CountActiveSilhouetteEdges(scene, sphereMesh));
+        // The level-2 surface yields a 48-edge equator ring for the top view.
+        Assert.Equal(48, CountActiveSilhouetteEdges(scene, sphereMesh));
 
         var passes = scene.SurfaceSilhouetteUpdatePassCount;
         changed.Clear();
@@ -264,10 +272,359 @@ public sealed class MeshTopologyTests
         Assert.Equal(passes + 1, scene.SurfaceSilhouetteUpdatePassCount);
         Assert.Contains(sphereMesh, changed);
 
-        // A rotated side view changes which edges are silhouettes, but a closed
-        // sphere still has the equator ring selected for the view direction.
-        Assert.Equal(12, CountActiveSilhouetteEdges(scene, sphereMesh));
+        // A rotated side view traces the smooth silhouette over polygon face edges only
+        // (no quad triangulation diagonals) and forms a closed loop.
+        var activeSideEdges = ReadActiveSilhouetteEdges(scene, sphereMesh);
+        var polygonEdges = ReadSurfaceFaceEdges(sphereMesh);
+        Assert.NotEmpty(activeSideEdges);
+        Assert.All(activeSideEdges, edge => Assert.Contains(NormalizeEdge(edge.A, edge.B), polygonEdges));
+        var vertexDegrees = new Dictionary<ushort, int>();
+        foreach (var (a, b) in activeSideEdges)
+        {
+            vertexDegrees[a] = vertexDegrees.GetValueOrDefault(a) + 1;
+            vertexDegrees[b] = vertexDegrees.GetValueOrDefault(b) + 1;
+        }
+        Assert.All(vertexDegrees.Values, degree => Assert.True(degree >= 2 && degree % 2 == 0,
+            $"Expected closed silhouette loop, found vertex degree {degree}."));
+        // Polygon-edge silhouette drops the 8 quad triangulation diagonals (72 vs 80).
+        Assert.Equal(72, activeSideEdges.Count);
         Assert.True(CountActiveSilhouetteEdges(scene, polygonMesh) > 0);
+    }
+
+    [Fact]
+    public void WarpedQuadDoesNotPromoteTriangulationDiagonalToFacetOrSilhouetteEdge()
+    {
+        var mesh = new ACadSharp.Entities.Mesh();
+        mesh.Vertices.AddRange([
+            new XYZ(0, 0, 0), new XYZ(10, 0, 0), new XYZ(10, 10, 0), new XYZ(0, 10, 20)
+        ]);
+        mesh.Faces.Add([0, 1, 2, 3]);
+
+        var polygonMesh = new PolygonMesh(
+            2,
+            2,
+            [new XYZ(0, 0, 0), new XYZ(10, 0, 0), new XYZ(0, 10, 20), new XYZ(10, 10, 0)]);
+
+        foreach (var (name, entity) in new (string Name, Entity Entity)[] { ("MESH", mesh), ("PolygonMesh", polygonMesh) })
+        {
+            var path = Save(document => document.Entities.Add(entity));
+            try
+            {
+                var outcome = DXFLoader.Load(path);
+                using var scene = Assert.IsType<Scene>(outcome.Scene);
+                var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                    item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+                Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+                Assert.True(geometry.facetEdgeIndexCount == 0u, $"{name} promoted a triangulation diagonal to a facet edge.");
+                Assert.Equal(8u, geometry.edgeIndexCount);
+                Assert.Equal(8u, geometry.silhouetteEdgeIndexCount);
+                Assert.NotNull(geometry.SurfaceFaces);
+                var polygonEdges = ReadSurfaceFaceEdges(geometry);
+                Assert.Equal(4, polygonEdges.Count);
+                Assert.DoesNotContain(ReadMeshEdges(scene, geometry), IsDiagonal);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+    }
+
+    [Fact]
+    public void MeshSubdivisionBudgetCapsBeforeSixteenBitVertexLimit()
+    {
+        const int cells = 16;
+        const int stride = cells + 1;
+        var mesh = new ACadSharp.Entities.Mesh { SubdivisionLevel = 5 };
+        for (var row = 0; row < stride; row++)
+        {
+            for (var col = 0; col < stride; col++)
+                mesh.Vertices.Add(new XYZ(col, row, 0));
+        }
+        for (var row = 0; row < cells; row++)
+        {
+            for (var col = 0; col < cells; col++)
+            {
+                var a = row * stride + col;
+                mesh.Faces.Add([a, a + 1, a + stride + 1, a + stride]);
+            }
+        }
+
+        // Level 3 yields 16,641 vertices / 32,768 triangles. Level 4 would require
+        // 66,049 vertices (> 65,536 16-bit cap) even though 131,072 <= 250,000 triangles.
+        var path = Save(document => document.Entities.Add(mesh));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(16_641u, geometry.vertexCount);
+            Assert.Equal(32_768u * 3u, geometry.indexCount);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("level 3", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(-1.0)]
+    public void MeshSubdivisionSkipsAndReportsDegradedForPositiveAndInfiniteCrease(double creaseValue)
+    {
+        var mesh = CreateCubeDxfMesh(subdivisionLevel: 2, includeExplicitEdges: true);
+        var creasedEdge = mesh.Edges[0];
+        creasedEdge.Crease = creaseValue;
+        mesh.Edges[0] = creasedEdge;
+
+        var path = Save(document => document.Entities.Add(mesh));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(8u, geometry.vertexCount);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("crease", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MeshSubdivisionSkipsAndReportsDegradedForTextureCoordinates()
+    {
+        var mesh = CreateCubeDxfMesh(subdivisionLevel: 1, includeExplicitEdges: true);
+        foreach (var vertex in mesh.Vertices)
+            mesh.AddTextureCoordinate(new XYZ(vertex.X, vertex.Y, 0));
+
+        var path = Save(document => document.Entities.Add(mesh));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(8u, geometry.vertexCount);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("texture coordinates", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MeshSubdivisionFallsBackCleanlyForNonFaceSourceEdges()
+    {
+        var quadVertices = new Vec3[] { new(0, 0, 0), new(10, 0, 0), new(10, 10, 0), new(0, 10, 0) };
+        var quadFaces = new[] { new[] { 0, 1, 2, 3 } };
+        Assert.False(MeshSubdivision.TrySubdivide(quadVertices, quadFaces, [(0, 2)], 1, out _, out _, out _, out _));
+
+        var mesh = new ACadSharp.Entities.Mesh { SubdivisionLevel = 2 };
+        mesh.Vertices.AddRange([new XYZ(0, 0, 0), new XYZ(10, 0, 0), new XYZ(10, 10, 0), new XYZ(0, 10, 0)]);
+        mesh.Faces.Add([0, 1, 2, 3]);
+        mesh.Edges.AddRange([
+            new ACadSharp.Entities.Mesh.Edge(0, 1),
+            new ACadSharp.Entities.Mesh.Edge(1, 2),
+            new ACadSharp.Entities.Mesh.Edge(2, 3),
+            new ACadSharp.Entities.Mesh.Edge(3, 0),
+            new ACadSharp.Entities.Mesh.Edge(0, 2),
+        ]);
+
+        var path = Save(document => document.Entities.Add(mesh));
+        try
+        {
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Equal(4u, geometry.vertexCount);
+            Assert.Contains(outcome.Result.Issues, issue =>
+                issue.Kind == DxfLoadIssueKind.StyleDegraded &&
+                issue.Message.Contains("could not be evaluated", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void MeshSubdivisionHandlesEmptyExplicitEdgesAndBlockInsert()
+    {
+        var cubeNoEdges = CreateCubeDxfMesh(subdivisionLevel: 1, includeExplicitEdges: false);
+        var noEdgesPath = Save(document => document.Entities.Add(cubeNoEdges));
+        try
+        {
+            var outcome = DXFLoader.Load(noEdgesPath);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(26u, geometry.vertexCount);
+            // 12 deduplicated cube edges * 2 segments at level 1 * 2 indices per segment.
+            Assert.Equal(48u, geometry.edgeIndexCount);
+        }
+        finally
+        {
+            File.Delete(noEdgesPath);
+        }
+
+        var blockPath = Save(document =>
+        {
+            var block = new ACadSharp.Tables.BlockRecord("SubdCube");
+            block.Entities.Add(CreateCubeDxfMesh(subdivisionLevel: 2, includeExplicitEdges: true));
+            document.BlockRecords.Add(block);
+            document.Entities.Add(new Insert(block)
+            {
+                InsertPoint = new XYZ(50, 0, 0),
+                XScale = 2,
+                YScale = 2,
+                ZScale = 2,
+            });
+        });
+        try
+        {
+            var outcome = DXFLoader.Load(blockPath);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            var geometry = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+                item => item.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
+
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(98u, geometry.vertexCount);
+            Assert.NotNull(geometry.SurfaceFaces);
+            Assert.Equal(96, geometry.SurfaceFaces!.FaceVertexCounts.Length);
+            Assert.Equal(0u, geometry.facetEdgeIndexCount);
+
+            var changed = new List<SceneGeometry>();
+            scene.UpdateSurfaceSilhouetteGeometry(new Vec3(50, 0, 1000), new Vec3(0, 0, -1), true, changed);
+            Assert.Contains(geometry, changed);
+            var activeEdges = ReadActiveSilhouetteEdges(scene, geometry);
+            var polygonEdges = ReadSurfaceFaceEdges(geometry);
+            Assert.NotEmpty(activeEdges);
+            Assert.All(activeEdges, edge => Assert.Contains(NormalizeEdge(edge.A, edge.B), polygonEdges));
+        }
+        finally
+        {
+            File.Delete(blockPath);
+        }
+    }
+
+    [Fact]
+    public void MeshSubdivisionRejectsDuplicateFaceVerticesAndKeepsNonManifoldInteriorFixed()
+    {
+        var triVertices = new Vec3[] { new(0, 0, 0), new(1, 0, 0), new(0, 1, 0) };
+        Assert.False(MeshSubdivision.TrySubdivide(triVertices, [[0, 1, 0, 2]], 1, out _, out _, out _));
+
+        var nanVertices = new Vec3[] { new(float.NaN, 0, 0), new(1, 0, 0), new(0, 1, 0) };
+        Assert.False(MeshSubdivision.TrySubdivide(nanVertices, [[0, 1, 2]], 1, out _, out _, out _));
+
+        // Zero subdivision preserves valid source edges.
+        Assert.True(MeshSubdivision.TrySubdivide(triVertices, [[0, 1, 2]], [(0, 1), (1, 2)], 0, out _, out _, out var unchangedEdges, out var zeroLevels));
+        Assert.Equal(0, zeroLevels);
+        Assert.Equal([(0, 1), (1, 2)], unchangedEdges);
+
+        // Three triangles sharing interior edge (0, 1): both endpoints are non-manifold
+        // and must stay fixed rather than being pulled by valence-based smoothing.
+        var fanVertices = new Vec3[]
+        {
+            new(0, 0, 0),
+            new(0, 1, 0),
+            new(1, 0.5f, 0),
+            new(-1, 0.5f, 0),
+            new(0, 0.5f, 1),
+        };
+        var fanFaces = new[] { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 1, 4 } };
+        Assert.True(MeshSubdivision.TrySubdivide(fanVertices, fanFaces, 1, out var subdivided, out _, out var appliedLevels));
+        Assert.Equal(1, appliedLevels);
+        Assert.Equal(fanVertices[0], subdivided[0]);
+        Assert.Equal(fanVertices[1], subdivided[1]);
+    }
+
+    [Fact]
+    public void MeshSubdivisionFollowsCatmullClarkRules()
+    {
+        var vertices = new Vec3[]
+        {
+            new(-1, -1, -1), new(1, -1, -1), new(1, 1, -1), new(-1, 1, -1),
+            new(-1, -1, 1), new(1, -1, 1), new(1, 1, 1), new(-1, 1, 1)
+        };
+        var faces = new[]
+        {
+            new[] { 0, 3, 2, 1 }, // -Z
+            new[] { 4, 5, 6, 7 }, // +Z
+            new[] { 0, 1, 5, 4 }, // -Y
+            new[] { 1, 2, 6, 5 }, // +X
+            new[] { 2, 3, 7, 6 }, // +Y
+            new[] { 3, 0, 4, 7 }, // -X
+        };
+
+        Assert.True(MeshSubdivision.TrySubdivide(vertices, faces, 1, out var subdividedVertices, out var subdividedFaces, out var appliedLevels));
+        Assert.Equal(1, appliedLevels);
+        Assert.Equal(26, subdividedVertices.Count);
+        Assert.Equal(24, subdividedFaces.Count);
+
+        // Catmull-Clark vertex rule for a valence-3 interior corner:
+        // P' = (F + 2R + (n - 3)P) / n = 5/9 on each axis.
+        var corner = subdividedVertices[6];
+        Assert.InRange(corner.X, 5f / 9f - 1e-5f, 5f / 9f + 1e-5f);
+        Assert.InRange(corner.Y, 5f / 9f - 1e-5f, 5f / 9f + 1e-5f);
+        Assert.InRange(corner.Z, 5f / 9f - 1e-5f, 5f / 9f + 1e-5f);
+
+        // Face point of the +X face is its centroid (1, 0, 0); the edge point on the
+        // shared +X/+Y edge joins (1,1,-1), (1,1,1) and both face points:
+        // E = ((1,1,-1) + (1,1,1) + (1,0,0) + (0,1,0)) / 4 = (3/4, 3/4, 0).
+        var facePoint = new Vec3(1, 0, 0);
+        var edgePoint = new Vec3(3f / 4f, 3f / 4f, 0f);
+        Assert.Contains(subdividedVertices, v => (v - facePoint).LengthSquared < 1e-10f);
+        Assert.Contains(subdividedVertices, v => (v - edgePoint).LengthSquared < 1e-10f);
+    }
+
+    [Fact]
+    public void MeshSubdivisionKeepsOpenBoundaryOnLimitCurve()
+    {
+        var vertices = new Vec3[]
+        {
+            new(0, 0, 0), new(1, 0, 0), new(1, 1, 0), new(0, 1, 0)
+        };
+        var faces = new[] { new[] { 0, 1, 2, 3 } };
+
+        Assert.True(MeshSubdivision.TrySubdivide(vertices, faces, 1, out var subdividedVertices, out var subdividedFaces, out var appliedLevels));
+        Assert.Equal(1, appliedLevels);
+        Assert.Equal(9, subdividedVertices.Count);
+        Assert.Equal(4, subdividedFaces.Count);
+
+        // Open boundary rule: corner P' = (6P + v_next + v_prev) / 8 = (1/8, 1/8, 0).
+        var corner = subdividedVertices[0];
+        Assert.InRange(corner.X, 1f / 8f - 1e-6f, 1f / 8f + 1e-6f);
+        Assert.InRange(corner.Y, 1f / 8f - 1e-6f, 1f / 8f + 1e-6f);
+        // Boundary edge point stays at the edge midpoint (0.5, 0, 0).
+        Assert.Contains(subdividedVertices, v => (v - new Vec3(0.5f, 0f, 0f)).LengthSquared < 1e-10f);
     }
 
     [Fact]
@@ -472,6 +829,72 @@ public sealed class MeshTopologyTests
                 UsesIndices: kind == DrawBatchKind.MeshEdges,
                 kind)
         };
+    }
+
+    private static List<(ushort A, ushort B)> ReadActiveSilhouetteEdges(Scene scene, SceneGeometry geometry)
+    {
+        var result = new List<(ushort A, ushort B)>();
+        for (var index = 0u; index + 1 < geometry.silhouetteEdgeIndexCount; index += 2)
+        {
+            var first = scene.Indices[(int)geometry.silhouetteEdgeFirstIndex + (int)index];
+            var second = scene.Indices[(int)geometry.silhouetteEdgeFirstIndex + (int)index + 1];
+            if (first != second)
+                result.Add((first, second));
+        }
+        return result;
+    }
+
+    private static HashSet<(ushort Low, ushort High)> ReadSurfaceFaceEdges(SceneGeometry geometry)
+    {
+        var edges = new HashSet<(ushort Low, ushort High)>();
+        if (geometry.SurfaceFaces is not { } surfaceFaces)
+            return edges;
+
+        var cursor = 0;
+        foreach (var count in surfaceFaces.FaceVertexCounts)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var a = surfaceFaces.VertexIndices[cursor + i];
+                var b = surfaceFaces.VertexIndices[cursor + (i + 1) % count];
+                if (a != b)
+                    edges.Add(NormalizeEdge(a, b));
+            }
+            cursor += count;
+        }
+        return edges;
+    }
+
+    private static (ushort Low, ushort High) NormalizeEdge(ushort a, ushort b) =>
+        a < b ? (a, b) : (b, a);
+
+    private static ACadSharp.Entities.Mesh CreateCubeDxfMesh(int subdivisionLevel, bool includeExplicitEdges)
+    {
+        var mesh = new ACadSharp.Entities.Mesh { SubdivisionLevel = subdivisionLevel };
+        mesh.Vertices.AddRange([
+            new XYZ(-1, -1, -1), new XYZ(1, -1, -1), new XYZ(1, 1, -1), new XYZ(-1, 1, -1),
+            new XYZ(-1, -1, 1), new XYZ(1, -1, 1), new XYZ(1, 1, 1), new XYZ(-1, 1, 1),
+        ]);
+        mesh.Faces.AddRange([
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ]);
+        if (includeExplicitEdges)
+        {
+            mesh.Edges.AddRange([
+                new ACadSharp.Entities.Mesh.Edge(0, 1), new ACadSharp.Entities.Mesh.Edge(1, 2),
+                new ACadSharp.Entities.Mesh.Edge(2, 3), new ACadSharp.Entities.Mesh.Edge(3, 0),
+                new ACadSharp.Entities.Mesh.Edge(4, 5), new ACadSharp.Entities.Mesh.Edge(5, 6),
+                new ACadSharp.Entities.Mesh.Edge(6, 7), new ACadSharp.Entities.Mesh.Edge(7, 4),
+                new ACadSharp.Entities.Mesh.Edge(0, 4), new ACadSharp.Entities.Mesh.Edge(1, 5),
+                new ACadSharp.Entities.Mesh.Edge(2, 6), new ACadSharp.Entities.Mesh.Edge(3, 7),
+            ]);
+        }
+        return mesh;
     }
 
     private static int CountActiveSilhouetteEdges(Scene scene, SceneGeometry geometry)

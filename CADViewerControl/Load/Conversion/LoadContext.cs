@@ -148,6 +148,7 @@ namespace CadViewer3D.Load
         internal bool IsPlanar2D { get; init; }
         internal List<ushort>? ExplicitEdgeIndices { get; init; }
         internal bool HasExplicitEdgeTopology { get; init; }
+        internal SurfaceFaceTopology? SurfaceFaces { get; init; }
         /// <summary>
         /// True only for continuous stroke paths deferred for ByBlock / layer-0 ByLayer
         /// inheritance — never fills or topology edges.

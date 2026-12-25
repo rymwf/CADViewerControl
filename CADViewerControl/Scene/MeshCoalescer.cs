@@ -208,6 +208,7 @@ namespace CadViewer3D.Scene
                 IsPlanar2D = geometry.IsPlanar2D,
                 ExplicitEdgeIndices = geometry.ExplicitEdgeIndices is null ? null : new List<ushort>(geometry.ExplicitEdgeIndices),
                 HasExplicitEdgeTopology = geometry.HasExplicitEdgeTopology,
+                SurfaceFaces = geometry.SurfaceFaces?.Clone(),
                 vertexOffset = newVertices.Count,
                 firstIndex = (uint)newIndices.Count,
                 firstInstance = (uint)newInstances.Count,

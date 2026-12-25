@@ -52,13 +52,35 @@ namespace CadViewer3D.Scene
             SceneGeometry geometry,
             IReadOnlyList<(ushort A, ushort B)> edges)
         {
-            var faceNormals = CollectTriangleEdgeNormals(scene, geometry);
+            Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> faceNormals;
+            List<(ushort A, ushort B)> candidateEdges;
+            if (geometry.SurfaceFaces is { FaceVertexCounts.Length: > 0 } surfaceFaces)
+            {
+                // Classify facet and silhouette edges over pre-triangulation polygon
+                // boundaries so smoothed MESH surfaces track the subdivided surface
+                // without promoting fan-triangulation diagonals into visible edges.
+                faceNormals = CollectPolygonFaceEdgeNormals(scene, geometry, surfaceFaces, out candidateEdges, out var candidateKeys);
+                if (geometry.HasExplicitEdgeTopology)
+                {
+                    foreach (var (a, b) in edges)
+                    {
+                        if (candidateKeys.Add(EdgeKey(a, b)))
+                            candidateEdges.Add((a, b));
+                    }
+                }
+            }
+            else
+            {
+                faceNormals = CollectTriangleEdgeNormals(scene, geometry);
+                candidateEdges = edges is List<(ushort A, ushort B)> list ? list : [.. edges];
+            }
+
             var facetEdges = new List<(ushort A, ushort B)>();
             var silhouetteEndpoints = new List<ushort>();
             var silhouetteNormals = new List<Vec3>();
             var creaseCosine = MathF.Cos(VisualStyleDescriptor.DefaultFacetCreaseAngleDegrees * MathF.PI / 180f);
 
-            foreach (var (a, b) in edges)
+            foreach (var (a, b) in candidateEdges)
             {
                 if (faceNormals.TryGetValue(EdgeKey(a, b), out var info) && info.Count >= 2)
                 {
@@ -118,6 +140,63 @@ namespace CadViewer3D.Scene
             }
         }
 
+        private static Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> CollectPolygonFaceEdgeNormals(
+            Scene scene,
+            SceneGeometry geometry,
+            SurfaceFaceTopology surfaceFaces,
+            out List<(ushort A, ushort B)> candidateEdges,
+            out HashSet<ulong> candidateKeys)
+        {
+            var result = new Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)>();
+            candidateEdges = [];
+            candidateKeys = [];
+            var vertexOffset = geometry.vertexOffset;
+            var faceVertices = surfaceFaces.VertexIndices;
+            var cursor = 0;
+
+            foreach (var count in surfaceFaces.FaceVertexCounts)
+            {
+                if (count < 3 || cursor + count > faceVertices.Length)
+                {
+                    cursor += Math.Max(0, count);
+                    continue;
+                }
+
+                var firstIndex = faceVertices[cursor];
+                var firstPosition = scene.Vertices[vertexOffset + firstIndex].Position;
+                var normalSum = Vec3.Zero;
+                for (var i = 1; i + 1 < count; i++)
+                {
+                    var secondPosition = scene.Vertices[vertexOffset + faceVertices[cursor + i]].Position;
+                    var thirdPosition = scene.Vertices[vertexOffset + faceVertices[cursor + i + 1]].Position;
+                    normalSum += Vec3.Cross(secondPosition - firstPosition, thirdPosition - firstPosition);
+                }
+
+                var hasNormal = normalSum.LengthSquared > 1e-12f;
+                var normal = hasNormal ? normalSum.Normalized() : default;
+                for (var i = 0; i < count; i++)
+                {
+                    var a = faceVertices[cursor + i];
+                    var b = faceVertices[cursor + (i + 1) % count];
+                    if (a == b)
+                        continue;
+
+                    var low = a < b ? a : b;
+                    var high = a < b ? b : a;
+                    var key = ((ulong)low << 16) | high;
+                    if (candidateKeys.Add(key))
+                        candidateEdges.Add((low, high));
+
+                    if (hasNormal)
+                        AddEdgeNormal(result, key, normal);
+                }
+
+                cursor += count;
+            }
+
+            return result;
+        }
+
         private static Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> CollectTriangleEdgeNormals(
             Scene scene,
             SceneGeometry geometry)
@@ -142,25 +221,29 @@ namespace CadViewer3D.Scene
                     continue;
 
                 normal = normal.Normalized();
-                AddFaceNormal(first, second, normal);
-                AddFaceNormal(second, third, normal);
-                AddFaceNormal(third, first, normal);
+                AddEdgeNormal(result, EdgeKey(first, second), normal);
+                AddEdgeNormal(result, EdgeKey(second, third), normal);
+                AddEdgeNormal(result, EdgeKey(third, first), normal);
             }
 
             return result;
+        }
 
-            void AddFaceNormal(ushort a, ushort b, Vec3 normal)
+        private static void AddEdgeNormal(
+            Dictionary<ulong, (Vec3 First, Vec3 Second, int Count)> result,
+            ulong key,
+            Vec3 normal)
+        {
+            if (!result.TryGetValue(key, out var info))
             {
-                var key = EdgeKey(a, b);
-                if (!result.TryGetValue(key, out var info))
-                {
-                    result[key] = (normal, default, 1);
-                    return;
-                }
-
-                if (info.Count == 1)
-                    result[key] = (info.First, normal, 2);
+                result[key] = (normal, default, 1);
+                return;
             }
+
+            if (info.Count == 1)
+                result[key] = (info.First, normal, 2);
+            else
+                result[key] = (info.First, info.Second, info.Count + 1);
         }
 
         private static ulong EdgeKey(ushort a, ushort b)

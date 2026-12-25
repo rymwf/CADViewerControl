@@ -179,6 +179,52 @@ namespace CadViewer3D.Load
             var edges = dxfMesh.Edges.Count > 0
                 ? dxfMesh.Edges.Select(edge => (edge.Start, edge.End)).ToList()
                 : CollectFaceBoundaryEdges(faces);
+
+            // AutoCAD displays a MESH at its subdivision level (DXF group 91) using
+            // Catmull-Clark smoothing; the level-0 control cage only defines the surface.
+            if (dxfMesh.SubdivisionLevel > 0)
+            {
+                if (dxfMesh.Edges.Any(edge => edge.Crease is double crease && crease != 0d))
+                {
+                    GeometryWriter.AddIssue(context, dxfMesh, dxfMesh, DxfLoadIssueKind.StyleDegraded,
+                        "MESH crease values are not evaluated; the level-0 control cage is displayed.");
+                }
+                else if (dxfMesh.TextureCoordinates.Any())
+                {
+                    GeometryWriter.AddIssue(context, dxfMesh, dxfMesh, DxfLoadIssueKind.StyleDegraded,
+                        "MESH subdivision is skipped for meshes with per-vertex texture coordinates; the level-0 control cage is displayed.");
+                }
+                else if (MeshSubdivision.TrySubdivide(
+                             vertices,
+                             faces,
+                             edges,
+                             dxfMesh.SubdivisionLevel,
+                             out var subdividedVertices,
+                             out var subdividedFaces,
+                             out var subdividedEdges,
+                             out var appliedLevels))
+                {
+                    if (appliedLevels > 0)
+                    {
+                        vertices = subdividedVertices.ToArray();
+                        faces = subdividedFaces.ToArray();
+                        // Isolines follow the level-0 topology edges as limit curves on
+                        // the smoothed surface, matching AutoCAD's MESH display.
+                        edges = subdividedEdges;
+                    }
+                    if (appliedLevels < dxfMesh.SubdivisionLevel)
+                    {
+                        GeometryWriter.AddIssue(context, dxfMesh, dxfMesh, DxfLoadIssueKind.StyleDegraded,
+                            $"MESH subdivision level {dxfMesh.SubdivisionLevel} exceeds the display geometry budget; level {appliedLevels} is displayed.");
+                    }
+                }
+                else
+                {
+                    GeometryWriter.AddIssue(context, dxfMesh, dxfMesh, DxfLoadIssueKind.StyleDegraded,
+                        "MESH subdivision could not be evaluated; the level-0 control cage is displayed.");
+                }
+            }
+
             return AddIndexedSurfaceMesh(
                 scene,
                 GeometryWriter.GetLayer(scene, dxfMesh.Layer?.Name),
@@ -457,6 +503,8 @@ namespace CadViewer3D.Load
             }
 
             var triangles = new List<ushort>();
+            var surfaceFaceVertices = new List<ushort>();
+            var surfaceFaceCounts = new List<int>();
             var normalSums = new Vec3[vertices.Count];
             foreach (var face in faces)
             {
@@ -465,6 +513,7 @@ namespace CadViewer3D.Load
                 if (face.Any(index => index < 0 || index >= vertices.Count))
                     throw new InvalidDataException("Mesh contains a face index outside its vertex list.");
 
+                var faceTriangleStart = triangles.Count;
                 for (var index = 1; index + 1 < face.Length; index++)
                 {
                     var first = face[0];
@@ -480,6 +529,13 @@ namespace CadViewer3D.Load
                     triangles.Add((ushort)second);
                     triangles.Add((ushort)third);
                 }
+
+                if (triangles.Count > faceTriangleStart)
+                {
+                    surfaceFaceCounts.Add(face.Length);
+                    foreach (var vertexIndex in face)
+                        surfaceFaceVertices.Add((ushort)vertexIndex);
+                }
             }
 
             if (triangles.Count == 0)
@@ -490,6 +546,14 @@ namespace CadViewer3D.Load
             mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Generate;
             GeometryWriter.ApplyMaterial(scene, mesh, entity, context);
             mesh.HasExplicitEdgeTopology = true;
+            if (surfaceFaceCounts.Count > 0)
+            {
+                mesh.SurfaceFaces = new SurfaceFaceTopology
+                {
+                    VertexIndices = surfaceFaceVertices.ToArray(),
+                    FaceVertexCounts = surfaceFaceCounts.ToArray(),
+                };
+            }
             mesh.ExplicitEdgeIndices = [];
             foreach (var (start, end) in edgeTopology)
             {

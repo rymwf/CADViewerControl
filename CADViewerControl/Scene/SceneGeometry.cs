@@ -91,6 +91,23 @@ namespace CadViewer3D.Scene
     /// select view-dependent silhouette edges without rebuilding the mesh topology.
     /// Boundary edges store a zero second normal and remain active in every view.
     /// </summary>
+    /// <summary>
+    /// Pre-triangulation polygon face loops for a surface mesh, indexed relative
+    /// to its owning geometry's vertices, used to classify facet and silhouette
+    /// edges without promoting triangulation diagonals into visible edges.
+    /// </summary>
+    internal sealed class SurfaceFaceTopology
+    {
+        internal required ushort[] VertexIndices { get; init; }
+        internal required int[] FaceVertexCounts { get; init; }
+
+        internal SurfaceFaceTopology Clone() => new()
+        {
+            VertexIndices = (ushort[])VertexIndices.Clone(),
+            FaceVertexCounts = (int[])FaceVertexCounts.Clone(),
+        };
+    }
+
     internal sealed class SurfaceSilhouetteTopology
     {
         internal required ushort[] VertexIndices { get; init; }
@@ -271,6 +288,8 @@ namespace CadViewer3D.Scene
         /// <summary>Source-topology edge pairs, indexed relative to this geometry's vertices.</summary>
         internal List<ushort>? ExplicitEdgeIndices { get; set; }
         internal bool HasExplicitEdgeTopology { get; set; }
+        /// <summary>Pre-triangulation polygon face loops, indexed relative to this geometry's vertices.</summary>
+        internal SurfaceFaceTopology? SurfaceFaces { get; set; }
         internal SurfaceSilhouetteTopology? SurfaceSilhouette { get; set; }
 
         public UInt32 firstInstance = 0;

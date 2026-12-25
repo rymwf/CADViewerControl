@@ -262,6 +262,8 @@ DXF 加载与每帧绘制分离：
 | 空间索引 | `Scene.BuildSpatialIndex` | CPU 侧按 AABB 分块，并按 `LineType` / 图元 / 纹理 / 边种类生成批次和间接命令数据；曲面边按三种语义角色拆分批次 |
 | 上传 | `RendererContext` / `SceneGpuResources` | 为当前 GL 上下文创建 VBO / IBO / 纹理 / 间接命令缓冲 |
 
+`MESH` 实体的细分级别（DXF 组码 `91`）在加载时由 `MeshSubdivision` 按 Catmull-Clark 细分：显示面取细分曲面，等参线沿 level-0 拓扑边的极限曲线，轮廓候选来自细分后的显示面边（不含三角化对角线）；超过 16 位顶点上限（`65536`）或显示三角形预算（`250000`）、存在非零 crease（含 `-1` 永久折痕）、存在非面源边或逐顶点纹理坐标时回退控制网格并记录 `StyleDegraded` 诊断。样例 `MESH 504` 的细分级别为 2，因此 `Isolines` 样式显示 12×5 条曲线网格，`Facet edges`/`None` 样式显示平滑轮廓。
+
 加载路径：`LoadDxf` / `LoadDxfAsync` → CPU `Scene` → `RendererContext.UploadScene` → `RenderScene` → 按 AABB 适配正交相机。
 
 相机输入和公开相机操作只更新 CPU 相机状态；`FrameRenderer` 在控件自己的 GL 帧回调中上传相机数据并刷新视锥。显示状态变更需要重建绘制批次时，只更新该上下文持有的命令缓冲。
