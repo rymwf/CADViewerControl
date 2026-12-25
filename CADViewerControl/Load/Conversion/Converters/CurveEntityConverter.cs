@@ -144,18 +144,101 @@ namespace CadViewer3D.Load
             if (styleElements.Length == 0 || mline.Vertices.Count < 2)
                 return false;
 
-            var segmentCount = mline.Flags.HasFlag(MLineFlags.Closed)
+            var isClosed = mline.Flags.HasFlag(MLineFlags.Closed);
+            var segmentCount = isClosed
                 ? mline.Vertices.Count
                 : mline.Vertices.Count - 1;
+            var styleFlags = mline.Style?.Flags ?? ACadSharp.Objects.MLineStyleFlags.None;
+
+            var minElementIndex = 0;
+            var maxElementIndex = 0;
+            for (var i = 1; i < styleElements.Length; i++)
+            {
+                if (styleElements[i].Offset < styleElements[minElementIndex].Offset)
+                    minElementIndex = i;
+                if (styleElements[i].Offset > styleElements[maxElementIndex].Offset)
+                    maxElementIndex = i;
+            }
+
             var loaded = false;
+            if (scene.FillMode &&
+                styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.FillOn) &&
+                styleElements.Length >= 2 &&
+                minElementIndex != maxElementIndex)
+            {
+                var fillTriangles = new List<Vec3>(segmentCount * 6);
+                for (var segmentIndex = 0; segmentIndex < segmentCount; segmentIndex++)
+                {
+                    var nextIndex = (segmentIndex + 1) % mline.Vertices.Count;
+                    var pMinStart = GetMLineElementPoint(mline, styleElements, segmentIndex, minElementIndex);
+                    var pMinEnd = GetMLineElementPoint(mline, styleElements, nextIndex, minElementIndex);
+                    var pMaxStart = GetMLineElementPoint(mline, styleElements, segmentIndex, maxElementIndex);
+                    var pMaxEnd = GetMLineElementPoint(mline, styleElements, nextIndex, maxElementIndex);
+                    fillTriangles.Add(pMinStart);
+                    fillTriangles.Add(pMinEnd);
+                    fillTriangles.Add(pMaxEnd);
+                    fillTriangles.Add(pMinStart);
+                    fillTriangles.Add(pMaxEnd);
+                    fillTriangles.Add(pMaxStart);
+                }
+
+                var rawFillColor = mline.Style!.FillColor.IsByBlock ? mline.Color : mline.Style.FillColor;
+                var fillColor = StyleResolver.GetColor(rawFillColor, mline.Layer, mline.Transparency);
+                loaded |= GeometryWriter.AddTriangles(
+                    scene,
+                    layer,
+                    fillTriangles,
+                    sourceEntity,
+                    fillColor,
+                    generateMeshEdges: false,
+                    styleEntity: sourceEntity,
+                    context: context,
+                    fill2D: true);
+            }
+
             for (var elementIndex = 0; elementIndex < styleElements.Length; elementIndex++)
             {
+                var element = styleElements[elementIndex];
+                var elementColor = element.Color.IsByBlock
+                    ? mline.Color
+                    : element.Color;
+                var elementUsesSourceColor = element.Color.IsByBlock;
+                var elementLineType = element.LineType;
+                var isElementByBlockLineType = elementLineType == null || StyleResolver.IsByBlockLineType(elementLineType);
+                var isElementByLayerLineType = !isElementByBlockLineType && StyleResolver.IsByLayerLineType(elementLineType);
+                var elementUsesSourceLineType = isElementByBlockLineType ||
+                    (isElementByLayerLineType && StyleResolver.IsByLayerLineType(mline.LineType));
+
+                var elementStyleEntity = elementUsesSourceColor && elementUsesSourceLineType
+                    ? sourceEntity
+                    : new Line
+                    {
+                        Layer = sourceEntity.Layer ?? mline.Layer,
+                        Color = elementColor,
+                        LineType = elementUsesSourceLineType
+                            ? sourceEntity.LineType
+                            : (isElementByLayerLineType ? ACadSharp.Tables.LineType.ByLayer : elementLineType!),
+                        LineWeight = sourceEntity.LineWeight,
+                        Transparency = sourceEntity.Transparency,
+                        LineTypeScale = sourceEntity.LineTypeScale
+                    };
+
                 var linePath = new List<Vec3>();
 
                 void FlushLinePath()
                 {
                     if (linePath.Count >= 2)
-                        loaded |= GeometryWriter.AddLineStrip(scene, layer, linePath, sourceEntity);
+                    {
+                        loaded |= WidePolylineGeometry.AddPathWithOptionalComplexLinetype(
+                            scene,
+                            layer,
+                            linePath,
+                            elementStyleEntity,
+                            mline.Normal,
+                            context,
+                            close: false,
+                            role: GeometryRenderRole.CurveStroke);
+                    }
                     linePath.Clear();
                 }
 
@@ -256,7 +339,145 @@ namespace CadViewer3D.Load
                 FlushLinePath();
             }
 
+            if (styleElements.Length >= 2 && minElementIndex != maxElementIndex)
+            {
+                var capSegments = new List<Vec3>();
+                var capArcs = new List<List<Vec3>>();
+
+                if (styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.DisplayJoints))
+                {
+                    var jointStart = isClosed ? 0 : 1;
+                    var jointEnd = isClosed ? mline.Vertices.Count : mline.Vertices.Count - 1;
+                    for (var vertexIndex = jointStart; vertexIndex < jointEnd; vertexIndex++)
+                    {
+                        capSegments.Add(GetMLineElementPoint(mline, styleElements, vertexIndex, minElementIndex));
+                        capSegments.Add(GetMLineElementPoint(mline, styleElements, vertexIndex, maxElementIndex));
+                    }
+                }
+
+                if (!isClosed)
+                {
+                    var sortedIndices = Enumerable.Range(0, styleElements.Length)
+                        .OrderBy(i => styleElements[i].Offset)
+                        .ToArray();
+
+                    if (!mline.Flags.HasFlag(MLineFlags.NoStartCaps))
+                    {
+                        var startOutDir = -GetMLineSegmentDirection(mline, 0);
+                        AppendMLineCap(
+                            mline,
+                            styleElements,
+                            vertexIndex: 0,
+                            sortedIndices,
+                            startOutDir,
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.StartSquareCap),
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.StartRoundCap),
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.StartInnerArcsCap),
+                            capSegments,
+                            capArcs);
+                    }
+
+                    if (!mline.Flags.HasFlag(MLineFlags.NoEndCaps))
+                    {
+                        var lastIndex = mline.Vertices.Count - 1;
+                        var endOutDir = GetMLineSegmentDirection(mline, lastIndex - 1);
+                        AppendMLineCap(
+                            mline,
+                            styleElements,
+                            vertexIndex: lastIndex,
+                            sortedIndices,
+                            endOutDir,
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.EndSquareCap),
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.EndRoundCap),
+                            styleFlags.HasFlag(ACadSharp.Objects.MLineStyleFlags.EndInnerArcsCap),
+                            capSegments,
+                            capArcs);
+                    }
+                }
+
+                if (capSegments.Count >= 2)
+                    loaded |= GeometryWriter.AddLineSegments(scene, layer, capSegments, sourceEntity, GeometryRenderRole.CurveStroke, context: context);
+                foreach (var arcPoints in capArcs)
+                    loaded |= GeometryWriter.AddLineStrip(scene, layer, arcPoints, sourceEntity, close: false, context: context, role: GeometryRenderRole.CurveStroke);
+            }
+
             return loaded;
+        }
+
+        private static Vec3 GetMLineElementPoint(
+            MLine mline,
+            ACadSharp.Objects.MLineStyle.Element[] styleElements,
+            int vertexIndex,
+            int elementIndex)
+        {
+            var vertex = mline.Vertices[vertexIndex];
+            var defaultOffset = styleElements[elementIndex].Offset * mline.ScaleFactor;
+            var offset = vertex.Segments.Count > elementIndex && vertex.Segments[elementIndex].Parameters.Count > 0
+                ? vertex.Segments[elementIndex].Parameters[0]
+                : defaultOffset;
+            return DxfCoordinateMap.Map(vertex.Position + vertex.Miter * offset);
+        }
+
+        private static Vec3 GetMLineSegmentDirection(MLine mline, int segmentIndex)
+        {
+            var vertex = mline.Vertices[segmentIndex];
+            var direction = DxfCoordinateMap.Map(vertex.Direction);
+            if (direction.LengthSquared <= 1e-12f && segmentIndex + 1 < mline.Vertices.Count)
+                direction = DxfCoordinateMap.Map(mline.Vertices[segmentIndex + 1].Position - vertex.Position);
+            return direction.LengthSquared > 1e-12f ? direction.Normalized() : Vec3.UnitX;
+        }
+
+        private static void AppendMLineCap(
+            MLine mline,
+            ACadSharp.Objects.MLineStyle.Element[] styleElements,
+            int vertexIndex,
+            int[] sortedIndices,
+            Vec3 outDirection,
+            bool squareCap,
+            bool roundCap,
+            bool innerArcsCap,
+            List<Vec3> capSegments,
+            List<List<Vec3>> capArcs)
+        {
+            var outerMin = GetMLineElementPoint(mline, styleElements, vertexIndex, sortedIndices[0]);
+            var outerMax = GetMLineElementPoint(mline, styleElements, vertexIndex, sortedIndices[^1]);
+            if (squareCap)
+            {
+                capSegments.Add(outerMin);
+                capSegments.Add(outerMax);
+            }
+
+            if (roundCap)
+                capArcs.Add(BuildMLineCapArc(outerMin, outerMax, outDirection));
+
+            if (innerArcsCap)
+            {
+                for (var pair = 1; pair < sortedIndices.Length - 1 - pair; pair++)
+                {
+                    var pA = GetMLineElementPoint(mline, styleElements, vertexIndex, sortedIndices[pair]);
+                    var pB = GetMLineElementPoint(mline, styleElements, vertexIndex, sortedIndices[sortedIndices.Length - 1 - pair]);
+                    capArcs.Add(BuildMLineCapArc(pA, pB, outDirection));
+                }
+            }
+        }
+
+        private static List<Vec3> BuildMLineCapArc(Vec3 start, Vec3 end, Vec3 outDirection)
+        {
+            const int steps = 16;
+            var center = (start + end) * 0.5f;
+            var radial = start - center;
+            var radius = radial.Length;
+            if (radius <= Epsilon || outDirection.LengthSquared <= 1e-12f)
+                return [start, end];
+
+            var bulge = outDirection.Normalized() * radius;
+            var points = new List<Vec3>(steps + 1);
+            for (var step = 0; step <= steps; step++)
+            {
+                var angle = Math.PI * step / steps;
+                points.Add(center + radial * (float)Math.Cos(angle) + bulge * (float)Math.Sin(angle));
+            }
+            return points;
         }
 
         private static bool Convert(SceneGraph scene, Polyline2D polyline, LoadContext context)
@@ -298,6 +519,23 @@ namespace CadViewer3D.Load
                 polyline.IsClosed);
         }
 
+        private static Vec3 ComputeArrowheadSide(Vec3 direction, Vec3 preferredNormal)
+        {
+            var normal = preferredNormal.LengthSquared > 1e-12f
+                ? preferredNormal.Normalized()
+                : Vec3.UnitZ;
+            var side = Vec3.Cross(direction, normal);
+            if (side.LengthSquared <= 1e-12f)
+            {
+                var fallbackAxis = Math.Abs(direction.Z) < 0.9f ? Vec3.UnitZ : Vec3.UnitX;
+                side = Vec3.Cross(direction, fallbackAxis);
+            }
+            return side.Normalized();
+        }
+
+        private static bool IsNonZeroVector(XYZ vector) =>
+            vector.X * vector.X + vector.Y * vector.Y + vector.Z * vector.Z > 1e-8;
+
         private static bool Convert(SceneGraph scene, Leader leader, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, leader.Layer?.Name);
@@ -312,17 +550,16 @@ namespace CadViewer3D.Load
                 if (direction.LengthSquared > 1e-12f)
                 {
                     direction = direction.Normalized();
-                    var side = Vec3.Cross(direction, DxfCoordinateMap.Map(leader.Normal));
-                    if (side.LengthSquared < 1e-12f)
-                        side = Vec3.UnitY;
-                    side = side.Normalized();
+                    var side = ComputeArrowheadSide(direction, DxfCoordinateMap.Map(leader.Normal));
                     var size = (float)(leader.Style?.ArrowSize ?? 1.0);
                     if (size > 1e-6f)
                         GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, keepFilledInWireframe: true, context: context);
                 }
             }
 
-            if (leader.AssociatedAnnotation != null)
+            // AssociatedAnnotation (DXF group 340) normally belongs to the owning BlockRecord and is
+            // already converted there. Only convert detached annotations with no owning block.
+            if (leader.AssociatedAnnotation != null && leader.AssociatedAnnotation.Owner == null)
                 loaded |= DXFLoader.ConvertNestedEntity(scene, leader.AssociatedAnnotation, leader, context);
             return loaded;
         }
@@ -340,6 +577,18 @@ namespace CadViewer3D.Load
             if (hasCustomArrowhead)
                 GeometryWriter.AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
                     "Custom MULTILEADER arrowhead blocks are not rendered.");
+
+            Vec3 preferredNormal;
+            if (multiLeader.ContentType == LeaderContentType.Block && IsNonZeroVector(data.BlockContentNormal))
+                preferredNormal = DxfCoordinateMap.Map(data.BlockContentNormal);
+            else if (IsNonZeroVector(data.TextNormal))
+                preferredNormal = DxfCoordinateMap.Map(data.TextNormal);
+            else
+            {
+                var baseCross = Vec3.Cross(DxfCoordinateMap.Map(data.BaseDirection), DxfCoordinateMap.Map(data.BaseVertical));
+                preferredNormal = baseCross.LengthSquared > 1e-12f ? baseCross : Vec3.UnitZ;
+            }
+
             var loaded = false;
             foreach (var root in data.LeaderRoots)
             {
@@ -370,19 +619,23 @@ namespace CadViewer3D.Load
                         if (direction.LengthSquared > 1e-12f)
                         {
                             direction = direction.Normalized();
-                            var side = Vec3.Cross(direction, DxfCoordinateMap.Map(data.TextNormal));
-                            if (side.LengthSquared < 1e-12f)
-                                side = Vec3.UnitY;
-                            side = side.Normalized();
-                            var size = (float)(leaderLine.ArrowheadSize > 0 ? leaderLine.ArrowheadSize : data.ArrowheadSize);
-                            loaded |= GeometryWriter.AddTriangles(
-                                scene,
-                                layer,
-                                [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
-                                multiLeader,
-                                color,
-                                keepFilledInWireframe: true,
-                                context: context);
+                            var side = ComputeArrowheadSide(direction, preferredNormal);
+                            var resolvedSize = leaderLine.ArrowheadSize > 0 ? leaderLine.ArrowheadSize
+                                : data.ArrowheadSize > 0 ? data.ArrowheadSize
+                                : multiLeader.ArrowheadSize > 0 ? multiLeader.ArrowheadSize
+                                : multiLeader.Style?.ArrowheadSize ?? 0.0;
+                            var size = (float)resolvedSize;
+                            if (size > 1e-6f)
+                            {
+                                loaded |= GeometryWriter.AddTriangles(
+                                    scene,
+                                    layer,
+                                    [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
+                                    multiLeader,
+                                    color,
+                                    keepFilledInWireframe: true,
+                                    context: context);
+                            }
                         }
                     }
                 }
@@ -409,15 +662,91 @@ namespace CadViewer3D.Load
                         TextAttachmentPointType.Right => AttachmentPointType.MiddleRight,
                         _ => AttachmentPointType.MiddleLeft
                     },
-                    Normal = data.TextNormal.X * data.TextNormal.X + data.TextNormal.Y * data.TextNormal.Y + data.TextNormal.Z * data.TextNormal.Z > 1e-8
-                        ? data.TextNormal
-                        : XYZ.AxisZ,
+                    Normal = IsNonZeroVector(data.TextNormal) ? data.TextNormal : XYZ.AxisZ,
                     Style = data.TextStyle ?? multiLeader.TextStyle,
                     Color = textColor,
                     Layer = multiLeader.Layer,
                     Transparency = multiLeader.Transparency
                 };
                 loaded |= DXFLoader.ConvertNestedEntity(scene, annotation, annotation, context);
+            }
+            else if (multiLeader.ContentType == LeaderContentType.Block)
+            {
+                var blockRecord = data.BlockContent ?? multiLeader.BlockContent ?? multiLeader.Style?.BlockContent;
+                if (blockRecord == null)
+                {
+                    GeometryWriter.AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
+                        "MULTILEADER block content definition was unavailable.");
+                }
+                else
+                {
+                    var blockNormal = IsNonZeroVector(data.BlockContentNormal) ? data.BlockContentNormal : XYZ.AxisZ;
+                    var worldLocation = !data.BlockContentLocation.Equals(XYZ.Zero) || data.ContentBasePoint.Equals(XYZ.Zero)
+                        ? data.BlockContentLocation
+                        : data.ContentBasePoint;
+                    var hasDataScale = IsNonZeroVector(data.BlockContentScale);
+                    var rawScale = hasDataScale ? data.BlockContentScale : multiLeader.BlockContentScale;
+                    var blockColor = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.BlockContentColor)
+                        ? data.BlockContentColor
+                        : multiLeader.Style?.BlockContentColor ?? multiLeader.BlockContentColor;
+                    if (blockColor.IsByBlock)
+                        blockColor = multiLeader.Color;
+
+                    var blockInsert = new Insert(blockRecord)
+                    {
+                        InsertPoint = DxfGeometryTransform.WorldToOcs(worldLocation, blockNormal),
+                        Normal = blockNormal,
+                        Rotation = Math.Abs(data.BlockContentRotation) > 1e-12
+                            ? data.BlockContentRotation
+                            : multiLeader.BlockContentRotation,
+                        XScale = Math.Abs(rawScale.X) > 1e-12 ? rawScale.X : 1.0,
+                        YScale = Math.Abs(rawScale.Y) > 1e-12 ? rawScale.Y : 1.0,
+                        ZScale = Math.Abs(rawScale.Z) > 1e-12 ? rawScale.Z : 1.0,
+                        Color = blockColor,
+                        Layer = multiLeader.Layer,
+                        Transparency = multiLeader.Transparency,
+                        LineType = multiLeader.LineType,
+                        LineWeight = multiLeader.LineWeight
+                    };
+
+                    if (multiLeader.BlockAttributes.Count > 0)
+                    {
+                        var transform = blockInsert.GetTransform();
+                        foreach (var blockAttribute in multiLeader.BlockAttributes)
+                        {
+                            var def = blockAttribute.AttributeDefinition;
+                            if (def == null)
+                                continue;
+
+                            var attr = new AttributeEntity
+                            {
+                                Tag = def.Tag,
+                                Value = blockAttribute.Text ?? def.Value,
+                                InsertPoint = def.InsertPoint,
+                                AlignmentPoint = def.AlignmentPoint,
+                                Height = def.Height,
+                                WidthFactor = def.WidthFactor,
+                                ObliqueAngle = def.ObliqueAngle,
+                                Rotation = def.Rotation,
+                                HorizontalAlignment = def.HorizontalAlignment,
+                                VerticalAlignment = def.VerticalAlignment,
+                                Mirror = def.Mirror,
+                                Normal = def.Normal,
+                                Style = def.Style,
+                                Color = def.Color,
+                                Layer = def.Layer,
+                                LineType = def.LineType,
+                                LineWeight = def.LineWeight,
+                                Transparency = def.Transparency,
+                                Flags = def.Flags
+                            };
+                            attr.ApplyTransform(transform);
+                            blockInsert.Attributes.Add(attr);
+                        }
+                    }
+
+                    loaded |= DXFLoader.ConvertNestedEntity(scene, blockInsert, multiLeader, context);
+                }
             }
 
             return loaded;

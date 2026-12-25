@@ -173,6 +173,9 @@ namespace CadViewer3D.Load
         internal static bool IsByBlockLineType(ACadSharp.Tables.LineType? lineType) =>
             lineType?.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase) == true;
 
+        internal static bool IsByLayerLineType(ACadSharp.Tables.LineType? lineType) =>
+            lineType == null || lineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase);
+
         internal static double EffectiveLineTypeScale(Scene.Scene scene, Entity entity) =>
             EffectiveLineTypeScale(scene, entity.LineTypeScale);
 
