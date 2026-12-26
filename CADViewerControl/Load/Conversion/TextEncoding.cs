@@ -321,7 +321,15 @@ namespace CadViewer3D.Load
                                         out var charCode) &&
                                     charCode is >= 1 and <= 0xFFFF)
                                 {
-                                    AppendPrintable((char)charCode);
+                                    if (charCode is >= 127 and <= 159)
+                                    {
+                                        SyncSpanState();
+                                        builder.Append((char)charCode);
+                                    }
+                                    else
+                                    {
+                                        AppendPrintable((char)charCode);
+                                    }
                                     index = digitStart + digitCount - 1;
                                     continue;
                                 }

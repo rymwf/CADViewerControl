@@ -69,7 +69,8 @@ namespace CadViewer3D.Load
             var uvTriangles = BuildRasterImageTriangles(image, width, height, unitSquare, clipContour);
 
             var loaded = false;
-            if (uvTriangles.Count >= 3)
+            var showImage = image.Flags.HasFlag(ImageDisplayFlags.ShowImage);
+            if (showImage && uvTriangles.Count >= 3)
             {
                 var textureIndex = -1;
                 if (texture != null)
@@ -89,8 +90,12 @@ namespace CadViewer3D.Load
                 mesh.RenderState.TextureIndex = textureIndex;
                 mesh.RenderState.Role = GeometryRenderRole.RasterImage;
                 mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
+                var uVec = DxfCoordinateMap.MapVector(image.UVector);
+                var vVec = DxfCoordinateMap.MapVector(image.VVector);
+                var planeNormal = Vec3.Cross(uVec, vVec);
+                planeNormal = planeNormal.LengthSquared > 1e-12f ? planeNormal.Normalized() : Vec3.UnitZ;
                 foreach (var (position, uv) in uvTriangles)
-                    scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));
+                    scene.Vertices.Add(new ViewerVertex(position, planeNormal, uv));
                 mesh.vertexCount = (uint)uvTriangles.Count;
                 if (textureIndex < 0)
                     GeometryWriter.AddIssue(context, image, image, DxfLoadIssueKind.StyleDegraded, "Image placement was rendered as a footprint because its raster resource could not be loaded.");
@@ -355,7 +360,15 @@ namespace CadViewer3D.Load
             {
                 var pageNumber = ParsePdfPageNumber(underlay.Definition?.Page);
                 var pageIndex = pageNumber - 1;
-                var pdfBytes = File.ReadAllBytes(resourcePath);
+                const long maxPdfBytes = 64L * 1024 * 1024;
+                if (!context.PdfFileBytesCache.TryGetValue(resourcePath, out var pdfBytes))
+                {
+                    var fileLength = new FileInfo(resourcePath).Length;
+                    if (fileLength > maxPdfBytes)
+                        throw new InvalidDataException($"PDF file size {fileLength} bytes exceeds the {maxPdfBytes}-byte limit.");
+                    pdfBytes = File.ReadAllBytes(resourcePath);
+                    context.PdfFileBytesCache[resourcePath] = pdfBytes;
+                }
                 var pageSize = Conversion.GetPageSize(pdfBytes, Index.FromStart(pageIndex));
                 if (pageSize.Width <= 0 || pageSize.Height <= 0)
                     throw new InvalidDataException($"PDF page {pageNumber} has an invalid page size.");
@@ -367,10 +380,18 @@ namespace CadViewer3D.Load
                 var loaded = uvTriangles.Count >= 3;
                 if (loaded)
                 {
+                    var underlayNormal = DxfCoordinateMap.MapVector(underlay.Normal);
+                    underlayNormal = underlayNormal.LengthSquared > 1e-12f ? underlayNormal.Normalized() : Vec3.UnitZ;
+                    var flipWinding = underlay.XScale * underlay.YScale < 0;
+                    if (flipWinding)
+                    {
+                        for (var i = 0; i + 2 < uvTriangles.Count; i += 3)
+                            (uvTriangles[i + 1], uvTriangles[i + 2]) = (uvTriangles[i + 2], uvTriangles[i + 1]);
+                    }
                     // Placeholder and frame are created before the page so the opaque page
                     // content covers them in 2D Wireframe while the frame stays visible when
                     // the content is hidden by other visual styles.
-                    AddPdfUnderlayPlaceholder(scene, layer, underlay, uvTriangles);
+                    AddPdfUnderlayPlaceholder(scene, layer, underlay, uvTriangles, underlayNormal);
                     AddPdfUnderlayFrame(scene, layer, underlay, pageWidth, pageHeight, clipContour);
                     var textureIndex = scene.ImageTextures.Count;
                     scene.ImageTextures.Add(texture);
@@ -384,7 +405,7 @@ namespace CadViewer3D.Load
                     mesh.RenderState.Role = GeometryRenderRole.PdfUnderlay;
                     mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
                     foreach (var (position, uv) in uvTriangles)
-                        scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ, uv));
+                        scene.Vertices.Add(new ViewerVertex(position, underlayNormal, uv));
                     mesh.vertexCount = (uint)uvTriangles.Count;
                 }
 
@@ -550,7 +571,8 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             PdfUnderlay underlay,
-            IReadOnlyList<(Vec3 Position, Vec2 Uv)> uvTriangles)
+            IReadOnlyList<(Vec3 Position, Vec2 Uv)> uvTriangles,
+            Vec3 normal)
         {
             if (uvTriangles.Count < 3)
                 return;
@@ -559,7 +581,7 @@ namespace CadViewer3D.Load
             mesh.RenderState.Role = GeometryRenderRole.PdfUnderlayPlaceholder;
             mesh.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
             foreach (var (position, _) in uvTriangles)
-                scene.Vertices.Add(new ViewerVertex(position, Vec3.UnitZ));
+                scene.Vertices.Add(new ViewerVertex(position, normal));
             mesh.vertexCount = (uint)uvTriangles.Count;
         }
 

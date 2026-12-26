@@ -9,12 +9,24 @@ namespace CadViewer3D.Load;
 
 internal static class EmbeddedShxFont
 {
-    internal static bool TryLoadFromFile(string path, out Unifont? font, out string? error)
+    private enum SubshapeCodeMode
+    {
+        OneByte,
+        TwoByte,
+        BigFont
+    }
+
+    private readonly record struct EscapeRange(byte Start, byte End)
+    {
+        internal bool Contains(byte value) => value >= Start && value <= End;
+    }
+
+    internal static bool TryLoadFromFile(string path, out Unifont? font, out string? error, int preferredCodePage = 0)
     {
         try
         {
             var data = File.ReadAllBytes(path);
-            font = ParseUnifont(data, Path.GetFileName(path));
+            font = ParseFont(data, Path.GetFileName(path), preferredCodePage);
             error = null;
             return true;
         }
@@ -26,24 +38,59 @@ internal static class EmbeddedShxFont
         }
     }
 
-    private static Unifont ParseUnifont(byte[] data, string key)
+    private static Unifont ParseFont(byte[] data, string key, int preferredCodePage)
     {
-        var signature = Encoding.ASCII.GetBytes("AutoCAD-86 unifont 1.0");
-        if (data.Length < 0x18 || !data.AsSpan(0, signature.Length).SequenceEqual(signature))
-            throw new InvalidDataException($"'{key}' is not a supported AutoCAD-86 unifont file.");
+        var eofIndex = Array.IndexOf(data, (byte)0x1A, 0, Math.Min(data.Length, 40));
+        if (eofIndex < 0)
+            throw new InvalidDataException($"'{key}' is not a supported AutoCAD-86 SHX font file.");
 
-        var reader = new ByteReader(data, 0x18);
-        if (reader.ReadByte() != 0x1A)
-            throw new InvalidDataException($"'{key}' has an invalid unifont signature byte.");
+        var signature = Encoding.ASCII.GetString(data, 0, eofIndex);
+        if (signature.StartsWith("AutoCAD-86 unifont 1.0", StringComparison.Ordinal))
+            return ParseUnifont(data, key, eofIndex + 1);
 
-        reader.Skip(6);
-        _ = reader.ReadNullTerminatedBytes();
-        var above = reader.ReadByte();
-        var below = reader.ReadByte();
-        _ = reader.ReadByte(); // Font mode.
-        _ = reader.ReadByte(); // Character encoding.
-        _ = reader.ReadByte(); // Embedding flag.
-        reader.Skip(1);
+        if (signature.StartsWith("AutoCAD-86 shapes 1.0", StringComparison.Ordinal) ||
+            signature.StartsWith("AutoCAD-86 shapes 1.1", StringComparison.Ordinal))
+            return ParseShapesFont(data, key, eofIndex + 1);
+
+        if (signature.StartsWith("AutoCAD-86 bigfont 1.0", StringComparison.Ordinal))
+            return ParseBigFont(data, key, eofIndex + 1, preferredCodePage);
+
+        throw new InvalidDataException($"'{key}' is not a supported AutoCAD-86 SHX font file.");
+    }
+
+    private static Unifont ParseUnifont(byte[] data, string key, int bodyOffset)
+    {
+        var reader = new ByteReader(data, bodyOffset);
+        _ = reader.ReadUInt32(); // Symbol count.
+        var headerLength = reader.ReadUInt16();
+
+        var headerStart = reader.Position;
+        int above;
+        int below;
+        int mode;
+        if (headerLength > 0)
+        {
+            if (headerStart > data.Length - headerLength)
+                throw new InvalidDataException($"'{key}' has a truncated unifont header.");
+
+            var headerEnd = headerStart + headerLength;
+            _ = reader.ReadNullTerminatedBytes(headerEnd);
+            above = reader.Position < headerEnd ? reader.ReadByte() : 0;
+            below = reader.Position < headerEnd ? reader.ReadByte() : 0;
+            mode = reader.Position < headerEnd ? reader.ReadByte() : 0;
+            reader.Position = headerEnd;
+        }
+        else
+        {
+            _ = reader.ReadNullTerminatedBytes();
+            above = reader.ReadByte();
+            below = reader.ReadByte();
+            mode = reader.ReadByte();
+            _ = reader.ReadByte(); // Character encoding.
+            _ = reader.ReadByte(); // Embedding flag.
+            reader.Skip(1);
+        }
+
         if (above == 0)
             throw new InvalidDataException($"'{key}' has an invalid cap height.");
 
@@ -52,23 +99,242 @@ internal static class EmbeddedShxFont
         {
             var codePoint = reader.ReadUInt16();
             var byteCount = reader.ReadUInt16();
+            var recordStart = reader.Position;
             var name = reader.ReadNullTerminatedBytes();
             var dataLength = byteCount - name.Length - 1;
-            if (dataLength < 0)
+            if (dataLength < 0 || reader.Position > data.Length - dataLength)
                 throw new InvalidDataException($"SHX glyph {codePoint} in '{key}' has an invalid record length.");
-            shapes[codePoint] = ReadShapeCodes(reader.ReadBytes(dataLength));
+            var payload = reader.ReadBytes(dataLength);
+            reader.Position = Math.Min(data.Length, recordStart + byteCount);
+            shapes[codePoint] = ReadShapeCodes(payload, SubshapeCodeMode.TwoByte, []);
         }
 
         if (shapes.Count == 0)
             throw new InvalidDataException($"'{key}' contains no glyphs.");
-        return new Unifont(key, new FontData(above, below, shapes));
+        return new Unifont(key, new FontData(above, below, mode, shapes, BuildIdentityLookup(shapes.Keys, addShapeSpecials: false)));
+    }
+
+    private static Unifont ParseShapesFont(byte[] data, string key, int bodyOffset)
+    {
+        var reader = new ByteReader(data, bodyOffset);
+        _ = reader.ReadUInt16(); // First shape number.
+        _ = reader.ReadUInt16(); // Last shape number.
+        var shapeCount = reader.ReadUInt16();
+        if (shapeCount == 0)
+            throw new InvalidDataException($"'{key}' contains no shapes.");
+
+        var index = new (ushort ShapeNumber, ushort ByteCount)[shapeCount];
+        for (var i = 0; i < shapeCount; i++)
+            index[i] = (reader.ReadUInt16(), reader.ReadUInt16());
+
+        var hasHeader = false;
+        var above = 0;
+        var below = 0;
+        var mode = 0;
+        var shapes = new Dictionary<int, int[]>();
+
+        foreach (var (shapeNumber, byteCount) in index)
+        {
+            var recordBytes = reader.ReadBytes(byteCount);
+            var nameEnd = Array.IndexOf(recordBytes, (byte)0);
+            if (nameEnd < 0 || nameEnd + 1 > recordBytes.Length)
+                throw new InvalidDataException($"SHX shape {shapeNumber} in '{key}' has a malformed name.");
+
+            var payload = recordBytes[(nameEnd + 1)..];
+            if (shapeNumber == 0)
+            {
+                if (payload.Length < 2)
+                    throw new InvalidDataException($"SHX font header in '{key}' is truncated.");
+                above = payload[0];
+                below = payload[1];
+                mode = payload.Length > 2 ? payload[2] : 0;
+                hasHeader = true;
+                continue;
+            }
+
+            shapes[shapeNumber] = ReadShapeCodes(payload, SubshapeCodeMode.OneByte, []);
+        }
+
+        if (!hasHeader || above == 0)
+            throw new InvalidDataException($"'{key}' is a shape library without a text font header.");
+
+        if (shapes.Count == 0)
+            throw new InvalidDataException($"'{key}' contains no glyphs.");
+
+        return new Unifont(key, new FontData(above, below, mode, shapes, BuildIdentityLookup(shapes.Keys, addShapeSpecials: true)));
+    }
+
+    private static Unifont ParseBigFont(byte[] data, string key, int bodyOffset, int preferredCodePage)
+    {
+        var reader = new ByteReader(data, bodyOffset);
+        var itemCount = reader.ReadUInt16();
+        var rangeCount = reader.ReadUInt16();
+        if (itemCount == 0)
+            throw new InvalidDataException($"'{key}' contains no bigfont items.");
+
+        var ranges = new EscapeRange[rangeCount];
+        for (var i = 0; i < rangeCount; i++)
+            ranges[i] = new EscapeRange(reader.ReadByte(), reader.ReadByte());
+
+        var entries = new (ushort Code, ushort ByteCount, uint Offset)[itemCount];
+        for (var i = 0; i < itemCount; i++)
+            entries[i] = (reader.ReadUInt16(), reader.ReadUInt16(), reader.ReadUInt32());
+
+        var hasHeader = false;
+        var above = 0;
+        var below = 0;
+        var mode = 0;
+        var shapes = new Dictionary<int, int[]>();
+
+        foreach (var (code, byteCount, offset) in entries)
+        {
+            if (byteCount == 0 || (code == 0 && offset == 0))
+                continue;
+            if (offset > int.MaxValue || (int)offset > data.Length - byteCount)
+                throw new InvalidDataException($"SHX bigfont item {code} in '{key}' exceeds file bounds.");
+
+            var record = data.AsSpan((int)offset, byteCount).ToArray();
+            if (code == 0)
+            {
+                var nameEnd = Array.IndexOf(record, (byte)0);
+                var payload = nameEnd >= 0 && nameEnd + 1 <= record.Length
+                    ? record[(nameEnd + 1)..]
+                    : record;
+                if (payload.Length >= 4 && payload[0] == 0)
+                {
+                    above = payload[1];
+                    below = payload[2];
+                    mode = payload[3];
+                }
+                else if (payload.Length >= 1)
+                {
+                    above = payload[0];
+                    below = payload.Length > 1 && payload[1] < payload[0] ? payload[1] : 0;
+                    mode = payload.Length > 2 ? payload[2] : 0;
+                }
+                hasHeader = true;
+                continue;
+            }
+
+            shapes[code] = ReadShapeCodes(record, SubshapeCodeMode.BigFont, ranges);
+        }
+
+        if (!hasHeader || above == 0)
+            throw new InvalidDataException($"'{key}' has an invalid bigfont header.");
+
+        if (shapes.Count == 0)
+            throw new InvalidDataException($"'{key}' contains no bigfont glyphs.");
+
+        var unicodeLookup = BuildBigFontUnicodeLookup(shapes.Keys, preferredCodePage);
+        return new Unifont(key, new FontData(above, below, mode, shapes, unicodeLookup));
+    }
+
+    private static Dictionary<int, int> BuildIdentityLookup(IEnumerable<int> rawCodes, bool addShapeSpecials)
+    {
+        var lookup = new Dictionary<int, int>();
+        foreach (var code in rawCodes)
+            lookup[code] = code;
+
+        if (addShapeSpecials)
+        {
+            if (!lookup.ContainsKey(0x00B0) && lookup.ContainsKey(127))
+                lookup[0x00B0] = 127;
+            if (!lookup.ContainsKey(0x00B1) && lookup.ContainsKey(128))
+                lookup[0x00B1] = 128;
+            if (!lookup.ContainsKey(0x2205) && lookup.ContainsKey(129))
+                lookup[0x2205] = 129;
+        }
+
+        return lookup;
+    }
+
+    private static Dictionary<int, int> BuildBigFontUnicodeLookup(IEnumerable<int> rawCodes, int preferredCodePage)
+    {
+        var lookup = new Dictionary<int, int>();
+        var twoByteCodes = new List<int>();
+        foreach (var rawCode in rawCodes)
+        {
+            if (rawCode <= 0xFF)
+                lookup[rawCode] = rawCode;
+            else
+                twoByteCodes.Add(rawCode);
+        }
+
+        if (twoByteCodes.Count == 0)
+            return lookup;
+
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var candidateCodePages = new List<int>(5);
+        if (preferredCodePage > 0)
+            candidateCodePages.Add(preferredCodePage);
+        foreach (var cp in (int[])[936, 950, 932, 949])
+        {
+            if (!candidateCodePages.Contains(cp))
+                candidateCodePages.Add(cp);
+        }
+
+        Encoding? bestEncoding = null;
+        var bestScore = -1;
+        var sampleCount = Math.Min(twoByteCodes.Count, 256);
+        var buffer = new byte[2];
+        foreach (var codePage in candidateCodePages)
+        {
+            Encoding? encoding;
+            try
+            {
+                encoding = CodePagesEncodingProvider.Instance.GetEncoding(codePage);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
+            {
+                continue;
+            }
+            if (encoding == null)
+                continue;
+
+            var score = 0;
+            for (var i = 0; i < sampleCount; i++)
+            {
+                var rawCode = twoByteCodes[i];
+                buffer[0] = (byte)(rawCode >> 8);
+                buffer[1] = (byte)(rawCode & 0xFF);
+                var decoded = encoding.GetString(buffer);
+                if (decoded.Length == 1 && decoded[0] != '\uFFFD')
+                    score++;
+                else if (Rune.DecodeFromUtf16(decoded, out var rune, out var consumed) == System.Buffers.OperationStatus.Done &&
+                         consumed == decoded.Length && rune.Value != 0xFFFD)
+                    score++;
+            }
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestEncoding = encoding;
+            }
+        }
+
+        if (bestEncoding != null)
+        {
+            foreach (var rawCode in twoByteCodes)
+            {
+                buffer[0] = (byte)(rawCode >> 8);
+                buffer[1] = (byte)(rawCode & 0xFF);
+                var decoded = bestEncoding.GetString(buffer);
+                if (Rune.DecodeFromUtf16(decoded, out var rune, out var consumed) == System.Buffers.OperationStatus.Done &&
+                    consumed == decoded.Length && rune.Value != 0xFFFD)
+                {
+                    lookup.TryAdd(rune.Value, rawCode);
+                }
+            }
+        }
+
+        return lookup;
     }
 
     internal sealed class Unifont(string key, FontData data) : StrokeFont
     {
         internal string Key { get; } = key;
 
-        internal override bool HasGlyph(int codePoint) => data.Shapes.ContainsKey(codePoint);
+        internal override bool HasGlyph(int codePoint) => data.TryResolveRawCode(codePoint, out _);
 
         internal override float GetBaselineAscent(float height) => height <= 0 ? 0 : height;
 
@@ -114,14 +380,51 @@ internal static class EmbeddedShxFont
         if (string.IsNullOrEmpty(text) || height <= 0)
             return path;
 
+        var scale = height / font.Above;
+        if (vertical && font.Mode == 0)
+        {
+            var penY = -(float)font.Above;
+            var step = -(float)(font.Above + font.Below);
+            var totalAdvanceY = 0f;
+            foreach (var rune in text.EnumerateRunes())
+            {
+                if (!font.TryResolveRawCode(rune.Value, out var rawCode))
+                    continue;
+
+                using var glyphPath = new GraphicsPath(FillMode.Winding);
+                var glyphRenderer = new ShapeRenderer(glyphPath, font.Shapes, vertical: false);
+                glyphRenderer.Render(rawCode);
+                if (glyphPath.PointCount > 0)
+                {
+                    var xShift = glyphRenderer.CursorX > 1e-4f
+                        ? -glyphRenderer.CursorX * 0.5f
+                        : -(glyphPath.GetBounds().Left + glyphPath.GetBounds().Right) * 0.5f;
+                    using var shift = new Matrix(1, 0, 0, 1, xShift, penY);
+                    glyphPath.Transform(shift);
+                    path.AddPath(glyphPath, false);
+                }
+
+                penY += step;
+                totalAdvanceY += step;
+            }
+
+            if (path.PointCount > 0)
+            {
+                using var transform = new Matrix(scale, 0, 0, scale, 0, 0);
+                path.Transform(transform);
+            }
+
+            advanceY = totalAdvanceY * scale;
+            return path;
+        }
+
         var renderer = new ShapeRenderer(path, font.Shapes, vertical);
         foreach (var rune in text.EnumerateRunes())
         {
-            if (font.Shapes.ContainsKey(rune.Value))
-                renderer.Render(rune.Value);
+            if (font.TryResolveRawCode(rune.Value, out var rawCode))
+                renderer.Render(rawCode);
         }
 
-        var scale = height / font.Above;
         if (path.PointCount > 0)
         {
             using var transform = new Matrix(scale, 0, 0, scale, 0, 0);
@@ -133,17 +436,61 @@ internal static class EmbeddedShxFont
         return path;
     }
 
-    private static int[] ReadShapeCodes(byte[] data)
+    private static bool IsInEscapeRanges(byte value, EscapeRange[] ranges)
+    {
+        for (var i = 0; i < ranges.Length; i++)
+        {
+            if (ranges[i].Contains(value))
+                return true;
+        }
+        return false;
+    }
+
+    private static int[] ReadShapeCodes(byte[] data, SubshapeCodeMode subshapeMode, EscapeRange[] escapeRanges)
     {
         var reader = new ByteReader(data);
         var codes = new List<int>();
         while (reader.HasData)
         {
             var code = reader.ReadByte();
-            codes.Add(code);
             if (code == 0)
+            {
+                codes.Add(0);
                 return codes.ToArray();
+            }
 
+            if (code == 7 && subshapeMode == SubshapeCodeMode.BigFont)
+            {
+                var first = reader.ReadByte();
+                if (first == 0)
+                {
+                    var subCode = reader.ReadUInt16();
+                    var offsetX = reader.ReadSByte();
+                    var offsetY = reader.ReadSByte();
+                    var width = reader.ReadByte();
+                    var height = reader.ReadByte();
+                    codes.Add(-7);
+                    codes.Add(subCode);
+                    codes.Add(offsetX);
+                    codes.Add(offsetY);
+                    codes.Add(width);
+                    codes.Add(height);
+                }
+                else if (IsInEscapeRanges(first, escapeRanges))
+                {
+                    var second = reader.ReadByte();
+                    codes.Add(7);
+                    codes.Add((first << 8) | second);
+                }
+                else
+                {
+                    codes.Add(7);
+                    codes.Add(first);
+                }
+                continue;
+            }
+
+            codes.Add(code);
             switch (code)
             {
                 case 3:
@@ -151,7 +498,7 @@ internal static class EmbeddedShxFont
                     codes.Add(reader.ReadByte());
                     break;
                 case 7:
-                    codes.Add(reader.ReadUInt16());
+                    codes.Add(subshapeMode == SubshapeCodeMode.TwoByte ? reader.ReadUInt16() : reader.ReadByte());
                     break;
                 case 8:
                     codes.Add(reader.ReadSByte());
@@ -213,11 +560,35 @@ internal static class EmbeddedShxFont
         }
     }
 
-    internal sealed record FontData(int Above, int Below, Dictionary<int, int[]> Shapes);
+    internal sealed record FontData(
+        int Above,
+        int Below,
+        int Mode,
+        Dictionary<int, int[]> Shapes,
+        Dictionary<int, int> UnicodeToRawCode)
+    {
+        internal bool TryResolveRawCode(int codePoint, out int rawCode)
+        {
+            if (UnicodeToRawCode.TryGetValue(codePoint, out rawCode) && Shapes.ContainsKey(rawCode))
+                return true;
+            if (Shapes.ContainsKey(codePoint))
+            {
+                rawCode = codePoint;
+                return true;
+            }
+            rawCode = 0;
+            return false;
+        }
+    }
 
     private sealed class ByteReader(byte[] data, int offset = 0)
     {
         private int position = offset;
+        internal int Position
+        {
+            get => position;
+            set => position = Math.Clamp(value, 0, data.Length);
+        }
         internal bool HasData => position < data.Length;
 
         internal byte ReadByte()
@@ -236,11 +607,29 @@ internal static class EmbeddedShxFont
             return value;
         }
 
-        internal byte[] ReadNullTerminatedBytes()
+        internal uint ReadUInt32()
         {
+            EnsureAvailable(4);
+            var value = (uint)(data[position] |
+                              (data[position + 1] << 8) |
+                              (data[position + 2] << 16) |
+                              (data[position + 3] << 24));
+            position += 4;
+            return value;
+        }
+
+        internal byte[] ReadNullTerminatedBytes(int maxEnd = -1)
+        {
+            var limit = maxEnd >= 0 ? Math.Min(maxEnd, data.Length) : data.Length;
             var start = position;
-            while (ReadByte() != 0) { }
-            return data.AsSpan(start, position - start - 1).ToArray();
+            while (position < limit)
+            {
+                if (data[position++] == 0)
+                    return data.AsSpan(start, position - start - 1).ToArray();
+            }
+            if (maxEnd >= 0)
+                return data.AsSpan(start, limit - start).ToArray();
+            throw new InvalidDataException("The embedded SHX file is truncated.");
         }
 
         internal byte[] ReadBytes(int count)
@@ -279,11 +668,11 @@ internal static class EmbeddedShxFont
 
         internal float CursorY => cursor.Y;
 
-        internal void Render(int codePoint) => Render(codePoint, 0);
+        internal void Render(int rawCode) => Render(rawCode, 0);
 
-        private void Render(int codePoint, int depth)
+        private void Render(int rawCode, int depth)
         {
-            if (depth > 32 || !shapes.TryGetValue(codePoint, out var codes) || !activeShapes.Add(codePoint))
+            if (depth > 32 || !shapes.TryGetValue(rawCode, out var codes) || !activeShapes.Add(rawCode))
                 return;
 
             if (depth == 0)
@@ -308,6 +697,28 @@ internal static class EmbeddedShxFont
                     {
                         break;
                     }
+                    else if (code == -7)
+                    {
+                        if (index + 5 > codes.Length)
+                            break;
+                        var subCode = codes[index++];
+                        var ox = codes[index++];
+                        var oy = codes[index++];
+                        _ = codes[index++]; // Target width.
+                        _ = codes[index++]; // Target height.
+                        if (!skipNext)
+                        {
+                            var savedCursor = cursor;
+                            var savedVectorLength = vectorLength;
+                            var savedPenDown = penDown;
+                            MoveTo(new PointF(savedCursor.X + ox * savedVectorLength, savedCursor.Y + oy * savedVectorLength));
+                            penDown = true;
+                            Render(subCode, depth + 1);
+                            vectorLength = savedVectorLength;
+                            penDown = savedPenDown;
+                            MoveTo(savedCursor);
+                        }
+                    }
                     else if (code == 1 && !skipNext)
                     {
                         penDown = true;
@@ -319,11 +730,11 @@ internal static class EmbeddedShxFont
                     }
                     else if (code is 3 or 4)
                     {
+                        if (index >= codes.Length)
+                            break;
                         var factor = codes[index++];
-                        if (!skipNext)
+                        if (!skipNext && factor != 0)
                         {
-                            if (factor == 0)
-                                throw new InvalidDataException("An SHX glyph contains a zero scale factor.");
                             vectorLength = code == 3 ? vectorLength / factor : vectorLength * factor;
                         }
                     }
@@ -333,18 +744,21 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 6 && !skipNext)
                     {
-                        if (positions.Count == 0)
-                            throw new InvalidDataException("An SHX glyph has an unbalanced position stack.");
-                        MoveTo(positions.Pop());
+                        if (positions.Count > 0)
+                            MoveTo(positions.Pop());
                     }
                     else if (code == 7)
                     {
+                        if (index >= codes.Length)
+                            break;
                         var subShape = codes[index++];
                         if (!skipNext)
                             Render(subShape, depth + 1);
                     }
                     else if (code == 8)
                     {
+                        if (index + 2 > codes.Length)
+                            break;
                         var x = codes[index++];
                         var y = codes[index++];
                         if (!skipNext)
@@ -352,7 +766,7 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 9)
                     {
-                        while (true)
+                        while (index + 1 < codes.Length)
                         {
                             var x = codes[index++];
                             var y = codes[index++];
@@ -364,6 +778,8 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 10)
                     {
+                        if (index + 2 > codes.Length)
+                            break;
                         var radius = codes[index++];
                         DecodeOctants(codes[index++], out var startOctant, out var span, out var counterClockwise);
                         if (span == 0)
@@ -376,6 +792,8 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 11)
                     {
+                        if (index + 5 > codes.Length)
+                            break;
                         var startOffset = codes[index++];
                         var endOffset = codes[index++];
                         var radius = (codes[index++] << 8) + codes[index++];
@@ -406,6 +824,8 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 12)
                     {
+                        if (index + 3 > codes.Length)
+                            break;
                         var x = codes[index++];
                         var y = codes[index++];
                         var bulge = codes[index++];
@@ -414,7 +834,7 @@ internal static class EmbeddedShxFont
                     }
                     else if (code == 13)
                     {
-                        while (true)
+                        while (index + 2 < codes.Length)
                         {
                             var x = codes[index++];
                             var y = codes[index++];
@@ -444,7 +864,7 @@ internal static class EmbeddedShxFont
             }
             finally
             {
-                activeShapes.Remove(codePoint);
+                activeShapes.Remove(rawCode);
             }
         }
 

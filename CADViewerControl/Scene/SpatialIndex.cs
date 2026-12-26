@@ -171,6 +171,7 @@ namespace CadViewer3D.Scene
     {
         internal required Layer Layer { get; init; }
         internal required DrawBatchKey Key { get; init; }
+        internal float PlaneZ { get; init; }
         internal int CommandOffsetBytes { get; set; }
         internal int CommandCount { get; set; }
         internal int FirstCommand { get; set; }
@@ -193,6 +194,7 @@ namespace CadViewer3D.Scene
         internal required bool UsesIndices { get; init; }
         internal required AABB Bounds { get; init; }
         internal required bool BoundsFinite { get; init; }
+        internal float PlaneZ { get; init; }
         internal ChunkDrawArraysCommand ArrayCommand { get; init; }
         internal ChunkDrawElementsCommand ElementCommand { get; init; }
         internal OrderedEdgeCommand[]? EdgeCommands { get; init; }
@@ -353,9 +355,12 @@ namespace CadViewer3D.Scene
         private readonly List<SpatialChunk> visibleChunks = [];
         private readonly HashSet<Layer> activeLayers = new(ReferenceEqualityComparer.Instance);
         private readonly List<OrderedPlanarEntry> orderedPlanarEntries = [];
+        private int[][] orderedEntryIndicesByChunk = [];
+        private readonly List<int> visibleOrderedIndicesScratch = [];
         private readonly List<OrderedDrawBatch> fullOrderedBatches = [];
         private readonly List<ChunkDrawArraysCommand> fullOrderedArrayCommands = [];
         private readonly List<ChunkDrawElementsCommand> fullOrderedElementCommands = [];
+        private bool hasMultiplePlanarZPlanes;
         private Dictionary<int, SceneGeometry> geometryById = [];
         private Dictionary<int, Layer> layerByGeometryId = [];
         private int[] visibleChunkGeneration = [];
@@ -371,6 +376,7 @@ namespace CadViewer3D.Scene
 
         internal IReadOnlyList<SpatialChunk> Chunks => chunks;
         internal bool HasOrderedPlanarEntities => orderedPlanarEntries.Count > 0;
+        internal bool HasMultiplePlanarZPlanes => hasMultiplePlanarZPlanes;
         internal int OrderedPlanarEntryCount => orderedPlanarEntries.Count;
         internal int OrderedCommandRebuildCount { get; private set; }
 
@@ -575,44 +581,94 @@ namespace CadViewer3D.Scene
             List<ChunkDrawElementsCommand> elementCommands)
         {
             OrderedDrawBatch? currentBatch = null;
+            var splitByPlaneZ = hasMultiplePlanarZPlanes;
+
+            if (requireChunkFlag && orderedEntryIndicesByChunk.Length == chunks.Count)
+            {
+                if (visibleChunks.Count == 1)
+                {
+                    var chunkIndices = orderedEntryIndicesByChunk[visibleChunks[0].Id];
+                    for (var i = 0; i < chunkIndices.Length; i++)
+                        EmitOrderedEntryIfVisible(orderedPlanarEntries[chunkIndices[i]], frustum, splitByPlaneZ, ref currentBatch, output, arrayCommands, elementCommands);
+                    FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
+                    return;
+                }
+
+                var visibleEntryCount = 0;
+                for (var i = 0; i < visibleChunks.Count; i++)
+                    visibleEntryCount += orderedEntryIndicesByChunk[visibleChunks[i].Id].Length;
+                if (visibleEntryCount * 4 < orderedPlanarEntries.Count)
+                {
+                    visibleOrderedIndicesScratch.Clear();
+                    if (visibleOrderedIndicesScratch.Capacity < visibleEntryCount)
+                        visibleOrderedIndicesScratch.Capacity = visibleEntryCount;
+                    for (var i = 0; i < visibleChunks.Count; i++)
+                        visibleOrderedIndicesScratch.AddRange(orderedEntryIndicesByChunk[visibleChunks[i].Id]);
+                    visibleOrderedIndicesScratch.Sort();
+                    for (var i = 0; i < visibleOrderedIndicesScratch.Count; i++)
+                        EmitOrderedEntryIfVisible(orderedPlanarEntries[visibleOrderedIndicesScratch[i]], frustum, splitByPlaneZ, ref currentBatch, output, arrayCommands, elementCommands);
+                    FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
+                    return;
+                }
+            }
+
             foreach (var entry in orderedPlanarEntries)
             {
-                if (!entry.Entity.Visible || !activeLayers.Contains(entry.Layer))
-                    continue;
                 if (requireChunkFlag && !visibleChunkFlags[entry.ChunkId])
                     continue;
-                if (frustum.IsValid && entry.BoundsFinite && !frustum.Intersects(entry.Bounds))
-                    continue;
-
-                if (entry.UsesIndices)
-                    AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, elementCommands, entry.ElementCommand);
-                else
-                    AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, output, arrayCommands, entry.ArrayCommand);
-
-                if (entry.EdgeCommands is not { Length: > 0 } edgeCommands)
-                    continue;
-
-                foreach (var edge in edgeCommands)
-                    AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, output, elementCommands, edge.Command);
+                EmitOrderedEntryIfVisible(entry, frustum, splitByPlaneZ, ref currentBatch, output, arrayCommands, elementCommands);
             }
 
             FinalizeOrderedBatchOffsets(output, arrayCommands.Count);
+        }
+
+        private void EmitOrderedEntryIfVisible(
+            OrderedPlanarEntry entry,
+            ViewFrustum frustum,
+            bool splitByPlaneZ,
+            ref OrderedDrawBatch? currentBatch,
+            List<OrderedDrawBatch> output,
+            List<ChunkDrawArraysCommand> arrayCommands,
+            List<ChunkDrawElementsCommand> elementCommands)
+        {
+            if (!entry.Entity.Visible || !activeLayers.Contains(entry.Layer))
+                return;
+            if (frustum.IsValid && entry.BoundsFinite && !frustum.Intersects(entry.Bounds))
+                return;
+
+            var planeZ = splitByPlaneZ ? entry.PlaneZ : 0f;
+            if (entry.UsesIndices)
+                AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, planeZ, splitByPlaneZ, output, elementCommands, entry.ElementCommand);
+            else
+                AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, planeZ, splitByPlaneZ, output, arrayCommands, entry.ArrayCommand);
+
+            if (entry.EdgeCommands is not { Length: > 0 } edgeCommands)
+                return;
+
+            foreach (var edge in edgeCommands)
+                AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, planeZ, splitByPlaneZ, output, elementCommands, edge.Command);
         }
 
         private static void AppendOrderedArrayCommand(
             ref OrderedDrawBatch? currentBatch,
             DrawBatchKey key,
             Layer layer,
+            float planeZ,
+            bool splitByPlaneZ,
             List<OrderedDrawBatch> output,
             List<ChunkDrawArraysCommand> arrayCommands,
             ChunkDrawArraysCommand command)
         {
-            if (currentBatch == null || currentBatch.Key != key || !ReferenceEquals(currentBatch.Layer, layer))
+            if (currentBatch == null ||
+                currentBatch.Key != key ||
+                !ReferenceEquals(currentBatch.Layer, layer) ||
+                (splitByPlaneZ && currentBatch.PlaneZ != planeZ))
             {
                 currentBatch = new OrderedDrawBatch
                 {
                     Layer = layer,
                     Key = key,
+                    PlaneZ = planeZ,
                     FirstCommand = arrayCommands.Count
                 };
                 output.Add(currentBatch);
@@ -626,16 +682,22 @@ namespace CadViewer3D.Scene
             ref OrderedDrawBatch? currentBatch,
             DrawBatchKey key,
             Layer layer,
+            float planeZ,
+            bool splitByPlaneZ,
             List<OrderedDrawBatch> output,
             List<ChunkDrawElementsCommand> elementCommands,
             ChunkDrawElementsCommand command)
         {
-            if (currentBatch == null || currentBatch.Key != key || !ReferenceEquals(currentBatch.Layer, layer))
+            if (currentBatch == null ||
+                currentBatch.Key != key ||
+                !ReferenceEquals(currentBatch.Layer, layer) ||
+                (splitByPlaneZ && currentBatch.PlaneZ != planeZ))
             {
                 currentBatch = new OrderedDrawBatch
                 {
                     Layer = layer,
                     Key = key,
+                    PlaneZ = planeZ,
                     FirstCommand = elementCommands.Count
                 };
                 output.Add(currentBatch);
@@ -711,9 +773,41 @@ namespace CadViewer3D.Scene
                 }
             }
 
-            pending.Sort(static (left, right) =>
+            var minPlaneZ = float.PositiveInfinity;
+            var maxPlaneZ = float.NegativeInfinity;
+            var finiteCount = 0;
+            for (var i = 0; i < pending.Count; i++)
             {
-                var compare = left.Key.CompareTo(right.Key);
+                var rangeBounds = pending[i].Range.Bounds;
+                if (!HasFiniteBounds(rangeBounds))
+                    continue;
+                var z = (rangeBounds.Min.Z + rangeBounds.Max.Z) * 0.5f;
+                if (z < minPlaneZ) minPlaneZ = z;
+                if (z > maxPlaneZ) maxPlaneZ = z;
+                finiteCount++;
+            }
+            hasMultiplePlanarZPlanes = finiteCount > 1 && maxPlaneZ - minPlaneZ > 1e-4f;
+            var splitByPlaneZ = hasMultiplePlanarZPlanes;
+
+            static float QuantizePlaneZ(AABB bounds)
+            {
+                if (!HasFiniteBounds(bounds))
+                    return 0f;
+                var z = (bounds.Min.Z + bounds.Max.Z) * 0.5f;
+                return MathF.Round(z * 1000f) / 1000f;
+            }
+
+            pending.Sort((left, right) =>
+            {
+                var compare = 0;
+                if (splitByPlaneZ)
+                {
+                    var leftZ = QuantizePlaneZ(left.Range.Bounds);
+                    var rightZ = QuantizePlaneZ(right.Range.Bounds);
+                    compare = leftZ.CompareTo(rightZ);
+                }
+                if (compare == 0)
+                    compare = left.Key.CompareTo(right.Key);
                 if (compare == 0)
                     compare = left.Geometry.Id.CompareTo(right.Geometry.Id);
                 if (compare == 0)
@@ -789,6 +883,7 @@ namespace CadViewer3D.Scene
                     UsesIndices = usesIndices,
                     Bounds = item.Range.Bounds,
                     BoundsFinite = HasFiniteBounds(item.Range.Bounds),
+                    PlaneZ = splitByPlaneZ ? QuantizePlaneZ(item.Range.Bounds) : 0f,
                     ArrayCommand = usesIndices
                         ? default
                         : new ChunkDrawArraysCommand
@@ -835,6 +930,16 @@ namespace CadViewer3D.Scene
                 }
             }
 
+            var chunkIndexLists = new List<int>[chunks.Count];
+            for (var i = 0; i < orderedPlanarEntries.Count; i++)
+            {
+                var chunkId = orderedPlanarEntries[i].ChunkId;
+                (chunkIndexLists[chunkId] ??= []).Add(i);
+            }
+            orderedEntryIndicesByChunk = new int[chunks.Count][];
+            for (var c = 0; c < chunks.Count; c++)
+                orderedEntryIndicesByChunk[c] = chunkIndexLists[c]?.ToArray() ?? [];
+
             BuildFullOrderedCommandBuffers();
         }
 
@@ -844,20 +949,22 @@ namespace CadViewer3D.Scene
             fullOrderedArrayCommands.Clear();
             fullOrderedElementCommands.Clear();
             OrderedDrawBatch? currentBatch = null;
+            var splitByPlaneZ = hasMultiplePlanarZPlanes;
             foreach (var entry in orderedPlanarEntries)
             {
+                var planeZ = splitByPlaneZ ? entry.PlaneZ : 0f;
                 if (entry.UsesIndices)
-                    AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                    AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, planeZ, splitByPlaneZ, fullOrderedBatches,
                         fullOrderedElementCommands, entry.ElementCommand);
                 else
-                    AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, fullOrderedBatches,
+                    AppendOrderedArrayCommand(ref currentBatch, entry.GeometryKey, entry.Layer, planeZ, splitByPlaneZ, fullOrderedBatches,
                         fullOrderedArrayCommands, entry.ArrayCommand);
 
                 if (entry.EdgeCommands is not { Length: > 0 } edgeCommands)
                     continue;
 
                 foreach (var edge in edgeCommands)
-                    AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, fullOrderedBatches,
+                    AppendOrderedElementCommand(ref currentBatch, edge.Key, entry.Layer, planeZ, splitByPlaneZ, fullOrderedBatches,
                         fullOrderedElementCommands, edge.Command);
             }
 
@@ -970,7 +1077,8 @@ namespace CadViewer3D.Scene
                         .ThenBy(group => group.Key.RenderKey.Role)
                         .ThenBy(group => group.Key.RenderKey.PointMarkerStyle)
                         .ThenBy(group => group.Key.RenderKey.HasMaterial)
-                        .ThenBy(group => group.Key.RenderKey.MaterialHasTransparency);
+                        .ThenBy(group => group.Key.RenderKey.MaterialHasTransparency)
+                        .ThenBy(group => group.Key.RenderKey.HasTransparentInstance);
                     foreach (var group in groups)
                         chunk.AddBatch(layer, layerOrder, group.Key, group);
 
@@ -1060,6 +1168,10 @@ namespace CadViewer3D.Scene
                 result = left.Key.RenderKey.PointMarkerStyle.CompareTo(right.Key.RenderKey.PointMarkerStyle);
             if (result == 0)
                 result = left.Key.RenderKey.HasMaterial.CompareTo(right.Key.RenderKey.HasMaterial);
+            if (result == 0)
+                result = left.Key.RenderKey.MaterialHasTransparency.CompareTo(right.Key.RenderKey.MaterialHasTransparency);
+            if (result == 0)
+                result = left.Key.RenderKey.HasTransparentInstance.CompareTo(right.Key.RenderKey.HasTransparentInstance);
             return result != 0 ? result : left.Chunk.Id.CompareTo(right.Chunk.Id);
         }
 

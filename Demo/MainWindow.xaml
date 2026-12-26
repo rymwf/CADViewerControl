@@ -54,7 +54,9 @@
                           VerticalAlignment="Center"
                           ItemsSource="{Binding VisualStyleOptions}"
                           SelectedItem="{Binding SelectedVisualStyleOption, Mode=TwoWay}"
-                          ToolTip="视觉样式：二维线框 / 着色 / 真实"/>
+                          ToolTip="视觉样式：二维线框 / 线框 / 隐藏 / 真实 / 概念 / 着色 / 带边着色 / 灰度 / 勾画 / X 射线"/>
+                <Separator/>
+                <Button Content="退出视口" Click="ExitViewport_Click" Visibility="{Binding ExitViewportButtonVisibility}" ToolTip="退出当前激活的图纸空间视口 (Esc)"/>
                 <Separator/>
                 <Button Content="适应" Click="Fit_Click" ToolTip="适应全部内容"/>
                 <Button Content="复位" Click="Reset_Click" ToolTip="复位视图"/>
@@ -68,7 +70,7 @@
 
         <StatusBar DockPanel.Dock="Bottom">
             <StatusBarItem>
-                <TextBlock Text="{Binding FileNameText}"/>
+                <TextBlock Text="{Binding FileNameText}" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
@@ -87,7 +89,7 @@
             </StatusBarItem>
             <Separator/>
             <StatusBarItem>
-                <TextBlock Text="{Binding LoadStatusText}"
+                <TextBlock Text="{Binding LoadStatusText}" MaxWidth="340" TextTrimming="CharacterEllipsis"
                            Cursor="Hand"
                            ToolTip="点击查看加载详情"
                            MouseLeftButtonUp="LoadDetails_Click"/>

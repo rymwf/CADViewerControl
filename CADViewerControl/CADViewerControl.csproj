@@ -10,6 +10,7 @@
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/rymwf/CADViewerControl</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeBundledACadSharpInPackage</TargetsForTfmSpecificBuildOutput>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,9 +25,16 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\ACadSharp\src\ACadSharp\ACadSharp.csproj" />
+    <ProjectReference Include="..\ACadSharp\src\ACadSharp\ACadSharp.csproj" PrivateAssets="all" />
     <InternalsVisibleTo Include="CADViewerControl.Tests" />
   </ItemGroup>
+
+  <Target Name="IncludeBundledACadSharpInPackage" DependsOnTargets="BuildOnlySettings;ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)"
+                            Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'ACadSharp' and ('%(ReferenceCopyLocalPaths.Extension)' == '.dll' or '%(ReferenceCopyLocalPaths.Extension)' == '.pdb' or '%(ReferenceCopyLocalPaths.Extension)' == '.xml')" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\Fonts\ltypeshp.cxf" LogicalName="CadViewer3D.Load.ltypeshp.cxf" />

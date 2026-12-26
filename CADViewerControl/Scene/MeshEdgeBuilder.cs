@@ -245,18 +245,21 @@ namespace CadViewer3D.Scene
             {
                 var start = (int)geometry.firstIndex;
                 var count = (int)geometry.indexCount;
+                var limit = Math.Min((int)geometry.vertexCount, ushort.MaxValue + 1);
+                var canonical = BuildCanonicalVertexMap(scene, geometry, limit);
+                ushort MapCanonical(ushort idx) => idx < canonical.Length ? canonical[idx] : idx;
                 if (geometry.primitiveType == GeometryPrimitive.Triangles)
                 {
                     for (var i = 0; i + 2 < count; i += 3)
-                        RecordTriangle(scene.Indices[start + i], scene.Indices[start + i + 1], scene.Indices[start + i + 2]);
+                        RecordTriangle(MapCanonical(scene.Indices[start + i]), MapCanonical(scene.Indices[start + i + 1]), MapCanonical(scene.Indices[start + i + 2]));
                 }
                 else if (geometry.primitiveType == GeometryPrimitive.TriangleStrip)
                 {
                     for (var i = 0; i + 2 < count; i++)
                     {
-                        var i0 = scene.Indices[start + i];
-                        var i1 = scene.Indices[start + i + 1];
-                        var i2 = scene.Indices[start + i + 2];
+                        var i0 = MapCanonical(scene.Indices[start + i]);
+                        var i1 = MapCanonical(scene.Indices[start + i + 1]);
+                        var i2 = MapCanonical(scene.Indices[start + i + 2]);
                         if ((i & 1) == 0)
                             RecordTriangle(i0, i1, i2);
                         else
@@ -265,9 +268,9 @@ namespace CadViewer3D.Scene
                 }
                 else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
                 {
-                    var hub = scene.Indices[start];
+                    var hub = MapCanonical(scene.Indices[start]);
                     for (var i = 1; i + 1 < count; i++)
-                        RecordTriangle(hub, scene.Indices[start + i], scene.Indices[start + i + 1]);
+                        RecordTriangle(hub, MapCanonical(scene.Indices[start + i]), MapCanonical(scene.Indices[start + i + 1]));
                 }
                 return result;
             }
@@ -371,13 +374,16 @@ namespace CadViewer3D.Scene
             {
                 var start = (int)geometry.firstIndex;
                 var count = (int)geometry.indexCount;
+                var limit = Math.Min((int)geometry.vertexCount, ushort.MaxValue + 1);
+                var canonical = BuildCanonicalVertexMap(scene, geometry, limit);
+                ushort MapCanonical(ushort idx) => idx < canonical.Length ? canonical[idx] : idx;
                 if (geometry.primitiveType == GeometryPrimitive.Triangles)
                 {
                     for (var i = 0; i + 2 < count; i += 3)
                     {
-                        var i0 = scene.Indices[start + i];
-                        var i1 = scene.Indices[start + i + 1];
-                        var i2 = scene.Indices[start + i + 2];
+                        var i0 = MapCanonical(scene.Indices[start + i]);
+                        var i1 = MapCanonical(scene.Indices[start + i + 1]);
+                        var i2 = MapCanonical(scene.Indices[start + i + 2]);
                         AddEdge(i0, i1);
                         AddEdge(i1, i2);
                         AddEdge(i2, i0);
@@ -387,9 +393,9 @@ namespace CadViewer3D.Scene
                 {
                     for (var i = 0; i + 2 < count; i++)
                     {
-                        var i0 = scene.Indices[start + i];
-                        var i1 = scene.Indices[start + i + 1];
-                        var i2 = scene.Indices[start + i + 2];
+                        var i0 = MapCanonical(scene.Indices[start + i]);
+                        var i1 = MapCanonical(scene.Indices[start + i + 1]);
+                        var i2 = MapCanonical(scene.Indices[start + i + 2]);
                         AddEdge(i0, i1);
                         AddEdge(i1, i2);
                         AddEdge(i2, i0);
@@ -397,11 +403,11 @@ namespace CadViewer3D.Scene
                 }
                 else if (geometry.primitiveType == GeometryPrimitive.TriangleFan)
                 {
-                    var hub = scene.Indices[start];
+                    var hub = MapCanonical(scene.Indices[start]);
                     for (var i = 1; i + 1 < count; i++)
                     {
-                        var i1 = scene.Indices[start + i];
-                        var i2 = scene.Indices[start + i + 1];
+                        var i1 = MapCanonical(scene.Indices[start + i]);
+                        var i2 = MapCanonical(scene.Indices[start + i + 1]);
                         AddEdge(hub, i1);
                         AddEdge(i1, i2);
                         AddEdge(i2, hub);

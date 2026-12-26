@@ -31,9 +31,19 @@ namespace CadViewer3D.Load
         internal static RibbonVertex[] CreateRibbonVertices(Polyline2D polyline)
         {
             var hasDefaultWidth = polyline.StartWidth > Epsilon || polyline.EndWidth > Epsilon;
-            var vertices = new RibbonVertex[polyline.Vertices.Count];
+            IEnumerable<ACadSharp.Entities.Vertex> source = polyline.Vertices;
+            if (polyline.Flags.HasFlag(PolylineFlags.SplineFit))
+            {
+                var fitted = polyline.Vertices
+                    .Where(v => v.Flags.HasFlag(VertexFlags.SplineVertexFromSplineFitting))
+                    .ToArray();
+                if (fitted.Length >= 2)
+                    source = fitted;
+            }
+            var list = source as IList<ACadSharp.Entities.Vertex> ?? source.ToList();
+            var vertices = new RibbonVertex[list.Count];
             var index = 0;
-            foreach (var vertex in polyline.Vertices)
+            foreach (var vertex in list)
             {
                 var useDefault = hasDefaultWidth && vertex.StartWidth <= Epsilon && vertex.EndWidth <= Epsilon;
                 var startWidth = useDefault ? polyline.StartWidth : vertex.StartWidth;

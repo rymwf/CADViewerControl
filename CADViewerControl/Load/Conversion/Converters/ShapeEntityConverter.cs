@@ -34,13 +34,20 @@ namespace CadViewer3D.Load
             var textHeight = (tolerance.Style?.TextHeight > 0 ? tolerance.Style.TextHeight : 1.0) * dimScale;
             var textStyle = tolerance.Style?.Style ?? TextStyle.Default;
             var widthFactor = textStyle.Width > 1e-8 ? textStyle.Width : 1.0;
+            var fonts = context.Fonts;
             var color = StyleResolver.GetColor(tolerance.Color, tolerance.Layer, tolerance.Transparency);
+            var frameColor = tolerance.Style != null && !tolerance.Style.DimensionLineColor.IsByBlock
+                ? StyleResolver.GetColor(tolerance.Style.DimensionLineColor, tolerance.Layer, tolerance.Transparency)
+                : color;
+            var textColor = tolerance.Style != null && !tolerance.Style.TextColor.IsByBlock
+                ? StyleResolver.GetColor(tolerance.Style.TextColor, tolerance.Layer, tolerance.Transparency)
+                : color;
+            var baseFontStyle = fonts.GetFontStyle(textStyle);
             var ocsDirection = DxfGeometryTransform.WorldToOcs(tolerance.Direction, tolerance.Normal);
             var rotation = ocsDirection.X * ocsDirection.X + ocsDirection.Y * ocsDirection.Y > 1e-16
                 ? Math.Atan2(ocsDirection.Y, ocsDirection.X) * 180.0 / Math.PI
                 : 0.0;
 
-            var fonts = context.Fonts;
             var rows = ParseToleranceRows(tolerance.Text, fonts);
             if (rows.Count == 0)
                 return false;
@@ -48,9 +55,12 @@ namespace CadViewer3D.Load
             var fontName = fonts.GetFontName(textStyle);
             var cjkFontName = fonts.GetCjkFontName(textStyle);
             var rowHeight = 2.0 * textHeight;
-            var padX = 0.5 * textHeight;
+            var padX = tolerance.Style?.DimensionLineGap > 0
+                ? tolerance.Style.DimensionLineGap * dimScale
+                : 0.5 * textHeight;
             var frameSegments = new List<Vec3>();
             var textPlacements = new List<(ToleranceTextRun Run, double X, double Y)>();
+            var prevRowWidth = 0.0;
 
             Vec3 MapLocal(double x, double y) =>
                 DxfCoordinateMap.Map(DxfCoordinateMap.AddPlanarOffsetToWorld(
@@ -108,14 +118,23 @@ namespace CadViewer3D.Load
                 }
 
                 var rowWidth = cursorX;
-                frameSegments.Add(MapLocal(0, rowTop));
-                frameSegments.Add(MapLocal(rowWidth, rowTop));
+                if (rowIndex == 0)
+                {
+                    frameSegments.Add(MapLocal(0, rowTop));
+                    frameSegments.Add(MapLocal(rowWidth, rowTop));
+                }
+                else if (rowWidth > prevRowWidth + 1e-6)
+                {
+                    frameSegments.Add(MapLocal(prevRowWidth, rowTop));
+                    frameSegments.Add(MapLocal(rowWidth, rowTop));
+                }
                 frameSegments.Add(MapLocal(0, rowBottom));
                 frameSegments.Add(MapLocal(rowWidth, rowBottom));
                 frameSegments.Add(MapLocal(0, rowBottom));
                 frameSegments.Add(MapLocal(0, rowTop));
                 frameSegments.Add(MapLocal(rowWidth, rowBottom));
                 frameSegments.Add(MapLocal(rowWidth, rowTop));
+                prevRowWidth = rowWidth;
             }
 
             var loaded = GeometryWriter.AddLineSegments(
@@ -124,7 +143,7 @@ namespace CadViewer3D.Load
                 frameSegments,
                 tolerance,
                 CadViewer3D.Scene.GeometryRenderRole.AnnotationLine,
-                color);
+                frameColor);
 
             foreach (var (run, localX, localY) in textPlacements)
             {
@@ -138,13 +157,13 @@ namespace CadViewer3D.Load
                     textHeight,
                     rotation,
                     widthFactor,
-                    color,
+                    textColor,
                     textStyle,
                     fonts,
                     fontNameOverride: run.FontName,
                     normal: tolerance.Normal,
                     styleEntity: tolerance,
-                    fontStyle: run.FontStyle);
+                    fontStyle: run.FontStyle != System.Drawing.FontStyle.Regular ? run.FontStyle : baseFontStyle);
             }
 
             return loaded;

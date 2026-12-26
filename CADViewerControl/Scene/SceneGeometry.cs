@@ -137,7 +137,8 @@ namespace CadViewer3D.Scene
         bool HasMaterial = false,
         uint MaterialSpecularColor = 0,
         float MaterialGloss = 0.5f,
-        bool MaterialHasTransparency = false);
+        bool MaterialHasTransparency = false,
+        bool HasTransparentInstance = false);
 
     internal sealed class GeometryRenderState
     {
@@ -151,6 +152,7 @@ namespace CadViewer3D.Scene
         internal bool MaterialIsByBlock { get; set; }
         internal bool MaterialFollowsLayer { get; set; }
         internal bool MaterialHasTransparency { get; set; }
+        internal bool HasTransparentInstance { get; set; }
         internal GeometryRenderRole Role { get; set; }
         internal PointMarkerStyle PointMarkerStyle { get; set; }
         internal GeometryEdgePolicy EdgePolicy { get; set; } = GeometryEdgePolicy.Generate;
@@ -188,7 +190,8 @@ namespace CadViewer3D.Scene
             HasMaterial,
             MaterialSpecularColor,
             MaterialGloss,
-            HasMaterial && MaterialHasTransparency);
+            HasMaterial && MaterialHasTransparency,
+            HasTransparentInstance);
 
         internal GeometryRenderState Clone() => new()
         {
@@ -202,6 +205,7 @@ namespace CadViewer3D.Scene
             MaterialIsByBlock = MaterialIsByBlock,
             MaterialFollowsLayer = MaterialFollowsLayer,
             MaterialHasTransparency = MaterialHasTransparency,
+            HasTransparentInstance = HasTransparentInstance,
             Role = Role,
             PointMarkerStyle = PointMarkerStyle,
             EdgePolicy = EdgePolicy

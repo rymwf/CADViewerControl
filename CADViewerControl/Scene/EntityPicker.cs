@@ -14,18 +14,57 @@ namespace CadViewer3D.Scene
             Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
             out int entityId,
-            out float distance)
+            out float distance) =>
+            TryPickGeometry(
+                geometry,
+                vertices,
+                indices,
+                rayOrigin,
+                rayDirection,
+                worldToleranceAtDistance,
+                out entityId,
+                out distance,
+                out _,
+                out _,
+                out _);
+
+        internal static bool TryPickGeometry(
+            SceneGeometry geometry,
+            IReadOnlyList<Vertex> vertices,
+            IReadOnlyList<ushort> indices,
+            Vec3 rayOrigin,
+            Vec3 rayDirection,
+            Func<float, float> worldToleranceAtDistance,
+            out int entityId,
+            out float distance,
+            out EntityDrawOrderKey? hitDrawOrderKey,
+            out bool hitIsPlanar2D,
+            out bool hitIsWipeout,
+            float minDistance = 0f,
+            float maxDistance = float.PositiveInfinity,
+            bool allowSurfaceTrianglePick = true)
         {
             entityId = -1;
             distance = float.PositiveInfinity;
+            hitDrawOrderKey = null;
+            hitIsPlanar2D = false;
+            hitIsWipeout = false;
             if (!geometry.IsVisible)
                 return false;
 
+            if (!allowSurfaceTrianglePick &&
+                geometry.primitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan &&
+                geometry.RenderState.Role is GeometryRenderRole.Standard or GeometryRenderRole.SurfaceMeshFill or GeometryRenderRole.Face3DFill)
+            {
+                return false;
+            }
+
+            var isWipeout = geometry.RenderState.IsWipeout;
             foreach (var range in geometry.EntityRanges)
             {
                 if (!range.IsVisible || range.VertexCount == 0 && range.IndexCount == 0)
                     continue;
-                if (TryIntersectGeometry(
+                if (!TryIntersectGeometry(
                         geometry,
                         vertices,
                         indices,
@@ -36,14 +75,56 @@ namespace CadViewer3D.Scene
                         rayOrigin,
                         rayDirection,
                         worldToleranceAtDistance,
-                        out var rangeDistance) && rangeDistance < distance)
+                        minDistance,
+                        maxDistance,
+                        out var rangeDistance))
+                    continue;
+
+                var rangeOrder = range.DrawOrderKey ?? geometry.DrawOrderKey;
+                var rangePlanar = range.IsPlanar2D || geometry.IsPlanar2D;
+                var coplanarEps = Math.Max(1e-3f, worldToleranceAtDistance(rangeDistance) * 0.25f);
+                var wins = entityId < 0 ||
+                           IsBetterHit(
+                               rangeDistance, rangeOrder, rangePlanar,
+                               distance, hitDrawOrderKey, hitIsPlanar2D,
+                               coplanarEps);
+                if (wins)
                 {
                     entityId = range.Entity.Id;
                     distance = rangeDistance;
+                    hitDrawOrderKey = rangeOrder;
+                    hitIsPlanar2D = rangePlanar;
+                    hitIsWipeout = isWipeout;
                 }
             }
 
             return entityId >= 0;
+        }
+
+        internal static bool IsBetterHit(
+            float candidateDistance,
+            EntityDrawOrderKey? candidateOrder,
+            bool candidateIsPlanar2D,
+            float currentDistance,
+            EntityDrawOrderKey? currentOrder,
+            bool currentIsPlanar2D,
+            float coplanarEps)
+        {
+            if (MathF.Abs(candidateDistance - currentDistance) <= coplanarEps)
+            {
+                if (candidateOrder != null && currentOrder != null)
+                {
+                    var cmp = candidateOrder.CompareTo(currentOrder);
+                    if (cmp != 0)
+                        return cmp > 0;
+                }
+                else if (candidateOrder != null && candidateIsPlanar2D && !currentIsPlanar2D)
+                {
+                    return true;
+                }
+            }
+
+            return candidateDistance < currentDistance;
         }
 
         private static bool TryIntersectGeometry(
@@ -57,6 +138,8 @@ namespace CadViewer3D.Scene
             Vec3 rayOrigin,
             Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
+            float minDistance,
+            float maxDistance,
             out float distance)
         {
             distance = float.PositiveInfinity;
@@ -77,6 +160,7 @@ namespace CadViewer3D.Scene
             void TestLine(int first, int second)
             {
                 if (TryRaySegment(rayOrigin, rayDirection, PositionAt(first), PositionAt(second), out var candidate, out var separation) &&
+                    candidate >= minDistance && candidate <= maxDistance &&
                     separation <= worldToleranceAtDistance(candidate) && candidate < closestDistance)
                     closestDistance = candidate;
             }
@@ -85,7 +169,7 @@ namespace CadViewer3D.Scene
             {
                 var point = PositionAt(index);
                 var candidate = Vec3.Dot(point - rayOrigin, rayDirection);
-                if (candidate < 0)
+                if (candidate < minDistance || candidate > maxDistance)
                     return;
                 var nearest = rayOrigin + rayDirection * candidate;
                 if ((point - nearest).Length <= worldToleranceAtDistance(candidate) && candidate < closestDistance)
@@ -95,6 +179,7 @@ namespace CadViewer3D.Scene
             void TestTriangle(int first, int second, int third)
             {
                 if (TryRayTriangle(rayOrigin, rayDirection, PositionAt(first), PositionAt(second), PositionAt(third), out var candidate) &&
+                    candidate >= minDistance && candidate <= maxDistance &&
                     candidate < closestDistance)
                     closestDistance = candidate;
             }

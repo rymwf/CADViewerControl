@@ -141,6 +141,15 @@ namespace CadViewer3D.Scene
             List<ushort> newIndices,
             List<InstanceAttribute> newInstances)
         {
+            if (geometries.Count > 1)
+            {
+                long totalPacked = 0;
+                for (var i = 0; i < geometries.Count; i++)
+                    totalPacked += EstimatePackedVertexCount(geometries[i]);
+                if (totalPacked > maxVerticesPerMesh)
+                    SortByMortonOrder(geometries, sourceVertices);
+            }
+
             var run = new List<SceneGeometry>();
             var runVerts = 0;
 
@@ -272,7 +281,8 @@ namespace CadViewer3D.Scene
                 },
                 vertexOffset = newVertices.Count,
                 firstInstance = (uint)newInstances.Count,
-                instanceCount = 1
+                instanceCount = 1,
+                IsPlanar2D = geometries.All(geometry => geometry.IsPlanar2D)
             };
 
             foreach (var geometry in geometries)
@@ -357,6 +367,87 @@ namespace CadViewer3D.Scene
                     }
                     break;
             }
+        }
+
+        private static void SortByMortonOrder(List<SceneGeometry> geometries, List<Vertex> sourceVertices)
+        {
+            var count = geometries.Count;
+            var centroids = new Vec3[count];
+            var hasCentroid = new bool[count];
+            var entityAnchor = new Dictionary<SceneEntity, Vec3>(ReferenceEqualityComparer.Instance);
+            var bounds = new AABB();
+
+            for (var i = 0; i < count; i++)
+            {
+                var geometry = geometries[i];
+                if (geometry.vertexCount == 0 || geometry.vertexOffset < 0 ||
+                    geometry.vertexOffset + (int)geometry.vertexCount > sourceVertices.Count)
+                    continue;
+
+                var first = sourceVertices[geometry.vertexOffset].Position;
+                var last = sourceVertices[geometry.vertexOffset + (int)geometry.vertexCount - 1].Position;
+                var c = new Vec3(
+                    (first.X + last.X) * 0.5f,
+                    (first.Y + last.Y) * 0.5f,
+                    (first.Z + last.Z) * 0.5f);
+                if (!float.IsFinite(c.X) || !float.IsFinite(c.Y) || !float.IsFinite(c.Z))
+                    continue;
+
+                // Keep all sub-meshes belonging to the same logical entity (e.g., MTEXT lines/paragraphs)
+                // contiguous in their original order by assigning one shared anchor per owning entity.
+                if (geometry.EntityRanges.Count == 1)
+                {
+                    var owner = geometry.EntityRanges[0].Entity;
+                    if (!entityAnchor.TryGetValue(owner, out var shared))
+                    {
+                        shared = c;
+                        entityAnchor[owner] = shared;
+                    }
+                    c = shared;
+                }
+
+                centroids[i] = c;
+                hasCentroid[i] = true;
+                bounds.Merge(c);
+            }
+
+            if (!bounds.IsValid)
+                return;
+
+            var size = bounds.Size();
+            var invX = size.X > 1e-6f ? 1023.0 / size.X : 0.0;
+            var invY = size.Y > 1e-6f ? 1023.0 / size.Y : 0.0;
+            var invZ = size.Z > 1e-6f ? 1023.0 / size.Z : 0.0;
+            var keys = new (uint Morton, int OriginalIndex, SceneGeometry Geometry)[count];
+            for (var i = 0; i < count; i++)
+            {
+                uint morton = uint.MaxValue;
+                if (hasCentroid[i])
+                {
+                    var x = (uint)Math.Clamp((int)((centroids[i].X - bounds.Min.X) * invX), 0, 1023);
+                    var y = (uint)Math.Clamp((int)((centroids[i].Y - bounds.Min.Y) * invY), 0, 1023);
+                    var z = (uint)Math.Clamp((int)((centroids[i].Z - bounds.Min.Z) * invZ), 0, 1023);
+                    morton = ExpandBits(x) | (ExpandBits(y) << 1) | (ExpandBits(z) << 2);
+                }
+                keys[i] = (morton, i, geometries[i]);
+            }
+
+            Array.Sort(keys, static (a, b) =>
+            {
+                var cmp = a.Morton.CompareTo(b.Morton);
+                return cmp != 0 ? cmp : a.OriginalIndex.CompareTo(b.OriginalIndex);
+            });
+            for (var i = 0; i < count; i++)
+                geometries[i] = keys[i].Geometry;
+        }
+
+        private static uint ExpandBits(uint v)
+        {
+            v = (v | (v << 16)) & 0x030000FFu;
+            v = (v | (v << 8)) & 0x0300F00Fu;
+            v = (v | (v << 4)) & 0x030C30C3u;
+            v = (v | (v << 2)) & 0x09249249u;
+            return v;
         }
 
         private static void AppendVertex(Vertex vertex, List<Vertex> destination, ref AABB bounds)

@@ -21,9 +21,18 @@ namespace Demo
             _presenter = new MainPresenter(CADViewerControl);
             DataContext = _presenter;
             CADViewerControl.Render += OnRender;
+            Closed += OnWindowClosed;
 
             CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => _presenter.OpenFile()));
             InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
+        }
+
+        private void OnWindowClosed(object? sender, EventArgs e)
+        {
+            Closed -= OnWindowClosed;
+            CADViewerControl.Render -= OnRender;
+            _presenter?.Dispose();
+            _presenter = null;
         }
 
         private void OnRender(TimeSpan dt) => _presenter?.OnRenderTick(dt);
@@ -31,6 +40,8 @@ namespace Demo
         private void Open_Click(object sender, RoutedEventArgs e) => _presenter?.OpenFile();
 
         private void Exit_Click(object sender, RoutedEventArgs e) => Close();
+
+        private void ExitViewport_Click(object sender, RoutedEventArgs e) => _presenter?.ExitViewport();
 
         private void Fit_Click(object sender, RoutedEventArgs e) => _presenter?.FitContent();
 

@@ -55,6 +55,7 @@ namespace CadViewer3D.Load
                 return true;
 
             var contours = new List<List<PointF>>();
+            var doubleContours = new List<List<XY>>();
             var textBoxContours = new List<List<PointF>>();
             var hasOutermostLoops = hatch.Paths.Any(path =>
                 !path.Flags.HasFlag(BoundaryPathFlags.Textbox) &&
@@ -91,6 +92,7 @@ namespace CadViewer3D.Load
                 {
                     var contour = points.Select(p => new PointF((float)p.X, (float)p.Y)).ToList();
                     contours.Add(contour);
+                    doubleContours.Add(points);
                     if (isAssociatedTextBox)
                         textBoxContours.Add(contour);
                 }
@@ -171,7 +173,7 @@ namespace CadViewer3D.Load
             {
                 var definitions = HatchConversion.ResolveHatchPatternLines(hatch, context, out var definitionIssue);
                 // Boundary paths only clip pattern strokes; an empty hatch pattern must not show as an outline.
-                AddHatchPatternLines(scene, layer, hatch, contours, definitions, context.MaxHatchPatternSegments, context.Cancellation, out var truncated, out var unsupported);
+                AddHatchPatternLines(scene, layer, hatch, doubleContours, definitions, context.MaxHatchPatternSegments, context.Cancellation, out var truncated, out var unsupported);
 
                 var reasons = new List<string>();
                 if (definitionIssue != null)
@@ -194,7 +196,7 @@ namespace CadViewer3D.Load
             SceneGraph scene,
             ViewerLayer layer,
             Hatch hatch,
-            List<List<PointF>> contours,
+            List<List<XY>> contours,
             IReadOnlyList<HatchPattern.Line> definitions,
             int maxSegments,
             CancellationToken cancellationToken,
@@ -219,8 +221,8 @@ namespace CadViewer3D.Load
                 return;
             }
 
-            var lineSegments = new List<(PointF Start, PointF End)>();
-            var dots = new List<PointF>();
+            var lineSegments = new List<(XY Start, XY End)>();
+            var dots = new List<XY>();
             var count = 0;
             var inspectedLines = 0L;
             var maxInspectedLines = Math.Min((long)maxSegments * 8L, 20_000_000L);
@@ -245,8 +247,8 @@ namespace CadViewer3D.Load
                     unsupported = true;
                     continue;
                 }
-                var direction = new PointF((float)Math.Cos(lineAngle), (float)Math.Sin(lineAngle));
-                var normal = new PointF(-direction.Y, direction.X);
+                var direction = new XY(Math.Cos(lineAngle), Math.Sin(lineAngle));
+                var normal = new XY(-direction.Y, direction.X);
                 var offsetX = definition.Offset.X;
                 var offsetY = definition.Offset.Y;
                 var normalStep = offsetX * normal.X + offsetY * normal.Y;
@@ -265,9 +267,9 @@ namespace CadViewer3D.Load
                     unsupported = true;
                     continue;
                 }
-                var anchor = new PointF((float)anchorX, (float)anchorY);
-                var minOffset = float.PositiveInfinity;
-                var maxOffset = float.NegativeInfinity;
+                var anchor = new XY(anchorX, anchorY);
+                var minOffset = double.PositiveInfinity;
+                var maxOffset = double.NegativeInfinity;
                 // Linear extrema of polygons occur at their vertices; projecting contour vertices
                 // avoids scanning empty corners of thin diagonal hatches.
                 foreach (var contour in contours)
@@ -334,10 +336,11 @@ namespace CadViewer3D.Load
                         unsupported = true;
                         break;
                     }
-                    var lineOrigin = new PointF(
-                        (float)(anchor.X + direction.X * alongStep * lineIndex + normal.X * acrossStep),
-                        (float)(anchor.Y + direction.Y * alongStep * lineIndex + normal.Y * acrossStep));
-                    if (!float.IsFinite(lineOrigin.X) || !float.IsFinite(lineOrigin.Y))
+                    var lineOrigin = new XY(
+                        anchor.X + direction.X * alongStep * lineIndex + normal.X * acrossStep,
+                        anchor.Y + direction.Y * alongStep * lineIndex + normal.Y * acrossStep);
+                    if (!double.IsFinite(lineOrigin.X) || !double.IsFinite(lineOrigin.Y) ||
+                        Math.Abs(lineOrigin.X) > float.MaxValue || Math.Abs(lineOrigin.Y) > float.MaxValue)
                     {
                         unsupported = true;
                         break;
@@ -413,9 +416,9 @@ namespace CadViewer3D.Load
         }
 
         private static bool TryAddHatchPatternSegment(
-            PointF start,
-            PointF end,
-            List<(PointF Start, PointF End)> output,
+            XY start,
+            XY end,
+            List<(XY Start, XY End)> output,
             int maxSegments,
             ref int count)
         {
@@ -431,14 +434,14 @@ namespace CadViewer3D.Load
         }
 
         private static bool AddDashedHatchPatternInterval(
-            PointF lineOrigin,
-            PointF direction,
+            XY lineOrigin,
+            XY direction,
             double start,
             double end,
             IReadOnlyList<double> dashPattern,
             double period,
-            List<(PointF Start, PointF End)> lineSegments,
-            List<PointF> dots,
+            List<(XY Start, XY End)> lineSegments,
+            List<XY> dots,
             int maxSegments,
             ref int count,
             out bool unsupported)
@@ -463,9 +466,9 @@ namespace CadViewer3D.Load
                         {
                             if (count >= maxSegments)
                                 return false;
-                            dots.Add(new PointF(
-                                (float)(lineOrigin.X + direction.X * cursor),
-                                (float)(lineOrigin.Y + direction.Y * cursor)));
+                            dots.Add(new XY(
+                                lineOrigin.X + direction.X * cursor,
+                                lineOrigin.Y + direction.Y * cursor));
                             count++;
                         }
                         continue;
@@ -481,8 +484,8 @@ namespace CadViewer3D.Load
                             if (count >= maxSegments)
                                 return false;
                             lineSegments.Add((
-                                new PointF((float)(lineOrigin.X + direction.X * clippedStart), (float)(lineOrigin.Y + direction.Y * clippedStart)),
-                                new PointF((float)(lineOrigin.X + direction.X * clippedEnd), (float)(lineOrigin.Y + direction.Y * clippedEnd))));
+                                new XY(lineOrigin.X + direction.X * clippedStart, lineOrigin.Y + direction.Y * clippedStart),
+                                new XY(lineOrigin.X + direction.X * clippedEnd, lineOrigin.Y + direction.Y * clippedEnd)));
                             count++;
                         }
                     }
@@ -501,10 +504,10 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static IEnumerable<(PointF Start, PointF End)> ClipLineToContours(
-            PointF origin,
-            PointF direction,
-            IReadOnlyList<List<PointF>> contours,
+        private static IEnumerable<(XY Start, XY End)> ClipLineToContours(
+            XY origin,
+            XY direction,
+            IReadOnlyList<List<XY>> contours,
             HatchStyleType style)
         {
             var intersections = new List<double>();
@@ -542,38 +545,30 @@ namespace CadViewer3D.Load
                 if (endT - startT <= Epsilon)
                     continue;
                 var middleT = (startT + endT) * 0.5;
-                var middle = new PointF(
-                    (float)(origin.X + middleT * direction.X),
-                    (float)(origin.Y + middleT * direction.Y));
+                var middle = new XY(
+                    origin.X + middleT * direction.X,
+                    origin.Y + middleT * direction.Y);
                 if (IsOnContourBoundary(middle, contours) || !IsInsideContours(middle, contours, style))
                     continue;
                 yield return (
-                    new PointF((float)(origin.X + startT * direction.X), (float)(origin.Y + startT * direction.Y)),
-                    new PointF((float)(origin.X + endT * direction.X), (float)(origin.Y + endT * direction.Y)));
+                    new XY(origin.X + startT * direction.X, origin.Y + startT * direction.Y),
+                    new XY(origin.X + endT * direction.X, origin.Y + endT * direction.Y));
             }
         }
 
-        private static bool IsOnContourBoundary(PointF point, IReadOnlyList<List<PointF>> contours)
+        private static bool IsOnContourBoundary(XY point, IReadOnlyList<List<XY>> contours)
         {
-            // The intersection math stores contours and pattern points in PointF. Treat one
-            // representable float step at the current coordinate as the boundary tolerance.
-            static double FloatStep(float value)
-            {
-                var magnitude = MathF.Abs(value);
-                return MathF.BitIncrement(magnitude) - magnitude;
-            }
-
-            var tolerance = Math.Max(Epsilon, Math.Max(FloatStep(point.X), FloatStep(point.Y)) * 1.5);
+            var tolerance = Math.Max(Epsilon, Math.Max(Math.Abs(point.X), Math.Abs(point.Y)) * 1e-12);
             foreach (var contour in contours)
             {
                 for (var index = 0; index < contour.Count; index++)
                 {
                     var start = contour[index];
                     var end = contour[(index + 1) % contour.Count];
-                    var edgeX = (double)end.X - start.X;
-                    var edgeY = (double)end.Y - start.Y;
-                    var relativeX = (double)point.X - start.X;
-                    var relativeY = (double)point.Y - start.Y;
+                    var edgeX = end.X - start.X;
+                    var edgeY = end.Y - start.Y;
+                    var relativeX = point.X - start.X;
+                    var relativeY = point.Y - start.Y;
                     var edgeLengthSquared = edgeX * edgeX + edgeY * edgeY;
                     if (edgeLengthSquared <= tolerance * tolerance)
                         continue;
@@ -593,7 +588,7 @@ namespace CadViewer3D.Load
             return false;
         }
 
-        private static bool IsInsideContours(PointF point, IReadOnlyList<List<PointF>> contours, HatchStyleType style)
+        private static bool IsInsideContours(XY point, IReadOnlyList<List<XY>> contours, HatchStyleType style)
         {
             var containingContours = 0;
             foreach (var contour in contours)
@@ -607,6 +602,20 @@ namespace CadViewer3D.Load
                 HatchStyleType.Ignore => containingContours > 0,
                 _ => containingContours % 2 == 1,
             };
+        }
+
+        private static bool IsInsideContour(XY point, IReadOnlyList<XY> contour)
+        {
+            var inside = false;
+            for (int i = 0, j = contour.Count - 1; i < contour.Count; j = i++)
+            {
+                var a = contour[i];
+                var b = contour[j];
+                if ((a.Y > point.Y) != (b.Y > point.Y) &&
+                    point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X)
+                    inside = !inside;
+            }
+            return inside;
         }
 
         private static List<List<PointF>> SelectOutermostAreaContours(IReadOnlyList<List<PointF>> contours)
@@ -956,11 +965,20 @@ namespace CadViewer3D.Load
                 return false;
             }
 
+            var isSingleColorFallback = gradient.IsSingleColorGradient &&
+                                        gradient.Colors.Count == 1 &&
+                                        double.IsFinite(gradient.ColorTint) &&
+                                        gradient.ColorTint >= 0 &&
+                                        gradient.ColorTint <= 1 &&
+                                        double.IsFinite(gradient.Colors[0].Value) &&
+                                        gradient.Colors[0].Value >= 0 &&
+                                        gradient.Colors[0].Value <= 1;
             if (!double.IsFinite(gradient.Angle) || !double.IsFinite(gradient.Shift) ||
                 gradient.Shift < 0 || gradient.Shift > 1 ||
-                gradient.Colors.Count != 2 ||
-                !double.IsFinite(gradient.Colors[0].Value) || gradient.Colors[0].Value < 0 || gradient.Colors[0].Value > 1 ||
-                !double.IsFinite(gradient.Colors[1].Value) || gradient.Colors[1].Value < 0 || gradient.Colors[1].Value > 1)
+                (!isSingleColorFallback &&
+                 (gradient.Colors.Count != 2 ||
+                  !double.IsFinite(gradient.Colors[0].Value) || gradient.Colors[0].Value < 0 || gradient.Colors[0].Value > 1 ||
+                  !double.IsFinite(gradient.Colors[1].Value) || gradient.Colors[1].Value < 0 || gradient.Colors[1].Value > 1)))
             {
                 unsupported = "its angle, shift, or color stops are invalid";
                 return false;
@@ -969,9 +987,11 @@ namespace CadViewer3D.Load
             // AutoCAD 2026 treats non-zero group 461 values as the shifted definition across [0.01, 1.0].
             var shifted = gradient.Shift > Epsilon;
             var firstColor = ResolveGradientStopColor(gradient.Colors[0].Color, layer);
-            var secondColor = ResolveGradientStopColor(gradient.Colors[1].Color, layer);
+            var secondColor = isSingleColorFallback
+                ? ComputeTintedColor(firstColor, gradient.ColorTint)
+                : ResolveGradientStopColor(gradient.Colors[1].Color, layer);
             var firstStop = gradient.Colors[0].Value;
-            var secondStop = gradient.Colors[1].Value;
+            var secondStop = isSingleColorFallback ? 1.0 : gradient.Colors[1].Value;
             var first = PackRgb(firstColor);
             var second = PackRgb(secondColor);
             var shiftOptions = context.GradientShiftOptions;
@@ -1005,6 +1025,19 @@ namespace CadViewer3D.Load
             context.HatchGradientTextureIndexes.Add(key, textureIndex);
             unsupported = string.Empty;
             return true;
+        }
+
+        private static ACadSharp.Color ComputeTintedColor(ACadSharp.Color baseColor, double tint)
+        {
+            static byte ApplyTint(byte channel, double factor) =>
+                factor <= 0.5
+                    ? (byte)Math.Clamp((int)Math.Round(channel * (2.0 * factor), MidpointRounding.AwayFromZero), 0, 255)
+                    : (byte)Math.Clamp((int)Math.Round(channel + (255 - channel) * (2.0 * (factor - 0.5)), MidpointRounding.AwayFromZero), 0, 255);
+
+            return new ACadSharp.Color(
+                ApplyTint(baseColor.R, tint),
+                ApplyTint(baseColor.G, tint),
+                ApplyTint(baseColor.B, tint));
         }
 
         private static ACadSharp.Color ResolveGradientStopColor(

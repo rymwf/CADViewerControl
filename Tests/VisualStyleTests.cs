@@ -5,7 +5,9 @@ using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
+#if NET10_0_OR_GREATER
 using Demo.Presenters;
+#endif
 using DxfVisualStyle = ACadSharp.Objects.VisualStyle;
 using System.Globalization;
 using OpenTK.Graphics.OpenGL;
@@ -366,6 +368,7 @@ public sealed class VisualStyleTests
         Assert.False(Scene.SceneDrawFilter.WipeoutsOnly.Accepts(ordinaryFace));
     }
 
+#if NET10_0_OR_GREATER
     [Fact]
     public void ViewerAndDemoDefaultToTwoDWireframeAndNormalizeUnknownSelection()
     {
@@ -412,6 +415,7 @@ public sealed class VisualStyleTests
             Assert.Equal(viewportColor, viewer.ViewportBackgroundColor);
         });
     }
+#endif
 
     private static void RunOnSta(Action action)
     {

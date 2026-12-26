@@ -35,6 +35,10 @@ namespace CadViewer3D.Scene
         /// <summary>DXF $LTSCALE global linetype scale applied with each entity's LineTypeScale.</summary>
         internal double GlobalLineTypeScale { get; set; } = 1.0;
 
+        /// <summary>Double-precision RTC world origin subtracted from GPU vertex positions.</summary>
+        internal Vec3d OriginOffset { get; set; } = Vec3d.Zero;
+        internal bool HasOriginOffset => !OriginOffset.IsZero;
+
         public AABB AABB = new AABB();
 
         private Dictionary<string, Layer>? layerIndex;
@@ -137,7 +141,10 @@ namespace CadViewer3D.Scene
             Vec3 rayOrigin,
             Vec3 rayDirection,
             Func<float, float> worldToleranceAtDistance,
-            out int entityId)
+            out int entityId,
+            float minDistance = 0f,
+            float maxDistance = float.PositiveInfinity,
+            bool allowSurfaceTrianglePick = true)
         {
             entityId = -1;
             if (spatialIndex == null || rayDirection.LengthSquared <= 1e-20f)
@@ -152,6 +159,8 @@ namespace CadViewer3D.Scene
                 pickCandidates);
 
             var closestDistance = float.PositiveInfinity;
+            EntityDrawOrderKey? bestOrder = null;
+            var bestIsPlanar2D = false;
             foreach (var geometry in pickCandidates)
             {
                 if (!EntityPicker.TryPickGeometry(
@@ -162,19 +171,60 @@ namespace CadViewer3D.Scene
                         rayDirection,
                         worldToleranceAtDistance,
                         out var candidateEntityId,
-                        out var candidateDistance))
+                        out var candidateDistance,
+                        out var candidateOrder,
+                        out var candidateIsPlanar2D,
+                        out _,
+                        minDistance,
+                        maxDistance,
+                        allowSurfaceTrianglePick))
                     continue;
 
-                if (candidateDistance >= closestDistance ||
-                    !entitiesById.TryGetValue(candidateEntityId, out var entity) ||
-                    !entity.Visible)
+                if (!entitiesById.TryGetValue(candidateEntityId, out var entity) || !entity.Visible)
+                    continue;
+
+                var coplanarEps = Math.Max(1e-3f, worldToleranceAtDistance(candidateDistance) * 0.25f);
+                var wins = entityId < 0 ||
+                           EntityPicker.IsBetterHit(
+                               candidateDistance, candidateOrder, candidateIsPlanar2D,
+                               closestDistance, bestOrder, bestIsPlanar2D,
+                               coplanarEps);
+                if (!wins)
                     continue;
 
                 closestDistance = candidateDistance;
+                bestOrder = candidateOrder;
+                bestIsPlanar2D = candidateIsPlanar2D;
                 entityId = candidateEntityId;
             }
 
             return entityId >= 0;
+        }
+
+        internal bool HasVisibleGeometry(SceneEntity entity)
+        {
+            if (!entity.Visible)
+                return false;
+
+            if (entity.GeometryRanges.Count == 0)
+            {
+                var fallbackLayer = !string.IsNullOrWhiteSpace(entity.LayerName) ? GetLayer(entity.LayerName) : null;
+                return fallbackLayer == null || (fallbackLayer.Enable && !fallbackLayer.Frozen);
+            }
+
+            foreach (var layer in Layers)
+            {
+                if (!layer.Enable || layer.Frozen)
+                    continue;
+
+                foreach (var geometry in layer.Drawables)
+                {
+                    if (geometry.EntityRanges.Any(range => ReferenceEquals(range.Entity, entity) && range.IsVisible))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>Rebuilds draw commands after entity visibility changes without rebuilding the BVH.</summary>
@@ -233,7 +283,19 @@ namespace CadViewer3D.Scene
                 }
             }
 
-            spatialIndex?.InvalidateOrderedCache();
+            AABB.Reset();
+            foreach (var remainingLayer in Layers)
+                AABB.Merge(remainingLayer.AABB);
+
+            RefreshRenderFeatureFlags();
+            indexedInfiniteLineLayers = null;
+            indexedInfiniteLineDrawableCounts = null;
+            lastInfiniteLineFrustum = null;
+            indexedSilhouetteLayers = null;
+            indexedSilhouetteDrawableCounts = null;
+            ResetSurfaceSilhouetteCache();
+            if (spatialIndex != null)
+                spatialIndex = Layers.Count > 0 ? SceneSpatialIndex.Build(Layers) : null;
             return true;
         }
 
@@ -305,6 +367,7 @@ namespace CadViewer3D.Scene
             Layers.Clear();
             PointDisplayMode = 0;
             PointDisplaySize = 0;
+            OriginOffset = Vec3d.Zero;
             layerIndex = null;
             AABB.Reset();
             entitiesById.Clear();
@@ -493,16 +556,29 @@ namespace CadViewer3D.Scene
             hasTransparentMaterials = false;
             hasTransparentInstances = false;
             hasWipeouts = false;
-            foreach (var geometry in Layers.SelectMany(layer => layer.Drawables))
+            foreach (var layer in Layers)
+            foreach (var geometry in layer.Drawables)
             {
                 hasTransparentMaterials |= geometry.RenderState.MaterialHasTransparency;
                 hasWipeouts |= geometry.RenderState.IsWipeout;
-            }
-            foreach (var instance in InstanceAttributes)
-            {
-                hasTransparentInstances |= ((instance.Color >> 24) & 0xFF) < 255;
-                if (hasTransparentInstances)
-                    break;
+                var geometryHasTransparentInstance = false;
+                var first = checked((int)geometry.firstInstance);
+                var count = checked((int)geometry.instanceCount);
+                for (var offset = 0; offset < count; offset++)
+                {
+                    var instanceIndex = first + offset;
+                    if ((uint)instanceIndex >= (uint)InstanceAttributes.Count)
+                        break;
+                    var color = InstanceAttributes[instanceIndex].Color;
+                    if (((color >> 24) & 0xFF) < 255)
+                    {
+                        geometryHasTransparentInstance = true;
+                        break;
+                    }
+                }
+
+                geometry.RenderState.HasTransparentInstance = geometryHasTransparentInstance;
+                hasTransparentInstances |= geometryHasTransparentInstance;
             }
         }
 
@@ -1174,6 +1250,9 @@ namespace CadViewer3D.Scene
             public bool ExcludeFace3DFill { get; init; }
             public bool ExcludeSurfaceMeshFill { get; init; }
             public bool? TransparentMaterialFilter { get; init; }
+            public bool? TransparentEntityFilter { get; init; }
+            public bool? AnyTransparentFilter { get; init; }
+            public bool IncludeMaterialTransparencyInFilter { get; init; }
             public bool ExcludeAnnotationFill { get; init; }
             public bool ExcludeFill2D { get; init; }
             public bool ExcludeWidePolylineFill { get; init; }
@@ -1283,6 +1362,20 @@ namespace CadViewer3D.Scene
                 {
                     var isTransparentMaterial = batch.Key.RenderKey.HasMaterial && batch.Key.RenderKey.MaterialHasTransparency;
                     if (isTransparentMaterial != transparentOnly)
+                        return false;
+                }
+                if (TransparentEntityFilter is bool transparentEntityOnly)
+                {
+                    if (batch.Key.RenderKey.HasTransparentInstance != transparentEntityOnly)
+                        return false;
+                }
+                if (AnyTransparentFilter is bool anyTransparentOnly)
+                {
+                    var isTransparent = batch.Key.RenderKey.HasTransparentInstance ||
+                                        (IncludeMaterialTransparencyInFilter &&
+                                         batch.Key.RenderKey.HasMaterial &&
+                                         batch.Key.RenderKey.MaterialHasTransparency);
+                    if (isTransparent != anyTransparentOnly)
                         return false;
                 }
                 if (WipeoutFilter is bool wipeoutOnly && (role == GeometryRenderRole.Wipeout) != wipeoutOnly)

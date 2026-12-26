@@ -113,7 +113,7 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Flat,
-                EdgeMode = EdgeMode.MeshEdges,
+                EdgeMode = EdgeMode.HiddenLines,
                 EdgeStyleModel = EdgeStyleModel.FacetEdges,
                 EdgeColorOverride = 0xFFFFFFFFu,
                 ShowFill2D = false,
@@ -139,6 +139,40 @@ namespace CadViewer3D.Render.VisualStyles
 
         public static VisualStyleDescriptor Get(VisualStyle style) =>
             Presets.TryGetValue(style, out var descriptor) ? descriptor : ShadedPreset;
+
+        internal static VisualStyleDescriptor WithEdgeColorOverride(
+            VisualStyleDescriptor descriptor,
+            uint? edgeColorOverride) =>
+            descriptor.EdgeColorOverride == edgeColorOverride
+                ? descriptor
+                : new VisualStyleDescriptor
+                {
+                    FaceMode = descriptor.FaceMode,
+                    LightingModel = descriptor.LightingModel,
+                    EdgeMode = descriptor.EdgeMode,
+                    FaceOpacity = descriptor.FaceOpacity,
+                    LightingAmbient = descriptor.LightingAmbient,
+                    LightingDiffusePrimary = descriptor.LightingDiffusePrimary,
+                    LightingDiffuseSecondary = descriptor.LightingDiffuseSecondary,
+                    SpecularExponent = descriptor.SpecularExponent,
+                    SpecularPrimary = descriptor.SpecularPrimary,
+                    SpecularSecondary = descriptor.SpecularSecondary,
+                    DefaultMaterialSpecularColor = descriptor.DefaultMaterialSpecularColor,
+                    DefaultMaterialGloss = descriptor.DefaultMaterialGloss,
+                    ShowFace3DFill = descriptor.ShowFace3DFill,
+                    ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
+                    ShowFill2D = descriptor.ShowFill2D,
+                    ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,
+                    EdgeStyleModel = descriptor.EdgeStyleModel,
+                    EdgeCreaseAngleDegrees = descriptor.EdgeCreaseAngleDegrees,
+                    ShowSilhouetteEdges = descriptor.ShowSilhouetteEdges,
+                    EdgeColorOverride = edgeColorOverride,
+                    ColorMode = descriptor.ColorMode,
+                    SketchyEnabled = descriptor.SketchyEnabled,
+                    SketchyAmount = descriptor.SketchyAmount,
+                    ShowUcsIcon = descriptor.ShowUcsIcon,
+                    ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
+                };
 
         internal static VisualStyleDescriptor ForAnnotations(VisualStyleDescriptor descriptor) => new()
         {

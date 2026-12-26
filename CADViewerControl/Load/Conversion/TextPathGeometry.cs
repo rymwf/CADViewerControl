@@ -61,7 +61,10 @@ namespace CadViewer3D.Load
             bool isPlanar2D = false,
             float? lineWidthOverride = null,
             System.Drawing.FontStyle fontStyle = System.Drawing.FontStyle.Regular,
-            float tracking = 1f)
+            float tracking = 1f,
+            string? cjkFontNameOverride = null,
+            LoadContext? context = null,
+            bool hasColorOverride = false)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             if (string.IsNullOrWhiteSpace(value) || height <= 0)
@@ -70,7 +73,7 @@ namespace CadViewer3D.Load
             var geometry = FontLoader.GetFontGeometry(
                 value,
                 fontNameOverride ?? fonts.GetFontName(style),
-                fonts.GetCjkFontName(style),
+                cjkFontNameOverride ?? fonts.GetCjkFontName(style),
                 (float)height,
                 vertical,
                 fonts,
@@ -121,6 +124,7 @@ namespace CadViewer3D.Load
                     keepFilledInWireframe: true,
                     styleEntity: styleEntity,
                     inheritLayerStyle: styleEntity != null,
+                    context: hasColorOverride ? context : null,
                     drawOrderKey: drawOrderKey,
                     isPlanar2D: isPlanar2D);
             }
@@ -136,7 +140,9 @@ namespace CadViewer3D.Load
                     forceContinuousLineType,
                     drawOrderKey,
                     isPlanar2D,
-                    lineWidthOverride);
+                    lineWidthOverride,
+                    context: hasColorOverride ? context : null,
+                    hasColorOverride: hasColorOverride);
             }
 
             return loaded;
@@ -159,7 +165,9 @@ namespace CadViewer3D.Load
             bool forceContinuousLineType,
             CadViewer3D.Scene.EntityDrawOrderKey? drawOrderKey = null,
             bool isPlanar2D = false,
-            float? lineWidthOverride = null)
+            float? lineWidthOverride = null,
+            LoadContext? context = null,
+            bool hasColorOverride = false)
         {
             if (points.Count < 2)
                 return false;
@@ -170,6 +178,12 @@ namespace CadViewer3D.Load
                 mesh.RenderState.AssignedLineType = CadViewer3D.Mathematics.LineType.Continuous;
             mesh.DrawOrderKey = drawOrderKey;
             mesh.IsPlanar2D = isPlanar2D;
+            if (context?.CaptureBlockStyleInheritance == true && hasColorOverride)
+            {
+                context.BlockStyleByGeometry[mesh] = BlockStyleInheritance.FromEntity(
+                    styleEntity ?? new Line(),
+                    hasColorOverride: true);
+            }
 
             foreach (var point in points)
                 scene.Vertices.Add(new ViewerVertex(point));

@@ -1,8 +1,8 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.Globalization;
-using System.IO;
-using System.Text;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.Objects;
 using CSMath;
 
 namespace CadViewer3D.Load
@@ -10,417 +10,128 @@ namespace CadViewer3D.Load
     internal static class XClipConversion
     {
         internal static Dictionary<string, XClipFilter> ReadXClipFilters(
-            string file,
+            CadDocument document,
             CancellationToken cancellationToken)
         {
-            var insertExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var dictionaryChildren = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var filters = new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
-            var filterExtensionDictionaries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var filterTransforms = new Dictionary<string, (List<double> Transform, XYZ Normal, XYZ Origin)>(StringComparer.OrdinalIgnoreCase);
-            var invertedClipBoundaries = new Dictionary<string, List<XYZ>>(StringComparer.OrdinalIgnoreCase);
 
-            using var stream = File.OpenRead(file);
-            var signature = Encoding.ASCII.GetBytes("AutoCAD Binary DXF\r\n\x1A\0");
-            var header = new byte[signature.Length];
-            var headerLength = 0;
-            while (headerLength < header.Length)
-            {
-                var read = stream.Read(header, headerLength, header.Length - headerLength);
-                if (read == 0)
-                    break;
-                headerLength += read;
-            }
-
-            // ACadSharp does not expose OBJECTS/SPATIAL_FILTER records here. Binary DXF has no
-            // line-oriented fallback, so leave those files on the existing load path.
-            if (headerLength == signature.Length && Encoding.ASCII.GetString(header) == "AutoCAD Binary DXF\r\n\x1A\0")
-                return new Dictionary<string, XClipFilter>(StringComparer.OrdinalIgnoreCase);
-
-            stream.Position = 0;
-            using var reader = new StreamReader(stream);
-            var section = string.Empty;
-            var expectingSectionName = false;
-            var objectType = string.Empty;
-            string? handle = null;
-            string? insertExtensionDictionary = null;
-            string? filterExtensionDictionary = null;
-            var insideFilterExtensionDictionary = false;
-            var children = new List<string>();
-            var boundary = new List<XYZ>();
-            var invertedBoundary = new List<XYZ>();
-            double? pendingX = null;
-            double? pendingY = null;
-            double pendingZ = 0;
-            double? invertedPendingX = null;
-            double? invertedPendingY = null;
-            double invertedPendingZ = 0;
-            var xrecordSection = string.Empty;
-            var clipEnabled = true;
-            var clipNormalX = 0.0;
-            var clipNormalY = 0.0;
-            var clipNormalZ = 1.0;
-            var clipOriginX = 0.0;
-            var clipOriginY = 0.0;
-            var clipOriginZ = 0.0;
-            var expectingFrontClipDistance = false;
-            var transform = new List<double>(24);
-
-            void FlushBoundaryPoint()
-            {
-                if (pendingX.HasValue && pendingY.HasValue)
-                    boundary.Add(new XYZ(pendingX.Value, pendingY.Value, pendingZ));
-                pendingX = null;
-                pendingY = null;
-                pendingZ = 0;
-            }
-
-            void FlushInvertedBoundaryPoint()
-            {
-                if (invertedPendingX.HasValue && invertedPendingY.HasValue)
-                    invertedBoundary.Add(new XYZ(invertedPendingX.Value, invertedPendingY.Value, invertedPendingZ));
-                invertedPendingX = null;
-                invertedPendingY = null;
-                invertedPendingZ = 0;
-            }
-
-            void FlushObject()
-            {
-                if (string.IsNullOrWhiteSpace(handle))
-                    return;
-
-                if (objectType.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!string.IsNullOrWhiteSpace(insertExtensionDictionary))
-                        insertExtensionDictionaries[handle] = insertExtensionDictionary;
-                }
-                else if (objectType.Equals("DICTIONARY", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (children.Count > 0)
-                        dictionaryChildren[handle] = [.. children];
-                }
-                else if (objectType.Equals("SPATIAL_FILTER", StringComparison.OrdinalIgnoreCase))
-                {
-                    FlushBoundaryPoint();
-                    var clipNormal = new XYZ(clipNormalX, clipNormalY, clipNormalZ);
-                    var clipOrigin = new XYZ(clipOriginX, clipOriginY, clipOriginZ);
-                    var filter = CreateXClipFilter(boundary, transform, clipNormal, clipOrigin, clipEnabled);
-                    if (filter != null)
-                    {
-                        filters[handle] = filter;
-                        filterTransforms[handle] = ([.. transform], clipNormal, clipOrigin);
-                        if (!string.IsNullOrWhiteSpace(filterExtensionDictionary))
-                            filterExtensionDictionaries[handle] = filterExtensionDictionary;
-                    }
-                }
-                else if (objectType.Equals("XRECORD", StringComparison.OrdinalIgnoreCase))
-                {
-                    FlushInvertedBoundaryPoint();
-                    if (invertedBoundary.Count >= 2)
-                        invertedClipBoundaries[handle] = [.. invertedBoundary];
-                }
-            }
-
-            void ResetObject(string type)
-            {
-                FlushObject();
-                objectType = type;
-                handle = null;
-                insertExtensionDictionary = null;
-                filterExtensionDictionary = null;
-                insideFilterExtensionDictionary = false;
-                children.Clear();
-                boundary.Clear();
-                invertedBoundary.Clear();
-                pendingX = null;
-                pendingY = null;
-                pendingZ = 0;
-                invertedPendingX = null;
-                invertedPendingY = null;
-                invertedPendingZ = 0;
-                xrecordSection = string.Empty;
-                clipEnabled = true;
-                clipNormalX = 0.0;
-                clipNormalY = 0.0;
-                clipNormalZ = 1.0;
-                clipOriginX = 0.0;
-                clipOriginY = 0.0;
-                clipOriginZ = 0.0;
-                expectingFrontClipDistance = false;
-                transform = new List<double>(24);
-            }
-
-            while (reader.ReadLine() is { } codeLine)
+            void VisitInsert(Insert insert)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var valueLine = reader.ReadLine();
-                if (valueLine is null ||
-                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var groupCode))
-                    break;
+                var handle = GeometryWriter.HandleOf(insert);
+                if (string.IsNullOrEmpty(handle) || insert.XDictionary == null)
+                    return;
 
-                var value = valueLine.Trim();
-                if (groupCode == 0)
+                var spatialFilter = FindObject<SpatialFilter>(insert.XDictionary);
+                if (spatialFilter == null)
+                    return;
+
+                var rawBoundary = spatialFilter.BoundaryPoints
+                    .Select(p => new XYZ(p.X, p.Y, 0.0))
+                    .ToArray();
+                var inv = spatialFilter.InverseInsertTransform;
+                double[] transform =
+                [
+                    inv.M00, inv.M10, inv.M20, inv.M30,
+                    inv.M01, inv.M11, inv.M21, inv.M31,
+                    inv.M02, inv.M12, inv.M22, inv.M32
+                ];
+
+                var boundary = TransformXClipBoundary(rawBoundary, transform, spatialFilter.Normal, spatialFilter.Origin);
+                if (boundary is not { Count: >= 3 })
+                    return;
+
+                List<XY>? excludedBoundary = null;
+                if (spatialFilter.XDictionary != null)
                 {
-                    if (value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
+                    var xrecord = FindObject<XRecord>(spatialFilter.XDictionary);
+                    var rawExcluded = ReadInvertedClipBoundary(xrecord);
+                    if (rawExcluded.Count >= 2)
                     {
-                        ResetObject(string.Empty);
-                        expectingSectionName = true;
-                    }
-                    else if (value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
-                    {
-                        ResetObject(string.Empty);
-                        section = string.Empty;
-                        expectingSectionName = false;
-                    }
-                    else
-                    {
-                        expectingSectionName = false;
-                        var relevantSection = section.Equals("OBJECTS", StringComparison.OrdinalIgnoreCase) ||
-                                               section.Equals("ENTITIES", StringComparison.OrdinalIgnoreCase) ||
-                                               section.Equals("BLOCKS", StringComparison.OrdinalIgnoreCase);
-                        ResetObject(relevantSection ? value : string.Empty);
-                    }
-
-                    continue;
-                }
-
-                if (expectingSectionName && groupCode == 2)
-                {
-                    section = value;
-                    expectingSectionName = false;
-                    continue;
-                }
-
-                if (objectType.Equals("INSERT", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (groupCode == 5)
-                        handle = value;
-                    else if (groupCode == 360 && string.IsNullOrWhiteSpace(insertExtensionDictionary))
-                        insertExtensionDictionary = value;
-                    continue;
-                }
-
-                if (objectType.Equals("XRECORD", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (groupCode == 5)
-                    {
-                        handle = value;
-                    }
-                    else if (groupCode == 102)
-                    {
-                        FlushInvertedBoundaryPoint();
-                        xrecordSection = value;
-                    }
-                    else if (xrecordSection.Equals("ACAD_INVERTEDCLIP_ROUNDTRIP", StringComparison.OrdinalIgnoreCase))
-                    {
-                        if (groupCode == 10 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var x))
-                        {
-                            FlushInvertedBoundaryPoint();
-                            invertedPendingX = x;
-                        }
-                        else if (groupCode == 20 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
-                        {
-                            invertedPendingY = y;
-                        }
-                        else if (groupCode == 30 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
-                        {
-                            invertedPendingZ = z;
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (objectType.Equals("DICTIONARY", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (groupCode == 5)
-                        handle = value;
-                    else if (groupCode == 360)
-                        children.Add(value);
-                    continue;
-                }
-
-                if (!objectType.Equals("SPATIAL_FILTER", StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                if (groupCode == 102)
-                {
-                    insideFilterExtensionDictionary = value.Equals("{ACAD_XDICTIONARY", StringComparison.OrdinalIgnoreCase);
-                }
-                else if (groupCode == 360 && insideFilterExtensionDictionary && string.IsNullOrWhiteSpace(filterExtensionDictionary))
-                {
-                    filterExtensionDictionary = value;
-                }
-                else if (groupCode == 5)
-                {
-                    handle = value;
-                }
-                else if (groupCode == 70 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-                {
-                    // Group 70 is the number of clipping vertices in the files emitted by
-                    // AutoCAD/BricsCAD; the actual count is taken from the repeated 10/20 pairs.
-                }
-                else if (groupCode == 71 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var enabled))
-                {
-                    clipEnabled = enabled != 0;
-                }
-                else if (groupCode == 72 && int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var frontClipEnabled))
-                {
-                    expectingFrontClipDistance = frontClipEnabled != 0;
-                }
-                else if (groupCode == 73)
-                {
-                    expectingFrontClipDistance = false;
-                }
-                else if (groupCode == 11 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originX))
-                {
-                    clipOriginX = originX;
-                }
-                else if (groupCode == 21 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originY))
-                {
-                    clipOriginY = originY;
-                }
-                else if (groupCode == 31 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var originZ))
-                {
-                    clipOriginZ = originZ;
-                }
-                else if (groupCode == 210 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalX))
-                {
-                    clipNormalX = normalX;
-                }
-                else if (groupCode == 220 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalY))
-                {
-                    clipNormalY = normalY;
-                }
-                else if (groupCode == 230 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var normalZ))
-                {
-                    clipNormalZ = normalZ;
-                }
-                else if (groupCode == 10 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var x))
-                {
-                    FlushBoundaryPoint();
-                    pendingX = x;
-                }
-                else if (groupCode == 20 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var y))
-                {
-                    pendingY = y;
-                }
-                else if (groupCode == 30 && double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
-                {
-                    pendingZ = z;
-                }
-                else if (groupCode == 40)
-                {
-                    if (expectingFrontClipDistance)
-                    {
-                        // DXF SPATIAL_FILTER emits front clipping plane distance (group 40)
-                        // immediately after group 72 = 1, before the 12-value transform matrix.
-                        expectingFrontClipDistance = false;
-                    }
-                    else if (transform.Count < 12 &&
-                             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var matrixValue))
-                    {
-                        transform.Add(matrixValue);
+                        var transformedExcluded = TransformXClipBoundary(
+                            rawExcluded,
+                            transform,
+                            spatialFilter.Normal,
+                            spatialFilter.Origin);
+                        if (transformedExcluded is { Count: >= 3 })
+                            excludedBoundary = transformedExcluded;
                     }
                 }
-            }
 
-            FlushObject();
-
-            // Inverted XCLIP paths are serialized as a synthetic outer loop plus a round-trip record.
-            // Keep the original exclusion contour so geometry clipping can subtract it explicitly.
-            foreach (var (filterHandle, extensionDictionary) in filterExtensionDictionaries)
-            {
-                if (!filters.TryGetValue(filterHandle, out var filter) ||
-                    !filterTransforms.TryGetValue(filterHandle, out var filterFrame) ||
-                    !TryFindInvertedClipBoundary(extensionDictionary, dictionaryChildren, invertedClipBoundaries, out var rawExcludedBoundary))
-                    continue;
-
-                var excludedBoundary = TransformXClipBoundary(rawExcludedBoundary, filterFrame.Transform, filterFrame.Normal, filterFrame.Origin);
-                if (excludedBoundary is not { Count: >= 3 })
-                    continue;
-
-                filters[filterHandle] = new XClipFilter
+                filters[handle] = new XClipFilter
                 {
-                    Boundary = filter.Boundary,
+                    Boundary = boundary,
                     ExcludedBoundary = excludedBoundary,
-                    Enabled = filter.Enabled
+                    Enabled = spatialFilter.DisplayBoundary
                 };
             }
 
-            foreach (var (insertHandle, extensionDictionary) in insertExtensionDictionaries)
+            foreach (var entity in document.Entities)
             {
-                if (TryFindSpatialFilter(extensionDictionary, dictionaryChildren, filters, out var filter))
-                    filters[insertHandle] = filter;
+                if (entity is Insert insert)
+                    VisitInsert(insert);
+            }
+
+            foreach (var blockRecord in document.BlockRecords)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                foreach (var entity in blockRecord.Entities)
+                {
+                    if (entity is Insert insert)
+                        VisitInsert(insert);
+                }
             }
 
             return filters;
         }
 
-        private static bool TryFindInvertedClipBoundary(
-            string start,
-            IReadOnlyDictionary<string, List<string>> dictionaryChildren,
-            IReadOnlyDictionary<string, List<XYZ>> invertedClipBoundaries,
-            out List<XYZ> boundary)
+        private static T? FindObject<T>(CadDictionary root) where T : NonGraphicalObject
         {
-            var pending = new Stack<string>();
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            pending.Push(start);
+            var pending = new Stack<CadDictionary>();
+            var visited = new HashSet<CadDictionary>(ReferenceEqualityComparer.Instance);
+            pending.Push(root);
             while (pending.Count > 0)
             {
                 var current = pending.Pop();
                 if (!visited.Add(current))
                     continue;
-                if (invertedClipBoundaries.TryGetValue(current, out boundary!))
-                    return true;
-                if (!dictionaryChildren.TryGetValue(current, out var children))
-                    continue;
-                foreach (var child in children)
-                    pending.Push(child);
+
+                foreach (var entry in current)
+                {
+                    if (entry is T match)
+                        return match;
+                    if (entry is CadDictionary child)
+                        pending.Push(child);
+                }
             }
 
-            boundary = null!;
-            return false;
+            return null;
         }
 
-        private static bool TryFindSpatialFilter(
-            string start,
-            IReadOnlyDictionary<string, List<string>> dictionaryChildren,
-            IReadOnlyDictionary<string, XClipFilter> filters,
-            out XClipFilter filter)
+        private static List<XYZ> ReadInvertedClipBoundary(XRecord? xrecord)
         {
-            var pending = new Stack<string>();
-            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            pending.Push(start);
-            while (pending.Count > 0)
+            var result = new List<XYZ>();
+            if (xrecord == null)
+                return result;
+
+            var inSection = false;
+            foreach (var entry in xrecord.Entries)
             {
-                var current = pending.Pop();
-                if (!visited.Add(current))
+                if (entry.Code == 102)
+                {
+                    var marker = entry.Value as string;
+                    inSection = string.Equals(marker, "ACAD_INVERTEDCLIP_ROUNDTRIP", StringComparison.OrdinalIgnoreCase);
                     continue;
-                if (filters.TryGetValue(current, out filter!))
-                    return true;
-                if (!dictionaryChildren.TryGetValue(current, out var children))
+                }
+
+                if (!inSection)
                     continue;
-                foreach (var child in children)
-                    pending.Push(child);
+
+                if (entry.Code == 10 && entry.Value is XYZ pt)
+                    result.Add(pt);
             }
 
-            filter = null!;
-            return false;
-        }
-
-        private static XClipFilter? CreateXClipFilter(
-            IReadOnlyList<XYZ> rawBoundary,
-            IReadOnlyList<double> transform,
-            XYZ clipNormal,
-            XYZ clipOrigin,
-            bool enabled)
-        {
-            var boundary = TransformXClipBoundary(rawBoundary, transform, clipNormal, clipOrigin);
-            if (boundary is not { Count: >= 3 })
-                return null;
-
-            return new XClipFilter { Boundary = boundary, Enabled = enabled };
+            return result;
         }
 
         private static List<XY>? TransformXClipBoundary(

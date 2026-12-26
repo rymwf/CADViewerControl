@@ -49,7 +49,21 @@ namespace CadViewer3D.Load
         internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
         internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
         internal HashSet<string> BlockTemplatesInProgress { get; }
+        internal HashSet<string> ExplodingBlocksInProgress { get; } = new(StringComparer.OrdinalIgnoreCase);
         internal Dictionary<string, XClipFilter> XClipFilters { get; }
+        internal Dictionary<Insert, XClipFilter> XClipFiltersByInsert { get; } = new(ReferenceEqualityComparer.Instance);
+        internal Dictionary<string, byte[]> PdfFileBytesCache { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        internal bool TryGetXClipFilter(Insert insert, out XClipFilter filter)
+        {
+            if (XClipFiltersByInsert.TryGetValue(insert, out filter!))
+                return true;
+            var handle = GeometryWriter.HandleOf(insert);
+            if (!string.IsNullOrEmpty(handle) && XClipFilters.TryGetValue(handle, out filter!))
+                return true;
+            filter = null!;
+            return false;
+        }
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal ShxShapeCatalog ShapeFiles { get; }
         internal int MaxHatchPatternSegments { get; }

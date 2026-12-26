@@ -7310,10 +7310,20 @@ public sealed class DxfLoaderTests
             Assert.Equal(4u, mesh.vertexCount);
             var vertices = outcome.Scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
                 .Select(vertex => vertex.Position).ToArray();
-            Assert.Equal(new Vec3((float)offset, (float)(offset + 0.125), 0), vertices[0]);
-            Assert.Equal(new Vec3((float)(offset + 10), (float)(offset + 0.125), 0), vertices[1]);
-            Assert.Equal(new Vec3((float)offset, (float)(offset + 5.125), 0), vertices[2]);
-            Assert.Equal(new Vec3((float)(offset + 10), (float)(offset + 5.125), 0), vertices[3]);
+            var origin = outcome.Scene.OriginOffset;
+            Assert.True(outcome.Scene.HasOriginOffset);
+            Assert.Equal(offset, vertices[0].X + origin.X, 4);
+            Assert.Equal(offset + 0.125, vertices[0].Y + origin.Y, 4);
+            Assert.Equal(0.0, vertices[0].Z + origin.Z, 4);
+            Assert.Equal(offset + 10, vertices[1].X + origin.X, 4);
+            Assert.Equal(offset + 0.125, vertices[1].Y + origin.Y, 4);
+            Assert.Equal(0.0, vertices[1].Z + origin.Z, 4);
+            Assert.Equal(offset, vertices[2].X + origin.X, 4);
+            Assert.Equal(offset + 5.125, vertices[2].Y + origin.Y, 4);
+            Assert.Equal(0.0, vertices[2].Z + origin.Z, 4);
+            Assert.Equal(offset + 10, vertices[3].X + origin.X, 4);
+            Assert.Equal(offset + 5.125, vertices[3].Y + origin.Y, 4);
+            Assert.Equal(0.0, vertices[3].Z + origin.Z, 4);
         }
         finally
         {

@@ -45,6 +45,7 @@ internal sealed class SceneLighting
     private const float DefaultAmbientColorFallback = 0.2f;
 
     private Vector4[] gpuData = [];
+    private int gpuDataLength;
     private Matrix4 lastCameraWorld;
     private bool hasGpuData;
     private int revision;
@@ -57,17 +58,24 @@ internal sealed class SceneLighting
     internal int GpuLightCount { get; private set; }
     internal int Revision => revision;
 
+    internal static bool HasSameOrientation(in Matrix4 left, in Matrix4 right) =>
+        left.Row0.X == right.Row0.X && left.Row0.Y == right.Row0.Y && left.Row0.Z == right.Row0.Z &&
+        left.Row1.X == right.Row1.X && left.Row1.Y == right.Row1.Y && left.Row1.Z == right.Row1.Z &&
+        left.Row2.X == right.Row2.X && left.Row2.Y == right.Row2.Y && left.Row2.Z == right.Row2.Z;
+
     internal ReadOnlySpan<Vector4> GetGpuData(Matrix4 cameraWorld)
     {
-        if (hasGpuData && cameraWorld == lastCameraWorld)
-            return gpuData;
+        if (hasGpuData && (!DefaultLightingEnabled || HasSameOrientation(cameraWorld, lastCameraWorld)))
+            return gpuData.AsSpan(0, gpuDataLength);
 
         var defaultCount = DefaultLightingEnabled ? (UseTwoDefaultLights ? 2 : 1) : 0;
         var hasAmbientColor = AmbientColor != Vec3.Zero;
         var ambientColor = hasAmbientColor ? AmbientColor : new Vec3(DefaultAmbientColorFallback);
         var ambientIntensity = DefaultLightingEnabled ? 1.0f : hasAmbientColor ? 0.15f : 0f;
         var sceneLightCount = Lights.Count;
-        gpuData = new Vector4[2 + (defaultCount + sceneLightCount) * 4];
+        var requiredLength = 2 + (defaultCount + sceneLightCount) * 4;
+        if (gpuData.Length < requiredLength)
+            gpuData = new Vector4[requiredLength];
         gpuData[0] = new Vector4(OpenTkAdapter.ToOpenTk(ambientColor), ambientIntensity);
 
         GpuLightCount = defaultCount + sceneLightCount;
@@ -104,6 +112,7 @@ internal sealed class SceneLighting
         }
 
         lastCameraWorld = cameraWorld;
+        gpuDataLength = index;
         hasGpuData = true;
         revision++;
         return gpuData.AsSpan(0, index);

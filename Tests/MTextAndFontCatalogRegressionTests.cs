@@ -129,12 +129,12 @@ public sealed class MTextAndFontCatalogRegressionTests : IDisposable
 
         var layerDrawables = scene.Layers.SelectMany(l => l.Drawables).ToList();
         var maskWipeoutIndex = layerDrawables.FindIndex(m =>
-            m.RenderState.Role == GeometryRenderRole.Wipeout &&
+            m.RenderState.Role == GeometryRenderRole.AnnotationFill &&
             m.EntityRanges.Any(r => r.Entity.Id == entities[0].Id));
         var maskTextIndex = layerDrawables.FindIndex(m =>
             m.RenderState.Role == GeometryRenderRole.AnnotationLine &&
             m.EntityRanges.Any(r => r.Entity.Id == entities[0].Id));
-        Assert.True(maskWipeoutIndex >= 0, "Expected a Wipeout background mask mesh for the first MTEXT.");
+        Assert.True(maskWipeoutIndex >= 0, "Expected an AnnotationFill background mask mesh for the custom-color MTEXT.");
         Assert.True(maskTextIndex > maskWipeoutIndex, "Background mask must be emitted before text geometry.");
 
         var maskMesh = layerDrawables[maskWipeoutIndex];

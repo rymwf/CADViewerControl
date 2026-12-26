@@ -126,7 +126,7 @@ namespace CadViewer3D.Load
             {
                 var triangles = new List<Vec3> { first, second, third };
                 if ((fourth - third).LengthSquared > 1e-12f && (fourth - first).LengthSquared > 1e-12f)
-                    triangles.AddRange([second, third, fourth]);
+                    triangles.AddRange([second, fourth, third]);
                 loaded |= GeometryWriter.AddTriangles(
                     scene,
                     layer,
@@ -491,9 +491,15 @@ namespace CadViewer3D.Load
             // AutoCAD: FILLMODE=0 suppresses wipeout fill; frames still follow WIPEOUTFRAME.
             if (scene.FillMode)
             {
-                // TriangulatePolygon returns clip-space XY in Vec3.X/Y; remap with wipeout U/V.
-                var triangles = TriangulatePolygon(points, new XYZ(0, 0, 1), 0)
-                    .Select(point => MapBoundaryPoint(new XY(point.X, point.Y)))
+                // Triangulate in clip-space XY before mapping to world/RTC space via wipeout U/V
+                // so OriginOffset is subtracted exactly once.
+                var contours = new List<List<PointF>>
+                {
+                    points.Select(point => new PointF((float)point.X, (float)point.Y)).ToList()
+                };
+                Common.Triangulate(contours, LibTessDotNet.WindingRule.EvenOdd, out var tessellated);
+                var triangles = tessellated.Chunk(2)
+                    .Select(pair => MapBoundaryPoint(new XY(pair[0], pair[1])))
                     .ToList();
                 loaded |= GeometryWriter.AddTriangles(
                     scene,
@@ -938,21 +944,6 @@ namespace CadViewer3D.Load
                 normalSums[c] += triNormal;
                 outputTriangles.Add((a, b, c));
             }
-        }
-
-        private static List<Vec3> TriangulatePolygon(
-            IReadOnlyList<XY> points,
-            XYZ normal,
-            double elevation)
-        {
-            var contours = new List<List<PointF>>
-            {
-                points.Select(point => new PointF((float)point.X, (float)point.Y)).ToList()
-            };
-            Common.Triangulate(contours, LibTessDotNet.WindingRule.EvenOdd, out var tessellated);
-            return tessellated.Chunk(2)
-                .Select(pair => DxfCoordinateMap.Map(new XY(pair[0], pair[1]), normal, elevation))
-                .ToList();
         }
     }
 }

@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using CadViewer3D.Scene;
@@ -20,8 +22,8 @@ namespace CadViewer3D.Render
         private Matrix4 lastLightingCameraWorld;
         private int lastLightingRevision = -1;
         private bool hasLightingCamera;
-        private Vertex[] vertexUploadScratch = [];
-        private ushort[] indexUploadScratch = [];
+        private static long nextVboBindingToken;
+        private long vboBindingToken = Interlocked.Increment(ref nextVboBindingToken);
         private const int MaxOrderedViewCacheEntries = 8;
         private readonly GpuBuffer orderedDrawCommandBuffer = new();
         private readonly List<OrderedDrawViewCacheEntry> orderedViewCache = [];
@@ -71,6 +73,7 @@ namespace CadViewer3D.Render
         internal int DrawCommandUploadCount { get; private set; }
         internal int VertexUploadCount { get; private set; }
         internal int IndexUploadCount { get; private set; }
+        internal long VboBindingToken => vboBindingToken;
 
         internal int GetTextureHandle(int textureIndex) =>
             textureIndex >= 0 && textureIndex < textureHandles.Length ? textureHandles[textureIndex] : 0;
@@ -83,7 +86,9 @@ namespace CadViewer3D.Render
             if (disposed)
                 throw new ObjectDisposedException(nameof(SceneGpuResources));
             var lightingCameraWorld = scene.Lighting.DefaultLightingEnabled ? cameraWorld : Matrix4.Identity;
-            if (hasLightingCamera && lastLightingRevision == scene.Lighting.Revision && lastLightingCameraWorld == lightingCameraWorld)
+            if (hasLightingCamera &&
+                lastLightingRevision == scene.Lighting.Revision &&
+                (!scene.Lighting.DefaultLightingEnabled || SceneLighting.HasSameOrientation(lastLightingCameraWorld, lightingCameraWorld)))
                 return;
 
             var data = scene.Lighting.GetGpuData(lightingCameraWorld);
@@ -300,20 +305,20 @@ namespace CadViewer3D.Render
             try
             {
                 var vertexSize = Unsafe.SizeOf<Vertex>();
+                var allVertices = CollectionsMarshal.AsSpan(scene.Vertices);
                 foreach (var geometry in geometryRanges)
                 {
                     var count = (int)geometry.vertexCount;
                     if (count <= 0 || geometry.vertexOffset < 0 ||
-                        geometry.vertexOffset + count > scene.Vertices.Count)
+                        geometry.vertexOffset + count > allVertices.Length)
                         continue;
 
-                    EnsureVertexUploadScratch(count);
-                    scene.Vertices.CopyTo(geometry.vertexOffset, vertexUploadScratch, 0, count);
+                    var slice = allVertices.Slice(geometry.vertexOffset, count);
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
-                        geometry.vertexOffset * vertexSize,
+                        (IntPtr)(geometry.vertexOffset * vertexSize),
                         count * vertexSize,
-                        vertexUploadScratch);
+                        ref MemoryMarshal.GetReference(slice));
                     VertexUploadCount++;
                 }
             }
@@ -333,7 +338,10 @@ namespace CadViewer3D.Render
                 return;
 
             if (vertexBuffer == 0)
+            {
                 vertexBuffer = GL.GenBuffer();
+                vboBindingToken = Interlocked.Increment(ref nextVboBindingToken);
+            }
 
             UploadArrayBuffer(vertexBuffer, scene.Vertices);
             VertexUploadCount++;
@@ -349,20 +357,20 @@ namespace CadViewer3D.Render
             GL.BindBuffer(BufferTarget.ArrayBuffer, indexBuffer);
             try
             {
+                var allIndices = CollectionsMarshal.AsSpan(scene.Indices);
                 foreach (var geometry in geometries)
                 {
                     var count = (int)geometry.silhouetteEdgeIndexCount;
                     var first = (int)geometry.silhouetteEdgeFirstIndex;
-                    if (count <= 0 || first < 0 || first + count > scene.Indices.Count)
+                    if (count <= 0 || first < 0 || first + count > allIndices.Length)
                         continue;
 
-                    EnsureIndexUploadScratch(count);
-                    scene.Indices.CopyTo(first, indexUploadScratch, 0, count);
+                    var slice = allIndices.Slice(first, count);
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
                         (IntPtr)(first * sizeof(ushort)),
                         count * sizeof(ushort),
-                        indexUploadScratch);
+                        ref MemoryMarshal.GetReference(slice));
                     IndexUploadCount++;
                 }
             }
@@ -370,48 +378,6 @@ namespace CadViewer3D.Render
             {
                 GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
             }
-        }
-
-        private void EnsureIndexUploadScratch(int count)
-        {
-            if (indexUploadScratch.Length >= count)
-                return;
-            if (count <= 0 || count > Array.MaxLength)
-                throw new ArgumentOutOfRangeException(nameof(count));
-
-            var size = indexUploadScratch.Length == 0 ? 64 : indexUploadScratch.Length;
-            while (size < count)
-            {
-                if (size > Array.MaxLength / 2)
-                {
-                    size = count;
-                    break;
-                }
-                size *= 2;
-            }
-            indexUploadScratch = new ushort[size];
-        }
-
-        private void EnsureVertexUploadScratch(int count)
-        {
-            if (vertexUploadScratch.Length >= count)
-                return;
-
-            if (count <= 0 || count > Array.MaxLength)
-                throw new ArgumentOutOfRangeException(nameof(count));
-
-            var size = vertexUploadScratch.Length == 0 ? 64 : vertexUploadScratch.Length;
-            while (size < count)
-            {
-                if (size > Array.MaxLength / 2)
-                {
-                    size = count;
-                    break;
-                }
-
-                size *= 2;
-            }
-            vertexUploadScratch = new Vertex[size];
         }
 
         private void UploadBuffers(SceneData scene)
@@ -440,23 +406,88 @@ namespace CadViewer3D.Render
 
         private static void UploadArrayBuffer<T>(int handle, List<T> data) where T : struct
         {
+            var span = CollectionsMarshal.AsSpan(data);
             GL.BindBuffer(BufferTarget.ArrayBuffer, handle);
-            GL.BufferData(BufferTarget.ArrayBuffer, data.Count * Unsafe.SizeOf<T>(), data.ToArray(), BufferUsageHint.StaticDraw);
+            GL.BufferData(
+                BufferTarget.ArrayBuffer,
+                span.Length * Unsafe.SizeOf<T>(),
+                ref MemoryMarshal.GetReference(span),
+                BufferUsageHint.StaticDraw);
+        }
+
+        internal static SceneImageTexture ClampTextureToMaxSize(SceneImageTexture image, int maxTextureSize)
+        {
+            if (maxTextureSize <= 0 || (image.Width <= maxTextureSize && image.Height <= maxTextureSize))
+                return image;
+
+            var scale = Math.Min((double)maxTextureSize / image.Width, (double)maxTextureSize / image.Height);
+            var targetWidth = Math.Max(1, Math.Min(maxTextureSize, (int)Math.Floor(image.Width * scale)));
+            var targetHeight = Math.Max(1, Math.Min(maxTextureSize, (int)Math.Floor(image.Height * scale)));
+            var src = image.Pixels;
+            var dst = new byte[targetWidth * targetHeight * 4];
+
+            for (var y = 0; y < targetHeight; y++)
+            {
+                var srcY0 = (int)((long)y * image.Height / targetHeight);
+                var srcY1 = Math.Max(srcY0 + 1, (int)((long)(y + 1) * image.Height / targetHeight));
+                if (srcY1 > image.Height) srcY1 = image.Height;
+
+                for (var x = 0; x < targetWidth; x++)
+                {
+                    var srcX0 = (int)((long)x * image.Width / targetWidth);
+                    var srcX1 = Math.Max(srcX0 + 1, (int)((long)(x + 1) * image.Width / targetWidth));
+                    if (srcX1 > image.Width) srcX1 = image.Width;
+
+                    long r = 0, g = 0, b = 0, a = 0, samples = 0;
+                    for (var sy = srcY0; sy < srcY1; sy++)
+                    {
+                        var rowOffset = sy * image.Width * 4;
+                        for (var sx = srcX0; sx < srcX1; sx++)
+                        {
+                            var srcIndex = rowOffset + sx * 4;
+                            if (srcIndex + 3 >= src.Length)
+                                continue;
+                            r += src[srcIndex];
+                            g += src[srcIndex + 1];
+                            b += src[srcIndex + 2];
+                            a += src[srcIndex + 3];
+                            samples++;
+                        }
+                    }
+
+                    var dstIndex = (y * targetWidth + x) * 4;
+                    if (samples > 0)
+                    {
+                        dst[dstIndex] = (byte)(r / samples);
+                        dst[dstIndex + 1] = (byte)(g / samples);
+                        dst[dstIndex + 2] = (byte)(b / samples);
+                        dst[dstIndex + 3] = (byte)(a / samples);
+                    }
+                }
+            }
+
+            return new SceneImageTexture(targetWidth, targetHeight, dst);
         }
 
         private void UploadTextures(SceneData scene)
         {
+            if (scene.ImageTextures.Count == 0)
+                return;
+
+            GL.GetInteger(GetPName.MaxTextureSize, out var maxTextureSize);
+            maxTextureSize = Math.Max(64, maxTextureSize);
+            GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+
             for (var i = 0; i < scene.ImageTextures.Count; i++)
             {
-                var image = scene.ImageTextures[i];
+                var image = ClampTextureToMaxSize(scene.ImageTextures[i], maxTextureSize);
                 var handle = GL.GenTexture();
                 textureHandles[i] = handle;
                 GL.BindTexture(TextureTarget.Texture2D, handle);
-                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+                GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
                 GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
-                GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
                 GL.TexImage2D(
                     TextureTarget.Texture2D,
                     0,
@@ -467,6 +498,7 @@ namespace CadViewer3D.Render
                     PixelFormat.Rgba,
                     PixelType.UnsignedByte,
                     image.Pixels);
+                GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
             }
 
             GL.BindTexture(TextureTarget.Texture2D, 0);

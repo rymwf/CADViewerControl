@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 namespace Demo.Presenters
 {
-    public sealed class MainPresenter : INotifyPropertyChanged
+    public sealed class MainPresenter : INotifyPropertyChanged, IDisposable
     {
         public const string StyleTwoDWireframe = "二维线框";
         public const string StyleWireframe = "线框";
@@ -30,6 +30,9 @@ namespace Demo.Presenters
         private readonly CADViewerControl _viewer;
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
         private DxfLoadResult? _lastSeenLoadResult;
+        private string? _activeFilePath;
+        private bool _disposed;
+        private Visibility _exitViewportButtonVisibility = Visibility.Collapsed;
         private int _frameCount;
         private long _lastFpsSampleMs;
         private int _fps;
@@ -79,10 +82,25 @@ namespace Demo.Presenters
             EntityTree = new ObservableCollection<EntityLayerNode>();
             _viewer.SelectionChanged += OnViewerSelectionChanged;
             _viewer.ActiveLayoutChanged += OnViewerLayoutChanged;
+            _viewer.LayerVisibilityChanged += OnViewerLayerVisibilityChanged;
+            _viewer.ActiveViewportChanged += OnViewerActiveViewportChanged;
             _viewer.LoadProgressChanged += OnViewerLoadProgressChanged;
             _viewer.LoadCompleted += OnViewerLoadCompleted;
             UpdateProjectionText();
             UpdateGridSpacingText();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            _viewer.SelectionChanged -= OnViewerSelectionChanged;
+            _viewer.ActiveLayoutChanged -= OnViewerLayoutChanged;
+            _viewer.LayerVisibilityChanged -= OnViewerLayerVisibilityChanged;
+            _viewer.ActiveViewportChanged -= OnViewerActiveViewportChanged;
+            _viewer.LoadProgressChanged -= OnViewerLoadProgressChanged;
+            _viewer.LoadCompleted -= OnViewerLoadCompleted;
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
@@ -212,6 +230,14 @@ namespace Demo.Presenters
             private set => SetField(ref _gridSpacingText, value);
         }
 
+        public Visibility ExitViewportButtonVisibility
+        {
+            get => _exitViewportButtonVisibility;
+            private set => SetField(ref _exitViewportButtonVisibility, value);
+        }
+
+        public void ExitViewport() => _viewer.ExitActiveViewport();
+
         public bool ShowGrid
         {
             get => _showGrid;
@@ -250,7 +276,7 @@ namespace Demo.Presenters
             if (dialog.ShowDialog() != true)
                 return;
 
-            LoadPath(dialog.FileName);
+            _ = LoadPathAsync(dialog.FileName);
         }
 
         public void FitContent() => _viewer.CenterAndFitContent();
@@ -282,7 +308,6 @@ namespace Demo.Presenters
 
             SyncProjectionFromViewer();
             UpdateGridSpacingText();
-            SyncEntityTreeLayerVisibility();
 
             var result = _viewer.LastDxfLoadResult;
             if (!ReferenceEquals(result, _lastSeenLoadResult))
@@ -290,9 +315,10 @@ namespace Demo.Presenters
                 _lastSeenLoadResult = result;
                 if (result != null)
                 {
-                    if (!string.IsNullOrEmpty(_viewer.LastLoadedPath))
+                    if (result.Status != DxfLoadStatus.Failed && !string.IsNullOrEmpty(_viewer.LastLoadedPath))
                     {
-                        FileNameText = Path.GetFileName(_viewer.LastLoadedPath);
+                        _activeFilePath = _viewer.LastLoadedPath;
+                        FileNameText = Path.GetFileName(_activeFilePath);
                         WindowTitle = $"DXF 三维查看器 — {FileNameText}";
                     }
                     ApplyLoadResult(result);
@@ -308,7 +334,8 @@ namespace Demo.Presenters
                 "滚轮：缩放\n" +
                 "正交模式：中键拖动平移，左键单击选择\n" +
                 "透视模式：左键拖动旋转，中键/右键拖动平移，左键单击选择\n" +
-                "工具栏样式：二维线框 / 着色 / 真实\n" +
+                "Esc：退出图纸空间激活视口\n" +
+                "工具栏样式：二维线框 / 线框 / 隐藏 / 真实 / 概念 / 着色 / 带边着色 / 灰度 / 勾画 / X 射线\n" +
                 "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "左侧眼睛：切换图层/实体可见性\n" +
                 "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
@@ -421,20 +448,34 @@ namespace Demo.Presenters
                 SyncUnspecifiedLayerEyeFromChildren();
         }
 
-        private async void LoadPath(string path)
+        private async Task LoadPathAsync(string path)
         {
-            FileNameText = Path.GetFileName(path);
-            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
-            await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
-            _viewer.Focus();
+            try
+            {
+                await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
+                _viewer.Focus();
+            }
+            catch (Exception ex)
+            {
+                LoadProgressVisibility = Visibility.Collapsed;
+                LoadProgressIsIndeterminate = false;
+                LoadStatusText = $"加载失败：{ex.Message}";
+            }
         }
 
-        private void OnViewerLayoutChanged(object? sender, EventArgs e) => SyncLayoutOptions();
+        private void OnViewerLayoutChanged(object? sender, EventArgs e)
+        {
+            SyncLayoutOptions();
+            ExitViewportButtonVisibility = _viewer.IsInViewport ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void OnViewerLayerVisibilityChanged(object? sender, EventArgs e) => SyncEntityTreeLayerVisibility();
+
+        private void OnViewerActiveViewportChanged(object? sender, EventArgs e) =>
+            ExitViewportButtonVisibility = _viewer.IsInViewport ? Visibility.Visible : Visibility.Collapsed;
 
         private void OnViewerLoadProgressChanged(object? sender, DxfLoadProgressEventArgs e)
         {
-            FileNameText = Path.GetFileName(e.FilePath);
-            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
             LoadProgressVisibility = Visibility.Visible;
             LoadProgressIsIndeterminate = e.IsIndeterminate;
             LoadProgressValue = e.Percentage;
@@ -458,8 +499,17 @@ namespace Demo.Presenters
         private void OnViewerLoadCompleted(object? sender, DxfLoadCompletedEventArgs e)
         {
             _lastSeenLoadResult = e.Result;
-            FileNameText = Path.GetFileName(e.FilePath);
-            WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            if (e.Result.Status != DxfLoadStatus.Failed)
+            {
+                _activeFilePath = e.FilePath;
+                FileNameText = Path.GetFileName(e.FilePath);
+                WindowTitle = $"DXF 三维查看器 — {FileNameText}";
+            }
+            else if (_viewer.GetLayerCount() == 0 && _activeFilePath == null)
+            {
+                FileNameText = "未打开文件";
+                WindowTitle = "DXF 三维查看器";
+            }
             LoadProgressVisibility = Visibility.Collapsed;
             LoadProgressIsIndeterminate = false;
             SyncLayoutOptions();

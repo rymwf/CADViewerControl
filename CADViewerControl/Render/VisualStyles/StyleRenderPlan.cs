@@ -1,6 +1,8 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
+using System.Runtime.CompilerServices;
 using CadViewer3D.Scene;
+using MediaColor = System.Windows.Media.Color;
 using SceneData = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D.Render.VisualStyles
@@ -11,16 +13,31 @@ namespace CadViewer3D.Render.VisualStyles
     /// </summary>
     internal sealed class StyleRenderPlan
     {
-        private StyleRenderPlan(VisualStyleDescriptor descriptor)
+        private sealed class CachedStylePlans
+        {
+            internal StyleRenderPlan? DarkPlan;
+            internal StyleRenderPlan? LightPlan;
+        }
+
+        private static readonly ConditionalWeakTable<VisualStyleDescriptor, CachedStylePlans> PlanCache = new();
+
+        private StyleRenderPlan(VisualStyleDescriptor descriptor, bool isLightBackground)
         {
             Descriptor = descriptor;
-            AnnotationDescriptor = VisualStyleCatalog.ForAnnotations(descriptor);
-            WidePolylineFillDescriptor = VisualStyleCatalog.ForWidePolylineFill(descriptor);
+            IsLightBackground = isLightBackground;
+            var resolvedEdgeOverride = ViewportBackground.ResolveEdgeColorOverride(descriptor.EdgeColorOverride, isLightBackground);
+            EffectiveDescriptor = VisualStyleCatalog.WithEdgeColorOverride(descriptor, resolvedEdgeOverride);
+            AnnotationDescriptor = VisualStyleCatalog.ForAnnotations(EffectiveDescriptor);
+            WidePolylineFillDescriptor = VisualStyleCatalog.ForWidePolylineFill(EffectiveDescriptor);
+            SketchyEdgeDescriptor = BuildSketchyEdgeDescriptor(EffectiveDescriptor);
         }
 
         internal VisualStyleDescriptor Descriptor { get; }
+        internal VisualStyleDescriptor EffectiveDescriptor { get; }
         internal VisualStyleDescriptor AnnotationDescriptor { get; }
         internal VisualStyleDescriptor WidePolylineFillDescriptor { get; }
+        internal VisualStyleDescriptor SketchyEdgeDescriptor { get; }
+        internal bool IsLightBackground { get; }
 
         internal bool DrawModelFaces => Descriptor.FaceMode == FaceMode.Solid;
         internal bool DrawModelEdges => Descriptor.EdgeMode != EdgeMode.Off;
@@ -93,12 +110,15 @@ namespace CadViewer3D.Render.VisualStyles
                 IncludeSurfaceMeshSilhouettes = ShowSurfaceMeshSilhouettes,
             };
 
-        internal SceneData.SceneDrawFilter FaceFilter(bool? transparentMaterialFilter = null) =>
+        internal SceneData.SceneDrawFilter FaceFilter(
+            bool? transparentMaterialFilter = null,
+            bool? transparentEntityFilter = null) =>
             SceneData.SceneDrawFilter.FacesAndNativeLinesWithoutAnnotations with
             {
                 ExcludeFace3DFill = !ShowFace3DFill,
                 ExcludeSurfaceMeshFill = !ShowSurfaceMeshFill,
                 TransparentMaterialFilter = transparentMaterialFilter,
+                TransparentEntityFilter = transparentEntityFilter,
                 ExcludeAnnotationFill = true,
                 ExcludeWidePolylineOutline = !ShowWidePolylineOutline,
                 ExcludePdfUnderlayPlaceholder = !ShowPdfUnderlayPlaceholder
@@ -114,35 +134,49 @@ namespace CadViewer3D.Render.VisualStyles
             _ => true,
         };
 
-        internal VisualStyleDescriptor CreateSketchyEdgeDescriptor() => new()
+        internal VisualStyleDescriptor CreateSketchyEdgeDescriptor() => SketchyEdgeDescriptor;
+
+        private static VisualStyleDescriptor BuildSketchyEdgeDescriptor(VisualStyleDescriptor descriptor) => new()
         {
-            FaceMode = Descriptor.FaceMode,
-            LightingModel = Descriptor.LightingModel,
-            EdgeMode = Descriptor.EdgeMode,
-            FaceOpacity = Descriptor.FaceOpacity,
-            LightingAmbient = Descriptor.LightingAmbient,
-            LightingDiffusePrimary = Descriptor.LightingDiffusePrimary,
-            LightingDiffuseSecondary = Descriptor.LightingDiffuseSecondary,
-            SpecularExponent = Descriptor.SpecularExponent,
-            SpecularPrimary = Descriptor.SpecularPrimary,
-            SpecularSecondary = Descriptor.SpecularSecondary,
-            DefaultMaterialSpecularColor = Descriptor.DefaultMaterialSpecularColor,
-            DefaultMaterialGloss = Descriptor.DefaultMaterialGloss,
-            ShowFace3DFill = Descriptor.ShowFace3DFill,
-            ShowSurfaceMeshFill = Descriptor.ShowSurfaceMeshFill,
-            ShowFill2D = Descriptor.ShowFill2D,
-            ShowPdfUnderlayContent = Descriptor.ShowPdfUnderlayContent,
-            EdgeStyleModel = Descriptor.EdgeStyleModel,
-            EdgeCreaseAngleDegrees = Descriptor.EdgeCreaseAngleDegrees,
-            ShowSilhouetteEdges = Descriptor.ShowSilhouetteEdges,
-            EdgeColorOverride = Descriptor.EdgeColorOverride,
-            ColorMode = Descriptor.ColorMode,
+            FaceMode = descriptor.FaceMode,
+            LightingModel = descriptor.LightingModel,
+            EdgeMode = descriptor.EdgeMode,
+            FaceOpacity = descriptor.FaceOpacity,
+            LightingAmbient = descriptor.LightingAmbient,
+            LightingDiffusePrimary = descriptor.LightingDiffusePrimary,
+            LightingDiffuseSecondary = descriptor.LightingDiffuseSecondary,
+            SpecularExponent = descriptor.SpecularExponent,
+            SpecularPrimary = descriptor.SpecularPrimary,
+            SpecularSecondary = descriptor.SpecularSecondary,
+            DefaultMaterialSpecularColor = descriptor.DefaultMaterialSpecularColor,
+            DefaultMaterialGloss = descriptor.DefaultMaterialGloss,
+            ShowFace3DFill = descriptor.ShowFace3DFill,
+            ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
+            ShowFill2D = descriptor.ShowFill2D,
+            ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,
+            EdgeStyleModel = descriptor.EdgeStyleModel,
+            EdgeCreaseAngleDegrees = descriptor.EdgeCreaseAngleDegrees,
+            ShowSilhouetteEdges = descriptor.ShowSilhouetteEdges,
+            EdgeColorOverride = descriptor.EdgeColorOverride,
+            ColorMode = descriptor.ColorMode,
             SketchyEnabled = true,
-            SketchyAmount = Descriptor.SketchyAmount * 2.2f,
-            ShowUcsIcon = Descriptor.ShowUcsIcon,
-            ShowLineweightAndLinetype = Descriptor.ShowLineweightAndLinetype,
+            SketchyAmount = descriptor.SketchyAmount * 2.2f,
+            ShowUcsIcon = descriptor.ShowUcsIcon,
+            ShowLineweightAndLinetype = descriptor.ShowLineweightAndLinetype,
         };
 
-        internal static StyleRenderPlan From(VisualStyleDescriptor descriptor) => new(descriptor);
+        internal static StyleRenderPlan From(VisualStyleDescriptor descriptor) =>
+            From(descriptor, isLightBackground: false);
+
+        internal static StyleRenderPlan From(VisualStyleDescriptor descriptor, MediaColor backgroundColor) =>
+            From(descriptor, ViewportBackground.IsLightBackground(backgroundColor));
+
+        internal static StyleRenderPlan From(VisualStyleDescriptor descriptor, bool isLightBackground)
+        {
+            var entry = PlanCache.GetOrCreateValue(descriptor);
+            if (isLightBackground)
+                return entry.LightPlan ??= new StyleRenderPlan(descriptor, isLightBackground: true);
+            return entry.DarkPlan ??= new StyleRenderPlan(descriptor, isLightBackground: false);
+        }
     }
 }

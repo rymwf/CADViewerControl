@@ -61,9 +61,42 @@ internal sealed class ShxShapeCatalog
         foreach (var style in styles.Where(style => style.IsShapeFile && !string.IsNullOrWhiteSpace(style.Filename)))
         {
             var filename = style.Filename.Trim().Trim('"');
-            if (Path.IsPathRooted(filename))
+            if (DXFLoader.IsUnsafeExternalPath(filename))
+                continue;
+            bool isRooted;
+            try
             {
-                TryAddPath(filename, filePaths);
+                isRooted = Path.IsPathRooted(filename);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+            if (isRooted)
+            {
+                if (File.Exists(filename))
+                {
+                    TryAddPath(filename, filePaths);
+                    continue;
+                }
+
+                var fallbackFileName = Path.GetFileName(filename);
+                if (string.IsNullOrWhiteSpace(fallbackFileName))
+                    continue;
+
+                foreach (var directory in searchDirectories)
+                {
+                    try
+                    {
+                        var candidate = Path.GetFullPath(fallbackFileName, directory);
+                        if (DXFLoader.IsPathWithinDirectory(candidate, Path.GetFullPath(directory)))
+                            TryAddPath(candidate, filePaths);
+                    }
+                    catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                        // An invalid resource reference is omitted from lookup candidates.
+                    }
+                }
                 continue;
             }
 
@@ -71,7 +104,9 @@ internal sealed class ShxShapeCatalog
             {
                 try
                 {
-                    TryAddPath(Path.GetFullPath(filename, directory), filePaths);
+                    var candidate = Path.GetFullPath(filename, directory);
+                    if (DXFLoader.IsPathWithinDirectory(candidate, Path.GetFullPath(directory)))
+                        TryAddPath(candidate, filePaths);
                 }
                 catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
                 {
@@ -169,7 +204,12 @@ internal sealed class ShxShapeCatalog
     private static bool MatchesPreferredFile(string candidatePath, string preferredFileName)
     {
         if (Path.IsPathRooted(preferredFileName))
-            return string.Equals(Path.GetFullPath(candidatePath), preferredFileName, StringComparison.OrdinalIgnoreCase);
+        {
+            if (string.Equals(Path.GetFullPath(candidatePath), preferredFileName, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return !File.Exists(preferredFileName) &&
+                   string.Equals(Path.GetFileName(candidatePath), Path.GetFileName(preferredFileName), StringComparison.OrdinalIgnoreCase);
+        }
 
         return string.Equals(Path.GetFileName(candidatePath), preferredFileName, StringComparison.OrdinalIgnoreCase);
     }

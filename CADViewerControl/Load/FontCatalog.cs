@@ -18,6 +18,7 @@ namespace CadViewer3D.Load
     {
         private const string PrivateFontIdentityPrefix = "\u001fprivate-font:";
         private static readonly Lazy<Dictionary<string, string>> InstalledFamilyNames = new(LoadInstalledFamilyNames);
+        private static readonly Lazy<Dictionary<string, HashSet<string>>> InstalledOutlineFiles = new(IndexInstalledOutlineFiles);
         private readonly string baseDirectory;
         private readonly FontOptions options;
         private readonly List<DxfLoadIssue> issues;
@@ -31,7 +32,6 @@ namespace CadViewer3D.Load
         private readonly Dictionary<string, string?> searchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> reportedMissing = new(StringComparer.OrdinalIgnoreCase);
         private readonly object gate = new();
-        private Dictionary<string, HashSet<string>>? installedOutlineFiles;
         private bool disposed;
 
         private readonly record struct OutlineFontResolution(string? FaceKey, string? Problem = null);
@@ -56,6 +56,32 @@ namespace CadViewer3D.Load
             return ResolvePrimaryFontName(primary, reportMissingFamily: isExplicitTrueTypeFamily);
         }
 
+        internal FontStyle GetFontStyle(TextStyle? style)
+        {
+            var result = FontStyle.Regular;
+            if (style is null)
+                return result;
+
+            if (style.TrueType.HasFlag(FontFlags.Bold))
+                result |= FontStyle.Bold;
+            if (style.TrueType.HasFlag(FontFlags.Italic))
+                result |= FontStyle.Italic;
+
+            if (style.ExtendedData.TryGet("ACAD", out var acadData))
+            {
+                var records = acadData.Records;
+                if (records.Count >= 2 && records[1] is ExtendedDataInteger32 flags)
+                {
+                    if ((flags.Value & 0x02000000) != 0)
+                        result |= FontStyle.Bold;
+                    if ((flags.Value & 0x01000000) != 0)
+                        result |= FontStyle.Italic;
+                }
+            }
+
+            return result;
+        }
+
         internal string GetCjkFontName(TextStyle? style)
         {
             var bigFont = style?.BigFontFilename;
@@ -66,6 +92,9 @@ namespace CadViewer3D.Load
                     substituted = ResolveExtensionlessShxName(substituted);
                 if (IsShxFileName(substituted))
                 {
+                    if (TryResolveBigFontShxKey(substituted, out var shxKey))
+                        return shxKey;
+
                     var fallback = ResolveStrokeCjkFallback();
                     ReportOnce(
                         $"bigfont:{substituted}",
@@ -86,6 +115,55 @@ namespace CadViewer3D.Load
             return IsShxFileName(primary) || BundledStrokeFonts.Contains(primary)
                 ? ResolveStrokeCjkFallback()
                 : ResolveOutlineFamilyName(primary, FallbackCjk, requested, reportMissingFamily: isExplicitTrueTypeFamily);
+        }
+
+        internal string ResolveInlineCjkFontName(string? fontName)
+        {
+            if (string.IsNullOrWhiteSpace(fontName))
+                return ResolveStrokeCjkFallback();
+
+            var substituted = ApplySubstitution(fontName.Trim());
+            if (string.Equals(substituted, fontName.Trim(), StringComparison.OrdinalIgnoreCase))
+                substituted = ResolveExtensionlessShxName(substituted);
+
+            if (IsShxFileName(substituted))
+            {
+                if (TryResolveBigFontShxKey(substituted, out var shxKey))
+                    return shxKey;
+
+                var fallback = ResolveStrokeCjkFallback();
+                ReportOnce(
+                    $"bigfont:{substituted}",
+                    DxfLoadIssueKind.StyleDegraded,
+                    $"Bigfont SHX '{substituted}' is not composed with the primary SHX; using CJK fallback '{fallback}'.");
+                return fallback;
+            }
+
+            if (BundledStrokeFonts.Contains(substituted))
+                return substituted;
+
+            return ResolveOutlineFamilyName(substituted, FallbackCjk, fontName, reportMissingFamily: true);
+        }
+
+        private bool TryResolveBigFontShxKey(string fileName, out string key)
+        {
+            key = Path.GetFileName(fileName);
+            ShxResolution resolved;
+            lock (gate)
+            {
+                if (!unifonts.TryGetValue(key, out resolved))
+                {
+                    var path = FindFile(key);
+                    string? error = null;
+                    EmbeddedShxFont.Unifont? font = null;
+                    if (path != null)
+                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error);
+                    resolved = new(font, path, error);
+                    unifonts.Add(key, resolved);
+                }
+            }
+
+            return resolved.Font != null;
         }
 
         private static string? GetPrimaryFontName(TextStyle? style, out bool isExplicitTrueTypeFamily)
@@ -352,8 +430,7 @@ namespace CadViewer3D.Load
                     return new(local);
             }
 
-            installedOutlineFiles ??= IndexInstalledOutlineFiles();
-            if (!installedOutlineFiles.TryGetValue(fileName, out var paths))
+            if (!InstalledOutlineFiles.Value.TryGetValue(fileName, out var paths))
                 return new(null, localProblem);
 
             if (paths.Count != 1)
@@ -468,8 +545,15 @@ namespace CadViewer3D.Load
                         return null;
                     }
 
+                    var selectedIndex = SelectPrivateFontFamilyIndex(families, Path.GetFileNameWithoutExtension(fullPath));
+                    for (var i = 0; i < families.Length; i++)
+                    {
+                        if (i != selectedIndex)
+                            families[i].Dispose();
+                    }
+
                     privateFontsByPath[fullPath] = privateFont;
-                    privateFontFamiliesByIdentity[identity] = families[0];
+                    privateFontFamiliesByIdentity[identity] = families[selectedIndex];
                     privateFont = null;
                     return identity;
                 }
@@ -483,6 +567,32 @@ namespace CadViewer3D.Load
             {
                 privateFont?.Dispose();
             }
+        }
+
+        private static int SelectPrivateFontFamilyIndex(FontFamily[] families, string fileStem)
+        {
+            if (families.Length == 1 || string.IsNullOrWhiteSpace(fileStem))
+                return 0;
+
+            for (var i = 0; i < families.Length; i++)
+            {
+                if (string.Equals(families[i].Name, fileStem, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+
+            foreach (var aliasGroup in FontFamilyAliases.Groups)
+            {
+                if (!aliasGroup.Any(alias => string.Equals(alias, fileStem, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                for (var i = 0; i < families.Length; i++)
+                {
+                    if (aliasGroup.Any(alias => string.Equals(alias, families[i].Name, StringComparison.OrdinalIgnoreCase)))
+                        return i;
+                }
+            }
+
+            return 0;
         }
 
         private string? FindFile(string fileName)

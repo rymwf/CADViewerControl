@@ -15,6 +15,7 @@ namespace CadViewer3D.Load
             new ShapeEntityConverter(),
             new CurveEntityConverter(),
             new InfiniteLineConverter(),
+            new TableEntityConverter(),
             new BlockEntityConverter());
 
         private readonly IEntityConverter[] _converters;

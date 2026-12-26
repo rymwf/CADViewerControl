@@ -32,6 +32,8 @@ namespace CadViewer3D.Load
         private const double Epsilon = 1e-8;
         private const string BinaryDxfSignature = "AutoCAD Binary DXF\r\n\x1A\0";
         private const long ProgressIntervalMilliseconds = 100;
+        internal const double RtcActivationThreshold = 10_000.0;
+        private const double MaxValidExtentsMagnitude = 1e15;
 
         internal static bool ConvertNestedEntity(
             SceneGraph scene,
@@ -74,14 +76,17 @@ namespace CadViewer3D.Load
                     return Failed(scene, "Only DXF files can be loaded.");
 
                 stageWatch.Restart();
-                using var versionStream = File.OpenRead(file);
-                if (!HasTextDxfVersionMarker(versionStream))
-                    return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
+                CadDocument? document;
+                using (var versionStream = File.OpenRead(file))
+                {
+                    if (!HasTextDxfVersionMarker(versionStream))
+                        return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
 
-                versionStream.Position = 0;
-                // Keep ACadSharp's global DxfMap reflection cache intact across concurrent loads;
-                // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
-                var document = DxfReader.Read(versionStream, new DxfReaderConfiguration { ClearCache = false });
+                    versionStream.Position = 0;
+                    // Keep ACadSharp's global DxfMap reflection cache intact across concurrent loads;
+                    // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
+                    document = DxfReader.Read(versionStream, new DxfReaderConfiguration { ClearCache = false });
+                }
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
@@ -99,14 +104,14 @@ namespace CadViewer3D.Load
                 scene.PointDisplaySize = double.IsFinite(pointDisplaySize) ? (float)pointDisplaySize : 0f;
                 scene.FillMode = document.Header.FillMode;
                 scene.DisplayLineWeight = document.Header.DisplayLineWeight;
-                ConfigureSceneLighting(scene, document, file, issues);
+                ConfigureSceneLighting(scene, document, issues);
                 // ACadSharp maps DXF $LTSCALE onto CadHeader.LineTypeScale.
                 var globalLineTypeScale = document.Header.LineTypeScale;
                 scene.GlobalLineTypeScale = double.IsFinite(globalLineTypeScale) && globalLineTypeScale > 0
                     ? globalLineTypeScale
                     : 1.0;
 
-                var xclipFilters = XClipConversion.ReadXClipFilters(file, cancellationToken);
+                var xclipFilters = XClipConversion.ReadXClipFilters(document, cancellationToken);
                 AssociateSequentialInsertAttributes(document.ModelSpace);
 
                 var modelSpaceEntities = BlockInstancing.GetBlockEntitiesInDrawOrder(
@@ -136,10 +141,11 @@ namespace CadViewer3D.Load
                 var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
                 fonts = new FontCatalog(baseDirectory, fontOptions, issues);
                 var shapeFiles = new ShxShapeCatalog(baseDirectory, document.TextStyles, fontOptions ?? FontOptions.Default);
+                var hatchPatterns = new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken);
                 var context = new LoadContext(
                     baseDirectory,
                     issues,
-                    new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken),
+                    hatchPatterns,
                     fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
@@ -155,6 +161,13 @@ namespace CadViewer3D.Load
                 context.MTextLinkedColumns = MTextEntityConverter.BuildLinkedColumnIndex(modelSpaceEntities);
                 var entityTypeCounts = new Dictionary<string, int>(StringComparer.Ordinal);
 
+                var originOffset = ComputeModelOriginOffset(document, modelSpaceEntities);
+                scene.OriginOffset = new Vec3d(originOffset.X, originOffset.Y, originOffset.Z);
+
+                int unresolvedInfiniteCount;
+                long entityConversionMilliseconds;
+                using (DxfCoordinateMap.PushOriginOffset(originOffset))
+                {
                 stageWatch.Restart();
                 var entityProgressWatch = progress == null ? null : Stopwatch.StartNew();
                 for (var drawOrderIndex = 0; drawOrderIndex < modelSpaceEntities.Length; drawOrderIndex++)
@@ -205,7 +218,7 @@ namespace CadViewer3D.Load
                 // ACadSharp exposes model-space ATTDEF objects through both ModelSpace.Entities and
                 // AttributeDefinitions. Entities.All is the authoritative ordered collection; importing
                 // the convenience enumeration again duplicates every definition in the scene.
-                var entityConversionMilliseconds = stageWatch.ElapsedMilliseconds;
+                entityConversionMilliseconds = stageWatch.ElapsedMilliseconds;
                 context.CurrentSceneEntityId = -1;
                 context.CurrentEntityHandle = null;
                 context.CurrentDrawOrderPath = null;
@@ -215,7 +228,8 @@ namespace CadViewer3D.Load
                 ReportProgress(progress, file, DxfLoadProgressStage.FinalizingScene, "Model", 0, 0);
                 stageWatch.Restart();
                 scene.UpdateAABB();
-                var unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
+                unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
+                }
                 loadedEntityCount -= unresolvedInfiniteCount;
                 skippedEntityCount += unresolvedInfiniteCount;
                 var infiniteLineResolveMilliseconds = stageWatch.ElapsedMilliseconds;
@@ -238,7 +252,7 @@ namespace CadViewer3D.Load
                     scene,
                     issues,
                     baseDirectory,
-                    hatchPatternFiles ?? [],
+                    hatchPatterns,
                     cancellationToken,
                     xclipFilters,
                     gradientShiftOptions,
@@ -271,7 +285,7 @@ namespace CadViewer3D.Load
                 System.Diagnostics.Trace.WriteLine(profile.FormatSummary());
 
                 var status = issues.Count == 0 ? DxfLoadStatus.Success : DxfLoadStatus.PartialSuccess;
-                var activeViewport = TryReadActiveViewport(document, file, cancellationToken);
+                var activeViewport = TryReadActiveViewport(document, originOffset);
                 return new DxfLoadOutcome(
                     scene,
                     new DxfLoadResult(status, loadedEntityCount, skippedEntityCount, issues),
@@ -302,7 +316,7 @@ namespace CadViewer3D.Load
             SceneGraph modelScene,
             List<DxfLoadIssue> issues,
             string baseDirectory,
-            IReadOnlyList<string> hatchPatternFiles,
+            HatchPatternCatalog hatchPatterns,
             CancellationToken cancellationToken,
             Dictionary<string, XClipFilter> xclipFilters,
             HatchGradientShiftOptions? gradientShiftOptions,
@@ -351,9 +365,9 @@ namespace CadViewer3D.Load
                         (float)viewport.ViewCenter.X,
                         (float)viewport.ViewCenter.Y,
                         (float)viewport.ViewHeight,
-                        (float)viewport.ViewTarget.X,
-                        (float)viewport.ViewTarget.Y,
-                        (float)viewport.ViewTarget.Z,
+                        (float)(viewport.ViewTarget.X - modelScene.OriginOffset.X),
+                        (float)(viewport.ViewTarget.Y - modelScene.OriginOffset.Y),
+                        (float)(viewport.ViewTarget.Z - modelScene.OriginOffset.Z),
                         (float)viewport.ViewDirection.X,
                         (float)viewport.ViewDirection.Y,
                         (float)viewport.ViewDirection.Z,
@@ -405,7 +419,7 @@ namespace CadViewer3D.Load
                 var context = new LoadContext(
                     baseDirectory,
                     layoutIssues,
-                    new HatchPatternCatalog(baseDirectory, hatchPatternFiles, cancellationToken),
+                    hatchPatterns,
                     fonts,
                     cancellationToken,
                     xclipFilters: xclipFilters,
@@ -688,10 +702,122 @@ namespace CadViewer3D.Load
             }
         }
 
-        private static DxfActiveViewportData? TryReadActiveViewport(
-            CadDocument document,
-            string file,
-            CancellationToken cancellationToken)
+        internal static XYZ ComputeModelOriginOffset(CadDocument document, IReadOnlyList<Entity> modelSpaceEntities)
+        {
+            var extMin = document.Header.ModelSpaceExtMin;
+            var extMax = document.Header.ModelSpaceExtMax;
+            XYZ anchor;
+            if (IsUsableExtentPoint(extMin) && IsUsableExtentPoint(extMax) &&
+                extMin.X <= extMax.X && extMin.Y <= extMax.Y && extMin.Z <= extMax.Z &&
+                (extMin.X < extMax.X || extMin.Y < extMax.Y || extMin.Z < extMax.Z))
+            {
+                anchor = new XYZ(
+                    (extMin.X + extMax.X) * 0.5,
+                    (extMin.Y + extMax.Y) * 0.5,
+                    (extMin.Z + extMax.Z) * 0.5);
+            }
+            else if (!TryFindFirstWorldAnchor(modelSpaceEntities, out anchor))
+            {
+                return XYZ.Zero;
+            }
+
+            if (Math.Max(Math.Abs(anchor.X), Math.Max(Math.Abs(anchor.Y), Math.Abs(anchor.Z))) < RtcActivationThreshold)
+                return XYZ.Zero;
+
+            return new XYZ(Math.Round(anchor.X), Math.Round(anchor.Y), Math.Round(anchor.Z));
+        }
+
+        private static bool IsUsableExtentPoint(XYZ point) =>
+            double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z) &&
+            Math.Abs(point.X) < MaxValidExtentsMagnitude &&
+            Math.Abs(point.Y) < MaxValidExtentsMagnitude &&
+            Math.Abs(point.Z) < MaxValidExtentsMagnitude;
+
+        private static bool TryFindFirstWorldAnchor(IReadOnlyList<Entity> entities, out XYZ anchor)
+        {
+            foreach (var entity in entities)
+            {
+                if (entity == null || entity.IsInvisible)
+                    continue;
+
+                XYZ? candidate = entity switch
+                {
+                    Line line => line.StartPoint,
+                    Arc arc => arc.Center,
+                    Circle circle => circle.Center,
+                    Ellipse ellipse => ellipse.Center,
+                    ACadSharp.Entities.Point pt => pt.Location,
+                    TextEntity text => text.InsertPoint,
+                    MText mtext => mtext.InsertPoint,
+                    Insert insert => insert.InsertPoint,
+                    LwPolyline lw when lw.Vertices.Count > 0 =>
+                        DxfGeometryTransform.OcsToWorld(lw.Vertices[0].Location, lw.Normal, lw.Elevation),
+                    Polyline2D p2d when p2d.Vertices.Count > 0 => p2d.Vertices[0].Location,
+                    Polyline3D p3d when p3d.Vertices.Count > 0 => p3d.Vertices[0].Location,
+                    Solid solid => DxfGeometryTransform.OcsToWorld(
+                        new XY(solid.FirstCorner.X, solid.FirstCorner.Y), solid.Normal, solid.FirstCorner.Z),
+                    Face3D face => face.FirstCorner,
+                    Spline spline when spline.ControlPoints.Count > 0 => spline.ControlPoints[0],
+                    Spline spline when spline.FitPoints.Count > 0 => spline.FitPoints[0],
+                    Hatch hatch when TryGetFirstHatchPoint(hatch, out var hp) => hp,
+                    Mesh mesh when mesh.Vertices.Count > 0 => mesh.Vertices[0],
+                    PolyfaceMesh pfm when pfm.Vertices.Count > 0 => pfm.Vertices[0].Location,
+                    PolygonMesh pgm when pgm.Vertices.Count > 0 => pgm.Vertices[0].Location,
+                    RasterImage img => img.InsertPoint,
+                    PdfUnderlay pdf => pdf.InsertPoint,
+                    Ray ray => ray.StartPoint,
+                    XLine xline => xline.FirstPoint,
+                    Leader leader when leader.Vertices.Count > 0 => leader.Vertices[0],
+                    MLine mline => mline.StartPoint,
+                    Tolerance tolerance => tolerance.InsertionPoint,
+                    Shape shape => shape.InsertionPoint,
+                    Dimension dim => dim.DefinitionPoint,
+                    _ => null
+                };
+
+                if (candidate is XYZ p && IsUsableExtentPoint(p))
+                {
+                    anchor = p;
+                    return true;
+                }
+            }
+
+            anchor = XYZ.Zero;
+            return false;
+        }
+
+        private static bool TryGetFirstHatchPoint(Hatch hatch, out XYZ point)
+        {
+            foreach (var path in hatch.Paths)
+            {
+                foreach (var edge in path.Edges)
+                {
+                    switch (edge)
+                    {
+                        case Hatch.BoundaryPath.Polyline poly when poly.Vertices.Count > 0:
+                            point = DxfGeometryTransform.OcsToWorld(new XY(poly.Vertices[0].X, poly.Vertices[0].Y), hatch.Normal, hatch.Elevation);
+                            return true;
+                        case Hatch.BoundaryPath.Line line:
+                            point = DxfGeometryTransform.OcsToWorld(line.Start, hatch.Normal, hatch.Elevation);
+                            return true;
+                        case Hatch.BoundaryPath.Arc arc:
+                            point = DxfGeometryTransform.OcsToWorld(arc.Center, hatch.Normal, hatch.Elevation);
+                            return true;
+                        case Hatch.BoundaryPath.Ellipse ellipse:
+                            point = DxfGeometryTransform.OcsToWorld(ellipse.Center, hatch.Normal, hatch.Elevation);
+                            return true;
+                        case Hatch.BoundaryPath.Spline spline when spline.ControlPoints.Count > 0:
+                            point = DxfGeometryTransform.OcsToWorld(new XY(spline.ControlPoints[0].X, spline.ControlPoints[0].Y), hatch.Normal, hatch.Elevation);
+                            return true;
+                    }
+                }
+            }
+
+            point = XYZ.Zero;
+            return false;
+        }
+
+        private static DxfActiveViewportData? TryReadActiveViewport(CadDocument document, XYZ originOffset)
         {
             var vport = document.VPorts.FirstOrDefault(candidate =>
                 candidate.Name.Equals(ACadSharp.Tables.VPort.DefaultName, StringComparison.OrdinalIgnoreCase));
@@ -710,9 +836,9 @@ namespace CadViewer3D.Load
                 (float)vport.Center.Y,
                 (float)vport.ViewHeight,
                 aspectRatio,
-                (float)vport.Target.X,
-                (float)vport.Target.Y,
-                (float)vport.Target.Z,
+                (float)(vport.Target.X - originOffset.X),
+                (float)(vport.Target.Y - originOffset.Y),
+                (float)(vport.Target.Z - originOffset.Z),
                 (float)vport.Direction.X,
                 (float)vport.Direction.Y,
                 (float)vport.Direction.Z,
@@ -720,7 +846,7 @@ namespace CadViewer3D.Load
                 lensLength,
                 isPerspective,
                 vport.RenderMode,
-                DxfVisualStyleResolver.Resolve(document, file, cancellationToken));
+                DxfVisualStyleResolver.Resolve(document));
         }
 
         private static bool IsUsableActiveViewport(ACadSharp.Tables.VPort vport)
@@ -927,18 +1053,17 @@ namespace CadViewer3D.Load
             if (hasShapeOrTextSegments)
             {
                 var supportsComplexLinetype = entity is Line or Arc or Circle or Ellipse or Spline or LwPolyline or Polyline2D or Polyline3D or Insert;
-                if (supportsComplexLinetype && lineType!.Segments.Any(segment => segment.IsText))
-                    return;
-
-                var shapeSegments = lineType!.Segments.Where(segment => segment.IsShape).ToArray();
-                var shapesRendered = supportsComplexLinetype && shapeSegments.Length > 0 &&
+                var hasText = lineType!.Segments.Any(segment => segment.IsText);
+                var shapeSegments = lineType.Segments.Where(segment => segment.IsShape).ToArray();
+                var hasShapes = shapeSegments.Length > 0;
+                var shapesRendered = supportsComplexLinetype && hasShapes &&
                                      shapeSegments.All(segment => ComplexLinetypeGeometry.TryGetShapeStrokes(
                                          segment, context, lineType.Name, out _, out _));
-                if (shapesRendered && !lineType.Segments.Any(segment => segment.IsText))
+                if (supportsComplexLinetype && (!hasShapes || shapesRendered))
                     return;
 
-                var message = shapesRendered
-                    ? $"Complex linetype '{lineType.Name}' contains text segments; those segments were omitted."
+                var message = hasShapes && !shapesRendered
+                    ? $"Complex linetype '{lineType.Name}' contains SHX shape segments that could not be rendered; those segments were omitted."
                     : $"Complex linetype '{lineType.Name}' contains text or SHX shape segments that could not be rendered; those segments were omitted.";
                 AddIssue(context, entity, entity, DxfLoadIssueKind.StyleDegraded,
                     message);
@@ -1005,7 +1130,6 @@ namespace CadViewer3D.Load
         private static void ConfigureSceneLighting(
             SceneGraph scene,
             CadDocument document,
-            string file,
             List<DxfLoadIssue> issues)
         {
             var activeViewport = document.VPorts.FirstOrDefault(viewport =>
@@ -1021,70 +1145,18 @@ namespace CadViewer3D.Load
                     : new Vec3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f);
             }
 
-            var lightingUnits = ReadLightingUnits(file);
-            if (lightingUnits.HasValue)
+            if (document.Header.HasLightingUnits)
             {
+                var lightingUnits = document.Header.LightingUnits;
                 if (lightingUnits is 0 or 1 or 2)
-                    scene.Lighting.LightingUnits = lightingUnits.Value;
+                    scene.Lighting.LightingUnits = lightingUnits;
                 else
                     issues.Add(new DxfLoadIssue(
                         "HEADER",
                         null,
                         DxfLoadIssueKind.StyleDegraded,
-                        $"Unsupported $LIGHTINGUNITS value {lightingUnits.Value}; AutoCAD's default units were used."));
+                        $"Unsupported $LIGHTINGUNITS value {lightingUnits}; AutoCAD's default units were used."));
             }
-        }
-
-        private static int? ReadLightingUnits(string file)
-        {
-            using var stream = File.OpenRead(file);
-            using var reader = new StreamReader(stream);
-            var inHeader = false;
-            var expectingSectionName = false;
-            var expectingLightingUnitsValue = false;
-
-            while (reader.ReadLine() is { } codeLine)
-            {
-                var valueLine = reader.ReadLine();
-                if (valueLine == null ||
-                    !int.TryParse(codeLine.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code))
-                    return null;
-
-                var value = valueLine.Trim();
-                if (expectingLightingUnitsValue)
-                {
-                    return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var units)
-                        ? units
-                        : null;
-                }
-
-                if (expectingSectionName && code == 2)
-                {
-                    inHeader = value.Equals("HEADER", StringComparison.OrdinalIgnoreCase);
-                    expectingSectionName = false;
-                    continue;
-                }
-
-                if (code == 0 && value.Equals("SECTION", StringComparison.OrdinalIgnoreCase))
-                {
-                    expectingSectionName = true;
-                    inHeader = false;
-                    continue;
-                }
-
-                if (code == 0 && value.Equals("ENDSEC", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (inHeader)
-                        break;
-                    inHeader = false;
-                    continue;
-                }
-
-                if (inHeader && code == 9 && value.Equals("$LIGHTINGUNITS", StringComparison.OrdinalIgnoreCase))
-                    expectingLightingUnitsValue = true;
-            }
-
-            return null;
         }
 
         private static bool AddLight(SceneGraph scene, ACadSharp.Entities.Light light, LoadContext context)
@@ -1113,8 +1185,8 @@ namespace CadViewer3D.Load
                 (packedColor & 0xFF) / 255f,
                 ((packedColor >> 8) & 0xFF) / 255f,
                 ((packedColor >> 16) & 0xFF) / 255f);
-            var position = new Vec3((float)light.Position.X, (float)light.Position.Y, (float)light.Position.Z);
-            var target = new Vec3((float)light.Target.X, (float)light.Target.Y, (float)light.Target.Z);
+            var position = DxfCoordinateMap.Map(light.Position);
+            var target = DxfCoordinateMap.Map(light.Target);
             scene.Lighting.Lights.Add(new SceneLight(
                 (SceneLightType)(int)light.Type,
                 position,
@@ -1173,7 +1245,7 @@ namespace CadViewer3D.Load
                     continue;
                 }
 
-                var direction = DxfCoordinateMap.Map(pending.Direction);
+                var direction = DxfCoordinateMap.MapVector(pending.Direction);
                 if (direction.LengthSquared < 1e-12f)
                 {
                     AddIssue(context, pending.Source, pending.Source, DxfLoadIssueKind.ConversionFailed, "Infinite line has a zero direction vector.");
@@ -1430,11 +1502,59 @@ namespace CadViewer3D.Load
                 totalEntities));
         }
 
+        internal static bool IsUnsafeExternalPath(string path)
+        {
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
+                path.StartsWith("//", StringComparison.Ordinal))
+                return true;
+            return false;
+        }
+
+        internal static bool IsPathWithinDirectory(string candidateFullPath, string baseDirectoryFullPath)
+        {
+            var baseTrimmed = baseDirectoryFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(candidateFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), baseTrimmed, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return candidateFullPath.StartsWith(baseTrimmed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        }
+
         internal static string? ResolvePath(string baseDirectory, string? path)
         {
-            if (string.IsNullOrWhiteSpace(path))
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(baseDirectory))
                 return null;
-            return Path.GetFullPath(path.Trim().Trim('"'), baseDirectory);
+
+            var trimmed = path.Trim().Trim('"');
+            if (string.IsNullOrWhiteSpace(trimmed) || IsUnsafeExternalPath(trimmed))
+                return null;
+
+            try
+            {
+                var normalizedBase = Path.GetFullPath(baseDirectory);
+                if (Path.IsPathRooted(trimmed))
+                {
+                    var rootedFull = Path.GetFullPath(trimmed);
+                    if (IsPathWithinDirectory(rootedFull, normalizedBase))
+                        return rootedFull;
+
+                    var fileName = Path.GetFileName(trimmed);
+                    if (!string.IsNullOrWhiteSpace(fileName) &&
+                        fileName.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) < 0)
+                    {
+                        var sibling = Path.GetFullPath(fileName, normalizedBase);
+                        if (IsPathWithinDirectory(sibling, normalizedBase) && File.Exists(sibling))
+                            return sibling;
+                    }
+                    return null;
+                }
+
+                var candidate = Path.GetFullPath(trimmed, normalizedBase);
+                return IsPathWithinDirectory(candidate, normalizedBase) ? candidate : null;
+            }
+            catch (Exception exception) when (
+                exception is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+            {
+                return null;
+            }
         }
 
     }

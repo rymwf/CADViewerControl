@@ -125,14 +125,12 @@ internal sealed class ShxShapeFile
                 throw new InvalidDataException("SHX shape name is malformed.");
 
             var shapeName = System.Text.Encoding.ASCII.GetString(data, offset, nameEnd - offset);
-            if (string.IsNullOrWhiteSpace(shapeName))
-                throw new InvalidDataException("SHX shape name is empty.");
-
             var instructions = data[(nameEnd + 1)..recordEnd];
             if (instructions.Length == 0 || instructions[^1] != 0)
                 throw new InvalidDataException("SHX shape instructions are not terminated.");
             shapes[shapeNumber] = instructions;
-            shapeNumbersByName.TryAdd(shapeName, shapeNumber);
+            if (!string.IsNullOrWhiteSpace(shapeName))
+                shapeNumbersByName.TryAdd(shapeName, shapeNumber);
             offset = recordEnd;
         }
 
@@ -302,7 +300,7 @@ internal sealed class ShxShapeFile
 
         var chordVector = end - state.Current;
         var chordLength = chordVector.Length;
-        var bulgeValue = Math.Abs(bulge) / 127.0;
+        var bulgeValue = Math.Abs((int)bulge) / 127.0;
         var sweep = 4.0 * Math.Atan(bulgeValue);
         if (chordLength <= 1e-6 || sweep <= 1e-6)
         {

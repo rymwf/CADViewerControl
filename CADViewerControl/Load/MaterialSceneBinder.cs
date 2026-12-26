@@ -233,12 +233,8 @@ internal static class MaterialSceneBinder
         }
     }
 
-    private static string? ResolvePath(string baseDirectory, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return null;
-        return Path.GetFullPath(path.Trim().Trim('"'), baseDirectory);
-    }
+    private static string? ResolvePath(string baseDirectory, string? path) =>
+        DXFLoader.ResolvePath(baseDirectory, path);
 
     private static void AddIssue(
         List<DxfLoadIssue> issues,

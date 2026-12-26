@@ -54,7 +54,7 @@ namespace CadViewer3D.Render
             if (success == 0)
             {
                 string log = GL.GetShaderInfoLog(shader);
-                Debug.WriteLine($"{shaderType} compile error: {log}");
+                Trace.WriteLine($"{shaderType} compile error: {log}");
             }
             return shader;
         }
@@ -74,7 +74,7 @@ namespace CadViewer3D.Render
             if (success == 0)
             {
                 string log = GL.GetProgramInfoLog(ret);
-                Debug.WriteLine($"Program link error: {log}");
+                Trace.WriteLine($"Program link error: {log}");
             }
 
             foreach (var e in shaders)
@@ -226,6 +226,37 @@ namespace CadViewer3D.Render
         private int _colorOverrideLocation = int.MinValue;
         private int _edgeRoleLocation = int.MinValue;
 
+        private bool _hasStyleState;
+        private int _lastLighting;
+        private float _lastLightingAmbient;
+        private float _lastLightingDiffusePrimary;
+        private float _lastLightingDiffuseSecondary;
+        private float _lastSpecularExponent;
+        private float _lastSpecularPrimary;
+        private float _lastSpecularSecondary;
+        private int _lastColorMode;
+        private float _lastFaceOpacity;
+        private float _lastSketchyAmount;
+
+        private bool _hasMaterialState;
+        private bool _lastHasMaterial;
+        private uint _lastMaterialColor;
+        private uint _lastMaterialSpecularColor;
+        private float _lastMaterialGloss;
+
+        private bool _hasEdgeStyleState;
+        private bool _lastIsEdgeRole;
+        private uint? _lastColorOverride;
+
+        private bool _hasPointStyleState;
+        private int _lastPointMode;
+        private float _lastPointSize;
+
+        private bool _hasBoundVbos;
+        private long _boundVboToken;
+        private int _boundVbo0;
+        private int _boundVbo1;
+
         public override void Dispose()
         {
             if (vao > 0)
@@ -275,6 +306,19 @@ namespace CadViewer3D.Render
             var specularPrimary = descriptor?.SpecularPrimary ?? 0f;
             var specularSecondary = descriptor?.SpecularSecondary ?? 0f;
 
+            if (_hasStyleState &&
+                _lastLighting == lighting &&
+                _lastLightingAmbient == lightingAmbient &&
+                _lastLightingDiffusePrimary == lightingDiffusePrimary &&
+                _lastLightingDiffuseSecondary == lightingDiffuseSecondary &&
+                _lastSpecularExponent == specularExponent &&
+                _lastSpecularPrimary == specularPrimary &&
+                _lastSpecularSecondary == specularSecondary &&
+                _lastColorMode == colorMode &&
+                _lastFaceOpacity == opacity &&
+                _lastSketchyAmount == sketchy)
+                return;
+
             if (_lightingModelLocation >= 0)
                 GL.Uniform1(_lightingModelLocation, lighting);
             if (_lightingAmbientLocation >= 0)
@@ -295,6 +339,18 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_faceOpacityLocation, opacity);
             if (_sketchyAmountLocation >= 0)
                 GL.Uniform1(_sketchyAmountLocation, sketchy);
+
+            _hasStyleState = true;
+            _lastLighting = lighting;
+            _lastLightingAmbient = lightingAmbient;
+            _lastLightingDiffusePrimary = lightingDiffusePrimary;
+            _lastLightingDiffuseSecondary = lightingDiffuseSecondary;
+            _lastSpecularExponent = specularExponent;
+            _lastSpecularPrimary = specularPrimary;
+            _lastSpecularSecondary = specularSecondary;
+            _lastColorMode = colorMode;
+            _lastFaceOpacity = opacity;
+            _lastSketchyAmount = sketchy;
         }
 
         public void ApplyMaterial(bool hasMaterial, uint materialColor, uint materialSpecularColor = 0, float materialGloss = 0.5f)
@@ -307,6 +363,13 @@ namespace CadViewer3D.Render
                 _materialGlossLocation = GL.GetUniformLocation(Program, "uMaterialGloss");
             }
 
+            if (_hasMaterialState &&
+                _lastHasMaterial == hasMaterial &&
+                _lastMaterialColor == materialColor &&
+                _lastMaterialSpecularColor == materialSpecularColor &&
+                _lastMaterialGloss == materialGloss)
+                return;
+
             if (_materialColorLocation >= 0)
                 GL.Uniform1(_materialColorLocation, materialColor);
             if (_hasMaterialLocation >= 0)
@@ -315,6 +378,12 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_materialSpecularColorLocation, materialSpecularColor);
             if (_materialGlossLocation >= 0)
                 GL.Uniform1(_materialGlossLocation, materialGloss);
+
+            _hasMaterialState = true;
+            _lastHasMaterial = hasMaterial;
+            _lastMaterialColor = materialColor;
+            _lastMaterialSpecularColor = materialSpecularColor;
+            _lastMaterialGloss = materialGloss;
         }
 
         /// <summary>
@@ -335,12 +404,21 @@ namespace CadViewer3D.Render
                 _edgeRoleLocation = GL.GetUniformLocation(Program, "uEdgeRole");
             }
 
+            if (_hasEdgeStyleState &&
+                _lastIsEdgeRole == isEdgeRole &&
+                _lastColorOverride == color)
+                return;
+
             if (_edgeRoleLocation >= 0)
                 GL.Uniform1(_edgeRoleLocation, isEdgeRole ? 1 : 0);
             if (_hasColorOverrideLocation >= 0)
                 GL.Uniform1(_hasColorOverrideLocation, color.HasValue ? 1 : 0);
             if (_colorOverrideLocation >= 0)
                 GL.Uniform1(_colorOverrideLocation, color ?? 0u);
+
+            _hasEdgeStyleState = true;
+            _lastIsEdgeRole = isEdgeRole;
+            _lastColorOverride = color;
         }
 
         /// <summary>Updates the AutoCAD point marker settings for the currently bound program.</summary>
@@ -352,35 +430,57 @@ namespace CadViewer3D.Render
                 _pointSizeLocation = GL.GetUniformLocation(Program, "uPointSize");
             }
 
+            if (_hasPointStyleState && _lastPointMode == mode && _lastPointSize == size)
+                return;
+
             if (_pointModeLocation >= 0)
                 GL.Uniform1(_pointModeLocation, mode);
             if (_pointSizeLocation >= 0)
                 GL.Uniform1(_pointSizeLocation, size);
+
+            _hasPointStyleState = true;
+            _lastPointMode = mode;
+            _lastPointSize = size;
         }
 
-        public void Bind(int[] vbos, VisualStyleDescriptor? descriptor)
+        public void Bind(int[] vbos, VisualStyleDescriptor? descriptor, long vboBindingToken = 0)
         {
             base.Bind();
             GL.BindVertexArray(vao);
-            for (int i = 0; i < vertexInputAttributes.Count; i++)
+            var vbo0 = vbos.Length > 0 ? vbos[0] : 0;
+            var vbo1 = vbos.Length > 1 ? vbos[1] : 0;
+            var canSkipAttribs = _hasBoundVbos &&
+                                 vboBindingToken != 0 &&
+                                 _boundVboToken == vboBindingToken &&
+                                 _boundVbo0 == vbo0 &&
+                                 _boundVbo1 == vbo1;
+            if (!canSkipAttribs)
             {
-                var e = vertexInputAttributes[i];
-                if (vbos.Length <= e.binding) continue;
-
-                if (vbos[e.binding] == 0)
+                for (int i = 0; i < vertexInputAttributes.Count; i++)
                 {
-                    GL.DisableVertexAttribArray(i);
-                    continue;
+                    var e = vertexInputAttributes[i];
+                    if (vbos.Length <= e.binding) continue;
+
+                    if (vbos[e.binding] == 0)
+                    {
+                        GL.DisableVertexAttribArray(i);
+                        continue;
+                    }
+                    GL.BindBuffer(BufferTarget.ArrayBuffer, vbos[e.binding]);
+                    GL.EnableVertexAttribArray(i);
+
+                    if (e.type == VertexAttribPointerType.Float)
+                        GL.VertexAttribPointer(e.location, e.componentCount, e.type, e.normalized, e.stride, e.offset);
+                    else
+                        GL.VertexAttribIPointer(e.location, e.componentCount, (VertexAttribIntegerType)e.type, e.stride, e.offset);
+
+                    GL.VertexBindingDivisor(e.location, e.divisor);
                 }
-                GL.BindBuffer(BufferTarget.ArrayBuffer, vbos[e.binding]);
-                GL.EnableVertexAttribArray(i);
 
-                if (e.type == VertexAttribPointerType.Float)
-                    GL.VertexAttribPointer(e.location, e.componentCount, e.type, e.normalized, e.stride, e.offset);
-                else
-                    GL.VertexAttribIPointer(e.location, e.componentCount, (VertexAttribIntegerType)e.type, e.stride, e.offset);
-
-                GL.VertexBindingDivisor(e.location, e.divisor);
+                _hasBoundVbos = true;
+                _boundVboToken = vboBindingToken;
+                _boundVbo0 = vbo0;
+                _boundVbo1 = vbo1;
             }
 
             ApplyStyleUniforms(descriptor);
@@ -400,7 +500,7 @@ layout(location=0) out vec4 vsColor;
 layout(location=1) out vec3 vsNormal;
 layout(location=2) out vec3 vsPosition;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -452,7 +552,7 @@ layout(std430, binding=1) readonly buffer UBOLighting
     GpuLight lights[];
 } lighting;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -729,7 +829,7 @@ void main()
     class GraphicsPipelinePoint : GraphicsPipeline
     {
         private const string CameraBlock =
-@"layout(binding=0) uniform UBOCamera
+@"layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -1008,7 +1108,7 @@ layout(location=1) out vec2 vsTexCoord;
 layout(location=2) out vec3 vsNormal;
 layout(location=3) out vec3 vsPosition;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -1062,7 +1162,7 @@ layout(std430, binding=1) readonly buffer UBOLighting
     GpuLight lights[];
 } lighting;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -1340,7 +1440,7 @@ layout(location=0) out vec3 outColor;
 
 layout(location=0) uniform mat4 model;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 view;
     mat4 proj;
@@ -1395,7 +1495,7 @@ layout(location=1) in vec3 vNormal;
 
 layout(location=0) uniform mat4 model;
 
-layout(binding=0) uniform UBOCamera
+layout(std140, binding=0) uniform UBOCamera
 {
     mat4 view;
     mat4 proj;
@@ -1861,7 +1961,7 @@ void main()
     class GraphicsPipelineSketchyLine : GraphicsPipeline
     {
         private const string CameraBlock =
-@"layout(binding=0) uniform UBOCamera
+@"layout(std140, binding=0) uniform UBOCamera
 {
     mat4 viewProj;
     mat4 viewProjInv;
@@ -2090,13 +2190,19 @@ void main()
 ";
 
         private int _sketchySmoothLocation = int.MinValue;
+        private bool _hasSketchySmoothState;
+        private bool _lastSketchySmooth;
 
         public override void ApplySketchyStyle(bool smoothSilhouette)
         {
             if (_sketchySmoothLocation == int.MinValue)
                 _sketchySmoothLocation = GL.GetUniformLocation(Program, "uSketchySmooth");
+            if (_hasSketchySmoothState && _lastSketchySmooth == smoothSilhouette)
+                return;
             if (_sketchySmoothLocation >= 0)
                 GL.Uniform1(_sketchySmoothLocation, smoothSilhouette ? 1 : 0);
+            _hasSketchySmoothState = true;
+            _lastSketchySmooth = smoothSilhouette;
         }
 
         public GraphicsPipelineSketchyLine()
@@ -2144,6 +2250,9 @@ void main()
         private int _majorColorLocation = int.MinValue;
         private int _xAxisColorLocation = int.MinValue;
         private int _yAxisColorLocation = int.MinValue;
+        private int _originPhaseMinorLocation = int.MinValue;
+        private int _originPhaseMajorLocation = int.MinValue;
+        private int _wcsOriginOffsetLocation = int.MinValue;
 
         private static readonly string VertexShaderSource =
             @"#version 450
@@ -2199,6 +2308,9 @@ uniform vec3 uGridMinorColor;
 uniform vec3 uGridMajorColor;
 uniform vec3 uGridXAxisColor;
 uniform vec3 uGridYAxisColor;
+uniform vec2 uGridOriginPhaseMinor;
+uniform vec2 uGridOriginPhaseMajor;
+uniform vec2 uGridWcsOriginOffset;
 
 float gridLineAlpha(vec2 coord) {
     vec2 derivative = max(fwidth(coord), vec2(1e-6));
@@ -2234,16 +2346,19 @@ void main() {
     // Orthographic clip depth is already linear; keep uniform visibility across tilted ortho views.
     float fading = _isOrtho != 0 ? 0.5 : max(0.0, 0.5 - computeLinearDepth(fragPos3D));
 
+    vec2 minorCoord = (fragPos3D.xy + uGridOriginPhaseMinor) / uGridMinorStep;
+    vec2 majorCoord = (fragPos3D.xy + uGridOriginPhaseMajor) / uGridMajorStep;
+    vec2 wcsPos = fragPos3D.xy + uGridWcsOriginOffset;
     float minorPixelSpacing = 1.0 / max(
-        max(fwidth(fragPos3D.x / uGridMinorStep), fwidth(fragPos3D.y / uGridMinorStep)),
+        max(fwidth(minorCoord.x), fwidth(minorCoord.y)),
         1e-6);
     float minorDensityFade = smoothstep(2.5, 6.0, minorPixelSpacing);
     float majorRatio = max(uGridMajorStep / max(uGridMinorStep, 1e-6), 1.0);
     float majorDensityFade = smoothstep(2.0, 5.0, minorPixelSpacing * majorRatio);
-    float minorAlpha = gridLineAlpha(fragPos3D.xy / uGridMinorStep) * minorDensityFade;
-    float majorAlpha = gridLineAlpha(fragPos3D.xy / uGridMajorStep) * majorDensityFade;
-    float axisXAlpha = 1.0 - min(abs(fragPos3D.y) / max(fwidth(fragPos3D.y) * 1.5, 1e-6), 1.0);
-    float axisYAlpha = 1.0 - min(abs(fragPos3D.x) / max(fwidth(fragPos3D.x) * 1.5, 1e-6), 1.0);
+    float minorAlpha = gridLineAlpha(minorCoord) * minorDensityFade;
+    float majorAlpha = gridLineAlpha(majorCoord) * majorDensityFade;
+    float axisXAlpha = 1.0 - min(abs(wcsPos.y) / max(fwidth(fragPos3D.y) * 1.5, 1e-6), 1.0);
+    float axisYAlpha = 1.0 - min(abs(wcsPos.x) / max(fwidth(fragPos3D.x) * 1.5, 1e-6), 1.0);
 
     vec3 color = mix(uGridMinorColor, uGridMajorColor, smoothstep(0.05, 0.6, majorAlpha));
     float alpha = max(minorAlpha * 0.22, majorAlpha * 0.52);
@@ -2271,7 +2386,7 @@ void main() {
             Program = CreateProgram(shaderTypes, shaderCodes);
         }
 
-        public void ApplyGridStyle(GridScale scale, GridPalette palette)
+        public void ApplyGridStyle(GridScale scale, GridPalette palette, Vec3d originOffset = default)
         {
             if (_minorStepLocation == int.MinValue)
             {
@@ -2281,12 +2396,31 @@ void main() {
                 _majorColorLocation = GL.GetUniformLocation(Program, "uGridMajorColor");
                 _xAxisColorLocation = GL.GetUniformLocation(Program, "uGridXAxisColor");
                 _yAxisColorLocation = GL.GetUniformLocation(Program, "uGridYAxisColor");
+                _originPhaseMinorLocation = GL.GetUniformLocation(Program, "uGridOriginPhaseMinor");
+                _originPhaseMajorLocation = GL.GetUniformLocation(Program, "uGridOriginPhaseMajor");
+                _wcsOriginOffsetLocation = GL.GetUniformLocation(Program, "uGridWcsOriginOffset");
+            }
+
+            static float WrapPhase(double coord, double step)
+            {
+                if (!double.IsFinite(step) || step <= 0.0)
+                    return 0f;
+                var rem = coord % step;
+                if (rem < 0.0)
+                    rem += step;
+                return (float)rem;
             }
 
             if (_minorStepLocation >= 0)
                 GL.Uniform1(_minorStepLocation, scale.MinorStep);
             if (_majorStepLocation >= 0)
                 GL.Uniform1(_majorStepLocation, scale.MajorStep);
+            if (_originPhaseMinorLocation >= 0)
+                GL.Uniform2(_originPhaseMinorLocation, WrapPhase(originOffset.X, scale.MinorStep), WrapPhase(originOffset.Y, scale.MinorStep));
+            if (_originPhaseMajorLocation >= 0)
+                GL.Uniform2(_originPhaseMajorLocation, WrapPhase(originOffset.X, scale.MajorStep), WrapPhase(originOffset.Y, scale.MajorStep));
+            if (_wcsOriginOffsetLocation >= 0)
+                GL.Uniform2(_wcsOriginOffsetLocation, (float)originOffset.X, (float)originOffset.Y);
             ApplyColor(_minorColorLocation, palette.Minor);
             ApplyColor(_majorColorLocation, palette.Major);
             ApplyColor(_xAxisColorLocation, palette.XAxis);

@@ -286,7 +286,7 @@ namespace CadViewer3D.Load
                     var lineStart = DxfCoordinateMap.Map(vertex.Position + vertex.Miter * offset);
                     var lineEnd = DxfCoordinateMap.Map(nextVertex.Position + nextVertex.Miter * nextOffset);
 
-                    var direction = DxfCoordinateMap.Map(vertex.Direction);
+                    var direction = DxfCoordinateMap.MapVector(vertex.Direction);
                     if (direction.LengthSquared <= 1e-12f)
                     {
                         direction = lineEnd - lineStart;
@@ -427,9 +427,9 @@ namespace CadViewer3D.Load
         private static Vec3 GetMLineSegmentDirection(MLine mline, int segmentIndex)
         {
             var vertex = mline.Vertices[segmentIndex];
-            var direction = DxfCoordinateMap.Map(vertex.Direction);
+            var direction = DxfCoordinateMap.MapVector(vertex.Direction);
             if (direction.LengthSquared <= 1e-12f && segmentIndex + 1 < mline.Vertices.Count)
-                direction = DxfCoordinateMap.Map(mline.Vertices[segmentIndex + 1].Position - vertex.Position);
+                direction = DxfCoordinateMap.MapVector(mline.Vertices[segmentIndex + 1].Position - vertex.Position);
             return direction.LengthSquared > 1e-12f ? direction.Normalized() : Vec3.UnitX;
         }
 
@@ -542,10 +542,49 @@ namespace CadViewer3D.Load
         private static bool IsNonZeroVector(XYZ vector) =>
             vector.X * vector.X + vector.Y * vector.Y + vector.Z * vector.Z > 1e-8;
 
+        private static List<Vec3> BuildLeaderSplinePoints(IReadOnlyList<Vec3> controlPoints)
+        {
+            if (controlPoints.Count < 3)
+                return [.. controlPoints];
+
+            const int segmentsPerSpan = 8;
+            var result = new List<Vec3>((controlPoints.Count - 1) * segmentsPerSpan + 1);
+            for (var i = 0; i < controlPoints.Count - 1; i++)
+            {
+                var p0 = controlPoints[Math.Max(0, i - 1)];
+                var p1 = controlPoints[i];
+                var p2 = controlPoints[i + 1];
+                var p3 = controlPoints[Math.Min(controlPoints.Count - 1, i + 2)];
+                for (var s = 0; s < segmentsPerSpan; s++)
+                {
+                    var t = s / (float)segmentsPerSpan;
+                    var t2 = t * t;
+                    var t3 = t2 * t;
+                    var point = (p1 * 2f + (p2 - p0) * t +
+                                 (p0 * 2f - p1 * 5f + p2 * 4f - p3) * t2 +
+                                 (-p0 + p1 * 3f - p2 * 3f + p3) * t3) * 0.5f;
+                    result.Add(point);
+                }
+            }
+            result.Add(controlPoints[^1]);
+            return result;
+        }
+
+        private static bool IsNoneArrowhead(ACadSharp.Tables.BlockRecord? block) =>
+            block != null && string.Equals(block.Name, "_NONE", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsDefaultClosedFilledArrowhead(ACadSharp.Tables.BlockRecord? block) =>
+            block == null ||
+            string.IsNullOrEmpty(block.Name) ||
+            string.Equals(block.Name, "_CLOSED_FILLED", StringComparison.OrdinalIgnoreCase);
+
         private static bool Convert(SceneGraph scene, Leader leader, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, leader.Layer?.Name);
-            var points = leader.Vertices.Select(DxfCoordinateMap.Map).ToList();
+            var rawPoints = leader.Vertices.Select(DxfCoordinateMap.Map).ToList();
+            var points = leader.PathType == LeaderPathType.Spline && rawPoints.Count >= 3
+                ? BuildLeaderSplinePoints(rawPoints)
+                : rawPoints;
             var color = StyleResolver.GetColor(leader.Color, leader.Layer, leader.Transparency);
             var loaded = GeometryWriter.AddLineStrip(scene, layer, points, leader, false, color);
             if (loaded && leader.ArrowHeadEnabled && points.Count >= 2)
@@ -556,10 +595,49 @@ namespace CadViewer3D.Load
                 if (direction.LengthSquared > 1e-12f)
                 {
                     direction = direction.Normalized();
-                    var side = ComputeArrowheadSide(direction, DxfCoordinateMap.Map(leader.Normal));
-                    var size = (float)(leader.Style?.ArrowSize ?? 1.0);
-                    if (size > 1e-6f)
-                        GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f], leader, color, keepFilledInWireframe: true, context: context);
+                    var dimScale = leader.Style?.ScaleFactor > 0 ? leader.Style.ScaleFactor : 1.0;
+                    var size = (float)((leader.Style?.ArrowSize > 0 ? leader.Style.ArrowSize : 1.0) * dimScale);
+                    var arrowBlock = leader.Style?.LeaderArrow;
+                    if (IsNoneArrowhead(arrowBlock))
+                    {
+                        // _NONE suppresses the arrowhead without degradation.
+                    }
+                    else if (!IsDefaultClosedFilledArrowhead(arrowBlock))
+                    {
+                        if (arrowBlock!.Entities.Count > 0 && size > 1e-6f)
+                        {
+                            var normal = IsNonZeroVector(leader.Normal) ? leader.Normal.Normalize() : XYZ.AxisZ;
+                            var ocsDir = DxfGeometryTransform.WorldToOcs(new XYZ(-direction.X, -direction.Y, -direction.Z), normal);
+                            var angle = Math.Atan2(ocsDir.Y, ocsDir.X);
+                            var arrowInsert = new Insert(arrowBlock)
+                            {
+                                InsertPoint = DxfGeometryTransform.WorldToOcs(leader.Vertices[0], normal),
+                                Normal = normal,
+                                Rotation = angle,
+                                XScale = size,
+                                YScale = size,
+                                ZScale = size,
+                                Color = leader.Color,
+                                Layer = leader.Layer,
+                                LineType = leader.LineType,
+                                LineWeight = leader.LineWeight,
+                                Transparency = leader.Transparency
+                            };
+                            loaded |= DXFLoader.ConvertNestedEntity(scene, arrowInsert, leader, context);
+                        }
+                        else
+                        {
+                            GeometryWriter.AddIssue(context, leader, leader, DxfLoadIssueKind.StyleDegraded,
+                                "Custom LEADER arrowhead block was unavailable.");
+                        }
+                    }
+                    else if (size > 1e-6f)
+                    {
+                        var side = ComputeArrowheadSide(direction, DxfCoordinateMap.MapVector(leader.Normal));
+                        // Standard AutoCAD closed filled arrowhead has a 3:1 length-to-width ratio.
+                        var halfWidth = size / 6f;
+                        GeometryWriter.AddTriangles(scene, layer, [tip, tip - direction * size + side * halfWidth, tip - direction * size - side * halfWidth], leader, color, keepFilledInWireframe: true, context: context);
+                    }
                 }
             }
 
@@ -574,92 +652,154 @@ namespace CadViewer3D.Load
         {
             var layer = GeometryWriter.GetLayer(scene, multiLeader.Layer?.Name);
             var data = multiLeader.ContextData;
-            var color = StyleResolver.GetColor(multiLeader.LineColor.IsByBlock ? multiLeader.Color : multiLeader.LineColor,
-                multiLeader.Layer, multiLeader.Transparency);
-            var arrowhead = multiLeader.Arrowhead ?? multiLeader.Style?.Arrowhead;
-            var drawsDefaultFilledArrowhead = arrowhead == null ||
-                string.Equals(arrowhead.Name, "_CLOSED_FILLED", StringComparison.OrdinalIgnoreCase);
-            var hasCustomArrowhead = arrowhead != null && !drawsDefaultFilledArrowhead;
-            if (hasCustomArrowhead)
-                GeometryWriter.AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
-                    "Custom MULTILEADER arrowhead blocks are not rendered.");
+            var basePathType = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.PathType)
+                ? multiLeader.PathType
+                : multiLeader.Style?.PathType ?? multiLeader.PathType;
+            var baseLineColorRaw = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.LineColor)
+                ? multiLeader.LineColor
+                : multiLeader.Style?.LineColor ?? multiLeader.LineColor;
+            if (baseLineColorRaw.IsByBlock)
+                baseLineColorRaw = multiLeader.Color;
+            var baseColor = StyleResolver.GetColor(baseLineColorRaw, multiLeader.Layer, multiLeader.Transparency);
+            var baseArrowhead = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.Arrowhead)
+                ? multiLeader.Arrowhead
+                : multiLeader.Arrowhead ?? multiLeader.Style?.Arrowhead;
+            var enableLanding = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.EnableLanding)
+                ? multiLeader.EnableLanding
+                : multiLeader.Style?.EnableLanding ?? true;
+            var enableDogleg = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.EnableDogleg)
+                ? multiLeader.EnableDogleg
+                : multiLeader.Style?.EnableDogleg ?? true;
+
+            var reportedCustomArrowhead = false;
 
             Vec3 preferredNormal;
             if (multiLeader.ContentType == LeaderContentType.Block && IsNonZeroVector(data.BlockContentNormal))
-                preferredNormal = DxfCoordinateMap.Map(data.BlockContentNormal);
+                preferredNormal = DxfCoordinateMap.MapVector(data.BlockContentNormal);
             else if (IsNonZeroVector(data.TextNormal))
-                preferredNormal = DxfCoordinateMap.Map(data.TextNormal);
+                preferredNormal = DxfCoordinateMap.MapVector(data.TextNormal);
             else
             {
-                var baseCross = Vec3.Cross(DxfCoordinateMap.Map(data.BaseDirection), DxfCoordinateMap.Map(data.BaseVertical));
+                var baseCross = Vec3.Cross(DxfCoordinateMap.MapVector(data.BaseDirection), DxfCoordinateMap.MapVector(data.BaseVertical));
                 preferredNormal = baseCross.LengthSquared > 1e-12f ? baseCross : Vec3.UnitZ;
             }
 
             var loaded = false;
             foreach (var root in data.LeaderRoots)
             {
+                var rootHasVisibleLine = false;
+                var connection = DxfCoordinateMap.Map(root.ConnectionPoint);
+
                 foreach (var leaderLine in root.Lines)
                 {
-                    var points = leaderLine.Points.Select(DxfCoordinateMap.Map).ToList();
-                    if (points.Count == 0)
+                    var linePathType = leaderLine.OverrideFlags.HasFlag(LeaderLinePropertOverrideFlags.PathType)
+                        ? leaderLine.PathType
+                        : basePathType;
+                    if (linePathType == MultiLeaderPathType.Invisible)
                         continue;
 
-                    var connection = DxfCoordinateMap.Map(root.ConnectionPoint);
-                    if ((points[^1] - connection).LengthSquared > 1e-12f)
-                        points.Add(connection);
+                    var rawPoints = leaderLine.Points.Select(DxfCoordinateMap.Map).ToList();
+                    if (rawPoints.Count == 0)
+                        continue;
 
-                    if (root.LandingDistance > 1e-9 && root.Direction.GetLength() > 1e-9)
+                    if ((rawPoints[^1] - connection).LengthSquared > 1e-12f)
+                        rawPoints.Add(connection);
+
+                    var points = linePathType == MultiLeaderPathType.Spline && rawPoints.Count >= 3
+                        ? BuildLeaderSplinePoints(rawPoints)
+                        : rawPoints;
+
+                    var lineColor = leaderLine.OverrideFlags.HasFlag(LeaderLinePropertOverrideFlags.LineColor)
+                        ? StyleResolver.GetColor(leaderLine.LineColor.IsByBlock ? multiLeader.Color : leaderLine.LineColor,
+                            multiLeader.Layer, multiLeader.Transparency)
+                        : baseColor;
+                    var lineLoaded = GeometryWriter.AddLineStrip(scene, layer, points, multiLeader, false, lineColor);
+                    loaded |= lineLoaded;
+                    rootHasVisibleLine |= lineLoaded;
+
+                    var arrowhead = leaderLine.OverrideFlags.HasFlag(LeaderLinePropertOverrideFlags.Arrowhead)
+                        ? leaderLine.Arrowhead
+                        : baseArrowhead;
+                    if (!lineLoaded || points.Count < 2 || IsNoneArrowhead(arrowhead))
+                        continue;
+
+                    if (!IsDefaultClosedFilledArrowhead(arrowhead))
                     {
-                        var doglegEnd = DxfCoordinateMap.Map(root.ConnectionPoint + root.Direction * root.LandingDistance);
-                        if ((points[^1] - doglegEnd).LengthSquared > 1e-12f)
-                            points.Add(doglegEnd);
+                        if (!reportedCustomArrowhead)
+                        {
+                            GeometryWriter.AddIssue(context, multiLeader, multiLeader, DxfLoadIssueKind.StyleDegraded,
+                                "Custom MULTILEADER arrowhead blocks are not rendered.");
+                            reportedCustomArrowhead = true;
+                        }
+                        continue;
                     }
 
-                    var lineLoaded = GeometryWriter.AddLineStrip(scene, layer, points, multiLeader, false, color);
-                    loaded |= lineLoaded;
-                    if (lineLoaded && !hasCustomArrowhead && points.Count >= 2)
+                    var tip = points[0];
+                    var basePoint = points[1];
+                    var direction = tip - basePoint;
+                    if (direction.LengthSquared > 1e-12f)
                     {
-                        var tip = points[0];
-                        var basePoint = points[1];
-                        var direction = tip - basePoint;
-                        if (direction.LengthSquared > 1e-12f)
+                        direction = direction.Normalized();
+                        var side = ComputeArrowheadSide(direction, preferredNormal);
+                        var resolvedSize = leaderLine.OverrideFlags.HasFlag(LeaderLinePropertOverrideFlags.ArrowheadSize) && leaderLine.ArrowheadSize > 0
+                            ? leaderLine.ArrowheadSize
+                            : data.ArrowheadSize > 0 ? data.ArrowheadSize
+                            : multiLeader.ArrowheadSize > 0 ? multiLeader.ArrowheadSize
+                            : multiLeader.Style?.ArrowheadSize ?? 0.0;
+                        var size = (float)resolvedSize;
+                        if (size > 1e-6f)
                         {
-                            direction = direction.Normalized();
-                            var side = ComputeArrowheadSide(direction, preferredNormal);
-                            var resolvedSize = leaderLine.ArrowheadSize > 0 ? leaderLine.ArrowheadSize
-                                : data.ArrowheadSize > 0 ? data.ArrowheadSize
-                                : multiLeader.ArrowheadSize > 0 ? multiLeader.ArrowheadSize
-                                : multiLeader.Style?.ArrowheadSize ?? 0.0;
-                            var size = (float)resolvedSize;
-                            if (size > 1e-6f)
-                            {
-                                loaded |= GeometryWriter.AddTriangles(
-                                    scene,
-                                    layer,
-                                    [tip, tip - direction * size + side * size * 0.4f, tip - direction * size - side * size * 0.4f],
-                                    multiLeader,
-                                    color,
-                                    keepFilledInWireframe: true,
-                                    context: context);
-                            }
+                            var halfWidth = size / 6f;
+                            loaded |= GeometryWriter.AddTriangles(
+                                scene,
+                                layer,
+                                [tip, tip - direction * size + side * halfWidth, tip - direction * size - side * halfWidth],
+                                multiLeader,
+                                lineColor,
+                                keepFilledInWireframe: true,
+                                context: context);
                         }
                     }
+                }
+
+                // Draw the root dogleg once per root rather than duplicating it for every leader line.
+                if (rootHasVisibleLine && enableLanding && enableDogleg &&
+                    basePathType != MultiLeaderPathType.Invisible &&
+                    root.LandingDistance > 1e-9 && root.Direction.GetLength() > 1e-9)
+                {
+                    var doglegEnd = DxfCoordinateMap.Map(root.ConnectionPoint + root.Direction * root.LandingDistance);
+                    if ((doglegEnd - connection).LengthSquared > 1e-12f)
+                        loaded |= GeometryWriter.AddLineStrip(scene, layer, [connection, doglegEnd], multiLeader, false, baseColor);
                 }
             }
 
             if (multiLeader.ContentType == LeaderContentType.MText && !string.IsNullOrWhiteSpace(data.TextLabel))
             {
                 var radians = data.TextRotation;
+                var textNormal = IsNonZeroVector(data.TextNormal) ? data.TextNormal : XYZ.AxisZ;
                 var textColor = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.TextColor)
                     ? data.TextColor
                     : multiLeader.Style?.TextColor ?? multiLeader.TextColor;
                 if (textColor.IsByBlock)
                     textColor = multiLeader.Color;
 
+                var textFrame = multiLeader.PropertyOverrideFlags.HasFlag(MultiLeaderPropertyOverrideFlags.TextFrame)
+                    ? multiLeader.TextFrame
+                    : (multiLeader.Style?.TextFrame == true || multiLeader.TextFrame);
+                var bgFlags = BackgroundFillFlags.None;
+                if (textFrame)
+                    bgFlags |= BackgroundFillFlags.TextFrame;
+                if (data.BackgroundMaskFillOn)
+                {
+                    bgFlags |= data.BackgroundFillEnabled
+                        ? BackgroundFillFlags.UseBackgroundFillColor
+                        : BackgroundFillFlags.UseDrawingWindowColor;
+                }
+
                 var annotation = new MText(data.TextLabel)
                 {
                     InsertPoint = data.TextLocation,
-                    AlignmentPoint = new XYZ(Math.Cos(radians), Math.Sin(radians), 0),
+                    AlignmentPoint = DxfGeometryTransform.OcsToWorld(new XYZ(Math.Cos(radians), Math.Sin(radians), 0), textNormal),
                     Height = data.TextHeight > 0 ? data.TextHeight : multiLeader.Style?.TextHeight ?? 1,
                     RectangleWidth = data.BoundaryWidth,
                     AttachmentPoint = data.TextAttachmentPoint switch
@@ -668,13 +808,32 @@ namespace CadViewer3D.Load
                         TextAttachmentPointType.Right => AttachmentPointType.MiddleRight,
                         _ => AttachmentPointType.MiddleLeft
                     },
-                    Normal = IsNonZeroVector(data.TextNormal) ? data.TextNormal : XYZ.AxisZ,
+                    Normal = textNormal,
                     Style = data.TextStyle ?? multiLeader.TextStyle,
                     Color = textColor,
                     Layer = multiLeader.Layer,
+                    Transparency = multiLeader.Transparency,
+                    BackgroundFillFlags = bgFlags,
+                    BackgroundColor = data.BackgroundFillColor,
+                    BackgroundScale = data.BackgroundScaleFactor >= 1.0 ? data.BackgroundScaleFactor : 1.5
+                };
+                loaded |= DXFLoader.ConvertNestedEntity(scene, annotation, multiLeader, context);
+            }
+            else if (multiLeader.ContentType == LeaderContentType.Tolerance && !string.IsNullOrWhiteSpace(data.TextLabel))
+            {
+                var tolNormal = IsNonZeroVector(data.TextNormal) ? data.TextNormal : XYZ.AxisZ;
+                var tolDirection = IsNonZeroVector(data.Direction) ? data.Direction : data.BaseDirection;
+                var tolerance = new Tolerance
+                {
+                    Text = data.TextLabel,
+                    InsertionPoint = !data.TextLocation.Equals(XYZ.Zero) ? data.TextLocation : data.ContentBasePoint,
+                    Direction = IsNonZeroVector(tolDirection) ? tolDirection : XYZ.AxisX,
+                    Normal = tolNormal,
+                    Layer = multiLeader.Layer,
+                    Color = multiLeader.Color,
                     Transparency = multiLeader.Transparency
                 };
-                loaded |= DXFLoader.ConvertNestedEntity(scene, annotation, annotation, context);
+                loaded |= DXFLoader.ConvertNestedEntity(scene, tolerance, multiLeader, context);
             }
             else if (multiLeader.ContentType == LeaderContentType.Block)
             {

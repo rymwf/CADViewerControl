@@ -297,7 +297,13 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
         var outcome = DXFLoader.Load(path);
         using var scene = Assert.IsType<Scene>(outcome.Scene);
         var entity = Assert.Single(scene.Entities, e => e.EntityType == "DimensionAligned");
-        var pts = GetEntityPoints(scene, entity);
+        var pts = scene.Layers.SelectMany(l => l.Drawables)
+            .Where(d => d.RenderState.Role == GeometryRenderRole.AnnotationLine)
+            .SelectMany(d => d.EntityRanges
+                .Where(r => r.Entity.Id == entity.Id)
+                .SelectMany(r => Enumerable.Range(d.vertexOffset + (int)r.FirstVertex, (int)r.VertexCount)
+                    .Select(i => scene.Vertices[i].Position)))
+            .ToArray();
         Assert.NotEmpty(pts);
 
         // Effective height = 2.5 * 2.0 = 5.0 (not 2.5).

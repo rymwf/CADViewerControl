@@ -22,12 +22,28 @@ namespace CadViewer3D.Load
     {
         private const double Epsilon = 1e-8;
 
+        private sealed class CyclicBlockReferenceException(string blockName)
+            : InvalidOperationException($"Block '{blockName}' contains a cyclic insert reference.");
+
         internal static bool ConvertInsert(SceneGraph scene, Insert insert,
             Entity sourceEntity,
             LoadContext context)
         {
             if (insert.Block == null)
                 return false;
+
+            if (insert.Block.Entities.Count == 0 &&
+                (insert.Block.Flags.HasFlag(ACadSharp.Blocks.BlockTypeFlags.XRef) ||
+                 !string.IsNullOrWhiteSpace(insert.Block.BlockEntity?.XRefPath)))
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    sourceEntity,
+                    insert,
+                    DxfLoadIssueKind.MissingExternalResource,
+                    $"External reference block '{insert.Block.Name}' ('{insert.Block.BlockEntity?.XRefPath}') is not loaded.");
+                return true;
+            }
 
             if (insert.ColumnCount == 0 || insert.RowCount == 0)
             {
@@ -37,6 +53,18 @@ namespace CadViewer3D.Load
                     insert,
                     DxfLoadIssueKind.ConversionFailed,
                     $"INSERT array row and column counts must be positive (rows={insert.RowCount}, columns={insert.ColumnCount}).");
+                return false;
+            }
+
+            if (context.BlockTemplatesInProgress.Contains(insert.Block.Name) ||
+                context.ExplodingBlocksInProgress.Contains(insert.Block.Name))
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    sourceEntity,
+                    insert,
+                    DxfLoadIssueKind.ConversionFailed,
+                    $"Block '{insert.Block.Name}' contains a cyclic insert reference.");
                 return false;
             }
 
@@ -74,6 +102,19 @@ namespace CadViewer3D.Load
             {
                 throw;
             }
+            catch (CyclicBlockReferenceException cyclic)
+            {
+                if (instanceStarted)
+                    throw;
+
+                GeometryWriter.AddIssue(
+                    context,
+                    sourceEntity,
+                    insert,
+                    DxfLoadIssueKind.ConversionFailed,
+                    cyclic.Message);
+                return false;
+            }
             catch (Exception exception)
             {
                 // The outer entity conversion owns rollback once a cell has started mutating the scene.
@@ -92,18 +133,33 @@ namespace CadViewer3D.Load
             Entity sourceEntity,
             LoadContext context)
         {
+            if (!context.ExplodingBlocksInProgress.Add(insert.Block.Name))
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    sourceEntity,
+                    insert,
+                    DxfLoadIssueKind.ConversionFailed,
+                    $"Block '{insert.Block.Name}' contains a cyclic insert reference.");
+                return false;
+            }
+
             var loaded = false;
             var omittedHiddenAttribute = false;
+            var hasClipBoundary = false;
             var isTopLevel = !context.CaptureBlockStyleInheritance;
             var parentDrawOrderPath = context.CurrentDrawOrderPath;
+            try
+            {
             var orderedBlockEntities = GetBlockEntitiesInDrawOrder(insert.Block, excludeAttributeDefinitions: false);
 
-            var clipFilter = context.XClipFilters.TryGetValue(GeometryWriter.HandleOf(insert) ?? string.Empty, out var xclip) && xclip.Enabled
+            var clipFilter = context.TryGetXClipFilter(insert, out var xclip) && xclip.Enabled
                 ? xclip
                 : null;
             var clipBoundary = clipFilter is null
                 ? null
                 : clipFilter.Boundary.Select(point => new Vec2((float)point.X, (float)point.Y)).ToArray();
+            hasClipBoundary = clipBoundary is not null;
             var excludedBoundary = clipFilter?.ExcludedBoundary is { } excluded
                 ? excluded.Select(point => new Vec2((float)point.X, (float)point.Y)).ToArray()
                 : null;
@@ -120,9 +176,7 @@ namespace CadViewer3D.Load
                 hatchTemplate = BakeBlockGeometry(hatches, context);
             }
 
-            try
-            {
-                for (var row = 0; row < insert.RowCount; row++)
+            for (var row = 0; row < insert.RowCount; row++)
                 {
                     for (var column = 0; column < insert.ColumnCount; column++)
                     {
@@ -159,6 +213,11 @@ namespace CadViewer3D.Load
                         {
                             var sourceChild = orderedBlockEntities[drawOrderSlot];
                             var exploded = ExplodeBlockEntity(sourceChild, cellTransform);
+                            if (sourceChild is Insert nestedSrc && exploded is Insert nestedExp &&
+                                context.TryGetXClipFilter(nestedSrc, out var nestedClip))
+                            {
+                                context.XClipFiltersByInsert[nestedExp] = nestedClip;
+                            }
 
                             if (exploded is AttributeDefinition definition)
                             {
@@ -178,8 +237,8 @@ namespace CadViewer3D.Load
                                 }
 
                                 context.CurrentDrawOrderPath = parentDrawOrderPath?.Append(cellOrder).Append(drawOrderSlot);
-                                var constantText = TextEntityConverter.CreateConstantAttributeText(definition);
-                                var placedConstant = ApplyInsertInheritance(constantText, insert, isTopLevel);
+                                var constantEntity = TextEntityConverter.CreateConstantAttributeEntity(definition);
+                                var placedConstant = ApplyInsertInheritance(constantEntity, insert, isTopLevel);
                                 loaded |= DXFLoader.ConvertNestedEntity(scene, placedConstant, sourceEntity, context);
                                 continue;
                             }
@@ -242,35 +301,34 @@ namespace CadViewer3D.Load
             finally
             {
                 context.CurrentDrawOrderPath = parentDrawOrderPath;
+                context.ExplodingBlocksInProgress.Remove(insert.Block.Name);
             }
-            return loaded || omittedHiddenAttribute || clipBoundary is not null;
+            return loaded || omittedHiddenAttribute || hasClipBoundary;
         }
 
         private static Entity ExplodeBlockEntity(Entity source, CSMath.Transform transform)
         {
-            if (source is Arc arc)
+            if (source is Arc or Circle)
             {
-                arc.GetEndVertices(out var start, out var end);
-                var explodedArc = new Arc(
-                    transform.ApplyTransform(arc.Center),
-                    transform.ApplyTransform(start),
-                    transform.ApplyTransform(end),
-                    arc.Normal);
-                explodedArc.MatchProperties(source);
-                return explodedArc;
+                var center = source is Arc a ? a.Center : ((Circle)source).Center;
+                var radius = source is Arc a2 ? a2.Radius : ((Circle)source).Radius;
+                var normal = source is Arc a3 ? a3.Normal : ((Circle)source).Normal;
+                var safeNormal = normal.GetLengthSquared() > 1e-12 ? normal.Normalize() : XYZ.AxisZ;
+                var ellipse = new Ellipse
+                {
+                    Center = DxfGeometryTransform.OcsToWorld(center, safeNormal),
+                    MajorAxisEndPoint = DxfGeometryTransform.OcsToWorld(XYZ.AxisX, safeNormal) * radius,
+                    RadiusRatio = 1.0,
+                    Normal = safeNormal,
+                    StartParameter = source is Arc arcSrc ? arcSrc.StartAngle : 0.0,
+                    EndParameter = source is Arc arcEnd ? arcEnd.EndAngle : MathHelper.TwoPI
+                };
+                ellipse.MatchProperties(source);
+                ellipse.ApplyTransform(transform);
+                return ellipse;
             }
 
-            Entity exploded = source is Circle circle
-                ? new Ellipse
-                {
-                    MajorAxisEndPoint = XYZ.AxisX * circle.Radius,
-                    RadiusRatio = 1,
-                    Center = circle.Center,
-                    Normal = circle.Normal
-                }
-                : (Entity)source.Clone();
-            if (source is Circle)
-                exploded.MatchProperties(source);
+            Entity exploded = (Entity)source.Clone();
 
             exploded.ApplyTransform(transform);
             if (exploded is CadWipeoutBase explodedWipeout && source is CadWipeoutBase sourceWipeout)
@@ -300,6 +358,10 @@ namespace CadViewer3D.Load
             if (TextPathGeometry.HasAlignmentPoint(attribute))
             {
                 attribute.AlignmentPoint += ocsOffset;
+            }
+            if (attribute.MText != null)
+            {
+                attribute.MText.InsertPoint += worldOffset;
             }
         }
 
@@ -416,7 +478,10 @@ namespace CadViewer3D.Load
                     for (var i = 0; i < (int)mesh.vertexCount; i++)
                     {
                         var v = scene.Vertices[mesh.vertexOffset + i];
-                        var localPos = TransformPointMatrix(inverseCellMatrix, v.Position);
+                        var origin = DxfCoordinateMap.OriginOffset;
+                        var worldPos = new XYZ(v.Position.X + origin.X, v.Position.Y + origin.Y, v.Position.Z + origin.Z);
+                        var localXyz = TransformPointMatrix(inverseCellMatrix, worldPos);
+                        var localPos = new Vec3((float)localXyz.X, (float)localXyz.Y, (float)localXyz.Z);
                         var localNormal = TransformNormalMatrix(inverseCellMatrix, v.Normal);
                         localVertices.Add(new ViewerVertex(localPos, localNormal, v.TexCoord));
                     }
@@ -449,7 +514,15 @@ namespace CadViewer3D.Load
                     if (mesh.EntityRanges.Count == 1)
                     {
                         var existing = mesh.EntityRanges[0];
-                        mesh.EntityRanges[0] = new EntityGeometryRange(existing.Entity, 0, mesh.vertexCount, 0, 0);
+                        mesh.EntityRanges[0] = new EntityGeometryRange(
+                            existing.Entity,
+                            0,
+                            mesh.vertexCount,
+                            0,
+                            0,
+                            default,
+                            existing.DrawOrderKey,
+                            existing.IsPlanar2D);
                     }
                 }
             }
@@ -515,7 +588,7 @@ namespace CadViewer3D.Load
                 return cached;
 
             if (!context.BlockTemplatesInProgress.Add(block.Name))
-                throw new InvalidOperationException($"Block '{block.Name}' contains a cyclic insert reference.");
+                throw new CyclicBlockReferenceException(block.Name);
 
             try
             {
@@ -534,6 +607,7 @@ namespace CadViewer3D.Load
 
         private static BlockTemplate BakeBlockGeometry(Entity?[] orderedEntities, LoadContext context)
         {
+            using var _ = DxfCoordinateMap.PushOriginOffset(XYZ.Zero);
             var bakeScene = new SceneGraph
             {
                 FillMode = context.FillMode,
@@ -714,19 +788,22 @@ namespace CadViewer3D.Load
             int columnIndex,
             LoadContext context)
         {
-            foreach (var issue in template.Issues)
+            if (rowIndex == 0 && columnIndex == 0)
             {
-                context.Issues.Add(new DxfLoadIssue(
-                    issue.EntityType,
-                    GeometryWriter.HandleOf(sourceEntity) ?? issue.EntityHandle,
-                    issue.Kind,
-                    issue.Message));
+                foreach (var issue in template.Issues)
+                {
+                    context.Issues.Add(new DxfLoadIssue(
+                        issue.EntityType,
+                        GeometryWriter.HandleOf(sourceEntity) ?? issue.EntityHandle,
+                        issue.Kind,
+                        issue.Message));
+                }
             }
 
             var transform = insert.GetTransform();
             // MINSERT spacing is in block coordinates and follows the same transform as the block geometry.
             var arrayOffset = GetInsertArrayOffset(insert, transform, rowIndex, columnIndex);
-            var clipFilter = context.XClipFilters.TryGetValue(GeometryWriter.HandleOf(insert) ?? string.Empty, out var xclip) && xclip.Enabled
+            var clipFilter = context.TryGetXClipFilter(insert, out var xclip) && xclip.Enabled
                 ? xclip
                 : null;
             var clipBoundary = clipFilter is null
@@ -744,8 +821,8 @@ namespace CadViewer3D.Load
                 var target = TransformPoint(transform, arrayOffset, new XYZ(light.Target.X, light.Target.Y, light.Target.Z));
                 scene.Lighting.Lights.Add(light with
                 {
-                    Position = new Vec3((float)position.X, (float)position.Y, (float)position.Z),
-                    Target = new Vec3((float)target.X, (float)target.Y, (float)target.Z)
+                    Position = DxfCoordinateMap.Map(position),
+                    Target = DxfCoordinateMap.Map(target)
                 });
                 loaded = true;
             }
@@ -826,7 +903,10 @@ namespace CadViewer3D.Load
 
                 var renderState = piece.RenderState.Clone();
                 renderState.AssignedLineType = piece.StyleInheritance.LineTypeIsByBlock
-                    ? StyleResolver.MapLineType(insert.LineType)
+                    ? StyleResolver.MapLineType(
+                        StyleResolver.IsByBlockLineType(insert.LineType)
+                            ? insert.LineType
+                            : StyleResolver.ResolveLinetype(insert))
                     : piece.RenderState.AssignedLineType;
                 if (insert is TableEntity &&
                     primitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop)
@@ -1680,7 +1760,8 @@ namespace CadViewer3D.Load
                     AppendClippedVerticalTriangle(output, first, second, third, boundary, excludedBoundary);
                 return;
             }
-            if (triangleArea < 0)
+            var reversed = triangleArea < 0;
+            if (reversed)
             {
                 (second, third) = (third, second);
                 (b, c) = (c, b);
@@ -1712,9 +1793,20 @@ namespace CadViewer3D.Load
                     var one = new PointF(clipped[i], clipped[i + 1]);
                     var two = new PointF(clipped[i + 2], clipped[i + 3]);
                     var three = new PointF(clipped[i + 4], clipped[i + 5]);
-                    output.Add(InterpolateTriangle(first, second, third, one));
-                    output.Add(InterpolateTriangle(first, second, third, two));
-                    output.Add(InterpolateTriangle(first, second, third, three));
+                    var v0 = InterpolateTriangle(first, second, third, one);
+                    var v1 = InterpolateTriangle(first, second, third, two);
+                    var v2 = InterpolateTriangle(first, second, third, three);
+                    output.Add(v0);
+                    if (reversed)
+                    {
+                        output.Add(v2);
+                        output.Add(v1);
+                    }
+                    else
+                    {
+                        output.Add(v1);
+                        output.Add(v2);
+                    }
                 }
             }
             catch (InvalidOperationException)
@@ -1883,7 +1975,7 @@ namespace CadViewer3D.Load
         {
             var local = new XYZ(point.X, point.Y, point.Z);
             var world = transform.ApplyTransform(local) + offset;
-            return new Vec3((float)world.X, (float)world.Y, (float)world.Z);
+            return DxfCoordinateMap.Map(world);
         }
 
         private static XYZ TransformPoint(CSMath.Transform transform, XYZ offset, XYZ point)
@@ -2243,13 +2335,14 @@ namespace CadViewer3D.Load
         private static bool TryInvertMatrix4(CSMath.Matrix4 m, out CSMath.Matrix4 inverse)
         {
             inverse = CSMath.Matrix4.Identity;
-            // CSMath.Matrix4 is row-major with row-vector translation stored in M30..M32.
+            // CSMath.Matrix4 stores column j in M{j}{row} and translation in column 3 (M30..M32),
+            // matching TransformPointMatrix's M * [x, y, z, 1]^T convention.
             var a = new double[4, 8]
             {
-                { m.M00, m.M01, m.M02, m.M03, 1, 0, 0, 0 },
-                { m.M10, m.M11, m.M12, m.M13, 0, 1, 0, 0 },
-                { m.M20, m.M21, m.M22, m.M23, 0, 0, 1, 0 },
-                { m.M30, m.M31, m.M32, m.M33, 0, 0, 0, 1 }
+                { m.M00, m.M10, m.M20, m.M30, 1, 0, 0, 0 },
+                { m.M01, m.M11, m.M21, m.M31, 0, 1, 0, 0 },
+                { m.M02, m.M12, m.M22, m.M32, 0, 0, 1, 0 },
+                { m.M03, m.M13, m.M23, m.M33, 0, 0, 0, 1 }
             };
 
             for (var col = 0; col < 4; col++)
@@ -2268,19 +2361,19 @@ namespace CadViewer3D.Load
                 if (!double.IsFinite(maxAbs) || maxAbs <= 1e-12)
                 {
                     // Fallback for degenerate 2D ZScale = 0 inserts: invert the XY affine block.
-                    var det2 = m.M00 * m.M11 - m.M01 * m.M10;
+                    var det2 = m.M00 * m.M11 - m.M10 * m.M01;
                     if (!double.IsFinite(det2) || Math.Abs(det2) <= 1e-12)
                         return false;
                     var invDet2 = 1.0 / det2;
                     var i00 = m.M11 * invDet2;
-                    var i01 = -m.M01 * invDet2;
                     var i10 = -m.M10 * invDet2;
+                    var i01 = -m.M01 * invDet2;
                     var i11 = m.M00 * invDet2;
                     inverse = new CSMath.Matrix4(
-                        i00, i01, 0, 0,
-                        i10, i11, 0, 0,
-                        0, 0, 1, 0,
-                        -(m.M30 * i00 + m.M31 * i10), -(m.M30 * i01 + m.M31 * i11), -m.M32, 1);
+                        i00, i10, 0, -(i00 * m.M30 + i10 * m.M31),
+                        i01, i11, 0, -(i01 * m.M30 + i11 * m.M31),
+                        0, 0, 1, -m.M32,
+                        0, 0, 0, 1);
                     return true;
                 }
                 if (pivotRow != col)

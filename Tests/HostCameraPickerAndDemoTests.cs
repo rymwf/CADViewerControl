@@ -9,7 +9,9 @@ using CadViewer3D.Camera;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
+#if NET10_0_OR_GREATER
 using Demo.Presenters;
+#endif
 using OpenTK.Mathematics;
 using Xunit;
 using ViewerControl = CadViewer3D.CADViewerControl;
@@ -245,6 +247,7 @@ public sealed class HostCameraPickerAndDemoTests
         });
     }
 
+#if NET10_0_OR_GREATER
     [Fact]
     public void MainPresenterMapsShadedResyncsLayoutAndPreservesLayersOnLoad()
     {
@@ -288,6 +291,7 @@ public sealed class HostCameraPickerAndDemoTests
             Assert.Single(presenter.EntityTree);
         });
     }
+#endif
 
     private static AABB MakeBounds(Vec3 min, Vec3 max) => new() { Min = min, Max = max };
 

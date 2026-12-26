@@ -98,7 +98,7 @@ namespace CadViewer3D.Load
             var lineNormal = entityNormal;
             if (Math.Abs(lineNormal.X) <= Epsilon && Math.Abs(lineNormal.Y) <= Epsilon && Math.Abs(lineNormal.Z) <= Epsilon)
                 lineNormal = XYZ.AxisZ;
-            var normal = DxfCoordinateMap.Map(lineNormal);
+            var normal = DxfCoordinateMap.MapVector(lineNormal);
             if (normal.LengthSquared <= 1e-12f)
                 normal = Vec3.UnitZ;
             else
@@ -142,8 +142,8 @@ namespace CadViewer3D.Load
                             {
                                 var rotCos = Math.Cos(segment.Rotation);
                                 var rotSin = Math.Sin(segment.Rotation);
-                                shapeRight = DxfCoordinateMap.Map(DxfGeometryTransform.OcsToWorld(new XY(rotCos, rotSin), lineNormal));
-                                shapeUp = DxfCoordinateMap.Map(DxfGeometryTransform.OcsToWorld(new XY(-rotSin, rotCos), lineNormal));
+                                shapeRight = DxfCoordinateMap.MapVector(DxfGeometryTransform.OcsToWorld(new XY(rotCos, rotSin), lineNormal));
+                                shapeUp = DxfCoordinateMap.MapVector(DxfGeometryTransform.OcsToWorld(new XY(-rotSin, rotCos), lineNormal));
                                 shapeRight = shapeRight.LengthSquared > 1e-12f ? shapeRight.Normalized() : direction;
                                 shapeUp = shapeUp.LengthSquared > 1e-12f ? shapeUp.Normalized() : side;
                             }
@@ -425,9 +425,16 @@ namespace CadViewer3D.Load
             bool isRooted;
             try
             {
+                if (DXFLoader.IsUnsafeExternalPath(trimmed))
+                    return [];
                 isRooted = Path.IsPathRooted(trimmed);
                 if (isRooted)
-                    TryAdd(Path.GetFullPath(trimmed));
+                {
+                    var rootedFull = Path.GetFullPath(trimmed);
+                    if (!string.IsNullOrWhiteSpace(baseDirectory) &&
+                        DXFLoader.IsPathWithinDirectory(rootedFull, Path.GetFullPath(baseDirectory)))
+                        TryAdd(rootedFull);
+                }
             }
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
             {

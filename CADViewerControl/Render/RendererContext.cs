@@ -5,6 +5,7 @@ using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using CadViewer3D.Camera;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render.Passes;
 using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using CameraType = CadViewer3D.Camera.Camera;
@@ -19,6 +20,7 @@ namespace CadViewer3D.Render
         private NavigationCompassLabels? navigationCompassLabels;
 
         internal PipelineManager Pipelines { get; } = new();
+        internal RenderStateTracker State { get; } = new();
 
         internal RenderScene UploadScene(SceneData scene)
         {
@@ -201,10 +203,7 @@ namespace CadViewer3D.Render
                 Resources.UpdateVertices(Data, changedInfiniteLines);
 
             if (update.DrawCommandsChanged)
-            {
-                Data.RebuildDrawBatches();
-                Resources.UploadDrawCommands(Data);
-            }
+                RebuildDrawBatches();
         }
 
         internal void UpdateSurfaceSilhouetteGeometry(CameraType camera)
@@ -260,6 +259,10 @@ namespace CadViewer3D.Render
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
             (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
+            var lastTextureHandle = -1;
+            var lastIndirectBuffer = -1;
+            var lastElementBuffer = -1;
+            var vboToken = resources.VboBindingToken;
             var submitted = 0;
             var widenLines = AllowWideLines(
                 pipelines.ActiveDescriptor,
@@ -291,7 +294,8 @@ namespace CadViewer3D.Render
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
-                    pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                    lastElementBuffer = -1;
+                    pipeline.Bind(vbos, pipelines.ActiveDescriptor, vboToken);
                     pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
@@ -309,12 +313,25 @@ namespace CadViewer3D.Render
                     hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
                     hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
 
-                GL.ActiveTexture(TextureUnit.Texture0);
-                GL.BindTexture(TextureTarget.Texture2D, textureHandle);
-                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, resources.GetIndirectCommandHandle(batch.Chunk.Id));
+                if (textureHandle != lastTextureHandle)
+                {
+                    GL.ActiveTexture(TextureUnit.Texture0);
+                    GL.BindTexture(TextureTarget.Texture2D, textureHandle);
+                    lastTextureHandle = textureHandle;
+                }
+                var indirectBuffer = resources.GetIndirectCommandHandle(batch.Chunk.Id);
+                if (indirectBuffer != lastIndirectBuffer)
+                {
+                    GL.BindBuffer(BufferTarget.DrawIndirectBuffer, indirectBuffer);
+                    lastIndirectBuffer = indirectBuffer;
+                }
                 if (batch.Key.UsesIndices)
                 {
-                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                    if (resources.IndexBuffer != lastElementBuffer)
+                    {
+                        GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                        lastElementBuffer = resources.IndexBuffer;
+                    }
                     GL.MultiDrawElementsIndirect(
                         glPrimitive,
                         DrawElementsType.UnsignedShort,
@@ -349,6 +366,13 @@ namespace CadViewer3D.Render
             var vbos = renderScene.VertexAndInstanceBuffers;
             GraphicsPipeline? boundPipeline = null;
             (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
+            var lastTextureHandle = -1;
+            var lastIndirectBuffer = -1;
+            var lastElementBuffer = -1;
+            var vboToken = resources.VboBindingToken;
+            var orderedHandle = renderScene.ActiveOrderedCommandBufferHandle != 0
+                ? renderScene.ActiveOrderedCommandBufferHandle
+                : resources.OrderedDrawCommandBuffer;
             var submitted = 0;
             var widenLines = AllowWideLines(
                 pipelines.ActiveDescriptor,
@@ -378,7 +402,8 @@ namespace CadViewer3D.Render
                 if (!ReferenceEquals(boundPipeline, pipeline))
                 {
                     boundPipeline = pipeline;
-                    pipeline.Bind(vbos, pipelines.ActiveDescriptor);
+                    lastElementBuffer = -1;
+                    pipeline.Bind(vbos, pipelines.ActiveDescriptor, vboToken);
                     pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
@@ -396,15 +421,24 @@ namespace CadViewer3D.Render
                     hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
                     hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
 
-                GL.ActiveTexture(TextureUnit.Texture0);
-                GL.BindTexture(TextureTarget.Texture2D, textureHandle);
-                var orderedHandle = renderScene.ActiveOrderedCommandBufferHandle != 0
-                    ? renderScene.ActiveOrderedCommandBufferHandle
-                    : resources.OrderedDrawCommandBuffer;
-                GL.BindBuffer(BufferTarget.DrawIndirectBuffer, orderedHandle);
+                if (textureHandle != lastTextureHandle)
+                {
+                    GL.ActiveTexture(TextureUnit.Texture0);
+                    GL.BindTexture(TextureTarget.Texture2D, textureHandle);
+                    lastTextureHandle = textureHandle;
+                }
+                if (orderedHandle != lastIndirectBuffer)
+                {
+                    GL.BindBuffer(BufferTarget.DrawIndirectBuffer, orderedHandle);
+                    lastIndirectBuffer = orderedHandle;
+                }
                 if (batch.Key.UsesIndices)
                 {
-                    GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                    if (resources.IndexBuffer != lastElementBuffer)
+                    {
+                        GL.BindBuffer(BufferTarget.ElementArrayBuffer, resources.IndexBuffer);
+                        lastElementBuffer = resources.IndexBuffer;
+                    }
                     GL.MultiDrawElementsIndirect(
                         glPrimitive,
                         DrawElementsType.UnsignedShort,

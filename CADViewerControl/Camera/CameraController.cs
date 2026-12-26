@@ -9,6 +9,9 @@ namespace CadViewer3D.Camera
 {
     class CameraController
     {
+        private const float MaxOrthoScale = 1e9f;
+        private const float MaxPerspectiveDistance = 1e9f;
+
         public Camera InitCamera { get; set; }
 
         public Camera Camera
@@ -24,6 +27,8 @@ namespace CadViewer3D.Camera
         private readonly bool adjustOrthographicDistance;
 
         public bool IsDragging => leftBuffonDown || rightBuffonDown || middleButtonDown;
+
+        public float DpiScale { get; set; } = 1f;
 
         public void CancelDrag()
         {
@@ -49,6 +54,7 @@ namespace CadViewer3D.Camera
             InitCamera = (Camera)camera.Clone();
             InitMoveSpeed3D = MoveSpeed3D;
         }
+
         public void Reset()
         {
             Camera.ParentTransform = InitCamera.ParentTransform;
@@ -56,7 +62,7 @@ namespace CadViewer3D.Camera
             Camera.Fovy = InitCamera.Fovy;
             var initHeight = Math.Max(InitCamera.Height, 1);
             var currentHeight = Math.Max(Camera.Height, 1);
-            Camera.OrthoScale = InitCamera.OrthoScale * initHeight / currentHeight;
+            Camera.OrthoScale = Math.Clamp(InitCamera.OrthoScale * initHeight / currentHeight, 1e-7f, MaxOrthoScale);
             Camera.ZNear = InitCamera.ZNear;
             Camera.ZFar = InitCamera.ZFar;
             Camera.OrthoDepthHalfRange = InitCamera.OrthoDepthHalfRange;
@@ -93,27 +99,32 @@ namespace CadViewer3D.Camera
                 {
                     var dPos = pos - preMousePos;
                     var cameraWorld = Camera.LocalTransform.GetMatrix() * Camera.ParentTransform.GetMatrix();
-                    var right = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, cameraWorld));
-                    var up = Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitY, cameraWorld));
+                    var right = SafeNormalize(Vector3.TransformNormal(Vector3.UnitX, cameraWorld), Vector3.UnitX);
+                    var up = SafeNormalize(Vector3.TransformNormal(Vector3.UnitY, cameraWorld), Vector3.UnitY);
                     Camera.ParentTransform.Translation +=
                         right * (-(float)dPos.X * Camera.OrthoScale) + up * ((float)dPos.Y * Camera.OrthoScale);
 
                     preMousePos = pos;
                 }
-            } else
+            }
+            else
             {
                 if (leftBuffonDown || rightBuffonDown || middleButtonDown)
                 {
                     var dPos = pos - preMousePos;
                     if (leftBuffonDown)
-                    {
-                        //3D
                         RotateBy(dPos.X, dPos.Y);
-                    }
+
                     if (rightBuffonDown || middleButtonDown)
                     {
-                        Camera.LocalTransform.Translation +=
-                            (-(float)dPos.X * MoveSpeed3D, (float)dPos.Y * MoveSpeed3D, 0f);
+                        var cameraWorld = Camera.LocalTransform.GetMatrix() * Camera.ParentTransform.GetMatrix();
+                        var right = SafeNormalize(Vector3.TransformNormal(Vector3.UnitX, cameraWorld), Vector3.UnitX);
+                        var up = SafeNormalize(Vector3.TransformNormal(Vector3.UnitY, cameraWorld), Vector3.UnitY);
+                        var panSpeed = ComputeAdaptivePerspectivePanSpeed();
+                        MoveSpeed3D = panSpeed;
+                        Camera.ParentTransform.Translation +=
+                            right * (-(float)dPos.X * panSpeed) + up * ((float)dPos.Y * panSpeed);
+                        Camera.LocalTransform.Translation = new Vector3(0f, 0f, Camera.LocalTransform.Translation.Z);
                     }
                     preMousePos = pos;
                 }
@@ -127,14 +138,25 @@ namespace CadViewer3D.Camera
 
         private void RotateBy(double deltaX, double deltaY)
         {
-            Camera.ParentTransform.Rotation =
-                Quaternion.FromAxisAngle((0f, -1f, 0f), (float)deltaX * 0.01f) * Camera.ParentTransform.Rotation;
-            Camera.ParentTransform.Rotation *=
-                Quaternion.FromAxisAngle((-1f, 0f, 0f), (float)deltaY * 0.01f);
+            var scale = float.IsFinite(DpiScale) && DpiScale > 1f ? DpiScale : 1f;
+            var yawRad = -(float)(deltaX / scale) * 0.01f;
+            var pitchRad = Math.Clamp(-(float)(deltaY / scale) * 0.01f, -MathF.PI * 0.45f, MathF.PI * 0.45f);
+
+            var rot = Quaternion.Normalize(Quaternion.FromAxisAngle(Vector3.UnitZ, yawRad) * Camera.ParentTransform.Rotation);
+            var proposed = Quaternion.Normalize(rot * Quaternion.FromAxisAngle(Vector3.UnitX, pitchRad));
+            var proposedBack = Vector3.Transform(Vector3.UnitZ, proposed);
+            var currentUp = Vector3.Transform(Vector3.UnitY, rot);
+            var proposedUp = Vector3.Transform(Vector3.UnitY, proposed);
+            if (MathF.Abs(proposedBack.Z) < 0.9999f || Vector3.Dot(proposedUp, currentUp) >= 0f)
+                rot = proposed;
+
+            Camera.ParentTransform.Rotation = Quaternion.Normalize(rot);
         }
 
         public void OnMouseLeftButtonDown(Point pos)
         {
+            if (Camera.IsOrtho)
+                return;
             leftBuffonDown = true;
             preMousePos = pos;
         }
@@ -160,44 +182,84 @@ namespace CadViewer3D.Camera
         {
             middleButtonDown = false;
         }
+
         public void OnMouseWheel(int delta)
         {
             var k = delta / 180f;
             var factor = Math.Clamp((10f - k) / 10f, 0.1f, 10f);
-            if (Camera != null)
+            if (Camera == null)
+                return;
+
+            if (Camera.IsOrtho)
             {
-                if (Camera.IsOrtho)
+                var nextScale = Camera.OrthoScale * factor;
+                Camera.OrthoScale = float.IsFinite(nextScale)
+                    ? Math.Clamp(nextScale, 1e-7f, MaxOrthoScale)
+                    : MaxOrthoScale;
+                if (adjustOrthographicDistance)
                 {
-                    Camera.OrthoScale = MathF.Max(Camera.OrthoScale * factor, 1e-7f);
-                    if (adjustOrthographicDistance)
-                    {
-                        Camera.LocalTransform.Translation.Z = CameraFitter.ComputeEquivalentDistance(
-                            Camera.Height,
-                            Camera.OrthoScale,
-                            Camera.Fovy);
-                    }
-                }
-                else
-                {
-                    var minDistance = MathF.Max(Camera.ZNear * 1.1f, 1e-4f);
-                    Camera.LocalTransform.Translation.Z = MathF.Max(
-                        Camera.LocalTransform.Translation.Z * factor,
-                        minDistance);
+                    Camera.LocalTransform.Translation.Z = Math.Clamp(
+                        CameraFitter.ComputeEquivalentDistance(Camera.Height, Camera.OrthoScale, Camera.Fovy),
+                        MathF.Max(Camera.ZNear * 1.1f, 1e-4f),
+                        MaxPerspectiveDistance);
                 }
             }
+            else
+            {
+                var minDistance = MathF.Max(Camera.ZNear * 1.1f, 1e-4f);
+                var nextDistance = Camera.LocalTransform.Translation.Z * factor;
+                Camera.LocalTransform.Translation.Z = float.IsFinite(nextDistance)
+                    ? Math.Clamp(nextDistance, minDistance, MaxPerspectiveDistance)
+                    : MaxPerspectiveDistance;
+                MoveSpeed3D = ComputeAdaptivePerspectivePanSpeed();
+            }
         }
-        public void ToggleProjection()
+
+        public void SetProjection(bool isOrtho)
         {
-            Camera.IsOrtho = !Camera.IsOrtho;
-            if (Camera.IsOrtho)
-                Reset();
+            if (Camera.IsOrtho == isOrtho)
+                return;
+
+            var safeFovy = Math.Clamp(float.IsFinite(Camera.Fovy) ? Camera.Fovy : 60f, 1f, 179f);
+            var tanHalfY = MathF.Tan(Common.Deg2Rad(safeFovy) * 0.5f);
+            var height = Math.Max(Camera.Height, 1);
+            if (isOrtho)
+            {
+                var dist = MathF.Max(Camera.LocalTransform.Translation.Z, MathF.Max(Camera.ZNear, 1e-4f));
+                Camera.OrthoScale = Math.Clamp((2f * dist * tanHalfY) / height, 1e-7f, MaxOrthoScale);
+                Camera.IsOrtho = true;
+            }
+            else
+            {
+                var minDistance = MathF.Max(Camera.ZNear * 1.1f, 1e-4f);
+                var dist = Math.Clamp(
+                    CameraFitter.ComputeEquivalentDistance(height, Camera.OrthoScale, safeFovy),
+                    minDistance,
+                    MaxPerspectiveDistance);
+                Camera.LocalTransform.Translation = new Vector3(0f, 0f, dist);
+                Camera.IsOrtho = false;
+                MoveSpeed3D = ComputeAdaptivePerspectivePanSpeed();
+            }
         }
+
+        public void ToggleProjection() => SetProjection(!Camera.IsOrtho);
 
         public void OnKeyUp(KeyEventArgs e)
         {
             if (e.Key == Key.Space)
                 ToggleProjection();
         }
+
+        private float ComputeAdaptivePerspectivePanSpeed()
+        {
+            var dist = MathF.Max(Camera.LocalTransform.Translation.Z, MathF.Max(Camera.ZNear, 1e-4f));
+            var safeFovy = Math.Clamp(float.IsFinite(Camera.Fovy) ? Camera.Fovy : 60f, 1f, 179f);
+            var tanHalfY = MathF.Tan(Common.Deg2Rad(safeFovy) * 0.5f);
+            var speed = (2f * dist * tanHalfY) / Math.Max(Camera.Height, 1);
+            return float.IsFinite(speed) && speed > 0f ? speed : 1f;
+        }
+
+        private static Vector3 SafeNormalize(Vector3 value, Vector3 fallback) =>
+            value.LengthSquared > 1e-12f ? Vector3.Normalize(value) : fallback;
     }
 }
-

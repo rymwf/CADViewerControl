@@ -32,7 +32,7 @@ namespace CadViewer3D.Load
             {
                 try
                 {
-                    return new Font(family!, size);
+                    return new Font(family!, size, ResolveAvailableFontStyle(family!, FontStyle.Regular));
                 }
                 finally
                 {
@@ -105,6 +105,77 @@ namespace CadViewer3D.Load
         private static string LatinFallback(FontCatalog? catalog) => catalog?.FallbackLatin ?? "Arial";
 
         private static string CjkFallback(FontCatalog? catalog) => catalog?.FallbackCjk ?? "FangSong";
+
+        private sealed class MeasureContext
+        {
+            private readonly Bitmap bitmap;
+            internal Graphics Graphics { get; }
+            internal StringFormat Format { get; }
+            internal float DpiScale { get; }
+
+            internal MeasureContext()
+            {
+                bitmap = new Bitmap(1, 1);
+                Graphics = Graphics.FromImage(bitmap);
+                Format = (StringFormat)StringFormat.GenericTypographic.Clone();
+                Format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+                DpiScale = 72f / Graphics.DpiX;
+            }
+        }
+
+        [ThreadStatic]
+        private static MeasureContext? threadMeasureContext;
+
+        private static MeasureContext GetThreadMeasureContext() => threadMeasureContext ??= new MeasureContext();
+
+        private static readonly Lazy<Encoding?> Win1252Encoding = new(() =>
+        {
+            try
+            {
+                Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+                return CodePagesEncodingProvider.Instance.GetEncoding(1252);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+        });
+
+        private static string MapOutlineText(string text)
+        {
+            var hasHighControl = false;
+            foreach (var ch in text)
+            {
+                if (ch is >= '\u007F' and <= '\u009F')
+                {
+                    hasHighControl = true;
+                    break;
+                }
+            }
+            if (!hasHighControl)
+                return text;
+
+            var encoding = Win1252Encoding.Value;
+            var builder = new StringBuilder(text.Length);
+            var singleByte = new byte[1];
+            foreach (var ch in text)
+            {
+                if (ch == '\u007F')
+                {
+                    builder.Append('\u00B0');
+                }
+                else if (ch is >= '\u0080' and <= '\u009F' && encoding != null)
+                {
+                    singleByte[0] = (byte)ch;
+                    builder.Append(encoding.GetString(singleByte));
+                }
+                else
+                {
+                    builder.Append(ch);
+                }
+            }
+            return builder.ToString();
+        }
 
 
         //return 2d vertex positions
@@ -259,10 +330,9 @@ namespace CadViewer3D.Load
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
             using var latinFont = CreateFont(effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
             using var cjkFont = CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
-            using var bitmap = new Bitmap(1, 1);
-            using var graphics = Graphics.FromImage(bitmap);
-            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            var measure = GetThreadMeasureContext();
+            var graphics = measure.Graphics;
+            var format = measure.Format;
 
             if (useTracking)
             {
@@ -285,12 +355,13 @@ namespace CadViewer3D.Load
                     }
                     else
                     {
+                        var outlineRuneText = MapOutlineText(runeText);
                         var font = isCjk ? cjkFont : latinFont;
-                        runeAdvance = graphics.MeasureString(runeText, font, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                        runeAdvance = graphics.MeasureString(outlineRuneText, font, PointF.Empty, format).Width * measure.DpiScale;
                         if (!Rune.IsWhiteSpace(rune))
                         {
                             using var runePath = new GraphicsPath();
-                            runePath.AddString(runeText, font.FontFamily, (int)font.Style, font.Size, PointF.Empty, format);
+                            runePath.AddString(outlineRuneText, font.FontFamily, (int)font.Style, font.Size, PointF.Empty, format);
                             NormalizeToBaseline(runePath, font.FontFamily, font.Style, font.Size);
                             if (runePath.PointCount > 0)
                                 runeInkRight = runePath.GetBounds().Right;
@@ -352,7 +423,7 @@ namespace CadViewer3D.Load
                 else
                 {
                     // Use the typographic pen advance, including trailing spaces, rather than constructing outline paths.
-                    advanceWidth += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                    advanceWidth += graphics.MeasureString(MapOutlineText(value), runFont, PointF.Empty, format).Width * measure.DpiScale;
                 }
 
                 run.Clear();
@@ -393,10 +464,11 @@ namespace CadViewer3D.Load
                 }
 
                 var font = IsCjkRune(rune) ? cjkFont : latinFont;
+                var outlineRune = MapOutlineText(rune.ToString());
                 using (var path = new GraphicsPath())
                 {
                     path.AddString(
-                        rune.ToString(),
+                        outlineRune,
                         font.FontFamily,
                         (int)font.Style,
                         font.Size,
@@ -409,7 +481,7 @@ namespace CadViewer3D.Load
                     inkRight = path.GetBounds().Right;
                 }
 
-                glyphAdvance = graphics.MeasureString(rune.ToString(), font, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                glyphAdvance = graphics.MeasureString(outlineRune, font, PointF.Empty, format).Width * 72f / graphics.DpiX;
                 return true;
             }
 
@@ -511,29 +583,14 @@ namespace CadViewer3D.Load
             if (size <= 0)
                 return 0;
 
-            if (GetShapeFont(cjkFontName, catalog) != null)
+            if (!string.IsNullOrEmpty(text))
                 return MeasureLineMetrics(text, latinFontName, cjkFontName, size, catalog, fontStyle).Descent;
 
             var shapeFont = GetShapeFont(latinFontName, catalog);
             if (shapeFont != null)
                 return shapeFont.GetBaselineDescent(size);
 
-            var cjkOnly = !string.IsNullOrEmpty(text);
-            if (cjkOnly)
-            {
-                foreach (var rune in text.EnumerateRunes())
-                {
-                    if (!IsCjkRune(rune))
-                    {
-                        cjkOnly = false;
-                        break;
-                    }
-                }
-            }
-
-            using var font = cjkOnly
-                ? CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle)
-                : CreateFont(latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName, fontStyle: fontStyle);
+            using var font = CreateFont(latinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: latinFontName, fontStyle: fontStyle);
             return CellDescent(font);
         }
 
@@ -559,12 +616,13 @@ namespace CadViewer3D.Load
                 return new VerticalGlyphMetrics(shape.AdvanceY, shape.MinX, shape.MaxX, shape.MinY, shape.MaxY);
             }
 
-            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, vertical: true, catalog: catalog);
+            using var path = BuildMixedTextPath(text, latinFontName, cjkFontName, size, out _, out var advanceY, vertical: true, catalog: catalog);
+            var stepY = advanceY != 0 ? advanceY : -size;
             if (path.PointCount == 0)
-                return new VerticalGlyphMetrics(-size, 0, 0, -size, 0);
+                return new VerticalGlyphMetrics(stepY, 0, 0, stepY, 0);
 
             var bounds = path.GetBounds();
-            return new VerticalGlyphMetrics(-size, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
+            return new VerticalGlyphMetrics(stepY, bounds.Left, bounds.Right, bounds.Top, bounds.Bottom);
         }
 
         private static float GetFontBaselineAscent(Font font)
@@ -593,10 +651,25 @@ namespace CadViewer3D.Load
             GraphicsPath? shapePath = null,
             FontCatalog? catalog = null,
             FontStyle fontStyle = FontStyle.Regular,
+            float tracking = 1f) =>
+            BuildMixedTextPath(text, latinFontName, cjkFontName, size, out advanceWidth, out _, vertical, shapePath, catalog, fontStyle, tracking);
+
+        private static GraphicsPath BuildMixedTextPath(
+            string text,
+            string latinFontName,
+            string cjkFontName,
+            float size,
+            out float advanceWidth,
+            out float advanceY,
+            bool vertical = false,
+            GraphicsPath? shapePath = null,
+            FontCatalog? catalog = null,
+            FontStyle fontStyle = FontStyle.Regular,
             float tracking = 1f)
         {
             var path = new GraphicsPath();
             advanceWidth = 0;
+            advanceY = 0;
             if (string.IsNullOrEmpty(text) || size <= 0)
                 return path;
 
@@ -607,16 +680,74 @@ namespace CadViewer3D.Load
                 using var stroke = strokeFace.CreatePath(text, size, out advanceWidth, vertical);
                 if (stroke.PointCount > 0)
                     (shapePath ?? path).AddPath(stroke, false);
+                if (vertical)
+                    advanceY = strokeFace.MeasureVerticalGlyph(text, size).AdvanceY;
                 return path;
             }
 
             var effectiveLatinFontName = strokeFonts.Primary != null ? LatinFallback(catalog) : latinFontName;
             using var latinFont = CreateFont(effectiveLatinFontName, size, LatinFallback(catalog), scaleToCapHeight: true, catalog, faceKey: effectiveLatinFontName, fontStyle: fontStyle);
             using var cjkFont = CreateFont(cjkFontName, size, CjkFallback(catalog), scaleToCapHeight: false, catalog, faceKey: cjkFontName, fontStyle: fontStyle);
-            using var bitmap = new Bitmap(1, 1);
-            using var graphics = Graphics.FromImage(bitmap);
-            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            var measure = GetThreadMeasureContext();
+            var graphics = measure.Graphics;
+            var format = measure.Format;
+
+            if (vertical)
+            {
+                var offsetY = 0f;
+                foreach (var rune in text.EnumerateRunes())
+                {
+                    var isCjk = IsCjkRune(rune);
+                    var strokeFont = strokeFonts.Select(rune);
+                    var runeText = rune.ToString();
+                    if (strokeFont != null)
+                    {
+                        using var strokeSegment = strokeFont.CreatePath(runeText, size, out _, vertical: true);
+                        var segAdvanceY = strokeFont.MeasureVerticalGlyph(runeText, size).AdvanceY;
+                        if (strokeSegment.PointCount > 0)
+                        {
+                            using var transform = new Matrix();
+                            transform.Translate(0, offsetY);
+                            strokeSegment.Transform(transform);
+                            (shapePath ?? path).AddPath(strokeSegment, false);
+                        }
+                        offsetY += segAdvanceY;
+                        continue;
+                    }
+
+                    if (Rune.IsWhiteSpace(rune))
+                    {
+                        offsetY -= size;
+                        continue;
+                    }
+
+                    var runeFont = isCjk ? cjkFont : latinFont;
+                    var outlineRune = MapOutlineText(runeText);
+                    using var runeSegment = new GraphicsPath();
+                    runeSegment.AddString(
+                        outlineRune,
+                        runeFont.FontFamily,
+                        (int)runeFont.Style,
+                        runeFont.Size,
+                        PointF.Empty,
+                        format);
+                    NormalizeToBaseline(runeSegment, runeFont.FontFamily, runeFont.Style, runeFont.Size);
+                    if (runeSegment.PointCount > 0)
+                    {
+                        var bounds = runeSegment.GetBounds();
+                        var centerShiftX = -(bounds.Left + bounds.Right) * 0.5f;
+                        var ascent = ReferenceEquals(runeFont, cjkFont) ? GetFontBaselineAscent(runeFont) : size;
+                        using var shift = new Matrix();
+                        shift.Translate(centerShiftX, offsetY - ascent);
+                        runeSegment.Transform(shift);
+                        path.AddPath(runeSegment, false);
+                    }
+                    offsetY -= size;
+                }
+
+                advanceY = offsetY;
+                return path;
+            }
 
             if (useTracking)
             {
@@ -628,7 +759,7 @@ namespace CadViewer3D.Load
                     var runeText = rune.ToString();
                     if (strokeFont != null)
                     {
-                        using var strokeSegment = strokeFont.CreatePath(runeText, size, out var strokeAdvance, vertical);
+                        using var strokeSegment = strokeFont.CreatePath(runeText, size, out var strokeAdvance, vertical: false);
                         if (strokeSegment.PointCount > 0)
                         {
                             using var transform = new Matrix();
@@ -641,26 +772,20 @@ namespace CadViewer3D.Load
                     }
 
                     var trackedFont = isCjk ? cjkFont : latinFont;
+                    var outlineRune = MapOutlineText(runeText);
                     using var systemFontSegment = new GraphicsPath();
                     systemFontSegment.AddString(
-                        runeText,
+                        outlineRune,
                         trackedFont.FontFamily,
                         (int)trackedFont.Style,
                         trackedFont.Size,
                         new PointF(trackedOffsetX, 0),
                         format);
                     NormalizeToBaseline(systemFontSegment, trackedFont.FontFamily, trackedFont.Style, trackedFont.Size);
-                    if (vertical)
-                    {
-                        var ascent = ReferenceEquals(trackedFont, cjkFont) ? GetFontBaselineAscent(trackedFont) : size;
-                        using var shift = new Matrix();
-                        shift.Translate(0, -ascent);
-                        systemFontSegment.Transform(shift);
-                    }
 
                     if (systemFontSegment.PointCount > 0)
                         path.AddPath(systemFontSegment, false);
-                    trackedOffsetX += graphics.MeasureString(runeText, trackedFont, PointF.Empty, format).Width * 72f / graphics.DpiX * tracking;
+                    trackedOffsetX += graphics.MeasureString(outlineRune, trackedFont, PointF.Empty, format).Width * measure.DpiScale * tracking;
                 }
 
                 advanceWidth = trackedOffsetX;
@@ -698,7 +823,7 @@ namespace CadViewer3D.Load
                 var value = run.ToString();
                 if (runStrokeFont != null)
                 {
-                    using var strokeSegment = runStrokeFont.CreatePath(value, size, out var strokeAdvance, vertical);
+                    using var strokeSegment = runStrokeFont.CreatePath(value, size, out var strokeAdvance, vertical: false);
                     if (strokeSegment.PointCount > 0)
                     {
                         using var transform = new Matrix();
@@ -714,30 +839,22 @@ namespace CadViewer3D.Load
                     return;
                 }
 
+                var outlineValue = MapOutlineText(value);
                 using var systemFontSegment = new GraphicsPath();
                 systemFontSegment.AddString(
-                    value,
+                    outlineValue,
                     runFont.FontFamily,
                     (int)runFont.Style,
                     runFont.Size,
                     new PointF(offsetX, 0),
                     format);
                 NormalizeToBaseline(systemFontSegment, runFont.FontFamily, runFont.Style, runFont.Size);
-                if (vertical)
-                {
-                    // Shape fonts hang from the top center. Outline glyphs have no code 14,
-                    // so the cap line (Latin) or cell top (CJK) is moved to y = 0 instead.
-                    var ascent = ReferenceEquals(runFont, cjkFont) ? GetFontBaselineAscent(runFont) : size;
-                    using var shift = new Matrix();
-                    shift.Translate(0, -ascent);
-                    systemFontSegment.Transform(shift);
-                }
 
                 // Whitespace runs have an advance but no outline; GDI+ rejects adding an empty path.
                 if (systemFontSegment.PointCount > 0)
                     path.AddPath(systemFontSegment, false);
                 // MeasureString returns device pixels; AddString path coordinates use 1/72-inch world units.
-                offsetX += graphics.MeasureString(value, runFont, PointF.Empty, format).Width * 72f / graphics.DpiX;
+                offsetX += graphics.MeasureString(outlineValue, runFont, PointF.Empty, format).Width * measure.DpiScale;
                 run.Clear();
                 runFont = null;
                 runFontName = null;
@@ -783,6 +900,14 @@ namespace CadViewer3D.Load
                 return FontStyle.Bold;
             if ((requested & FontStyle.Italic) != 0 && family.IsStyleAvailable(FontStyle.Italic))
                 return FontStyle.Italic;
+            if (family.IsStyleAvailable(FontStyle.Regular))
+                return FontStyle.Regular;
+            if (family.IsStyleAvailable(FontStyle.Bold))
+                return FontStyle.Bold;
+            if (family.IsStyleAvailable(FontStyle.Italic))
+                return FontStyle.Italic;
+            if (family.IsStyleAvailable(FontStyle.Bold | FontStyle.Italic))
+                return FontStyle.Bold | FontStyle.Italic;
             return FontStyle.Regular;
         }
 
@@ -810,10 +935,10 @@ namespace CadViewer3D.Load
                     return cached;
 
                 using var path = new GraphicsPath();
-                using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-                format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
-                path.AddString("H", family, (int)FontStyle.Regular, 100f, PointF.Empty, format);
-                NormalizeToBaseline(path, family, FontStyle.Regular, 100f);
+                var format = GetThreadMeasureContext().Format;
+                var style = ResolveAvailableFontStyle(family, FontStyle.Regular);
+                path.AddString("H", family, (int)style, 100f, PointF.Empty, format);
+                NormalizeToBaseline(path, family, style, 100f);
                 var fraction = path.PointCount == 0 ? 0f : path.GetBounds().Bottom / 100f;
                 if (fraction < 0.2f || fraction > 1.2f)
                     fraction = 0.7f;

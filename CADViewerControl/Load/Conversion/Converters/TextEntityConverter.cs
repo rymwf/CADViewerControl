@@ -14,8 +14,49 @@ namespace CadViewer3D.Load
     internal sealed class TextEntityConverter : IEntityConverter
     {
 
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
-            entity is TextEntity text && ConvertTextEntity(scene, text, context);
+        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
+        {
+            if (entity is AttributeEntity attr && IsMultiLineAttribute(attr))
+                return MTextEntityConverter.ConvertMText(scene, CreateMTextFromAttribute(attr), context);
+
+            return entity is TextEntity text && ConvertTextEntity(scene, text, context);
+        }
+
+        internal static bool IsMultiLineAttribute(AttributeBase attribute) =>
+            attribute.MText != null &&
+            (attribute.AttributeType is AttributeType.MultiLine or AttributeType.ConstantMultiLine ||
+             !string.IsNullOrEmpty(attribute.MText.Value));
+
+        internal static MText CreateMTextFromAttribute(AttributeBase attribute)
+        {
+            var cloned = (MText)attribute.MText!.Clone();
+            cloned.Layer = attribute.Layer;
+            cloned.Color = attribute.Color;
+            cloned.LineType = attribute.LineType;
+            cloned.LineWeight = attribute.LineWeight;
+            cloned.Transparency = attribute.Transparency;
+            cloned.LineTypeScale = attribute.LineTypeScale;
+            cloned.IsInvisible = attribute.IsInvisible;
+
+            if (string.IsNullOrEmpty(cloned.Value) && !string.IsNullOrEmpty(attribute.Value))
+                cloned.Value = attribute.Value;
+
+            if ((cloned.Style == null || string.Equals(cloned.Style.Name, TextStyle.DefaultName, StringComparison.OrdinalIgnoreCase)) &&
+                attribute.Style != null && !string.Equals(attribute.Style.Name, TextStyle.DefaultName, StringComparison.OrdinalIgnoreCase))
+            {
+                cloned.Style = attribute.Style;
+            }
+
+            if (cloned.Height <= 0 && attribute.Height > 0)
+                cloned.Height = attribute.Height;
+
+            return cloned;
+        }
+
+        internal static Entity CreateConstantAttributeEntity(AttributeDefinition definition) =>
+            IsMultiLineAttribute(definition)
+                ? CreateMTextFromAttribute(definition)
+                : CreateConstantAttributeText(definition);
         private enum TextAlignment
         {
             BaselineLeft,
@@ -100,6 +141,7 @@ namespace CadViewer3D.Load
             var fonts = context.Fonts;
             var fontName = fonts.GetFontName(text.Style);
             var cjkFontName = fonts.GetCjkFontName(text.Style);
+            var fontStyle = fonts.GetFontStyle(text.Style);
             // Standalone ATTDEF entities render their tag (DXF group 2), whereas TEXT and
             // instantiated ATTRIB entities render their text value (DXF group 1).
             var rawText = text is AttributeDefinition definition
@@ -147,7 +189,7 @@ namespace CadViewer3D.Load
             // ACadSharp exposes the DXF alignment points directly; their distance is the authoritative pen span.
             if (alignment is TextAlignment.Fit or TextAlignment.Aligned)
             {
-                width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height, fonts) * widthFactor;
+                width = FontLoader.MeasureAdvanceWidth(value, fontName, cjkFontName, height, fonts, fontStyle) * widthFactor;
                 if (alignmentWidth > 0 && width > 1e-8)
                 {
                     var scale = alignmentWidth / width;
@@ -162,7 +204,7 @@ namespace CadViewer3D.Load
             var justificationWidth = alignment is TextAlignment.TopCenter or TextAlignment.MiddleCenter or
                 TextAlignment.BottomCenter or TextAlignment.BaselineCenter or TextAlignment.Middle or
                 TextAlignment.TopRight or TextAlignment.MiddleRight or TextAlignment.BottomRight or TextAlignment.BaselineRight
-                ? FontLoader.MeasureWidth(value, fontName, cjkFontName, height, fonts) * widthFactor
+                ? FontLoader.MeasureWidth(value, fontName, cjkFontName, height, fonts, fontStyle) * widthFactor
                 : width;
 
             var horizontalOffset = alignment switch
@@ -173,7 +215,7 @@ namespace CadViewer3D.Load
             };
             var verticalOffsets = text.VerticalAlignment == TextVerticalAlignmentType.Baseline
                 ? default
-                : CalculateVerticalAlignmentOffsets(value, fontName, cjkFontName, height, fonts);
+                : CalculateVerticalAlignmentOffsets(value, fontName, cjkFontName, height, fonts, fontStyle);
             var middleGlyphBounds = alignment == TextAlignment.Middle
                 ? FontLoader.MeasureBounds(value, fontName, cjkFontName, height, fonts)
                 : default;
@@ -198,7 +240,8 @@ namespace CadViewer3D.Load
                 mirrorOriginY: -verticalOffset,
                 obliqueAngle: obliqueAngle,
                 normal: text.Normal,
-                styleEntity: text);
+                styleEntity: text,
+                fontStyle: fontStyle);
             if (loaded && decorations.Count > 0 && !string.IsNullOrWhiteSpace(value) && height > 0)
             {
                 loaded |= AddTextDecorations(
@@ -220,7 +263,8 @@ namespace CadViewer3D.Load
                     -verticalOffset,
                     obliqueAngle,
                     text.Normal,
-                    text);
+                    text,
+                    fontStyle);
             }
 
             return loaded;
@@ -245,7 +289,8 @@ namespace CadViewer3D.Load
             double mirrorOriginY,
             double obliqueAngle,
             XYZ normal,
-            Entity styleEntity)
+            Entity styleEntity,
+            System.Drawing.FontStyle fontStyle = System.Drawing.FontStyle.Regular)
         {
             var angle = Common.Deg2Rad(rotation);
             var cos = Math.Cos(angle);
@@ -279,8 +324,8 @@ namespace CadViewer3D.Load
 
                 var startX = span.Start == 0
                     ? 0.0
-                    : FontLoader.MeasureAdvanceWidth(value[..span.Start], fontName, cjkFontName, height, fonts) * widthFactor;
-                var endX = FontLoader.MeasureAdvanceWidth(value[..endIndex], fontName, cjkFontName, height, fonts) * widthFactor;
+                    : FontLoader.MeasureAdvanceWidth(value[..span.Start], fontName, cjkFontName, height, fonts, fontStyle) * widthFactor;
+                var endX = FontLoader.MeasureAdvanceWidth(value[..endIndex], fontName, cjkFontName, height, fonts, fontStyle) * widthFactor;
                 if (endX <= startX + 1e-6)
                     continue;
 
@@ -311,9 +356,10 @@ namespace CadViewer3D.Load
         }
 
         private static (double Baseline, double Bottom, double Middle, double Top) CalculateVerticalAlignmentOffsets(
-            string value, string fontName, string cjkFontName, float height, FontCatalog fonts)
+            string value, string fontName, string cjkFontName, float height, FontCatalog fonts,
+            System.Drawing.FontStyle fontStyle = System.Drawing.FontStyle.Regular)
         {
-            var (ascent, descent) = FontLoader.MeasureLineMetrics(value, fontName, cjkFontName, height, fonts);
+            var (ascent, descent) = FontLoader.MeasureLineMetrics(value, fontName, cjkFontName, height, fonts, fontStyle);
             return (0.0, descent, -ascent / 2.0, -ascent);
         }
 
@@ -442,7 +488,8 @@ namespace CadViewer3D.Load
                         vertical: true,
                         obliqueAngle: obliqueAngle,
                         normal: text.Normal,
-                        styleEntity: text);
+                        styleEntity: text,
+                        fontStyle: fonts.GetFontStyle(text.Style));
                 }
 
                 cursor += glyph.AdvanceY;

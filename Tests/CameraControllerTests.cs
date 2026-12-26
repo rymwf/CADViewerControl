@@ -39,7 +39,12 @@ public sealed class CameraControllerTests
         controller.OnMouseMove(new Point(10, 10));
         controller.OnMouseMiddleButtonUp(new Point(10, 10));
 
-        Assert.Equal(new Vector3(-10f, 10f, 300f), camera.LocalTransform.Translation);
+        Assert.True(camera.ParentTransform.Translation.X < 0f);
+        Assert.True(camera.ParentTransform.Translation.Y > 0f);
+        Assert.Equal(0f, camera.LocalTransform.Translation.X);
+        Assert.Equal(0f, camera.LocalTransform.Translation.Y);
+        var expectedDistance = CameraFitter.ComputeEquivalentDistance(camera.Height, camera.OrthoScale, camera.Fovy);
+        Assert.Equal(expectedDistance, camera.LocalTransform.Translation.Z, 3);
     }
 
     [Fact]

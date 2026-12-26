@@ -161,7 +161,7 @@ namespace CadViewer3D.Load
             if (entity.LineType == null || entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByLayerName, StringComparison.OrdinalIgnoreCase))
                 return entity.Layer?.LineType;
             if (entity.LineType.Name.Equals(ACadSharp.Tables.LineType.ByBlockName, StringComparison.OrdinalIgnoreCase))
-                return entity.Layer?.LineType;
+                return ACadSharp.Tables.LineType.Continuous;
             return entity.LineType;
         }
 

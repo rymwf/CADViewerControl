@@ -104,6 +104,13 @@ namespace CadViewer3D.Load
                 deferred.vertexCount = (uint)(points.Count + (close ? 1 : 0));
                 var normal = deferredEntityNormal ??
                              (TryGetEntityPlaneNormal(entity, out var entityNormal) ? entityNormal : XYZ.AxisZ);
+                if (color.HasValue || lineWidth.HasValue)
+                {
+                    context.BlockStyleByGeometry[deferred] = BlockStyleInheritance.FromEntity(
+                        entity,
+                        hasColorOverride: color.HasValue,
+                        hasLineWidthOverride: lineWidth.HasValue);
+                }
                 context.DeferredBlockLinetypeByGeometry[deferred] = new DeferredBlockLinetypePath(
                     entity.LineTypeScale,
                     normal);
@@ -461,11 +468,10 @@ namespace CadViewer3D.Load
                 roundingUnit = floatScale - MathF.BitDecrement(floatScale);
             var planeTolerance = Math.Max(double.Epsilon, roundingUnit * 32d);
 
-            if (TryGetEntityPlaneNormal(entity, out var entityNormal) &&
-                LiesOnPlane(positions, positions[0], entityNormal.X, entityNormal.Y, entityNormal.Z, planeTolerance))
-                return true;
-
-            return TryFitPlane(positions, planeTolerance);
+            // WipeoutPass replays planar 2D entities with DepthMask(false) grouped by Z elevation.
+            // Restrict planar classification to constant WCS-Z geometry so vertical or inclined 3D
+            // planes (e.g. an LWPOLYLINE rotated out of XY) remain in the depth-buffered 3D path.
+            return LiesOnPlane(positions, positions[0], 0d, 0d, 1d, planeTolerance);
         }
 
         private static bool HasPlanarEntitySemantics(Entity entity) => entity switch
@@ -487,6 +493,8 @@ namespace CadViewer3D.Load
             RasterImage => true,
             Wipeout => true,
             PdfUnderlay => true,
+            Tolerance => true,
+            Shape => true,
             _ => false,
         };
 
@@ -509,6 +517,8 @@ namespace CadViewer3D.Load
                 Solid value => value.Normal,
                 Spline value => value.Normal,
                 PdfUnderlay value => value.Normal,
+                Tolerance value => value.Normal,
+                Shape value => value.Normal,
                 _ => XYZ.Zero,
             };
             return double.IsFinite(normal.X) && double.IsFinite(normal.Y) && double.IsFinite(normal.Z) &&
@@ -541,44 +551,6 @@ namespace CadViewer3D.Load
             return true;
         }
 
-        private static bool TryFitPlane(IReadOnlyList<Vec3> positions, double tolerance)
-        {
-            var origin = positions[0];
-            var secondIndex = -1;
-            for (var index = 1; index < positions.Count; index++)
-            {
-                var dx = (double)positions[index].X - origin.X;
-                var dy = (double)positions[index].Y - origin.Y;
-                var dz = (double)positions[index].Z - origin.Z;
-                if (dx * dx + dy * dy + dz * dz > tolerance * tolerance)
-                {
-                    secondIndex = index;
-                    break;
-                }
-            }
-            if (secondIndex < 0)
-                return false;
-
-            var firstX = (double)positions[secondIndex].X - origin.X;
-            var firstY = (double)positions[secondIndex].Y - origin.Y;
-            var firstZ = (double)positions[secondIndex].Z - origin.Z;
-            for (var index = secondIndex + 1; index < positions.Count; index++)
-            {
-                var secondX = (double)positions[index].X - origin.X;
-                var secondY = (double)positions[index].Y - origin.Y;
-                var secondZ = (double)positions[index].Z - origin.Z;
-                var normalX = firstY * secondZ - firstZ * secondY;
-                var normalY = firstZ * secondX - firstX * secondZ;
-                var normalZ = firstX * secondY - firstY * secondX;
-                var normalLength = Math.Sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
-                if (!double.IsFinite(normalLength) || normalLength <= tolerance * Math.Sqrt(firstX * firstX + firstY * firstY + firstZ * firstZ))
-                    continue;
-                return LiesOnPlane(positions, origin, normalX, normalY, normalZ, tolerance);
-            }
-
-            // Two points alone do not define a unique entity plane. Keep it in the 3D path.
-            return false;
-        }
 
         internal static void RollbackEntity(
             SceneGraph scene,
@@ -595,6 +567,34 @@ namespace CadViewer3D.Load
             scene.InstanceAttributes.RemoveRange(instanceCount, scene.InstanceAttributes.Count - instanceCount);
             for (var i = scene.ImageTextures.Count - 1; i >= textureCount; i--)
                 scene.ImageTextures.RemoveAt(i);
+            if (context.MaterialTextureCache.Count > 0)
+            {
+                List<MaterialTextureCacheKey>? staleKeys = null;
+                foreach (var pair in context.MaterialTextureCache)
+                {
+                    if (pair.Value >= textureCount)
+                        (staleKeys ??= []).Add(pair.Key);
+                }
+                if (staleKeys != null)
+                {
+                    foreach (var key in staleKeys)
+                        context.MaterialTextureCache.Remove(key);
+                }
+            }
+            if (context.HatchGradientTextureIndexes.Count > 0)
+            {
+                List<HatchGradientTextureKey>? staleGradientKeys = null;
+                foreach (var pair in context.HatchGradientTextureIndexes)
+                {
+                    if (pair.Value >= textureCount)
+                        (staleGradientKeys ??= []).Add(pair.Key);
+                }
+                if (staleGradientKeys != null)
+                {
+                    foreach (var key in staleGradientKeys)
+                        context.HatchGradientTextureIndexes.Remove(key);
+                }
+            }
 
             for (var i = scene.Layers.Count - 1; i >= layers.Length; i--)
             {
