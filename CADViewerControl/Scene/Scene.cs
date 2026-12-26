@@ -94,7 +94,9 @@ namespace CadViewer3D.Scene
 
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
-            var id = entitiesById.Count;
+            var id = 0;
+            while (entitiesById.ContainsKey(id))
+                id++;
             entitiesById.Add(id, new SceneEntity(
                 id,
                 string.IsNullOrWhiteSpace(handle) ? null : handle,
@@ -304,6 +306,12 @@ namespace CadViewer3D.Scene
             if (spatialIndex == null)
                 return;
             spatialIndex.RebuildDrawBatches(Layers);
+        }
+
+        internal void RebuildSpatialIndex()
+        {
+            spatialIndex = Layers.Count > 0 ? SceneSpatialIndex.Build(Layers) : null;
+            RefreshRenderFeatureFlags();
         }
 
         internal void BuildSpatialIndex()

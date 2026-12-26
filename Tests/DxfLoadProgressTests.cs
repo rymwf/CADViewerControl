@@ -1,8 +1,13 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.IO;
+using System.Windows.Threading;
+using ACadSharp;
+using ACadSharp.Entities;
+using ACadSharp.IO;
 using CadViewer3D;
 using CadViewer3D.Load;
+using CSMath;
 using Xunit;
 using ViewerControl = CadViewer3D.CADViewerControl;
 
@@ -66,6 +71,87 @@ public sealed class DxfLoadProgressTests
 
         Assert.True(report.IsIndeterminate);
         Assert.Equal(0, report.Percentage);
+    }
+
+    [Fact]
+    public async Task AsyncLoadPublishesUploadingStageOnceAndIsolatesProgressCallbackFailures()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"vport-load-progress-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            var document = new CadDocument();
+            document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+            DxfWriter.Write(path, document, binary: false);
+
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var owner = new Thread(() =>
+            {
+                var dispatcher = Dispatcher.CurrentDispatcher;
+                dispatcher.BeginInvoke(new Action(async () =>
+                {
+                    try
+                    {
+                        var viewer = new ViewerControl();
+                        var stages = new List<DxfLoadProgressStage>();
+                        var completedCount = 0;
+                        viewer.LoadProgressChanged += (_, progress) =>
+                        {
+                            stages.Add(progress.Stage);
+                            if (progress.Stage == DxfLoadProgressStage.ReadingFile)
+                                throw new InvalidOperationException("Progress callback failure.");
+                        };
+                        viewer.LoadCompleted += (_, _) => completedCount++;
+
+                        var result = await viewer.LoadDxfAsyncCore(path, CancellationToken.None, outcome =>
+                        {
+                            outcome.Scene?.Dispose();
+                            foreach (var layout in outcome.Layouts ?? [])
+                            {
+                                layout.PaperScene.Dispose();
+                                layout.PaperSheetScene?.Dispose();
+                                layout.ViewportBorderScene.Dispose();
+                            }
+                            return outcome.Result;
+                        });
+
+                        Assert.Equal(DxfLoadStatus.Success, result.Status);
+                        Assert.Equal(1, stages.Count(stage => stage == DxfLoadProgressStage.UploadingToGpu));
+                        Assert.Equal(1, completedCount);
+                        completion.SetResult();
+                    }
+                    catch (Exception exception)
+                    {
+                        completion.SetException(exception);
+                    }
+                    finally
+                    {
+                        dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
+                    }
+                }));
+                Dispatcher.Run();
+            })
+            {
+                IsBackground = true
+            };
+            owner.SetApartmentState(ApartmentState.STA);
+            owner.Start();
+
+            try
+            {
+                await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            finally
+            {
+                if (Dispatcher.FromThread(owner) is { HasShutdownStarted: false } dispatcher)
+                    dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
+                Assert.True(owner.Join(TimeSpan.FromSeconds(5)), "The WPF owner thread did not exit.");
+            }
+        }
+        finally
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
     }
 
     [Fact]

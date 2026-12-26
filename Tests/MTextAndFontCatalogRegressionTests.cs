@@ -226,6 +226,84 @@ public sealed class MTextAndFontCatalogRegressionTests : IDisposable
     }
 
     [Fact]
+    public void RichMTextDecodesFontFamilyEscapesAndAlignsCenteredAndRightTabStops()
+    {
+        var rightTabSegmentWidth = FontLoader.MeasureWidth("B", BundledStrokeFonts.Latin, BundledStrokeFonts.Cjk, 10f);
+        var centerTabSegmentWidth = FontLoader.MeasureWidth("W", BundledStrokeFonts.Latin, BundledStrokeFonts.Cjk, 10f);
+        var tightRightTabWidth = 100f + rightTabSegmentWidth * 0.5f;
+        var tightCenterTabWidth = 100f + centerTabSegmentWidth * 0.75f;
+        var path = Save(document =>
+        {
+            var style = new TextStyle("EscapedFont") { Filename = "simplex.shx" };
+            document.TextStyles.Add(style);
+            document.Entities.Add(MakeMText(@"{\f\U+0041rial|b1|i0;TITLE}", XYZ.Zero, 10, style));
+            document.Entities.Add(MakeMText(@"{\fArial|b1|i0;TITLE}", new XYZ(0, 30, 0), 10, style));
+            // Center tab stop at 10 * height = 100, with a second stop verifying comma-separated entries.
+            document.Entities.Add(MakeMText(@"\ptc10,l25;A^I\LB\l", new XYZ(0, 60, 0), 10, style,
+                AttachmentPointType.TopLeft, 200));
+            // Right tab stop aligns the following underlined word's right edge to 100.
+            document.Entities.Add(MakeMText(@"\ptr10,l25;A^I\LB\l", new XYZ(0, 90, 0), 10, style,
+                AttachmentPointType.TopLeft, 200));
+            // The right-aligned tab segment does not fit in width 80 and must wrap to a second line.
+            document.Entities.Add(MakeMText(@"\ptr10;A^I\LB\l", new XYZ(0, 120, 0), 10, style,
+                AttachmentPointType.TopLeft, 80));
+            // Tight rectangles whose right edge includes the tab-aligned segment must stay on one line.
+            document.Entities.Add(MakeMText(@"\ptr10;A^I\LB\l", new XYZ(0, 150, 0), 10, style,
+                AttachmentPointType.TopLeft, tightRightTabWidth));
+            document.Entities.Add(MakeMText(@"\ptc10;A^I\LW\l", new XYZ(0, 180, 0), 10, style,
+                AttachmentPointType.TopLeft, tightCenterTabWidth));
+        });
+
+        var outcome = DXFLoader.Load(path);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.DoesNotContain(outcome.Result.Issues, issue =>
+            issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+            issue.Message.Contains("Arial", StringComparison.OrdinalIgnoreCase));
+        var entities = scene.Entities.Where(entity => entity.EntityType == "MText").ToArray();
+        Assert.Equal(7, entities.Length);
+
+        var escapedFontBounds = Bounds(GetEntityPoints(scene, entities[0]));
+        var literalFontBounds = Bounds(GetEntityPoints(scene, entities[1]));
+        Assert.True(escapedFontBounds.MaxX < 40f, "Escaped family metadata must not be emitted as visible glyphs.");
+        Assert.InRange(MathF.Abs(escapedFontBounds.Width - literalFontBounds.Width), 0f, 0.25f);
+        Assert.InRange(MathF.Abs(escapedFontBounds.Height - literalFontBounds.Height), 0f, 0.25f);
+
+        var centeredTabUnderline = GetLowestRowXBounds(scene, entities[2]);
+        Assert.InRange((centeredTabUnderline.MinX + centeredTabUnderline.MaxX) * 0.5f, 99f, 101f);
+
+        var rightTabUnderline = GetLowestRowXBounds(scene, entities[3]);
+        Assert.InRange(rightTabUnderline.MaxX, 99f, 101f);
+        Assert.True(rightTabUnderline.MinX < 99f, "Right tab stop should place preceding glyphs left of the stop.");
+
+        var singleLineHeight = Bounds(GetEntityPoints(scene, entities[3])).Height;
+        var wrappedBounds = Bounds(GetEntityPoints(scene, entities[4]));
+        Assert.True(wrappedBounds.Height > singleLineHeight + 8f,
+            $"Tab segment wider than rectangle must wrap (single={singleLineHeight}, wrapped={wrappedBounds.Height}).");
+        Assert.True(wrappedBounds.MaxX <= 80.5f,
+            $"Wrapped line must fit inside rectangle width 80 (maxX={wrappedBounds.MaxX}).");
+
+        var tightRightTabBounds = Bounds(GetEntityPoints(scene, entities[5]));
+        Assert.InRange(tightRightTabBounds.Height, singleLineHeight - 0.5f, singleLineHeight + 0.5f);
+        var tightRightTabUnderline = GetLowestRowXBounds(scene, entities[5]);
+        Assert.InRange(tightRightTabUnderline.MaxX, 99f, 101f);
+        Assert.True(tightRightTabUnderline.MinX < 99f,
+            "Right tab-aligned segment that fits the rectangle must not wrap.");
+
+        var tightCenterTabBounds = Bounds(GetEntityPoints(scene, entities[6]));
+        Assert.InRange(tightCenterTabBounds.Height, singleLineHeight - 0.5f, singleLineHeight + 0.5f);
+        var tightCenterTabUnderline = GetLowestRowXBounds(scene, entities[6]);
+        Assert.InRange((tightCenterTabUnderline.MinX + tightCenterTabUnderline.MaxX) * 0.5f, 99f, 101f);
+    }
+
+    private static (float MinX, float MaxX) GetLowestRowXBounds(Scene scene, SceneEntity entity)
+    {
+        var points = GetEntityPoints(scene, entity);
+        var lowestY = points.Min(point => point.Y);
+        var row = points.Where(point => MathF.Abs(point.Y - lowestY) < 0.2f).ToArray();
+        return (row.Min(point => point.X), row.Max(point => point.X));
+    }
+
+    [Fact]
     public void FontCatalogReportsMissingExplicitAndInlineTrueTypeFamiliesAndIsThreadSafe()
     {
         var path = Save(document =>

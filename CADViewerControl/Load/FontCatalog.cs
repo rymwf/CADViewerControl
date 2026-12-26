@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Drawing;
 using System.Drawing.Text;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using ACadSharp.Tables;
@@ -31,17 +32,71 @@ namespace CadViewer3D.Load
         private readonly Dictionary<string, float> privateFontCapHeightFractions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string?> searchedFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly HashSet<string> reportedMissing = new(StringComparer.OrdinalIgnoreCase);
+        private readonly int preferredCodePage;
         private readonly object gate = new();
         private bool disposed;
 
         private readonly record struct OutlineFontResolution(string? FaceKey, string? Problem = null);
         private readonly record struct ShxResolution(StrokeFont? Font, string? Path, string? Error);
 
-        internal FontCatalog(string baseDirectory, FontOptions? options, List<DxfLoadIssue> issues)
+        internal FontCatalog(string baseDirectory, FontOptions? options, List<DxfLoadIssue> issues, string? dwgCodePage = null)
         {
             this.baseDirectory = baseDirectory;
             this.options = options ?? FontOptions.Default;
             this.issues = issues;
+            preferredCodePage = ParseWindowsCodePage(dwgCodePage);
+        }
+
+        internal static int ParseWindowsCodePage(string? dwgCodePage)
+        {
+            if (string.IsNullOrWhiteSpace(dwgCodePage))
+                return 0;
+
+            var trimmed = dwgCodePage.Trim();
+            if (TryParsePrefixedCodePage(trimmed, "ANSI", out var codePage) ||
+                TryParsePrefixedCodePage(trimmed, "DOS", out codePage))
+            {
+                return codePage;
+            }
+
+            return trimmed.ToLowerInvariant() switch
+            {
+                "gb2312" => 936,
+                "big5" => 950,
+                "kcs5601" => 949,
+                "johab" => 1361,
+                "shift_jis" or "shift-jis" or "sjis" => 932,
+                "ascii" => 20127,
+                "utf-8" or "utf8" => 65001,
+                "mac-roman" => 10000,
+                "iso8859-1" or "iso88591" => 28591,
+                "iso8859-2" or "iso88592" => 28592,
+                "iso8859-3" or "iso88593" => 28593,
+                "iso8859-4" or "iso88594" => 28594,
+                "iso8859-5" or "iso88595" => 28595,
+                "iso8859-6" or "iso88596" => 28596,
+                "iso8859-7" or "iso88597" => 28597,
+                "iso8859-8" or "iso88598" => 28598,
+                "iso8859-9" or "iso88599" => 28599,
+                "iso8859-10" or "iso885910" => 28600,
+                "iso8859-13" or "iso885913" => 28603,
+                "iso8859-15" or "iso885915" => 28605,
+                _ => 0
+            };
+        }
+
+        private static bool TryParsePrefixedCodePage(string value, string prefix, out int codePage)
+        {
+            codePage = 0;
+            if (!value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var span = value.AsSpan(prefix.Length);
+            if (!span.IsEmpty && span[0] == '_')
+                span = span[1..];
+            return !span.IsEmpty &&
+                   int.TryParse(span, NumberStyles.None, CultureInfo.InvariantCulture, out codePage) &&
+                   codePage > 0;
         }
 
         internal FontOptions Options => options;
@@ -157,7 +212,7 @@ namespace CadViewer3D.Load
                     string? error = null;
                     EmbeddedShxFont.Unifont? font = null;
                     if (path != null)
-                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error);
+                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error, preferredCodePage);
                     resolved = new(font, path, error);
                     unifonts.Add(key, resolved);
                 }
@@ -354,7 +409,7 @@ namespace CadViewer3D.Load
                     string? error = null;
                     EmbeddedShxFont.Unifont? font = null;
                     if (path != null)
-                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error);
+                        EmbeddedShxFont.TryLoadFromFile(path, out font, out error, preferredCodePage);
                     resolved = new(font, path, error);
                     unifonts.Add(key, resolved);
                 }

@@ -105,21 +105,39 @@ namespace CadViewer3D.Render
                 // depth — otherwise coplanar 2D entities on z=0 lose to grid FragDepth.
                 if (showGrid)
                 {
-                    state.SetDepthMask(false);
-                    var grid = renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>();
-                    grid.Bind(effectiveDescriptor);
-                    grid.ApplyGridStyle(gridScale ?? GridScale.ForCamera(camera), GridPalette.ForBackground(backgroundColor), scene.Data.OriginOffset);
-                    GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
-                    state.SetDepthMask(true);
+                    var prevGridBlend = state.CaptureBlend();
+                    var prevGridDepthTest = state.DepthTest;
+                    var prevGridDepthMask = state.DepthMask;
+                    try
+                    {
+                        state.SetDepthTest(true);
+                        state.SetDepthMask(false);
+                        state.SetBlend(true);
+                        state.SetBlendFuncStandard();
+                        var grid = renderer.Pipelines.GetPipeline<GraphicsPipelineGrid3D>();
+                        grid.Bind(effectiveDescriptor);
+                        grid.ApplyGridStyle(gridScale ?? GridScale.ForCamera(camera), GridPalette.ForBackground(backgroundColor), scene.Data.OriginOffset);
+                        GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+                    }
+                    finally
+                    {
+                        state.SetDepthMask(prevGridDepthMask);
+                        state.SetDepthTest(prevGridDepthTest);
+                        state.RestoreBlend(prevGridBlend);
+                    }
                 }
 
+                // When the camera looks toward +Z (from below the XY plane), process higher Z
+                // planes before lower Z planes so opaque far planes cannot erase closer lines.
+                var descendingPlanes = camera.ForwardDirection.Z > 0f;
                 WipeoutPass.Execute(
                     renderer,
                     scene,
                     frustum,
                     plan,
                     ViewportBackground.PackColor(backgroundColor),
-                    orderedBatches);
+                    orderedBatches,
+                    descendingPlanes);
 
                 OverlayPass.Execute(
                     renderer,
@@ -131,7 +149,8 @@ namespace CadViewer3D.Render
                     frustum,
                     dpiScaleX,
                     dpiScaleY,
-                    selectionScene);
+                    selectionScene,
+                    targetViewport);
             }
             finally
             {

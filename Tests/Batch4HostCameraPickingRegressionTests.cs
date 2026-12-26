@@ -6,7 +6,9 @@ using System.Windows;
 using System.Windows.Input;
 using CadViewer3D;
 using CadViewer3D.Camera;
+using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render;
 using CadViewer3D.Scene;
 #if NET10_0_OR_GREATER
 using Demo.Presenters;
@@ -27,6 +29,56 @@ public sealed class Batch4HostCameraPickingRegressionTests
             var viewer = new ViewerControl();
             viewer.Dispose();
             Assert.Throws<ObjectDisposedException>(() => viewer.Init());
+        });
+    }
+
+    [Fact]
+    public void TransientUnloadSuspendsRenderingWithoutClearingLoadedSceneState()
+    {
+        RunOnSta(() =>
+        {
+            using var viewer = new ViewerControl();
+            using var renderer = new RendererContext();
+            var scene = GetPrivateField<Scene>(viewer, "testScene");
+            var layer = new Layer("Walls") { Enable = true };
+            scene.Layers.Add(layer);
+            var entityId = scene.RegisterSceneEntity("10", "Line", "Walls");
+            Assert.True(scene.TryGetSceneEntity(entityId, out var entity) && entity != null);
+            AddLineDrawable(scene, layer, entity, Vec3.Zero, new Vec3(10, 0, 0));
+            scene.UpdateAABB();
+            scene.BuildSpatialIndex();
+            var renderScene = new RenderScene(scene, null!);
+
+            var type = typeof(ViewerControl);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            type.GetField("initStarted", flags)!.SetValue(viewer, true);
+            type.GetField("glReady", flags)!.SetValue(viewer, true);
+            type.GetField("resourcesReleased", flags)!.SetValue(viewer, false);
+            type.GetField("rendererContext", flags)!.SetValue(viewer, renderer);
+            type.GetField("testRenderScene", flags)!.SetValue(viewer, renderScene);
+
+            type.GetMethod("OnControlUnloaded", flags)!.Invoke(viewer, [viewer, new RoutedEventArgs()]);
+
+            Assert.Same(scene, GetPrivateField<Scene>(viewer, "testScene"));
+            Assert.NotNull(scene.GetLayer("Walls"));
+            Assert.True(scene.TryGetSceneEntity(entityId, out _));
+            Assert.Equal(2, scene.Vertices.Count);
+            Assert.True((bool)type.GetField("initStarted", flags)!.GetValue(viewer)!);
+            Assert.Same(renderer, type.GetField("rendererContext", flags)!.GetValue(viewer));
+            Assert.Same(renderScene, type.GetField("testRenderScene", flags)!.GetValue(viewer));
+            Assert.False((bool)type.GetField("glReady", flags)!.GetValue(viewer)!);
+            Assert.True((bool)type.GetField("resourcesReleased", flags)!.GetValue(viewer)!);
+            Assert.True((bool)type.GetField("reinitOnNextLoad", flags)!.GetValue(viewer)!);
+
+            type.GetMethod("OnControlLoaded", flags)!.Invoke(viewer, [viewer, new RoutedEventArgs()]);
+
+            Assert.Same(scene, GetPrivateField<Scene>(viewer, "testScene"));
+            Assert.Same(renderer, type.GetField("rendererContext", flags)!.GetValue(viewer));
+            Assert.Same(renderScene, type.GetField("testRenderScene", flags)!.GetValue(viewer));
+            Assert.True((bool)type.GetField("initStarted", flags)!.GetValue(viewer)!);
+            Assert.True((bool)type.GetField("glReady", flags)!.GetValue(viewer)!);
+            Assert.False((bool)type.GetField("resourcesReleased", flags)!.GetValue(viewer)!);
+            Assert.False((bool)type.GetField("reinitOnNextLoad", flags)!.GetValue(viewer)!);
         });
     }
 
@@ -140,6 +192,178 @@ public sealed class Batch4HostCameraPickingRegressionTests
         Assert.False(scene.TryPickEntity(
             new Vec3(0, 0, 10), new Vec3(0, 0, -1), _ => 0.5f, out _,
             minDistance: 12f, maxDistance: 50f, allowSurfaceTrianglePick: false));
+
+        var meshLayer = new Layer("mesh");
+        var meshScene = new Scene();
+        meshScene.Layers.Add(meshLayer);
+        var meshId = meshScene.RegisterSceneEntity("mesh", "MESH", "mesh");
+        Assert.True(meshScene.TryGetSceneEntity(meshId, out var meshEntity));
+        var meshGeometry = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            firstIndex = 0,
+            vertexCount = 3,
+            indexCount = 3,
+            edgeFirstIndex = 3,
+            edgeIndexCount = 6,
+            RenderState = new GeometryRenderState { Role = GeometryRenderRole.SurfaceMeshFill }
+        };
+        meshScene.Vertices.AddRange([
+            new Vertex(new Vec3(-2, -2, 0)),
+            new Vertex(new Vec3(2, -2, 0)),
+            new Vertex(new Vec3(0, 2, 0))
+        ]);
+        meshScene.Indices.AddRange([0, 1, 2, 0, 1, 1, 2, 2, 0]);
+        meshScene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFFFFFFFF, primitiveType = (int)GeometryPrimitive.Triangles });
+        meshGeometry.EntityRanges.Add(new EntityGeometryRange(meshEntity!, 0, 3, 0, 3));
+        meshLayer.Drawables.Add(meshGeometry);
+        meshScene.UpdateAABB();
+        meshScene.BuildSpatialIndex();
+        Assert.True(meshScene.TryPickEntity(
+            new Vec3(-1, -2, 10), new Vec3(0, 0, -1), _ => 0.1f, out var meshHit,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(meshId, meshHit);
+    }
+
+    [Fact]
+    public void ActiveLayoutLayerOperationsSynchronizeLayerTableAcrossModelAndPaperLayouts()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var modelScene = GetPrivateField<Scene>(viewer, "testScene");
+            var modelLayer = new Layer("Walls") { Enable = true, Frozen = false };
+            modelScene.Layers.Add(modelLayer);
+
+            var paperScene = new Scene();
+            var paperLayer = new Layer("Walls") { Enable = true, Frozen = false };
+            paperScene.Layers.Add(paperLayer);
+            var borderScene = new Scene();
+            var paperBounds = new AABB { Min = Vec3.Zero, Max = new Vec3(100, 100, 0) };
+            var layoutData = new DxfLayoutSceneData(
+                "Layout1", 1, paperScene, null, borderScene, paperBounds, paperBounds, default, []);
+            var paperCamera = new Camera { Width = 100, Height = 100, IsOrtho = true, OrthoScale = 1f };
+            var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
+            var layout = new ViewerControl.LoadedLayout(
+                layoutData,
+                new RenderScene(paperScene, null!),
+                null,
+                new RenderScene(borderScene, null!),
+                paperCamera,
+                paperController,
+                []);
+            var loadedLayoutsField = typeof(ViewerControl).GetField("loadedLayouts", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            loadedLayoutsField.SetValue(viewer, new List<ViewerControl.LoadedLayout> { layout });
+            typeof(ViewerControl).GetField("activeLayout", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, layout);
+
+            viewer.SetLayerFrozen("walls", true);
+            Assert.True(modelLayer.Frozen);
+            Assert.True(paperLayer.Frozen);
+            Assert.True(viewer.GetLayerFrozen("WALLS"));
+            Assert.False(viewer.GetLayerVisibility("Walls"));
+
+            Assert.True(viewer.SetActiveLayoutLayerVisibility("Walls", false));
+            Assert.False(modelLayer.Enable);
+            Assert.False(paperLayer.Enable);
+
+            Assert.True(viewer.SetActiveLayoutLayerVisibility("Walls", true));
+            Assert.True(modelLayer.Enable);
+            Assert.True(paperLayer.Enable);
+            Assert.False(modelLayer.Frozen);
+            Assert.False(paperLayer.Frozen);
+            Assert.True(viewer.GetLayerVisibility("Walls"));
+        });
+    }
+
+    [Fact]
+    public void MeshEdgePickUsesOwningVisibleRangeMetadataAndIgnoresHiddenRangeEdges()
+    {
+        using var scene = new Scene();
+        var layer = new Layer("mesh");
+        scene.Layers.Add(layer);
+        var firstId = scene.RegisterSceneEntity("meshA", "MESH", "mesh");
+        var secondId = scene.RegisterSceneEntity("meshB", "MESH", "mesh");
+        Assert.True(scene.TryGetSceneEntity(firstId, out var firstEntity) && firstEntity != null);
+        Assert.True(scene.TryGetSceneEntity(secondId, out var secondEntity) && secondEntity != null);
+
+        var firstOrder = new EntityDrawOrderKey(1);
+        var secondOrder = new EntityDrawOrderKey(2);
+        var geometry = new SceneGeometry
+        {
+            primitiveType = GeometryPrimitive.Triangles,
+            vertexOffset = 0,
+            firstIndex = 0,
+            vertexCount = 6,
+            indexCount = 6,
+            edgeFirstIndex = 6,
+            edgeIndexCount = 4,
+            RenderState = new GeometryRenderState { Role = GeometryRenderRole.SurfaceMeshFill },
+            DrawOrderKey = new EntityDrawOrderKey(0)
+        };
+        scene.Vertices.AddRange([
+            new Vertex(new Vec3(0, 0, 0)),
+            new Vertex(new Vec3(10, 0, 0)),
+            new Vertex(new Vec3(0, 10, 0)),
+            new Vertex(new Vec3(0, 5, 0)),
+            new Vertex(new Vec3(10, 5, 0)),
+            new Vertex(new Vec3(0, 15, 0))
+        ]);
+        scene.Indices.AddRange([0, 1, 2, 3, 4, 5, 0, 1, 3, 4]);
+        scene.InstanceAttributes.Add(new InstanceAttribute { Color = 0xFFFFFFFF, primitiveType = (int)GeometryPrimitive.Triangles });
+        geometry.EntityRanges.Add(new EntityGeometryRange(firstEntity, 0, 3, 0, 3, drawOrderKey: firstOrder, isPlanar2D: false));
+        geometry.EntityRanges.Add(new EntityGeometryRange(secondEntity, 3, 3, 3, 3, drawOrderKey: secondOrder, isPlanar2D: true));
+        layer.Drawables.Add(geometry);
+        scene.UpdateAABB();
+        scene.BuildSpatialIndex();
+
+        Assert.True(scene.TryPickEntity(
+            new Vec3(5, 0, 10), new Vec3(0, 0, -1), _ => 0.1f, out var hit,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(firstId, hit);
+        Assert.True(scene.TryPickEntity(
+            new Vec3(5, 5, 10), new Vec3(0, 0, -1), _ => 0.1f, out hit,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(secondId, hit);
+
+        Assert.True(EntityPicker.TryPickGeometry(
+            geometry,
+            scene.Vertices,
+            scene.Indices,
+            new Vec3(5, 5, 10),
+            new Vec3(0, 0, -1),
+            _ => 0.1f,
+            out var directEntityId,
+            out var directDistance,
+            out var directOrder,
+            out var directPlanar,
+            out var directWipeout,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(secondId, directEntityId);
+        Assert.Equal(10f, directDistance, 3);
+        Assert.Equal(secondOrder, directOrder);
+        Assert.True(directPlanar);
+        Assert.False(directWipeout);
+
+        // Hidden owning-range edges must not be picked, even when another range in the same geometry is visible.
+        Assert.True(scene.SetEntityVisibility(firstId, false));
+        Assert.False(scene.TryPickEntity(
+            new Vec3(5, 0, 10), new Vec3(0, 0, -1), _ => 0.1f, out _,
+            allowSurfaceTrianglePick: false));
+        Assert.True(scene.TryPickEntity(
+            new Vec3(5, 5, 10), new Vec3(0, 0, -1), _ => 0.1f, out hit,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(secondId, hit);
+
+        Assert.True(scene.SetEntityVisibility(firstId, true));
+        Assert.True(scene.SetEntityVisibility(secondId, false));
+        Assert.True(scene.TryPickEntity(
+            new Vec3(5, 0, 10), new Vec3(0, 0, -1), _ => 0.1f, out hit,
+            allowSurfaceTrianglePick: false));
+        Assert.Equal(firstId, hit);
+        Assert.False(scene.TryPickEntity(
+            new Vec3(5, 5, 10), new Vec3(0, 0, -1), _ => 0.1f, out _,
+            allowSurfaceTrianglePick: false));
     }
 
     [Fact]

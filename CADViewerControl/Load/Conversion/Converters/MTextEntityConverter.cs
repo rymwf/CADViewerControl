@@ -1338,17 +1338,14 @@ namespace CadViewer3D.Load
                     index++;
                 }
 
-                var clusterWidth = 0.0;
-                for (var i = 0; i < cluster.Count; i++)
-                {
-                    clusterWidth += i + 1 < cluster.Count
-                        ? MeasureMTextRunAdvanceWidth(cluster[i], textHeight, baseWidthFactor, fonts)
-                        : MeasureMTextRunWidth(cluster[i], textHeight, baseWidthFactor, fonts);
-                }
-
                 var availableWidth = GetAvailableWidth(currentLine);
-                var currentAdvanceWidth = MeasureMTextLineAdvanceWidth(currentLine, textHeight, baseWidthFactor, fonts);
-                if (currentLine.Runs.Count > 0 && rectangleWidth > 0 && currentAdvanceWidth + clusterWidth > availableWidth)
+                var projectedWidth = MeasureMTextLineWidthWithPending(
+                    currentLine,
+                    cluster,
+                    textHeight,
+                    baseWidthFactor,
+                    fonts);
+                if (currentLine.Runs.Count > 0 && rectangleWidth > 0 && projectedWidth > availableWidth)
                 {
                     TrimMTextTrailingWhitespace(currentLine.Runs);
                     currentLine = new MTextLayoutLine(paragraph, firstInParagraph: false);
@@ -1363,9 +1360,13 @@ namespace CadViewer3D.Load
                         : SplitMTextTokenToFit(segment, segAvailable, textHeight, baseWidthFactor, fonts);
                     foreach (var part in parts)
                     {
-                        var partWidth = MeasureMTextRunWidth(part, textHeight, baseWidthFactor, fonts);
-                        var lineAdvance = MeasureMTextLineAdvanceWidth(currentLine, textHeight, baseWidthFactor, fonts);
-                        if (currentLine.Runs.Count > 0 && rectangleWidth > 0 && lineAdvance + partWidth > segAvailable)
+                        var projectedPartWidth = MeasureMTextLineWidthWithPending(
+                            currentLine,
+                            part,
+                            textHeight,
+                            baseWidthFactor,
+                            fonts);
+                        if (currentLine.Runs.Count > 0 && rectangleWidth > 0 && projectedPartWidth > segAvailable)
                         {
                             TrimMTextTrailingWhitespace(currentLine.Runs);
                             currentLine = new MTextLayoutLine(paragraph, firstInParagraph: false);
@@ -1379,6 +1380,47 @@ namespace CadViewer3D.Load
 
             TrimMTextTrailingWhitespace(currentLine.Runs);
             return lines;
+        }
+
+        private static double MeasureMTextLineWidthWithPending(
+            MTextLayoutLine line,
+            MTextInlineRun pending,
+            double textHeight,
+            double baseWidthFactor,
+            FontCatalog fonts)
+        {
+            line.Runs.Add(pending);
+            try
+            {
+                return MeasureMTextLineWidth(line, textHeight, baseWidthFactor, fonts);
+            }
+            finally
+            {
+                line.Runs.RemoveAt(line.Runs.Count - 1);
+            }
+        }
+
+        private static double MeasureMTextLineWidthWithPending(
+            MTextLayoutLine line,
+            IReadOnlyList<MTextInlineRun> pending,
+            double textHeight,
+            double baseWidthFactor,
+            FontCatalog fonts)
+        {
+            if (pending.Count == 0)
+                return MeasureMTextLineWidth(line, textHeight, baseWidthFactor, fonts);
+
+            var start = line.Runs.Count;
+            for (var i = 0; i < pending.Count; i++)
+                line.Runs.Add(pending[i]);
+            try
+            {
+                return MeasureMTextLineWidth(line, textHeight, baseWidthFactor, fonts);
+            }
+            finally
+            {
+                line.Runs.RemoveRange(start, line.Runs.Count - start);
+            }
         }
 
         private static List<MTextInlineRun> SplitMTextTokenToFit(
@@ -2107,9 +2149,29 @@ namespace CadViewer3D.Load
         private static string ReadMTextExpression(string value, ref int index)
         {
             var start = index;
-            while (index < value.Length && value[index] != ';' && value[index] != '\\' && value[index] is not ('{' or '}'))
-                index++;
-            var expression = value[start..index];
+            var builder = new StringBuilder();
+            while (index < value.Length && value[index] != ';' && value[index] is not ('{' or '}'))
+            {
+                if (value[index] == '\\' && index + 1 < value.Length &&
+                    (value[index + 1] is 'U' or 'u') &&
+                    TryDecodeUnicodeEscape(value, index + 1, out var decodedChar, out var consumed))
+                {
+                    builder.Append(decodedChar);
+                    index += 1 + consumed;
+                    continue;
+                }
+                if (value[index] == '\\' && index + 1 < value.Length &&
+                    (value[index + 1] is 'M' or 'm') &&
+                    TextEncoding.TryDecodeMifEscape(value, index + 1, out var decodedMif, out var mifConsumed))
+                {
+                    builder.Append(decodedMif);
+                    index += 1 + mifConsumed;
+                    continue;
+                }
+
+                builder.Append(value[index++]);
+            }
+            var expression = builder.Length == 0 && index == start ? value[start..index] : builder.ToString();
             ConsumeOptionalMTextTerminator(value, ref index);
             return expression;
         }

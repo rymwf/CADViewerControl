@@ -243,11 +243,12 @@ jobs:
 
           Write-Host "Rebased $($patchList.Count) patch(es) -> $newPatchShort (ACadSharp v$version, tag $tagName)"
 
-      - name: Set up .NET 9 and .NET 10
+      - name: Set up .NET 8, 9, and 10
         if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
+            8.0.x
             9.0.x
             10.0.x
 
@@ -283,11 +284,25 @@ jobs:
           dotnet build Tests/CADViewerControl.Tests.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
           if ($LASTEXITCODE -ne 0) { throw 'dotnet build CADViewerControl.Tests failed.' }
 
-      - name: Set up software OpenGL
+          dotnet restore Demo/Demo.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore Demo failed.' }
+
+          dotnet build Demo/Demo.csproj --configuration Release --no-restore -p:GeneratePackageOnBuild=false
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet build Demo failed.' }
+
+      - name: Set up software OpenGL (net10.0-windows)
         if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
         uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa
         with:
           path: ${{ github.workspace }}/Tests/bin/Release/net10.0-windows
+          version: '26.3.1'
+          implementation: llvmpipe
+
+      - name: Set up software OpenGL (net8.0-windows)
+        if: ${{ steps.inspect.outputs.needs_rebase == 'true' || steps.inspect.outputs.needs_pr == 'true' || inputs.force_run == 'true' }}
+        uses: f3d-app/install-mesa-windows-action@5ab3db503fa18da3c87b989180ed441f19891daa
+        with:
+          path: ${{ github.workspace }}/Tests/bin/Release/net8.0-windows
           version: '26.3.1'
           implementation: llvmpipe
 
@@ -396,7 +411,7 @@ jobs:
             '',
             '### Verification',
             "- [x] ${bt}ACadSharp.Tests${bt} (${bt}net9.0${bt}, Release) passed",
-            "- [x] ${bt}CADViewerControl.Tests${bt} (${bt}net10.0-windows${bt}, Release + Mesa llvmpipe) passed",
+            "- [x] ${bt}CADViewerControl.Tests${bt} (${bt}net8.0-windows;net10.0-windows${bt}, Release + Mesa llvmpipe) passed",
             "- [x] ${bt}Demo${bt} (Release) built cleanly"
           )
 

@@ -43,6 +43,19 @@ namespace CadViewer3D.Load
             if (path.Count < 2)
                 return false;
 
+            // Shape and font file resolution is restricted to the drawing directory and configured resource roots.
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(context.BaseDirectory))
+                    _ = Path.GetFullPath(context.BaseDirectory);
+            }
+            catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                GeometryWriter.AddIssue(context, entity, entity, DxfLoadIssueKind.MissingExternalResource,
+                    "Complex linetype resource base directory is invalid; external symbol geometry was omitted.");
+                return false;
+            }
+
             var shapeSegments = complexSegments.Where(segment => segment.IsShape).ToArray();
             var segmentStrokes = new Dictionary<ACadSharp.Tables.LineType.Segment, IReadOnlyList<ShxShapeFile.Stroke>>();
             var missingShapeStyle = "<unspecified>";
@@ -184,24 +197,30 @@ namespace CadViewer3D.Load
                                 ? Common.Rad2Deg(segment.Rotation)
                                 : pathRotation + Common.Rad2Deg(segment.Rotation);
                             var textPosition = new XYZ(anchor.X, anchor.Y, anchor.Z);
-                            var placed = TextPathGeometry.AddTextPath(
-                                scene,
-                                layer,
-                                segment.Text,
-                                textPosition,
-                                textHeight,
-                                textRotation,
-                                segment.Style?.Width ?? 1.0,
-                                color,
-                                segment.Style,
-                                context.Fonts,
-                                styleEntity: entity,
-                                normal: lineNormal,
-                                forceContinuousLineType: true,
-                                transformPoint: transformPoint,
-                                drawOrderKey: drawOrderKey,
-                                isPlanar2D: isPlanar2D,
-                                lineWidthOverride: lineWidthOverride);
+                            // 'anchor' is already sampled from the mapped path (RTC space for model entities,
+                            // or block-local space for deferred block instancing), so suppress OriginOffset here.
+                            bool placed;
+                            using (DxfCoordinateMap.PushOriginOffset(XYZ.Zero))
+                            {
+                                placed = TextPathGeometry.AddTextPath(
+                                    scene,
+                                    layer,
+                                    segment.Text,
+                                    textPosition,
+                                    textHeight,
+                                    textRotation,
+                                    segment.Style?.Width ?? 1.0,
+                                    color,
+                                    segment.Style,
+                                    context.Fonts,
+                                    styleEntity: entity,
+                                    normal: lineNormal,
+                                    forceContinuousLineType: true,
+                                    transformPoint: transformPoint,
+                                    drawOrderKey: drawOrderKey,
+                                    isPlanar2D: isPlanar2D,
+                                    lineWidthOverride: lineWidthOverride);
+                            }
                             if (!placed)
                             {
                                 textLoaded = false;
@@ -484,7 +503,9 @@ namespace CadViewer3D.Load
                 {
                     try
                     {
-                        TryAdd(Path.GetFullPath(trimmed, directory));
+                        var candidate = Path.GetFullPath(trimmed, directory);
+                        if (DXFLoader.IsPathWithinDirectory(candidate, Path.GetFullPath(directory)))
+                            TryAdd(candidate);
                     }
                     catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
                     {
@@ -495,7 +516,9 @@ namespace CadViewer3D.Load
                 {
                     try
                     {
-                        TryAdd(Path.GetFullPath(fileNameOnly!, directory));
+                        var candidate = Path.GetFullPath(fileNameOnly!, directory);
+                        if (DXFLoader.IsPathWithinDirectory(candidate, Path.GetFullPath(directory)))
+                            TryAdd(candidate);
                     }
                     catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
                     {

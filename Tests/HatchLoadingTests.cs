@@ -19,6 +19,8 @@ using Xunit;
 using DxfHatch = ACadSharp.Entities.Hatch;
 using DxfPattern = ACadSharp.Entities.HatchPattern;
 using GpuMatrix4 = OpenTK.Mathematics.Matrix4;
+using HatchBoundaryPath = ACadSharp.Entities.Hatch.BoundaryPath;
+using DxfTestPolyline2D = CADViewerControl.Tests.DxfTestPolyline2D;
 using Scene = CadViewer3D.Scene.Scene;
 using SceneGeometry = CadViewer3D.Scene.SceneGeometry;
 using ViewFrustum = CadViewer3D.Scene.ViewFrustum;
@@ -332,6 +334,40 @@ public sealed class HatchLoadingTests : IDisposable
         Assert.Equal(1f, uvs.Max(uv => uv.X), 3);
         Assert.Equal(0f, uvs.Min(uv => uv.Y), 3);
         Assert.Equal(1f, uvs.Max(uv => uv.Y), 3);
+    }
+
+    [Fact]
+    public void GradientHatchTessellationPreservesSubMillimeterRtcGeometry()
+    {
+        var hatch = GradientHatch("LINEAR", centered: true);
+        var left = 50_000_000.0;
+        var bottom = 30_000_000.0;
+        var pathVertices = new[]
+        {
+            new Vertex2D(new XYZ(left, bottom, 0)),
+            new Vertex2D(new XYZ(left + 0.25, bottom, 0)),
+            new Vertex2D(new XYZ(left + 0.25, bottom + 0.25, 0)),
+            new Vertex2D(new XYZ(left, bottom + 0.25, 0))
+        };
+        hatch.Paths =
+        [
+            new HatchBoundaryPath([new DxfTestPolyline2D(pathVertices, true)])
+        ];
+        var drawing = Save(hatch);
+        var outcome = DXFLoader.Load(drawing);
+        using var scene = Assert.IsType<Scene>(outcome.Scene);
+        Assert.True(scene.HasOriginOffset);
+        Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+        Assert.Empty(outcome.Result.Issues);
+        var mesh = Assert.Single(scene.Layers.SelectMany(layer => layer.Drawables),
+            candidate => candidate.primitiveType == GeometryPrimitive.Triangles);
+        Assert.Equal(0.25f, mesh.AABB.Size().X, 4);
+        Assert.Equal(0.25f, mesh.AABB.Size().Y, 4);
+        Assert.All(scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount), vertex =>
+        {
+            Assert.InRange(vertex.Position.X, -1e-4f, 0.2501f);
+            Assert.InRange(vertex.Position.Y, -1e-4f, 0.2501f);
+        });
     }
 
     [Fact]

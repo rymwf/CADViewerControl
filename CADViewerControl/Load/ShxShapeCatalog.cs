@@ -74,9 +74,28 @@ internal sealed class ShxShapeCatalog
             }
             if (isRooted)
             {
-                if (File.Exists(filename))
+                string? rootedFull = null;
+                try
                 {
-                    TryAddPath(filename, filePaths);
+                    rootedFull = Path.GetFullPath(filename);
+                }
+                catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                }
+
+                if (rootedFull != null && File.Exists(rootedFull) && searchDirectories.Any(directory =>
+                {
+                    try
+                    {
+                        return DXFLoader.IsPathWithinDirectory(rootedFull, Path.GetFullPath(directory));
+                    }
+                    catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+                    {
+                        return false;
+                    }
+                }))
+                {
+                    TryAddPath(rootedFull, filePaths);
                     continue;
                 }
 
@@ -191,6 +210,8 @@ internal sealed class ShxShapeCatalog
             return null;
 
         var value = preferredFileName.Trim().Trim('"');
+        if (DXFLoader.IsUnsafeExternalPath(value))
+            return null;
         try
         {
             return Path.IsPathRooted(value) ? Path.GetFullPath(value) : Path.GetFileName(value);

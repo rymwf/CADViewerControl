@@ -83,7 +83,8 @@ namespace CadViewer3D.Render.Passes
             ViewFrustum frustum,
             StyleRenderPlan plan,
             uint maskColor,
-            List<OrderedDrawBatch>? precollectedBatches = null)
+            List<OrderedDrawBatch>? precollectedBatches = null,
+            bool descendingPlanes = false)
         {
             var descriptor = plan.EffectiveDescriptor;
             if (!scene.Data.HasWipeouts && !scene.HasOrderedPlanarEntities)
@@ -127,7 +128,7 @@ namespace CadViewer3D.Render.Passes
                         plan, descriptor, annotationDescriptor, wideFillDescriptor, edgeDescriptor,
                         hasTransparentMaterials, previousBlend);
                 }
-                else
+                else if (!descendingPlanes)
                 {
                     for (var planeStart = 0; planeStart < orderedBatches.Count;)
                     {
@@ -150,6 +151,33 @@ namespace CadViewer3D.Render.Passes
                         }
 
                         planeStart = planeEnd;
+                    }
+                }
+                else
+                {
+                    // Viewing from -Z toward +Z: draw highest (farthest) Z planes first and write
+                    // their opaque depth so closer lower-Z lines/transparent fills survive GL_LEQUAL.
+                    for (var planeEnd = orderedBatches.Count; planeEnd > 0;)
+                    {
+                        var planeZ = orderedBatches[planeEnd - 1].PlaneZ;
+                        var planeStart = planeEnd - 1;
+                        while (planeStart > 0 && orderedBatches[planeStart - 1].PlaneZ == planeZ)
+                            planeStart--;
+
+                        state.SetDepthMask(false);
+                        DrawOrderedSlice(
+                            renderer, scene, orderedBatches, planeStart, planeEnd,
+                            plan, descriptor, annotationDescriptor, wideFillDescriptor, edgeDescriptor,
+                            hasTransparentMaterials, previousBlend);
+
+                        if (planeStart > 0)
+                        {
+                            WritePlaneDepth(
+                                renderer, scene, orderedBatches, planeStart, planeEnd,
+                                plan, hasTransparentMaterials);
+                        }
+
+                        planeEnd = planeStart;
                     }
                 }
             }
@@ -404,6 +432,18 @@ namespace CadViewer3D.Render.Passes
                 return true;
             }
 
+            if (role == GeometryRenderRole.Face3DFill && !plan.ShowFace3DFill)
+            {
+                kind = default;
+                return false;
+            }
+
+            if (role == GeometryRenderRole.SurfaceMeshFill && !plan.ShowSurfaceMeshFill)
+            {
+                kind = default;
+                return false;
+            }
+
             if (!plan.DrawModelFaces && IsTrianglePrimitive(batch.Key.PrimitiveType))
             {
                 kind = default;
@@ -467,7 +507,7 @@ namespace CadViewer3D.Render.Passes
 
                 case OrderedRunKind.Annotation:
                     renderer.Pipelines.ApplyDescriptor(annotationDescriptor);
-                    if (scene.Data.HasTransparentInstances)
+                    if (scene.Data.HasTransparentInstances || scene.Data.ImageTextures.Count > 0)
                     {
                         state.SetBlendFuncStandard();
                         state.SetBlend(true);
@@ -506,7 +546,7 @@ namespace CadViewer3D.Render.Passes
 
                 default:
                     renderer.Pipelines.ApplyDescriptor(descriptor);
-                    if (scene.Data.HasTransparentInstances)
+                    if (descriptor.FaceOpacity < 0.999f || scene.Data.HasTransparentInstances)
                     {
                         state.SetBlendFuncStandard();
                         state.SetBlend(true);

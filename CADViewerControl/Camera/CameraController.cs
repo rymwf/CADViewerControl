@@ -65,6 +65,7 @@ namespace CadViewer3D.Camera
             Camera.OrthoScale = Math.Clamp(InitCamera.OrthoScale * initHeight / currentHeight, 1e-7f, MaxOrthoScale);
             Camera.ZNear = InitCamera.ZNear;
             Camera.ZFar = InitCamera.ZFar;
+            Camera.IsOrtho = InitCamera.IsOrtho;
             Camera.OrthoDepthHalfRange = InitCamera.OrthoDepthHalfRange;
             MoveSpeed3D = InitMoveSpeed3D;
             if (adjustOrthographicDistance && Camera.IsOrtho)
@@ -147,7 +148,11 @@ namespace CadViewer3D.Camera
             var proposedBack = Vector3.Transform(Vector3.UnitZ, proposed);
             var currentUp = Vector3.Transform(Vector3.UnitY, rot);
             var proposedUp = Vector3.Transform(Vector3.UnitY, proposed);
-            if (MathF.Abs(proposedBack.Z) < 0.9999f || Vector3.Dot(proposedUp, currentUp) >= 0f)
+            var currentBack = Vector3.Transform(Vector3.UnitZ, rot);
+            var currentHemisphereUp = MathF.Abs(currentBack.Z) < 0.9999f
+                ? currentUp
+                : (currentBack.Z >= 0f ? Vector3.UnitY : -Vector3.UnitY);
+            if (MathF.Abs(proposedBack.Z) < 0.9999f || Vector3.Dot(proposedUp, currentHemisphereUp) >= 0f)
                 rot = proposed;
 
             Camera.ParentTransform.Rotation = Quaternion.Normalize(rot);
@@ -211,6 +216,7 @@ namespace CadViewer3D.Camera
                 Camera.LocalTransform.Translation.Z = float.IsFinite(nextDistance)
                     ? Math.Clamp(nextDistance, minDistance, MaxPerspectiveDistance)
                     : MaxPerspectiveDistance;
+                UpdatePerspectiveClipPlanes(Camera.LocalTransform.Translation.Z);
                 MoveSpeed3D = ComputeAdaptivePerspectivePanSpeed();
             }
         }
@@ -238,8 +244,17 @@ namespace CadViewer3D.Camera
                     MaxPerspectiveDistance);
                 Camera.LocalTransform.Translation = new Vector3(0f, 0f, dist);
                 Camera.IsOrtho = false;
+                UpdatePerspectiveClipPlanes(dist);
                 MoveSpeed3D = ComputeAdaptivePerspectivePanSpeed();
             }
+        }
+
+        internal void UpdatePerspectiveClipPlanes(float distance)
+        {
+            if (!float.IsFinite(distance) || distance <= 0f)
+                return;
+            Camera.ZNear = MathF.Max(distance * 0.01f, 1e-4f);
+            Camera.ZFar = MathF.Max(distance * 100f, Camera.ZNear * 100f);
         }
 
         public void ToggleProjection() => SetProjection(!Camera.IsOrtho);

@@ -1246,8 +1246,12 @@ namespace CadViewer3D.Load
             foreach (var vertex in blockVertices)
                 path.Add(vertex.Position);
 
-            Vec3 TransformInherited(Vec3 point) =>
-                TransformPoint(transform, arrayOffset, point);
+            var activeOriginOffset = DxfCoordinateMap.OriginOffset;
+            Vec3 TransformInherited(Vec3 point)
+            {
+                using (DxfCoordinateMap.PushOriginOffset(activeOriginOffset))
+                    return TransformPoint(transform, arrayOffset, point);
+            }
 
             // Nested bake may resolve ByBlock at this INSERT; clear LTYPE inheritance so an outer
             // INSERT cannot retessellate with a different style. Color/weight ByBlock still propagate.
@@ -1259,6 +1263,7 @@ namespace CadViewer3D.Load
             }
 
             var drawableStart = layer.Drawables.Count;
+            using var blockLocalOriginScope = DxfCoordinateMap.PushOriginOffset(XYZ.Zero);
             if (piece.WidePolyline is { } wideSpec)
             {
                 var generatedScene = new SceneGraph

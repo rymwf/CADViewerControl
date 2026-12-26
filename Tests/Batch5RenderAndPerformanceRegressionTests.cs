@@ -485,6 +485,8 @@ public sealed class Batch5RenderAndPerformanceRegressionTests
             viewer.RequestRender();
             viewer.RenderOnDemand = false;
             Assert.False(viewer.RenderOnDemand);
+            var startedField = typeof(ViewerControl).GetField("glWpfStarted", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            Assert.False((bool)startedField.GetValue(viewer)!);
         });
     }
 

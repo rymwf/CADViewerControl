@@ -139,7 +139,7 @@ namespace CadViewer3D.Load
                 var layerSetupMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
-                fonts = new FontCatalog(baseDirectory, fontOptions, issues);
+                fonts = new FontCatalog(baseDirectory, fontOptions, issues, document.Header.CodePage);
                 var shapeFiles = new ShxShapeCatalog(baseDirectory, document.TextStyles, fontOptions ?? FontOptions.Default);
                 var hatchPatterns = new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken);
                 var context = new LoadContext(

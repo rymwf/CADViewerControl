@@ -228,13 +228,15 @@ namespace CadViewer3D.Load
             // polygon, so tessellating it directly pulls a cap toward a distant endpoint
             // (the SHX "p" bowl then meets the stem ends). Flatten samples the curve.
             path.Flatten(null, 0.05f);
+            var points = path.PathPoints;
+            var types = path.PathTypes;
             List<List<PointF>> subPaths = [];
             List<PointF> temp = [];
-            for (int i = 0; i < path.PathPoints.Length; i++)
+            for (int i = 0; i < points.Length; i++)
             {
-                var p = path.PathPoints[i];
+                var p = points[i];
                 temp.Add(p);
-                if ((path.PathTypes[i] & (byte)PathPointType.CloseSubpath) != 0)
+                if ((types[i] & (byte)PathPointType.CloseSubpath) != 0)
                 {
                     subPaths.Add(temp);
                     temp = new List<PointF>();

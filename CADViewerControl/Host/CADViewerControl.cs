@@ -69,7 +69,6 @@ namespace CadViewer3D
         private bool glWpfStarted;
         private bool reinitOnNextLoad;
         private bool renderOnDemand;
-        private bool renderDirty = true;
         private bool showGrid = true;
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
         private System.Windows.Media.Color viewportBackgroundColor = ViewportBackground.DefaultColor;
@@ -247,8 +246,11 @@ namespace CadViewer3D
                 if (renderOnDemand == value)
                     return;
                 renderOnDemand = value;
-                if (glReady)
+                if (initStarted)
+                {
+                    RenderContinuously = !renderOnDemand;
                     RequestRender();
+                }
             }
         }
 
@@ -256,8 +258,7 @@ namespace CadViewer3D
         public void RequestRender()
         {
             VerifyDispatcherAccess();
-            renderDirty = true;
-            if (renderOnDemand && glReady && !resourcesReleased && !disposed)
+            if (!resourcesReleased && !disposed)
                 InvalidateVisual();
         }
 
@@ -425,6 +426,8 @@ namespace CadViewer3D
                     MakeControlContextCurrent();
                 }
 
+                RenderContinuously = !renderOnDemand;
+
                 dpiScale = VisualTreeHelper.GetDpi(this);
 
 #if DEBUG
@@ -551,7 +554,14 @@ namespace CadViewer3D
                 var notInitialized = SetLoadResult(new DxfLoadResult(
                     DxfLoadStatus.Failed,
                     errorMessage: "Initialize the control with Init() before loading a DXF file."));
-                LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, notInitialized));
+                try
+                {
+                    LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, notInitialized));
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Load completed callback failed: {exception.Message}");
+                }
                 return notInitialized;
             }
 
@@ -568,12 +578,21 @@ namespace CadViewer3D
             var maxHatchSegments = maxHatchPatternSegments;
 
             var request = loadCoordinator.Begin(cancellationToken);
-            PublishLoadProgress(request, new DxfLoadProgressEventArgs(
-                path,
-                DxfLoadProgressStage.ReadingFile,
-                string.Empty,
-                0,
-                0));
+            try
+            {
+                PublishLoadProgress(request, new DxfLoadProgressEventArgs(
+                    path,
+                    DxfLoadProgressStage.ReadingFile,
+                    string.Empty,
+                    0,
+                    0));
+            }
+            catch
+            {
+                loadCoordinator.Complete(request);
+                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load progress callback failed."));
+                return CompleteLoadRequest(request, path, failed);
+            }
 
             DxfLoadOutcome outcome;
             try
@@ -626,8 +645,17 @@ namespace CadViewer3D
                 }
             }
 
-            var result = applyOutcome(outcome);
-            return CompleteLoadRequest(request, path, result);
+            try
+            {
+                var result = applyOutcome(outcome);
+                return CompleteLoadRequest(request, path, result);
+            }
+            catch (Exception exception)
+            {
+                DisposeOutcomeScenes(outcome);
+                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: exception.Message));
+                return CompleteLoadRequest(request, path, failed);
+            }
         }
 
         private void PublishLoadProgress(DxfLoadRequest request, DxfLoadProgressEventArgs progress)
@@ -650,14 +678,32 @@ namespace CadViewer3D
             }
 
             if (loadCoordinator.CanCommit(request))
-                LoadProgressChanged?.Invoke(this, progress);
+            {
+                try
+                {
+                    LoadProgressChanged?.Invoke(this, progress);
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Load progress callback failed: {exception.Message}");
+                }
+            }
         }
 
         private DxfLoadResult CompleteLoadRequest(DxfLoadRequest request, string path, DxfLoadResult result)
         {
             loadCoordinator.Complete(request);
             if (loadCoordinator.IsCurrent(request))
-                LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, result));
+            {
+                try
+                {
+                    LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, result));
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Load completed callback failed: {exception.Message}");
+                }
+            }
             return result;
         }
 
@@ -777,7 +823,14 @@ namespace CadViewer3D
             foreach (var layout in loadedLayouts)
                 DxfViewportCamera.ConfigurePaper(layout.PaperCamera, layout.Data.PaperBounds, mainCamera.Width, mainCamera.Height);
             SyncLayoutLayerVisibility();
-            ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
+            try
+            {
+                ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception exception)
+            {
+                Trace.WriteLine($"Active layout callback failed: {exception.Message}");
+            }
             RequestRender();
             var result = SetLoadResult(outcome.Result);
             try
@@ -948,23 +1001,64 @@ namespace CadViewer3D
             if (disposed || !reinitOnNextLoad)
                 return;
             Loaded -= OnControlLoaded;
+            ResumeAfterUnload();
+        }
+
+        private void SuspendForUnload()
+        {
+            if (!initStarted || resourcesReleased)
+                return;
+
+            glReady = false;
+            resourcesReleased = true;
+            CancelInteractionDrag();
+            if (IsMouseCaptured)
+                ReleaseMouseCapture();
+            Render -= Draw;
+            Unloaded -= OnControlUnloaded;
+            loadCoordinator.CancelPending();
+            reinitOnNextLoad = true;
+            Loaded -= OnControlLoaded;
+            Loaded += OnControlLoaded;
+            leftClickStart = null;
+            compassDragActive = false;
+        }
+
+        private void ResumeAfterUnload()
+        {
+            if (disposed)
+                return;
+
+            if (!initStarted || rendererContext == null || testRenderScene == null)
+            {
+                initStarted = false;
+                resourcesReleased = true;
+                Init();
+                reinitOnNextLoad = false;
+                return;
+            }
+
+            resourcesReleased = false;
+            glReady = true;
             reinitOnNextLoad = false;
-            Init();
+            Unloaded -= OnControlUnloaded;
+            Unloaded += OnControlUnloaded;
+            Render -= Draw;
+            Render += Draw;
+            RequestRender();
         }
 
         private void ReleaseResources(bool permanent)
         {
-            if (permanent)
+            if (!permanent)
             {
-                disposed = true;
-                reinitOnNextLoad = false;
-                Loaded -= OnControlLoaded;
+                SuspendForUnload();
+                return;
             }
 
-            if (!initStarted && !permanent)
-                return;
-            if (resourcesReleased && !permanent)
-                return;
+            disposed = true;
+            reinitOnNextLoad = false;
+            Loaded -= OnControlLoaded;
 
             var previousSelection = selectedEntity;
             selectedEntity = null;
@@ -981,17 +1075,7 @@ namespace CadViewer3D
             Render -= Draw;
             Unloaded -= OnControlUnloaded;
 
-            if (permanent)
-            {
-                loadCoordinator.Dispose();
-            }
-            else
-            {
-                loadCoordinator.CancelPending();
-                reinitOnNextLoad = true;
-                Loaded -= OnControlLoaded;
-                Loaded += OnControlLoaded;
-            }
+            loadCoordinator.Dispose();
 
             var contextCurrent = false;
             try
@@ -1001,7 +1085,7 @@ namespace CadViewer3D
             }
             catch (Exception contextError)
             {
-                Trace.WriteLine($"Unable to make the viewer context current during unload: {contextError.Message}");
+                Trace.WriteLine($"Unable to make the viewer context current during release: {contextError.Message}");
             }
 
             void Release(Action dispose, string resourceName)
@@ -1019,56 +1103,67 @@ namespace CadViewer3D
             if (contextCurrent)
             {
                 ExitViewport();
-                Release(() => DisposeLayoutSet(loadedLayouts), "paper layouts");
+                foreach (var layout in loadedLayouts)
+                {
+                    Release(layout.PaperRenderScene.Dispose, "paper-space scene GPU resources");
+                    if (layout.PaperSheetRenderScene != null)
+                        Release(layout.PaperSheetRenderScene.Dispose, "paper-sheet scene GPU resources");
+                    Release(layout.BorderRenderScene.Dispose, "viewport-border scene GPU resources");
+                    if (layout.PaperCamera.GPUBuffer != null)
+                        Release(layout.PaperCamera.GPUBuffer.Dispose, "paper camera buffer");
+                    foreach (var viewport in layout.Viewports)
+                        if (viewport.PreviewCamera.GPUBuffer != null)
+                            Release(viewport.PreviewCamera.GPUBuffer.Dispose, "viewport camera buffer");
+                }
                 if (selectionRenderScene != null)
-                    Release(selectionRenderScene.Dispose, "selection render scene");
+                    Release(selectionRenderScene.Dispose, "selection render scene GPU resources");
                 if (testRenderScene != null)
-                    Release(testRenderScene.Dispose, "DXF render scene");
-                else
-                    Release(testScene.Dispose, "CPU scene");
-                if (axisScene != null) Release(axisScene.Dispose, "axis render scene");
-                if (compassScene != null) Release(compassScene.Dispose, "compass render scene");
+                    Release(testRenderScene.Dispose, "DXF render scene GPU resources");
+                if (axisScene != null) Release(axisScene.Dispose, "axis render scene GPU resources");
+                if (compassScene != null) Release(compassScene.Dispose, "compass render scene GPU resources");
                 if (mainCamera.GPUBuffer != null) Release(mainCamera.GPUBuffer.Dispose, "camera buffer");
                 if (compassCamera.GPUBuffer != null) Release(compassCamera.GPUBuffer.Dispose, "compass camera buffer");
                 if (rendererContext != null) Release(rendererContext.Dispose, "renderer pipelines");
             }
             else
             {
-                // The base control will destroy the context; release CPU-owned arrays here.
+                // The GL context is no longer available, so release CPU-owned scene data and
+                // clear GPU handles without issuing OpenGL calls against a dead context.
                 if (enteredViewportCamera != null)
                     enteredViewportCamera.GPUBuffer = null;
                 foreach (var layout in loadedLayouts)
                 {
-                    layout.PaperSheetRenderScene?.Data.Dispose();
                     layout.PaperRenderScene.Data.Dispose();
+                    layout.PaperSheetRenderScene?.Data.Dispose();
                     layout.BorderRenderScene.Data.Dispose();
                     layout.PaperCamera.GPUBuffer = null;
                     foreach (var viewport in layout.Viewports)
                         viewport.PreviewCamera.GPUBuffer = null;
                 }
                 selectionRenderScene?.Data.Dispose();
-                testRenderScene?.Data.Dispose();
+                if (testRenderScene != null)
+                    testRenderScene.Data.Dispose();
+                else
+                    testScene.Dispose();
                 axisScene?.Data.Dispose();
                 compassScene?.Data.Dispose();
-                if (testRenderScene == null)
-                    testScene.Dispose();
             }
 
             testRenderScene = null;
             selectionRenderScene = null;
             axisScene = null;
             compassScene = null;
-            testScene = new SceneType();
-            loadedLayouts = [];
-            loadedActiveViewport = null;
             pendingInitialCameraFit = false;
-            activeLayout = null;
             enteredViewport = null;
             enteredViewportCamera = null;
             enteredViewportController = null;
             mainCamera.GPUBuffer = null;
             compassCamera.GPUBuffer = null;
             rendererContext = null;
+            testScene = new SceneType();
+            loadedLayouts = [];
+            loadedActiveViewport = null;
+            activeLayout = null;
             leftClickStart = null;
             compassDragActive = false;
         }
@@ -1334,10 +1429,6 @@ namespace CadViewer3D
         {
             if (rendererContext == null || testRenderScene == null)
                 return;
-            if (renderOnDemand && !renderDirty)
-                return;
-            renderDirty = false;
-
             if (enteredViewport is not null && enteredViewportCamera is not null)
             {
                 ApplyViewportFrozenLayers(enteredViewport);
@@ -1366,7 +1457,7 @@ namespace CadViewer3D
             {
                 activeLayout.PaperCamera.Width = mainCamera.Width;
                 activeLayout.PaperCamera.Height = mainCamera.Height;
-                DrawLayout(rendererContext, testRenderScene, activeLayout, dpiScale, selectedEntity?.Id, selectionRenderScene);
+                DrawLayout(rendererContext, testRenderScene, activeLayout, dpiScale, selectedEntity?.Id, selectionRenderScene, selectedEntityScene);
                 return;
             }
 
@@ -1403,6 +1494,7 @@ namespace CadViewer3D
                 layer.Frozen = false;
             }
             SyncLayoutLayerVisibility();
+            ClearSelectionIfHidden();
             LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
         }
@@ -1433,30 +1525,76 @@ namespace CadViewer3D
         public void SetLayerVisibility(string name, bool isVisible)
         {
             VerifyDispatcherAccess();
-            var layer = testScene.GetLayer(name);
-            if (layer != null)
-            {
-                layer.Enable = isVisible;
-                if (isVisible)
-                    layer.Frozen = false;
-            }
-            else
-            {
-                Trace.WriteLine($"failed to find layer {name}");
-            }
-
-            if (!isVisible)
-                ClearSelectionIfHidden();
+            var changed = SetLayerStateInScene(testScene, name, isVisible, thawWhenVisible: true);
             SyncLayoutLayerVisibility();
+            ClearSelectionIfHidden();
+            if (changed && glReady && rendererContext != null)
+                RebuildLayoutDrawCaches();
             LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
+        }
+
+        private bool SetLayerStateInScene(SceneType scene, string name, bool isVisible, bool thawWhenVisible)
+        {
+            var layer = scene.GetLayer(name);
+            if (layer == null)
+                return false;
+            var changed = layer.Enable != isVisible || isVisible && thawWhenVisible && layer.Frozen;
+            layer.Enable = isVisible;
+            if (isVisible && thawWhenVisible)
+                layer.Frozen = false;
+            if (changed && !ReferenceEquals(scene, testScene))
+                scene.RebuildSpatialIndex();
+            return changed;
+        }
+
+        private bool RebuildRenderScenesForData(SceneType data)
+        {
+            var found = false;
+            if (testRenderScene != null && ReferenceEquals(testRenderScene.Data, data))
+            {
+                testRenderScene.RebuildDrawBatches();
+                found = true;
+            }
+            foreach (var layout in loadedLayouts)
+            {
+                if (ReferenceEquals(layout.PaperRenderScene.Data, data))
+                {
+                    layout.PaperRenderScene.RebuildDrawBatches();
+                    found = true;
+                }
+                if (layout.PaperSheetRenderScene != null && ReferenceEquals(layout.PaperSheetRenderScene.Data, data))
+                {
+                    layout.PaperSheetRenderScene.RebuildDrawBatches();
+                    found = true;
+                }
+                if (ReferenceEquals(layout.BorderRenderScene.Data, data))
+                {
+                    layout.BorderRenderScene.RebuildDrawBatches();
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private void RebuildLayoutDrawCaches()
+        {
+            if (rendererContext == null)
+                return;
+            MakeControlContextCurrent();
+            foreach (var layout in loadedLayouts)
+            {
+                layout.PaperRenderScene.RebuildDrawBatches();
+                layout.BorderRenderScene.RebuildDrawBatches();
+                layout.PaperSheetRenderScene?.RebuildDrawBatches();
+            }
         }
 
         /// <summary>Returns whether the named layer is visible (enabled and not frozen), or false if not found.</summary>
         public bool GetLayerVisibility(string name)
         {
             VerifyDispatcherAccess();
-            var layer = testScene.GetLayer(name);
+            var layer = GetActiveEntityScene().GetLayer(name);
             return layer != null && layer.Enable && !layer.Frozen;
         }
 
@@ -1464,7 +1602,7 @@ namespace CadViewer3D
         public bool GetLayerFrozen(string name)
         {
             VerifyDispatcherAccess();
-            var layer = testScene.GetLayer(name);
+            var layer = GetActiveEntityScene().GetLayer(name);
             return layer != null && layer.Frozen;
         }
 
@@ -1475,10 +1613,12 @@ namespace CadViewer3D
             var layer = testScene.GetLayer(name);
             if (layer == null)
                 return;
+            var changed = layer.Frozen != isFrozen;
             layer.Frozen = isFrozen;
-            if (isFrozen)
-                ClearSelectionIfHidden();
             SyncLayoutLayerVisibility();
+            if (changed && glReady && rendererContext != null)
+                RebuildLayoutDrawCaches();
+            ClearSelectionIfHidden();
             LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
         }
@@ -1551,11 +1691,12 @@ namespace CadViewer3D
         }
 
         /// <summary>Returns a snapshot of top-level model-space entities for UI listing.</summary>
-        public IReadOnlyList<ViewerEntitySummary> GetEntitySummaries()
+        internal IReadOnlyList<ViewerEntitySummary> GetEntitySummaries(SceneType? requestedScene = null)
         {
             VerifyDispatcherAccess();
-            var summaries = new List<ViewerEntitySummary>(testScene.EntityMappings.Count);
-            foreach (var mapping in testScene.EntityMappings.Values.OrderBy(m => m.Id))
+            var scene = requestedScene ?? (activeLayout != null && enteredViewport == null ? activeLayout.PaperRenderScene.Data : testScene);
+            var summaries = new List<ViewerEntitySummary>(scene.EntityMappings.Count);
+            foreach (var mapping in scene.EntityMappings.Values.OrderBy(m => m.Id))
             {
                 summaries.Add(new ViewerEntitySummary
                 {
@@ -1574,10 +1715,11 @@ namespace CadViewer3D
         public ViewerEntityDetails? GetEntityDetails(int entityId)
         {
             VerifyDispatcherAccess();
-            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+            var scene = ResolveEntitySceneForId(entityId);
+            if (!scene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return null;
 
-            var origin = testScene.OriginOffset;
+            var origin = scene.OriginOffset;
             var bounds = entity.AABB.IsValid
                 ? new ViewerEntityBounds(
                     (float)(entity.AABB.Min.X + origin.X), (float)(entity.AABB.Min.Y + origin.Y), (float)(entity.AABB.Min.Z + origin.Z),
@@ -1596,7 +1738,11 @@ namespace CadViewer3D
         public bool SelectEntity(int entityId)
         {
             VerifyDispatcherAccess();
-            if (GetEntityDetails(entityId) == null)
+            var targetScene = ResolveEntitySceneForId(entityId);
+            var details = ReferenceEquals(targetScene, testScene)
+                ? GetEntityDetails(entityId)
+                : GetEntityDetailsFromScene(targetScene, entityId);
+            if (details == null)
                 return false;
 
             bool visible;
@@ -1605,7 +1751,7 @@ namespace CadViewer3D
                 ApplyViewportFrozenLayers(enteredViewport);
                 try
                 {
-                    visible = IsEntityVisible(testScene, entityId);
+                    visible = IsEntityVisible(targetScene, entityId);
                 }
                 finally
                 {
@@ -1614,13 +1760,13 @@ namespace CadViewer3D
             }
             else
             {
-                visible = IsEntityVisible(testScene, entityId);
+                visible = IsEntityVisible(targetScene, entityId);
             }
 
             if (!visible)
                 return false;
 
-            SetSelectedEntity(entityId);
+            SetSelectedEntity(entityId, targetScene);
             return true;
         }
 
@@ -1638,13 +1784,18 @@ namespace CadViewer3D
         public bool CenterAndFitEntity(int entityId)
         {
             VerifyDispatcherAccess();
-            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+            var targetScene = ResolveEntitySceneForId(entityId);
+            if (!targetScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
             if (!entity.AABB.IsValid)
                 return false;
 
             pendingInitialCameraFit = false;
-            CenterAndFitBounds(entity.AABB);
+            var camera = ReferenceEquals(targetScene, testScene) ? InteractionCamera : activeLayout!.PaperCamera;
+            var controller = ReferenceEquals(targetScene, testScene) ? InteractionController : activeLayout!.PaperController;
+            var moveSpeed = CameraFitter.FitBounds(camera, entity.AABB, preserveOrientation: true);
+            controller.MoveSpeed3D = moveSpeed;
+            RequestRender();
             return true;
         }
 
@@ -1652,7 +1803,8 @@ namespace CadViewer3D
         public bool GetEntityVisibility(int entityId)
         {
             VerifyDispatcherAccess();
-            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+            var targetScene = ResolveEntitySceneForId(entityId);
+            if (!targetScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
             return entity.Visible;
         }
@@ -1664,20 +1816,149 @@ namespace CadViewer3D
         public bool SetEntityVisibility(int entityId, bool isVisible)
         {
             VerifyDispatcherAccess();
-            if (!testScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+            var targetScene = ResolveEntitySceneForId(entityId);
+            if (!targetScene.TryGetSceneEntity(entityId, out var entity) || entity == null)
                 return false;
-            var hasGeometry = testScene.SetEntityVisibility(entityId, isVisible);
-
-            if (!isVisible && selectedEntity?.Id == entityId)
-                SetSelectedEntity(null);
-
-            if (hasGeometry && glReady && testRenderScene != null)
+            var hasGeometry = targetScene.SetEntityVisibility(entityId, isVisible);
+            if (!isVisible && ReferenceEquals(selectedEntityScene, targetScene) && selectedEntity?.Id == entityId)
+                SetSelectedEntity(null, targetScene);
+            if (hasGeometry && glReady && rendererContext != null)
             {
                 MakeControlContextCurrent();
-                testRenderScene.RebuildDrawBatches();
+                RebuildRenderScenesForData(targetScene);
             }
             RequestRender();
             return hasGeometry;
+        }
+
+        private SceneType ResolveEntitySceneForId(int entityId)
+        {
+            if (activeLayout != null && enteredViewport == null &&
+                activeLayout.PaperRenderScene.Data.TryGetSceneEntity(entityId, out _) &&
+                (!testScene.TryGetSceneEntity(entityId, out _) || selectedEntityScene == activeLayout.PaperRenderScene.Data))
+                return activeLayout.PaperRenderScene.Data;
+            return testScene;
+        }
+
+        public bool SetActiveLayoutLayerVisibility(string name, bool isVisible)
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            if (ReferenceEquals(scene, testScene))
+            {
+                SetLayerVisibility(name, isVisible);
+                return scene.GetLayer(name) != null;
+            }
+            if (testScene.GetLayer(name) != null)
+            {
+                // Layer enable/freeze is document-wide; route through the model scene so all
+                // loaded layouts and viewport frozen-layer baselines stay synchronized.
+                SetLayerVisibility(name, isVisible);
+                return true;
+            }
+            var changed = SetLayerStateInScene(scene, name, isVisible, thawWhenVisible: true);
+            if (changed && glReady && rendererContext != null)
+                RebuildLayoutDrawCaches();
+            if (changed)
+            {
+                ClearSelectionIfHidden();
+                LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
+                RequestRender();
+            }
+            return changed;
+        }
+
+        public IReadOnlyList<ViewerEntitySummary> GetActiveLayoutEntitySummaries()
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            return scene.EntityMappings.Values.OrderBy(entity => entity.Id)
+                .Select(entity => new ViewerEntitySummary
+                {
+                    Id = entity.Id,
+                    Handle = entity.Handle,
+                    EntityType = entity.EntityType,
+                    LayerName = entity.LayerName,
+                    HasGeometry = entity.GeometryRanges.Count > 0 && entity.AABB.IsValid
+                })
+                .ToArray();
+        }
+
+        public IReadOnlyList<ViewerEntitySummary> GetEntitySummaries() => GetActiveLayoutEntitySummaries();
+
+        public ViewerEntityDetails? GetActiveLayoutEntityDetails(int entityId)
+        {
+            VerifyDispatcherAccess();
+            return GetEntityDetailsFromScene(GetActiveEntityScene(), entityId);
+        }
+
+        public bool SelectActiveLayoutEntity(int entityId)
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            if (!scene.TryGetSceneEntity(entityId, out _) || !IsEntityVisible(scene, entityId))
+                return false;
+            SetSelectedEntity(entityId, scene);
+            return true;
+        }
+
+        public bool CenterAndFitActiveLayoutEntity(int entityId)
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            if (!scene.TryGetSceneEntity(entityId, out var entity) || entity == null || !entity.AABB.IsValid)
+                return false;
+            var camera = ReferenceEquals(scene, testScene) ? InteractionCamera : activeLayout?.PaperCamera;
+            var controller = ReferenceEquals(scene, testScene) ? InteractionController : activeLayout?.PaperController;
+            if (camera == null || controller == null)
+                return false;
+            pendingInitialCameraFit = false;
+            controller.MoveSpeed3D = CameraFitter.FitBounds(camera, entity.AABB, preserveOrientation: true);
+            RequestRender();
+            return true;
+        }
+
+        public bool GetActiveLayoutEntityVisibility(int entityId)
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            return scene.TryGetSceneEntity(entityId, out var entity) && entity?.Visible == true;
+        }
+
+        public bool GetActiveLayoutLayerVisibility(string name)
+        {
+            VerifyDispatcherAccess();
+            var layer = GetActiveEntityScene().GetLayer(name);
+            return layer != null && layer.Enable && !layer.Frozen;
+        }
+
+        public bool SetActiveLayoutEntityVisibility(int entityId, bool isVisible)
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            if (!scene.TryGetSceneEntity(entityId, out var entity) || entity == null)
+                return false;
+            var hasGeometry = scene.SetEntityVisibility(entityId, isVisible);
+            if (!isVisible && ReferenceEquals(selectedEntityScene, scene) && selectedEntity?.Id == entityId)
+                SetSelectedEntity(null, scene);
+            if (hasGeometry && glReady && rendererContext != null)
+            {
+                MakeControlContextCurrent();
+                RebuildRenderScenesForData(scene);
+            }
+            RequestRender();
+            return hasGeometry;
+        }
+
+        private SceneType GetActiveEntityScene() => activeLayout != null && enteredViewport == null
+            ? activeLayout.PaperRenderScene.Data
+            : testScene;
+
+        internal bool GetLayerVisibility(SceneType scene, string name)
+        {
+            VerifyDispatcherAccess();
+            var layer = scene.GetLayer(name);
+            return layer != null && layer.Enable && !layer.Frozen;
         }
 
         private void CenterAndFitBounds(AABB bounds)
@@ -1722,21 +2003,42 @@ namespace CadViewer3D
             if (layer == null)
                 return;
 
+            if (selectedEntity != null && selectedEntityScene != null && selectedEntityScene != testScene &&
+                selectedEntityScene.GetLayer(layer.Name) is { } selectedLayer &&
+                selectedEntityScene.TryGetSceneEntity(selectedEntity.Id, out var selectedLayoutEntity) &&
+                string.Equals(selectedLayoutEntity?.LayerName, selectedLayer.Name, StringComparison.OrdinalIgnoreCase))
+                SetSelectedEntity(null, selectedEntityScene);
+
             testScene.RemoveLayer(layer);
             if (glReady && testRenderScene != null)
             {
                 MakeControlContextCurrent();
                 testRenderScene.RebuildDrawBatches();
+                foreach (var layout in loadedLayouts)
+                {
+                    if (layout.PaperRenderScene.Data.GetLayer(name) is { } paperLayer)
+                        layout.PaperRenderScene.Data.RemoveLayer(paperLayer);
+                    if (layout.BorderRenderScene.Data.GetLayer(name) is { } borderLayer)
+                        layout.BorderRenderScene.Data.RemoveLayer(borderLayer);
+                    if (layout.PaperSheetRenderScene?.Data.GetLayer(name) is { } sheetLayer)
+                        layout.PaperSheetRenderScene.Data.RemoveLayer(sheetLayer);
+                    layout.PaperRenderScene.RebuildDrawBatches();
+                    layout.BorderRenderScene.RebuildDrawBatches();
+                    layout.PaperSheetRenderScene?.RebuildDrawBatches();
+                }
             }
             if (selectedEntity != null)
             {
-                if (!testScene.TryGetSceneEntity(selectedEntity.Id, out _) || !IsEntityVisible(testScene, selectedEntity.Id))
+                var selectionScene = selectedEntityScene ?? testScene;
+                if (!selectionScene.TryGetSceneEntity(selectedEntity.Id, out _) || !IsEntityVisible(selectionScene, selectedEntity.Id))
                 {
-                    SetSelectedEntity(null);
+                    SetSelectedEntity(null, selectionScene);
                 }
                 else
                 {
-                    selectedEntity = GetEntityDetails(selectedEntity.Id);
+                    selectedEntity = ReferenceEquals(selectionScene, testScene)
+                        ? GetEntityDetails(selectedEntity.Id)
+                        : GetEntityDetailsFromScene(selectionScene, selectedEntity.Id);
                     RebuildSelectionOverlay();
                 }
             }
@@ -1770,7 +2072,7 @@ namespace CadViewer3D
         {
             if (!glReady)
             {
-                SetSelectedEntity(null);
+                SetSelectedEntity(null, activeLayout?.PaperRenderScene.Data ?? testScene);
                 return;
             }
 
@@ -1793,7 +2095,7 @@ namespace CadViewer3D
 
             if (testScene.SpatialIndex == null)
             {
-                SetSelectedEntity(null);
+                SetSelectedEntity(null, activeLayout?.PaperRenderScene.Data ?? testScene);
                 return;
             }
 
@@ -1811,7 +2113,7 @@ namespace CadViewer3D
             {
                 if (!TryGetViewportAt(pixel, out var layoutViewport, out cameraPixel))
                 {
-                    SetSelectedEntity(null);
+                    SetSelectedEntity(null, activeLayout.PaperRenderScene.Data);
                     return;
                 }
                 viewportForPick = layoutViewport;
@@ -1834,7 +2136,8 @@ namespace CadViewer3D
                 var minDist = camera.IsOrtho ? 0f : MathF.Max(camera.ZNear, 0f);
                 var maxDist = camera.IsOrtho ? float.PositiveInfinity : camera.ZFar;
                 var styleDesc = VisualStyleCatalog.Get(effectiveStyle);
-                var allowSurfaceTriangles = styleDesc.ShowSurfaceMeshFill || styleDesc.ShowFace3DFill;
+                var allowSurfaceTriangles = styleDesc.FaceMode == FaceMode.Solid &&
+                                            (styleDesc.ShowSurfaceMeshFill || styleDesc.ShowFace3DFill);
                 var picked = testScene.TryPickEntity(
                     OpenTkAdapter.FromOpenTk(origin),
                     OpenTkAdapter.FromOpenTk(direction),
@@ -1859,6 +2162,8 @@ namespace CadViewer3D
         private void SetSelectedEntity(int? entityId, SceneType? scene = null)
         {
             var targetScene = scene ?? testScene;
+            if (entityId == null && scene == null && selectedEntityScene != null)
+                targetScene = selectedEntityScene;
             ViewerEntityDetails? current = null;
             if (entityId is int id)
             {
@@ -1901,7 +2206,7 @@ namespace CadViewer3D
         {
             var targetScene = selectedEntityScene ?? testScene;
             if (selectedEntity == null || !IsEntityVisible(targetScene, selectedEntity.Id))
-                SetSelectedEntity(null);
+                SetSelectedEntity(null, targetScene);
         }
 
         private void RebuildSelectionOverlay()
@@ -2170,7 +2475,8 @@ namespace CadViewer3D
             LoadedLayout layout,
             DpiScale dpiScale,
             int? selectedEntityId = null,
-            RenderScene? selectionScene = null)
+            RenderScene? selectionScene = null,
+            SceneType? selectedScene = null)
         {
             var paperGrid = layout.Data.PaperGrid;
             var paperGridScale = GridScaleFor(layout.PaperCamera, paperGrid);
@@ -2232,7 +2538,9 @@ namespace CadViewer3D
                         VisualStyleCatalog.Get(DxfViewportCamera.ToVisualStyle(viewport.Data)),
                         showGrid: viewport.Data.Grid.Enabled,
                         backgroundColor: Colors.White,
-                        selectionScene: selectedEntityId is int entityId && IsEntityVisible(modelScene.Data, entityId)
+                        selectionScene: selectedEntityId is int entityId &&
+                                        ReferenceEquals(selectedScene, modelScene.Data) &&
+                                        IsEntityVisible(modelScene.Data, entityId)
                             ? selectionScene
                             : null,
                         dpiScaleX: (float)dpiScale.DpiScaleX,
@@ -2253,6 +2561,11 @@ namespace CadViewer3D
             GL.Clear(ClearBufferMask.DepthBufferBit);
             // Draw paper-space entities and viewport borders after viewports so viewport clears
             // cannot erase overlapping title blocks, annotations, or callouts.
+            var paperSelectionScene = selectedEntityId is int paperEntityId &&
+                                      ReferenceEquals(selectedScene, layout.PaperRenderScene.Data) &&
+                                      IsEntityVisible(layout.PaperRenderScene.Data, paperEntityId)
+                ? selectionScene
+                : null;
             FrameRenderer.Render(
                 renderer,
                 layout.PaperCamera,
@@ -2260,7 +2573,10 @@ namespace CadViewer3D
                 paperStyle,
                 showGrid: false,
                 backgroundColor: Colors.White,
-                clear: false);
+                clear: false,
+                selectionScene: paperSelectionScene,
+                dpiScaleX: (float)dpiScale.DpiScaleX,
+                dpiScaleY: (float)dpiScale.DpiScaleY);
             FrameRenderer.Render(
                 renderer,
                 layout.PaperCamera,
@@ -2280,6 +2596,13 @@ namespace CadViewer3D
             {
                 SyncLayoutSceneLayerVisibility(layout.PaperRenderScene);
                 SyncLayoutSceneLayerVisibility(layout.BorderRenderScene);
+                foreach (var viewport in layout.Viewports)
+                foreach (var frozenLayer in viewport.FrozenLayers)
+                {
+                    frozenLayer.OriginallyFrozen = testScene.Layers.Find(layer =>
+                        string.Equals(layer.Name, frozenLayer.Layer.Name, StringComparison.OrdinalIgnoreCase))?.Frozen ??
+                        frozenLayer.OriginallyFrozen;
+                }
             }
         }
 
@@ -2290,6 +2613,8 @@ namespace CadViewer3D
                 var modelLayer = testScene.Layers.Find(layer =>
                     string.Equals(layer.Name, paperLayer.Name, StringComparison.OrdinalIgnoreCase));
                 paperLayer.Enable = modelLayer?.Enable == true;
+                if (modelLayer != null)
+                    paperLayer.Frozen = modelLayer.Frozen;
             }
         }
 
@@ -2329,7 +2654,10 @@ namespace CadViewer3D
             IReadOnlyList<LoadedFrozenLayer> FrozenLayers,
             float MoveSpeed3D = 1f);
 
-        internal sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen);
+        internal sealed record LoadedFrozenLayer(Layer Layer, bool OriginallyFrozen)
+        {
+            internal bool OriginallyFrozen { get; set; } = OriginallyFrozen;
+        }
     }
 }
 

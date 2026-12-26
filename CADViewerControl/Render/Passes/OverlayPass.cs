@@ -1,5 +1,6 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
+using System.Drawing;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
 using CadViewer3D.Camera;
@@ -36,8 +37,10 @@ namespace CadViewer3D.Render.Passes
             ViewFrustum frustum,
             float dpiScaleX,
             float dpiScaleY,
-            RenderScene? selectionScene = null)
+            RenderScene? selectionScene = null,
+            Rectangle? targetViewport = null)
         {
+            var restoreViewport = targetViewport ?? new Rectangle(0, 0, camera.Width, camera.Height);
             var state = renderer.State;
             // Overlays (selection box, UCS icon, compass) always ignore visual-style opacity,
             // grayscale conversion, sketchy jitter, and entity lineweights.
@@ -72,34 +75,45 @@ namespace CadViewer3D.Render.Passes
                 if (!descriptor.ShowUcsIcon && ucsScene == null && compassScene == null)
                     return;
 
-                state.SetDepthTest(false);
-                state.SetLineWidth(2f);
-
-                if (descriptor.ShowUcsIcon && ucsScene != null)
+                if (descriptor.ShowUcsIcon && ucsScene != null || compassScene != null && compassCamera != null)
                 {
-                    var previousBlend = state.CaptureBlend();
-                    state.SetBlend(false);
+                    var previousDepthTest = state.DepthTest;
+                    state.SetDepthTest(false);
+                    state.SetLineWidth(2f);
                     try
                     {
-                        ucsScene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
+                        if (descriptor.ShowUcsIcon && ucsScene != null)
+                        {
+                            var previousBlend = state.CaptureBlend();
+                            state.SetBlend(false);
+                            try
+                            {
+                                ucsScene.Draw(renderer, frustum, SceneData.SceneDrawFilter.NativeLinesOnly);
+                            }
+                            finally
+                            {
+                                state.RestoreBlend(previousBlend);
+                            }
+                        }
+
+                        if (compassScene != null && compassCamera != null &&
+                            NavigationCompassLayout.TryCreate(restoreViewport.Width, restoreViewport.Height, dpiScaleX, dpiScaleY, out var bounds))
+                        {
+                            DrawNavigationCompass(
+                                renderer,
+                                camera,
+                                compassCamera,
+                                compassScene,
+                                bounds,
+                                restoreViewport,
+                                dpiScaleX,
+                                dpiScaleY);
+                        }
                     }
                     finally
                     {
-                        state.RestoreBlend(previousBlend);
+                        state.SetDepthTest(previousDepthTest);
                     }
-                }
-
-                if (compassScene != null && compassCamera != null &&
-                    NavigationCompassLayout.TryCreate(camera.Width, camera.Height, dpiScaleX, dpiScaleY, out var bounds))
-                {
-                    DrawNavigationCompass(
-                        renderer,
-                        camera,
-                        compassCamera,
-                        compassScene,
-                        bounds,
-                        dpiScaleX,
-                        dpiScaleY);
                 }
             }
             finally
@@ -108,7 +122,7 @@ namespace CadViewer3D.Render.Passes
                 GL.DepthRange(0.0, 1.0);
                 state.SetDepthMask(true);
                 state.SetDepthTest(true);
-                GL.Viewport(0, 0, camera.Width, camera.Height);
+                GL.Viewport(restoreViewport.X, restoreViewport.Y, restoreViewport.Width, restoreViewport.Height);
                 camera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
                 renderer.Pipelines.ApplyDescriptor(descriptor);
             }
@@ -120,6 +134,7 @@ namespace CadViewer3D.Render.Passes
             CameraType compassCamera,
             RenderScene compassScene,
             NavigationCompassBounds bounds,
+            Rectangle targetViewport,
             float dpiScaleX,
             float dpiScaleY)
         {
@@ -139,7 +154,11 @@ namespace CadViewer3D.Render.Passes
 
             compassCamera.UploadToGPU();
             compassCamera.GPUBuffer?.Bind((int)BufferRangeTarget.UniformBuffer, 0);
-            GL.Viewport(bounds.X, bounds.Bottom(camera.Height), bounds.Width, bounds.Height);
+            GL.Viewport(
+                targetViewport.X + bounds.X,
+                targetViewport.Y + bounds.Bottom(targetViewport.Height),
+                bounds.Width,
+                bounds.Height);
             renderer.Pipelines.ApplyDescriptor(OverlayDescriptor);
             renderer.State.SetLineWidth(2f);
             compassScene.Draw(renderer, compassCamera.Frustum, SceneData.SceneDrawFilter.NativeLinesOnly);

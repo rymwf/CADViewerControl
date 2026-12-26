@@ -251,6 +251,39 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void OcsTransformMatchesAutodeskArbitraryAxisBasisForAsymmetricNormals()
+    {
+        var cases = new (XYZ Normal, XYZ ExpectedX, XYZ ExpectedY, XYZ ExpectedZ)[]
+        {
+            (new XYZ(1, 0, 0), new XYZ(0, 1, 0), new XYZ(0, 0, 1), new XYZ(1, 0, 0)),
+            (new XYZ(-1, 0, 0), new XYZ(0, -1, 0), new XYZ(0, 0, 1), new XYZ(-1, 0, 0)),
+            (new XYZ(1, 1, 1), new XYZ(-1 / Math.Sqrt(2), 1 / Math.Sqrt(2), 0),
+                new XYZ(-1 / Math.Sqrt(6), -1 / Math.Sqrt(6), 2 / Math.Sqrt(6)),
+                new XYZ(1 / Math.Sqrt(3), 1 / Math.Sqrt(3), 1 / Math.Sqrt(3)))
+        };
+
+        foreach (var (normal, expectedX, expectedY, expectedZ) in cases)
+        {
+            var actualX = DxfGeometryTransform.OcsToWorld(XYZ.AxisX, normal);
+            var actualY = DxfGeometryTransform.OcsToWorld(XYZ.AxisY, normal);
+            var actualZ = DxfGeometryTransform.OcsToWorld(XYZ.AxisZ, normal);
+            AssertNear(expectedX, actualX);
+            AssertNear(expectedY, actualY);
+            AssertNear(expectedZ, actualZ);
+
+            AssertNear(new XYZ(2, -3, 5), DxfGeometryTransform.WorldToOcs(
+                DxfGeometryTransform.OcsToWorld(new XYZ(2, -3, 5), normal), normal));
+        }
+
+        static void AssertNear(XYZ expected, XYZ actual)
+        {
+            Assert.InRange(Math.Abs(expected.X - actual.X), 0, 1e-9);
+            Assert.InRange(Math.Abs(expected.Y - actual.Y), 0, 1e-9);
+            Assert.InRange(Math.Abs(expected.Z - actual.Z), 0, 1e-9);
+        }
+    }
+
+    [Fact]
     public void TiltedLwPolylinePreservesEdgeLengthInWorldSpace()
     {
         var path = Save(document =>

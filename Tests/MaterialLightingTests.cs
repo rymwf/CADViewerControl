@@ -14,6 +14,13 @@ namespace CADViewerControl.Tests;
 public sealed class MaterialLightingTests
 {
     [Fact]
+    public void PackUnorm4x8FloatUsesClampedNormalizedChannels()
+    {
+        Assert.Equal(0x004080FFu, Common.PackUnorm4x8(1f, 0.5f, 0.25f, 0f));
+        Assert.Equal(0x000000FFu, Common.PackUnorm4x8(1.0001f, -0.25f, float.NaN, float.PositiveInfinity));
+    }
+
+    [Fact]
     public void ExplicitSpecularColorAndGlossReachSceneBatchState()
     {
         var material = new CadMaterial("CoatedSurface")

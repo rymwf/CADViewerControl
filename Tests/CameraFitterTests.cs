@@ -61,6 +61,108 @@ public sealed class CameraFitterTests
         AssertAllCornersInNdc(camera, bounds, expectedMaxAbsXy: 1f / 1.2f + 1e-4f);
     }
 
+    [Fact]
+    public void PerspectiveZoomKeepsNearAndFarClipPlanesAroundTheCurrentCameraDistance()
+    {
+        var camera = new Camera
+        {
+            Width = 1200,
+            Height = 800,
+            IsOrtho = false,
+            ZNear = 10f,
+            ZFar = 1_000f
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 100f);
+        var controller = new CameraController(camera);
+        camera.IsOrtho = false;
+
+        controller.OnMouseWheel(120);
+        Assert.True(camera.LocalTransform.Translation.Z > 100f);
+        Assert.True(camera.ZNear < camera.LocalTransform.Translation.Z);
+        Assert.True(camera.ZFar > camera.LocalTransform.Translation.Z);
+        Assert.True(camera.ZFar > camera.ZNear);
+
+        controller.OnMouseWheel(-120);
+        Assert.True(camera.ZFar > camera.LocalTransform.Translation.Z);
+        Assert.True(camera.ZFar > camera.ZNear);
+    }
+
+    [Theory]
+    [InlineData(0.02f)]
+    [InlineData(1f)]
+    [InlineData(50_000f)]
+    public void SwitchingFromOrthoToPerspectiveReplacesStaleClipPlanes(float orthoScale)
+    {
+        var camera = new Camera
+        {
+            Width = 1200,
+            Height = 800,
+            IsOrtho = true,
+            OrthoScale = orthoScale,
+            Fovy = 60f,
+            ZNear = 0.001f,
+            ZFar = 0.01f
+        };
+        var controller = new CameraController(camera);
+
+        controller.SetProjection(false);
+
+        var distance = camera.LocalTransform.Translation.Z;
+        Assert.False(camera.IsOrtho);
+        Assert.True(distance > 0f && float.IsFinite(distance));
+        Assert.True(camera.ZNear > 0f && camera.ZNear < distance);
+        Assert.True(camera.ZFar > distance && camera.ZFar > camera.ZNear);
+    }
+
+    [Fact]
+    public void ResetRestoresInitialPerspectiveClipPlanes()
+    {
+        var camera = new Camera
+        {
+            Width = 1200,
+            Height = 800,
+            IsOrtho = false,
+            Fovy = 60f,
+            ZNear = 0.5f,
+            ZFar = 5000f
+        };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 200f);
+        var controller = new CameraController(camera);
+        camera.IsOrtho = false;
+        camera.ZNear = 0.5f;
+        camera.ZFar = 5000f;
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 200f);
+        controller.SetInitCamera((Camera)camera.Clone());
+
+        controller.SetProjection(true);
+        Assert.True(camera.IsOrtho);
+
+        controller.Reset();
+
+        Assert.False(camera.IsOrtho);
+        Assert.Equal(0.5f, camera.ZNear, 5);
+        Assert.Equal(5000f, camera.ZFar, 5);
+        Assert.Equal(200f, camera.LocalTransform.Translation.Z, 4);
+    }
+
+    [Theory]
+    [InlineData(0.02f)]
+    [InlineData(-0.02f)]
+    public void PerspectiveOrbitKeepsCameraUpInTheCurrentHemisphere(float pitchDelta)
+    {
+        var camera = new Camera { Width = 800, Height = 600, IsOrtho = false };
+        camera.ParentTransform.Rotation = ViewerQuaternion.Identity;
+        var controller = new CameraController(camera);
+        camera.IsOrtho = false;
+        var beforeUp = Vector3.Transform(Vector3.UnitY, camera.ParentTransform.Rotation);
+
+        typeof(CameraController).GetMethod("RotateBy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(controller, [0d, -pitchDelta / 0.01f]);
+
+        var afterUp = Vector3.Transform(Vector3.UnitY, camera.ParentTransform.Rotation);
+        Assert.True(Vector3.Dot(beforeUp, afterUp) >= 0f);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

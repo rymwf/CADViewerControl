@@ -105,6 +105,7 @@ namespace CadViewer3D.Render
         {
             [typeof(GraphicsPipelineContinuous)] = PipelineKind.Continuous,
             [typeof(GraphicsPipelinePoint)] = PipelineKind.Point,
+            [typeof(GraphicsPipelineWideLine)] = PipelineKind.WideLine,
             [typeof(GraphicsPipelineSketchyLine)] = PipelineKind.SketchyLine,
             [typeof(GraphicsPipelineTexture)] = PipelineKind.Texture,
             [typeof(GraphicsPipelineGrid3D)] = PipelineKind.Grid3D,
@@ -1523,7 +1524,7 @@ layout(location=0) in vec3 inPosition;
 layout(location=1) in vec3 inNormal;
 //layout(location=1) in vec3 inL;
 
-layout(binding=0) uniform UBOLightDirectional
+layout(binding=1) uniform UBOLightDirectional
 {
     vec3 direction;
 }light;
@@ -2148,11 +2149,12 @@ void main()
             float wave = sketchWobble(ndc * viewSize * 0.5, wavePhase) * 0.7 * amount;
             vec2 center = ndc + normal * (strokeBase + wave) * ndcPerPixel;
             vec2 side = normal * halfWidthPx * ndcPerPixel;
-            float w = mix(p0.w, p1.w, t);
-            float z = mix(p0.z, p1.z, t);
-            gl_Position = vec4((center + side) * w, z, w);
+            float zNdc = mix(p0.z / p0.w, p1.z / p1.w, t);
+            float invW = mix(1.0 / p0.w, 1.0 / p1.w, t);
+            float w = 1.0 / invW;
+            gl_Position = vec4((center + side) * w, zNdc * w, w);
             EmitVertex();
-            gl_Position = vec4((center - side) * w, z, w);
+            gl_Position = vec4((center - side) * w, zNdc * w, w);
             EmitVertex();
         }
         EndPrimitive();

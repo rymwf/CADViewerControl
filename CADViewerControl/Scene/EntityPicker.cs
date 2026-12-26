@@ -56,7 +56,40 @@ namespace CadViewer3D.Scene
                 geometry.primitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan &&
                 geometry.RenderState.Role is GeometryRenderRole.Standard or GeometryRenderRole.SurfaceMeshFill or GeometryRenderRole.Face3DFill)
             {
-                return false;
+                if (!geometry.HasMeshEdges)
+                    return false;
+
+                var edgeDistance = float.PositiveInfinity;
+                EntityGeometryRange? edgeRange = null;
+                for (var index = 0; index + 1 < geometry.edgeIndexCount; index += 2)
+                {
+                    var firstIndex = (int)geometry.edgeFirstIndex + index;
+                    var firstVertex = indices[firstIndex];
+                    var secondVertex = indices[firstIndex + 1];
+                    var owningRange = FindOwningVisibleRange(geometry, firstVertex, secondVertex);
+                    if (owningRange == null)
+                        continue;
+
+                    var a = vertices[geometry.vertexOffset + firstVertex].Position;
+                    var b = vertices[geometry.vertexOffset + secondVertex].Position;
+                    if (TryRaySegment(rayOrigin, rayDirection, a, b, out var candidate, out var separation) &&
+                        candidate >= minDistance && candidate <= maxDistance &&
+                        separation <= worldToleranceAtDistance(candidate) && candidate < edgeDistance)
+                    {
+                        edgeDistance = candidate;
+                        edgeRange = owningRange;
+                    }
+                }
+
+                if (edgeRange == null || !float.IsFinite(edgeDistance))
+                    return false;
+
+                distance = edgeDistance;
+                entityId = edgeRange.Entity.Id;
+                hitDrawOrderKey = edgeRange.DrawOrderKey ?? geometry.DrawOrderKey;
+                hitIsPlanar2D = edgeRange.IsPlanar2D || geometry.IsPlanar2D;
+                hitIsWipeout = false;
+                return true;
             }
 
             var isWipeout = geometry.RenderState.IsWipeout;
@@ -99,6 +132,25 @@ namespace CadViewer3D.Scene
             }
 
             return entityId >= 0;
+        }
+
+        private static EntityGeometryRange? FindOwningVisibleRange(
+            SceneGeometry geometry,
+            uint firstVertex,
+            uint secondVertex)
+        {
+            foreach (var range in geometry.EntityRanges)
+            {
+                if (!range.IsVisible || range.VertexCount == 0)
+                    continue;
+
+                var endVertex = (ulong)range.FirstVertex + range.VertexCount;
+                if (firstVertex >= range.FirstVertex && firstVertex < endVertex &&
+                    secondVertex >= range.FirstVertex && secondVertex < endVertex)
+                    return range;
+            }
+
+            return null;
         }
 
         internal static bool IsBetterHit(

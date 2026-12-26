@@ -54,9 +54,17 @@ namespace CadViewer3D.Load
             if (!scene.FillMode)
                 return true;
 
+            return ConvertCore(scene, hatch, context);
+        }
+
+        internal static bool ConvertCore(SceneGraph scene, Hatch hatch, LoadContext context)
+        {
             var contours = new List<List<PointF>>();
             var doubleContours = new List<List<XY>>();
             var textBoxContours = new List<List<PointF>>();
+            var contourIsTextBox = new List<bool>();
+            double tessellationOriginX;
+            double tessellationOriginY;
             var hasOutermostLoops = hatch.Paths.Any(path =>
                 !path.Flags.HasFlag(BoundaryPathFlags.Textbox) &&
                 path.Flags.HasFlag(BoundaryPathFlags.Outermost));
@@ -90,16 +98,26 @@ namespace CadViewer3D.Load
                 RemoveAdjacentDuplicates(points);
                 if (points.Count >= 3)
                 {
-                    var contour = points.Select(p => new PointF((float)p.X, (float)p.Y)).ToList();
-                    contours.Add(contour);
                     doubleContours.Add(points);
-                    if (isAssociatedTextBox)
-                        textBoxContours.Add(contour);
+                    contourIsTextBox.Add(isAssociatedTextBox);
                 }
             }
 
-            if (contours.Count == 0)
+            if (doubleContours.Count == 0)
                 return false;
+
+            var contourPoints = doubleContours.SelectMany(points => points).ToArray();
+            tessellationOriginX = (contourPoints.Min(point => point.X) + contourPoints.Max(point => point.X)) * 0.5;
+            tessellationOriginY = (contourPoints.Min(point => point.Y) + contourPoints.Max(point => point.Y)) * 0.5;
+            for (var index = 0; index < doubleContours.Count; index++)
+            {
+                var contour = doubleContours[index]
+                    .Select(point => new PointF((float)(point.X - tessellationOriginX), (float)(point.Y - tessellationOriginY)))
+                    .ToList();
+                contours.Add(contour);
+                if (contourIsTextBox[index])
+                    textBoxContours.Add(contour);
+            }
 
             var gradient = hatch.GradientColor;
             var isGradient = gradient is { Enabled: true };
@@ -145,7 +163,7 @@ namespace CadViewer3D.Load
                     windingRule = LibTessDotNet.WindingRule.EvenOdd;
                 Common.Triangulate(solidContours, windingRule, out var tessellated);
                 var ocsPoints = tessellated.Chunk(2)
-                    .Select(pair => new XY(pair[0], pair[1]))
+                    .Select(pair => new XY(tessellationOriginX + pair[0], tessellationOriginY + pair[1]))
                     .ToList();
                 var triangles = ocsPoints
                     .Select(point => DxfCoordinateMap.Map(point, hatch.Normal, hatch.Elevation))

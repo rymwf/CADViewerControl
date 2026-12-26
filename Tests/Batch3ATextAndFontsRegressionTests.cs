@@ -149,6 +149,45 @@ public sealed class Batch3ATextAndFontsRegressionTests : IDisposable
     }
 
     [Fact]
+    public void EmbeddedShxFontReadsBigEndianTwoByteSubshapeAndExtendedBigFontSizing()
+    {
+        var unifontPath = Path.Combine(directory.FullName, "two_byte_subshape.shx");
+        File.WriteAllBytes(unifontPath, BuildUnifontWithHeaderLength(
+            headerLength: 4,
+            above: 10,
+            below: 0,
+            mode: 0,
+            glyphs:
+            [
+                (0x1234, [8, 2, 0, 2, 0, 0]),
+                ('A', [7, 0x12, 0x34, 0, 0])
+            ]));
+
+        Assert.True(EmbeddedShxFont.TryLoadFromFile(unifontPath, out var unifont, out var error), error);
+        using var unifontPathData = unifont!.CreatePath("A", 10, out _);
+        Assert.Contains(unifontPathData.PathPoints, point => Near(point.X, 2f, 0.05f));
+
+        var bigFontPath = Path.Combine(directory.FullName, "extended_bigfont.shx");
+        File.WriteAllBytes(bigFontPath, BuildBigFont(
+            escapeRanges: [(0xA1, 0xFE)],
+            above: 10,
+            below: 0,
+            mode: 0,
+            glyphs:
+            [
+                (0x1234, [8, 10, 0, 8, 0, 10, 0]),
+                (0xD6D0, [7, 0, 0x12, 0x34, 1, 2, 5, 20, 0, 0])
+            ],
+            extendedHeader: true,
+            charWidth: 10));
+        Assert.True(EmbeddedShxFont.TryLoadFromFile(bigFontPath, out var bigFont, out error), error);
+        using var bigFontGlyph = bigFont!.CreatePath("中", 10, out _);
+        var bounds = bigFontGlyph.GetBounds();
+        Assert.InRange(bounds.Width, 4.9f, 5.1f);
+        Assert.InRange(bounds.Height, 19.9f, 20.1f);
+    }
+
+    [Fact]
     public void EmbeddedShxFontRespectsUnifontHeaderLengthModeZeroVerticalAndMalformedOpcodes()
     {
         // Unifont with explicit headerLength = 10 (extra trailing header bytes skipped cleanly), mode = 0.
@@ -412,6 +451,49 @@ public sealed class Batch3ATextAndFontsRegressionTests : IDisposable
         Assert.Equal(System.Drawing.FontStyle.Bold | System.Drawing.FontStyle.Italic, catalog.GetFontStyle(style));
     }
 
+    [Theory]
+    [InlineData("ANSI_1252", 1252)]
+    [InlineData("ansi936", 936)]
+    [InlineData("DOS932", 932)]
+    [InlineData("dos950", 950)]
+    [InlineData("gb2312", 936)]
+    [InlineData("big5", 950)]
+    [InlineData("kcs5601", 949)]
+    [InlineData("johab", 1361)]
+    [InlineData("shift_jis", 932)]
+    [InlineData("SHIFT-JIS", 932)]
+    [InlineData("unknown", 0)]
+    [InlineData("", 0)]
+    public void FontCatalogParsesLegacyDxfCodePageAliases(string value, int expectedCodePage)
+    {
+        Assert.Equal(expectedCodePage, FontCatalog.ParseWindowsCodePage(value));
+    }
+
+    [Theory]
+    [InlineData("big5", 0xA4A4)]
+    [InlineData("DOS932", 0x9286)]
+    public void FontCatalogUsesLegacyCodePageAliasesWhenMappingBigFontGlyphs(string headerCodePage, int glyphCode)
+    {
+        var bigFontName = $"legacy_{headerCodePage}.shx";
+        File.WriteAllBytes(Path.Combine(directory.FullName, bigFontName), BuildBigFont(
+            escapeRanges: [(0xA1, 0xFE)],
+            above: 10,
+            below: 2,
+            mode: 0,
+            glyphs: [((ushort)glyphCode, [8, 2, 0, 0])]));
+
+        var style = new TextStyle("LegacyBigFont")
+        {
+            Filename = "simplex.shx",
+            BigFontFilename = bigFontName
+        };
+        var issues = new List<DxfLoadIssue>();
+        using var catalog = new FontCatalog(directory.FullName, FontOptions.Default, issues, headerCodePage);
+
+        Assert.Equal(bigFontName, catalog.GetCjkFontName(style));
+        Assert.True(catalog.HasGlyph(bigFontName, '中'));
+    }
+
     [Fact]
     public void FontLoaderIncludesCjkDescentAndAdvancesVerticallyOnMixedRuns()
     {
@@ -562,37 +644,53 @@ public sealed class Batch3ATextAndFontsRegressionTests : IDisposable
         byte above,
         byte below,
         byte mode,
-        (ushort Code, byte[] Data)[] glyphs)
+        (ushort Code, byte[] Data)[] glyphs,
+        bool extendedHeader = false,
+        byte charWidth = 0)
     {
         using var ms = new MemoryStream();
         using var bw = new BinaryWriter(ms, Encoding.ASCII, leaveOpen: true);
         bw.Write("AutoCAD-86 bigfont 1.0\r\n"u8);
         bw.Write((byte)0x1A);
+        bw.Write((ushort)8); // entrySize
         var itemCount = (ushort)(glyphs.Length + 1);
         bw.Write(itemCount);
         bw.Write((ushort)escapeRanges.Length);
         foreach (var (s, e) in escapeRanges)
         {
-            bw.Write(s);
-            bw.Write(e);
+            bw.Write((ushort)s);
+            bw.Write((ushort)e);
         }
 
-        var headerRecord = new byte[] { (byte)'B', (byte)'I', (byte)'G', 0, 0, above, below, mode };
+        var headerPayload = extendedHeader
+            ? new byte[] { above, 0, mode, charWidth, 0 }
+            : [above, below, mode];
+        var headerRecord = new byte[4 + headerPayload.Length];
+        headerRecord[0] = (byte)'B';
+        headerRecord[1] = (byte)'I';
+        headerRecord[2] = (byte)'G';
+        Array.Copy(headerPayload, 0, headerRecord, 4, headerPayload.Length);
         var dataOffset = (uint)(ms.Position + itemCount * 8);
         bw.Write((ushort)0);
         bw.Write((ushort)headerRecord.Length);
         bw.Write(dataOffset);
         dataOffset += (uint)headerRecord.Length;
-        foreach (var (code, data) in glyphs)
+        var glyphRecords = new byte[glyphs.Length][];
+        for (var i = 0; i < glyphs.Length; i++)
         {
+            var (code, data) = glyphs[i];
+            var record = new byte[data.Length + 1];
+            record[0] = 0; // empty null-terminated glyph name prefix
+            Array.Copy(data, 0, record, 1, data.Length);
+            glyphRecords[i] = record;
             bw.Write(code);
-            bw.Write((ushort)data.Length);
+            bw.Write((ushort)record.Length);
             bw.Write(dataOffset);
-            dataOffset += (uint)data.Length;
+            dataOffset += (uint)record.Length;
         }
         bw.Write(headerRecord);
-        foreach (var (_, data) in glyphs)
-            bw.Write(data);
+        foreach (var record in glyphRecords)
+            bw.Write(record);
         bw.Flush();
         return ms.ToArray();
     }

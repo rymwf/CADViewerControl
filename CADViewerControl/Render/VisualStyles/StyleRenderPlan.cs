@@ -76,7 +76,9 @@ namespace CadViewer3D.Render.VisualStyles
             {
                 ExcludeFace3DFill = !ShowFace3DFill,
                 ExcludeSurfaceMeshFill = !ShowSurfaceMeshFill,
-                ExcludeAnnotationFill = true
+                ExcludeAnnotationFill = true,
+                AnyTransparentFilter = false,
+                IncludeMaterialTransparencyInFilter = Descriptor.LightingModel == LightingModel.Material
             };
 
         internal SceneData.SceneDrawFilter NativeLinesFilter =>

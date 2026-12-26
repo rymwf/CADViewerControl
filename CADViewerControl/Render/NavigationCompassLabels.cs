@@ -89,6 +89,7 @@ void main()
         private readonly int viewportPixelsLocation;
         private readonly int dpiScaleLocation;
         private readonly int axisTipDistanceLocation;
+        private bool disposed;
 
         internal NavigationCompassLabels()
         {
@@ -152,6 +153,9 @@ void main()
 
         public void Dispose()
         {
+            if (disposed)
+                return;
+            disposed = true;
             GL.DeleteBuffer(vertexBuffer);
             GL.DeleteVertexArray(vertexArray);
             GL.DeleteProgram(program);

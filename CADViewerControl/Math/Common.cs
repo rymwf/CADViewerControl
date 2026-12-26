@@ -30,10 +30,15 @@ namespace CadViewer3D.Mathematics
         }
         public static uint PackUnorm4x8(float r, float g, float b, float a)
         {
-            var R = System.Math.Clamp((uint)r * 255, 0, 255);
-            var G = System.Math.Clamp((uint)g * 255, 0, 255);
-            var B = System.Math.Clamp((uint)b * 255, 0, 255);
-            var A = System.Math.Clamp((uint)a * 255, 0, 255);
+            static uint PackChannel(float value) =>
+                float.IsFinite(value)
+                    ? (uint)Math.Clamp((int)MathF.Round(Math.Clamp(value, 0f, 1f) * 255f), 0, 255)
+                    : 0u;
+
+            var R = PackChannel(r);
+            var G = PackChannel(g);
+            var B = PackChannel(b);
+            var A = PackChannel(a);
 
             return (A << 24) | (B << 16) | (G << 8) | R;
         }

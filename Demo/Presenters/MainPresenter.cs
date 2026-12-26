@@ -381,8 +381,8 @@ namespace Demo.Presenters
 
             if (selected is EntityItemNode item && item.HasGeometry)
             {
-                _viewer.SelectEntity(item.Id);
-                _viewer.CenterAndFitEntity(item.Id);
+                _viewer.SelectActiveLayoutEntity(item.Id);
+                _viewer.CenterAndFitActiveLayoutEntity(item.Id);
                 SyncTreeSelection(item.Id);
                 return;
             }
@@ -406,7 +406,7 @@ namespace Demo.Presenters
                 {
                     if (!child.CanToggleVisibility)
                         continue;
-                    if (_viewer.SetEntityVisibility(child.Id, isVisible))
+                    if (_viewer.SetActiveLayoutEntityVisibility(child.Id, isVisible))
                         child.IsVisible = isVisible;
                 }
 
@@ -414,7 +414,7 @@ namespace Demo.Presenters
                 return;
             }
 
-            _viewer.SetLayerVisibility(node.Name, isVisible);
+            _viewer.SetActiveLayoutLayerVisibility(node.Name, isVisible);
             node.IsVisible = isVisible;
             // Visual cascade only: keep entity.Visible; restore when layer is shown again.
             ApplyLayerChildrenEyeVisual(node, isVisible);
@@ -437,7 +437,7 @@ namespace Demo.Presenters
                 return;
             }
 
-            if (!_viewer.SetEntityVisibility(node.Id, isVisible))
+            if (!_viewer.SetActiveLayoutEntityVisibility(node.Id, isVisible))
             {
                 node.IsVisible = EffectiveEntityEyeVisible(node);
                 return;
@@ -613,7 +613,7 @@ namespace Demo.Presenters
         {
             EntityTree.Clear();
 
-            var summaries = _viewer.GetEntitySummaries();
+            var summaries = _viewer.GetActiveLayoutEntitySummaries();
             if (summaries.Count == 0)
                 return;
 
@@ -625,7 +625,7 @@ namespace Demo.Presenters
             foreach (var group in groups)
             {
                 bool isUnspecified = group.Key == UnspecifiedLayerLabel;
-                bool layerGateVisible = isUnspecified || _viewer.GetLayerVisibility(group.Key);
+                bool layerGateVisible = isUnspecified || _viewer.GetActiveLayoutLayerVisibility(group.Key);
                 var children = group
                     .OrderBy(s => s.Id)
                     .Select(summary => CreateEntityItemNode(summary, layerGateVisible))
@@ -685,7 +685,7 @@ namespace Demo.Presenters
                 : $"{type}  {handle}（跳过）";
             bool isVisible = summary.HasGeometry
                 && layerGateVisible
-                && _viewer.GetEntityVisibility(summary.Id);
+                && _viewer.GetActiveLayoutEntityVisibility(summary.Id);
             return new EntityItemNode(summary.Id, label, summary.HasGeometry, isVisible);
         }
 
@@ -696,7 +696,7 @@ namespace Demo.Presenters
                 if (!child.CanToggleVisibility)
                     continue;
 
-                child.IsVisible = layerVisible && _viewer.GetEntityVisibility(child.Id);
+                child.IsVisible = layerVisible && _viewer.GetActiveLayoutEntityVisibility(child.Id);
             }
         }
 
@@ -719,7 +719,7 @@ namespace Demo.Presenters
             if (!node.HasGeometry)
                 return false;
 
-            bool entityVisible = _viewer.GetEntityVisibility(node.Id);
+            bool entityVisible = _viewer.GetActiveLayoutEntityVisibility(node.Id);
             var parent = FindParentLayer(node);
             if (parent == null || parent.Name == UnspecifiedLayerLabel)
                 return entityVisible;
@@ -754,7 +754,7 @@ namespace Demo.Presenters
                     continue;
                 }
 
-                bool layerVisible = _viewer.GetLayerVisibility(layerNode.Name);
+                bool layerVisible = _viewer.GetActiveLayoutLayerVisibility(layerNode.Name);
                 if (layerNode.IsVisible == layerVisible)
                     continue;
 

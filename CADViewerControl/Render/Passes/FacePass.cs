@@ -127,6 +127,7 @@ namespace CadViewer3D.Render.Passes
                 }
                 else
                 {
+                    state.SetBlend(false);
                     scene.Draw(renderer, frustum, baseFaceFilter);
                 }
             }
