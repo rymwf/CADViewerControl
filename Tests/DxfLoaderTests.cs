@@ -358,7 +358,7 @@ public sealed class DxfLoaderTests
     {
         const string styleName = "ShapeResourceStyle";
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "shape-resource-test.shx";
+        var shapeFileName = UniqueShapeFileName("shape-resource-test");
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle(styleName, shapeFileName);
@@ -406,7 +406,7 @@ public sealed class DxfLoaderTests
     public void ShapeAppliesSizeScaleObliqueRotationAndExtrusionNormal()
     {
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "shape-transform-test.shx";
+        var shapeFileName = UniqueShapeFileName("shape-transform-test");
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle("ShapeTransformStyle", shapeFileName);
@@ -450,7 +450,7 @@ public sealed class DxfLoaderTests
     public void ShapeInsideInsertedBlockProducesTransformedGeometry()
     {
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "shape-block-test.shx";
+        var shapeFileName = UniqueShapeFileName("shape-block-test");
         var block = new DxfTestBlock("ShapeBlock");
         var path = Save(document =>
         {
@@ -493,7 +493,7 @@ public sealed class DxfLoaderTests
     public void ShapeWithNonZeroThicknessReportsUnsupportedGeometry()
     {
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "shape-thickness-test.shx";
+        var shapeFileName = UniqueShapeFileName("shape-thickness-test");
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle("ShapeThicknessStyle", shapeFileName);
@@ -527,7 +527,7 @@ public sealed class DxfLoaderTests
     public void ShapeNameMissingFromExistingShxReportsMissingDefinition()
     {
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "shape-definition-missing.shx";
+        var shapeFileName = UniqueShapeFileName("shape-definition-missing");
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle("ShapeDefinitionMissingStyle", shapeFileName);
@@ -559,8 +559,8 @@ public sealed class DxfLoaderTests
     public void DuplicateShapeDefinitionsReportAmbiguousShxResources()
     {
         const string shapeName = "MYSHAPE";
-        const string firstFileName = "shape-first.shx";
-        const string secondFileName = "shape-second.shx";
+        var firstFileName = UniqueShapeFileName("shape-first");
+        var secondFileName = UniqueShapeFileName("shape-second");
         var path = Save(document =>
         {
             var firstStyle = new DxfTestTextStyle("ShapeFirstStyle", firstFileName);
@@ -599,7 +599,7 @@ public sealed class DxfLoaderTests
     public void InvalidShxResourceReportsUnsupportedFormat()
     {
         const string shapeName = "MYSHAPE";
-        const string shapeFileName = "invalid-shape-resource.shx";
+        var shapeFileName = UniqueShapeFileName("invalid-shape-resource");
         var path = Save(document =>
         {
             var style = new DxfTestTextStyle("InvalidShapeResourceStyle", shapeFileName);
@@ -11464,6 +11464,9 @@ public sealed class DxfLoaderTests
         writer.Write((byte)0);
         return stream.ToArray();
     }
+
+    private static string UniqueShapeFileName(string prefix) =>
+        $"{prefix}-{Guid.NewGuid():N}.shx";
 
     private static void DisposeDxfLoadOutcome(DxfLoadOutcome? outcome)
     {
