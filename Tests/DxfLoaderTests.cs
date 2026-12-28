@@ -140,6 +140,9 @@ public sealed class DxfLoaderTests
             Assert.Equal(new Vec3(30, 40, 0), outcome.Scene.AABB.Max);
             Assert.NotNull(outcome.Profile);
             Assert.True(outcome.Profile!.TotalMilliseconds >= 0);
+            var profile = outcome.Profile;
+            Assert.InRange(profile.EntityRegistrationMilliseconds + profile.PropertyCaptureMilliseconds +
+                profile.GeometryConversionMilliseconds, 0L, profile.EntityConversionMilliseconds);
             Assert.Equal(1, outcome.Profile.EntityTypeCounts["Line"]);
 
             outcome.Scene.Dispose();
@@ -1125,6 +1128,7 @@ public sealed class DxfLoaderTests
     }
 
     [Theory]
+    [InlineData(ACadVersion.AC1009)]
     [InlineData(ACadVersion.AC1015)]
     [InlineData(ACadVersion.AC1032)]
     public void LoadsSupportedDxfVersionEndpoints(ACadVersion version)
@@ -1150,11 +1154,13 @@ public sealed class DxfLoaderTests
         }
     }
 
-    [Fact]
-    public void RejectsDxfOutsideSupportedVersionRange()
+    [Theory]
+    [InlineData(ACadVersion.AC1012)]
+    [InlineData(ACadVersion.AC1014)]
+    public void RejectsDxfOutsideSupportedVersionRange(ACadVersion olderVersion)
     {
         var olderPath = Path.Combine(Path.GetTempPath(), $"cadviewer-old-version-{Guid.NewGuid():N}.dxf");
-        var olderDocument = new DxfDocument(ACadVersion.AC1009);
+        var olderDocument = new DxfDocument(olderVersion);
         olderDocument.Entities.Add(new Line(new XYZ(1, 2, 0), new XYZ(4, 6, 0)));
         var newerPath = Path.Combine(Path.GetTempPath(), $"cadviewer-new-version-{Guid.NewGuid():N}.dxf");
         var currentDocument = new DxfDocument(ACadVersion.AC1032);

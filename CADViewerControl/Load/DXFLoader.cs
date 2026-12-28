@@ -92,7 +92,8 @@ namespace CadViewer3D.Load
 
                 var dxfVersion = document.Header.Version;
                 System.Diagnostics.Trace.WriteLine($"current dxf version {dxfVersion}");
-                if (dxfVersion < ACadVersion.AC1015)
+                // R11/R12 is a separate supported format. Keep the R13/R14 boundary explicit.
+                if (dxfVersion != ACadVersion.AC1009 && dxfVersion < ACadVersion.AC1015)
                     return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.");
                 if (dxfVersion > ACadVersion.AC1032)
                     return Failed(scene, $"DXF version {dxfVersion} is newer than the supported AC1032 format.");
@@ -166,6 +167,8 @@ namespace CadViewer3D.Load
 
                 int unresolvedInfiniteCount;
                 long entityConversionMilliseconds;
+                // Sum high-resolution ticks across model entities before rounding to milliseconds.
+                long registrationTicks = 0, propertyTicks = 0, geometryTicks = 0;
                 using (DxfCoordinateMap.PushOriginOffset(originOffset))
                 {
                 stageWatch.Restart();
@@ -181,18 +184,24 @@ namespace CadViewer3D.Load
                         : 1;
 
                     var entityHandle = GeometryWriter.HandleOf(entity);
+                    var registrationStart = Stopwatch.GetTimestamp();
                     context.CurrentSceneEntityId = scene.RegisterSceneEntity(entityHandle, typeName, entity.Layer?.Name);
+                    registrationTicks += Stopwatch.GetTimestamp() - registrationStart;
                     context.CurrentEntityHandle = entityHandle;
                     context.CurrentDrawOrderPath = new EntityDrawOrderKey(drawOrderIndex);
                     // Preserve source metadata even when conversion skips an entity or it has no drawable mesh.
+                    var propertyStart = Stopwatch.GetTimestamp();
                     scene.SetSceneEntityProperties(context.CurrentSceneEntityId, EntityPropertyCapture.Capture(entity));
+                    propertyTicks += Stopwatch.GetTimestamp() - propertyStart;
                     var firstVertex = scene.Vertices.Count;
                     var firstPendingLine = context.PendingInfiniteLines.Count;
                     var firstTexture = scene.ImageTextures.Count;
+                    var geometryStart = Stopwatch.GetTimestamp();
                     if (AddEntity(scene, entity, entity, context))
                         loadedEntityCount++;
                     else
                         skippedEntityCount++;
+                    geometryTicks += Stopwatch.GetTimestamp() - geometryStart;
 
                     // Infinite children count with their owning top-level entity, including block inserts.
                     var rootHasFiniteGeometry = scene.Vertices.Count > firstVertex || scene.ImageTextures.Count > firstTexture;
@@ -272,6 +281,9 @@ namespace CadViewer3D.Load
                     ParseMilliseconds = parseMilliseconds,
                     LayerSetupMilliseconds = layerSetupMilliseconds,
                     EntityConversionMilliseconds = entityConversionMilliseconds,
+                    EntityRegistrationMilliseconds = (long)Stopwatch.GetElapsedTime(0, registrationTicks).TotalMilliseconds,
+                    PropertyCaptureMilliseconds = (long)Stopwatch.GetElapsedTime(0, propertyTicks).TotalMilliseconds,
+                    GeometryConversionMilliseconds = (long)Stopwatch.GetElapsedTime(0, geometryTicks).TotalMilliseconds,
                     InfiniteLineResolveMilliseconds = infiniteLineResolveMilliseconds,
                     MeshCoalesceMilliseconds = meshCoalesceMilliseconds,
                     SpatialIndexMilliseconds = spatialIndexMilliseconds,

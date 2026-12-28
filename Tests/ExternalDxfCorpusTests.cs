@@ -20,7 +20,8 @@ public sealed class ExternalDxfCorpusTests(ITestOutputHelper output)
         int Layers, int Layouts, int Viewports, int Meshes, int Vertices, int Indices,
         string GeometrySha256);
 
-    private sealed record Measurement(Snapshot Result, long? LoadMs, long? ParseMs, long? ConversionMs);
+    private sealed record Measurement(Snapshot Result, long? LoadMs, long? ParseMs, long? ConversionMs,
+        long? RegistrationMs, long? PropertiesMs, long? GeometryMs, long? CoalesceMs, long? SpatialMs);
 
     // A single opt-in test keeps discovery, test names and CI artifacts free of customer paths.
     [SkippableFact]
@@ -106,7 +107,9 @@ public sealed class ExternalDxfCorpusTests(ITestOutputHelper output)
                 profile?.MeshCount ?? 0, model?.Vertices.Count ?? 0, model?.Indices.Count ?? 0,
                 Convert.ToHexString(geometry.GetHashAndReset()));
             return new Measurement(snapshot, profile?.TotalMilliseconds, profile?.ParseMilliseconds,
-                profile?.EntityConversionMilliseconds);
+                profile?.EntityConversionMilliseconds, profile?.EntityRegistrationMilliseconds,
+                profile?.PropertyCaptureMilliseconds, profile?.GeometryConversionMilliseconds,
+                profile?.MeshCoalesceMilliseconds, profile?.SpatialIndexMilliseconds);
         }
         finally
         {

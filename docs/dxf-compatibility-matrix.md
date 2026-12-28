@@ -76,7 +76,7 @@
 - `sample.dxf` 和二进制样例 `sample binary.dxf` 均为 `AC1032`，在附带仓库伴随资源时均加载 59 个顶层实体、跳过 0 个实体并产生相同的 2 条诊断（较旧基线消除 2 条 MTEXT 降级，表格匿名块内的不可见 LINE 按 DXF 语义省略且不再计为诊断）：缺失 `simplex.shx`（1 条 `MissingExternalResource`）、`LINE#2AB` `BATTING` 复杂线型回退 `ltypeshp.cxf`（1 条 `StyleDegraded`）。`Layout1` 视口中的模型空间 `RAY`/`XLINE` 按视口矩形裁剪显示，不再产生诊断。
 - `text_fonts.dxf` 加载 1,344 个顶层实体，8 条诊断都属于缺少外部字体资源。
 - `text_in_viewports.dxf` 保留 4 条 `VIEWPORT` 相关的 `StyleDegraded` 诊断。
-- `Minimal_DXF_AC1006.dxf` 因版本早于 AutoCAD 2000 被拒绝，`Minimal_DXF_AC1009.dxf` 因缺少 `$ACADVER` 标记被拒绝。
+- `Minimal_DXF_AC1006.dxf` 的版本不在支持范围内，`Minimal_DXF_AC1009.dxf` 缺少 `$ACADVER` 标记，均被拒绝。带有效 `AC1009` 文件头的场景另见 `Tests/LegacyDxfTests.cs`，不计入本表。
 - `uncommon.dxf` 和 `circle_radius_le_0.dxf` 保留了当前转换失败或跳过实体的诊断，表格没有把它们归入完整成功。
 
 ## 验证边界

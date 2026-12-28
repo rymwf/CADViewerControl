@@ -306,7 +306,9 @@ namespace CadViewer3D.Load
             mesh.vertexCount = (uint)(scene.Vertices.Count - mesh.vertexOffset);
             if (mesh.vertexCount == 0)
             {
-                layer.Drawables.Remove(mesh);
+                // BeginMesh appended this pair; a degenerate face must not scan all earlier meshes.
+                System.Diagnostics.Debug.Assert(ReferenceEquals(layer.Drawables[^1], mesh));
+                layer.Drawables.RemoveAt(layer.Drawables.Count - 1);
                 scene.InstanceAttributes.RemoveAt(scene.InstanceAttributes.Count - 1);
                 return false;
             }

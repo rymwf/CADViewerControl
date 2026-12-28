@@ -45,6 +45,8 @@ namespace CadViewer3D.Scene
         private SceneSpatialIndex? spatialIndex;
         private readonly Dictionary<int, SceneEntity> entitiesById = [];
         private readonly Dictionary<string, int> entityIdsByHandle = new(StringComparer.OrdinalIgnoreCase);
+        // All IDs below this cursor are occupied. Removing an entity can reopen a lower slot.
+        private int nextEntityId;
         private readonly List<SceneGeometry> pickCandidates = [];
         private readonly List<SceneGeometry> infiniteLineGeometries = [];
         private Layer[]? indexedInfiniteLineLayers;
@@ -94,7 +96,7 @@ namespace CadViewer3D.Scene
 
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
-            var id = 0;
+            var id = nextEntityId;
             while (entitiesById.ContainsKey(id))
                 id++;
             entitiesById.Add(id, new SceneEntity(
@@ -102,6 +104,7 @@ namespace CadViewer3D.Scene
                 string.IsNullOrWhiteSpace(handle) ? null : handle,
                 string.IsNullOrWhiteSpace(entityType) ? null : entityType,
                 string.IsNullOrWhiteSpace(layerName) ? null : layerName));
+            nextEntityId = id + 1;
             if (!string.IsNullOrWhiteSpace(handle))
                 entityIdsByHandle.TryAdd(handle, id);
             return id;
@@ -229,7 +232,14 @@ namespace CadViewer3D.Scene
             return false;
         }
 
-        /// <summary>Rebuilds draw commands after entity visibility changes without rebuilding the BVH.</summary>
+        private void UnregisterSceneEntity(SceneEntity entity)
+        {
+            entitiesById.Remove(entity.Id);
+            nextEntityId = Math.Min(nextEntityId, entity.Id);
+            if (!string.IsNullOrWhiteSpace(entity.Handle))
+                entityIdsByHandle.Remove(entity.Handle);
+        }
+
         internal bool RemoveLayer(Layer layer)
         {
             layer.Enable = false;
@@ -253,9 +263,7 @@ namespace CadViewer3D.Scene
 
                     if (entity.GeometryRanges.Count == 0)
                     {
-                        entitiesById.Remove(entity.Id);
-                        if (!string.IsNullOrWhiteSpace(entity.Handle))
-                            entityIdsByHandle.Remove(entity.Handle);
+                        UnregisterSceneEntity(entity);
                     }
                     else
                     {
@@ -279,9 +287,7 @@ namespace CadViewer3D.Scene
                 }
                 else if (string.Equals(entity.LayerName, layer.Name, StringComparison.OrdinalIgnoreCase))
                 {
-                    entitiesById.Remove(entity.Id);
-                    if (!string.IsNullOrWhiteSpace(entity.Handle))
-                        entityIdsByHandle.Remove(entity.Handle);
+                    UnregisterSceneEntity(entity);
                 }
             }
 
@@ -380,6 +386,7 @@ namespace CadViewer3D.Scene
             AABB.Reset();
             entitiesById.Clear();
             entityIdsByHandle.Clear();
+            nextEntityId = 0;
             nextGeometryId = 0;
             LastVisibleChunkCount = 0;
             LastVisibleMeshCount = 0;

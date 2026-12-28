@@ -1,8 +1,8 @@
 # CADViewerControl
 
-可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为 `AC1015`–`AC1032` 的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
+可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为 `AC1009`（AutoCAD R11/R12）或 `AC1015`–`AC1032` 的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
 
-`AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF，导出文件的版本已在上述范围内。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
+`AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF。`AC1012`（R13）、`AC1014`（R14）以及缺少版本标记的文件仍不支持。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
 目标平台为 **Windows / WPF**（控件库支持 `net8.0-windows`、`net10.0-windows`；仓库内 `Demo` 与测试面向 `.NET 10 LTS`）。公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 
