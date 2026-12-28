@@ -10,6 +10,9 @@ using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
 using CadViewer3D.Scene;
 #if NET10_0_OR_GREATER
+using System.Windows.Controls;
+using System.Windows.Data;
+using CadViewer3D.Render;
 using Demo.Presenters;
 #endif
 using OpenTK.Mathematics;
@@ -284,6 +287,65 @@ public sealed class HostCameraPickerAndDemoTests
     }
 
 #if NET10_0_OR_GREATER
+    [Fact]
+    public void DemoLayoutComboBoxShowsCurrentTabAcrossLoadsAndManualChanges()
+    {
+        RunOnSta(() =>
+        {
+            using var viewer = new ViewerControl();
+            using var presenter = new MainPresenter(viewer);
+            var combo = new ComboBox { DataContext = presenter };
+            combo.SetBinding(ItemsControl.ItemsSourceProperty, new Binding(nameof(MainPresenter.LayoutOptions)));
+            combo.SetBinding(ComboBox.SelectedItemProperty, new Binding(nameof(MainPresenter.SelectedLayoutOption))
+            {
+                Mode = BindingMode.TwoWay
+            });
+
+            void AssertSelection(int index, string name)
+            {
+                Assert.Equal(name, viewer.ActiveLayoutName);
+                Assert.Equal(index, combo.SelectedIndex);
+                Assert.Equal(name, combo.SelectedItem);
+                Assert.Equal(name, combo.Text);
+            }
+
+            var layouts = GetPrivateField<List<ViewerControl.LoadedLayout>>(viewer, "loadedLayouts");
+            static ViewerControl.LoadedLayout CreateLayout(string name)
+            {
+                var data = new DxfLayoutSceneData(name, 1, new Scene(), null, new Scene(), default, default, default, []);
+                var camera = new Camera();
+                return new ViewerControl.LoadedLayout(data, new RenderScene(data.PaperScene, null!),
+                    null, new RenderScene(data.ViewportBorderScene, null!), camera, new CameraController(camera), []);
+            }
+
+            var changed = GetPrivateField<EventHandler>(viewer, nameof(ViewerControl.ActiveLayoutChanged));
+            var completed = GetPrivateField<EventHandler<DxfLoadCompletedEventArgs>>(viewer, nameof(ViewerControl.LoadCompleted));
+            var success = new DxfLoadCompletedEventArgs("test.dxf", new DxfLoadResult(DxfLoadStatus.Success));
+            AssertSelection(0, "Model");
+            layouts.Add(CreateLayout("Detail"));
+            changed(viewer, EventArgs.Empty);
+            completed(viewer, success);
+            AssertSelection(0, "Model");
+
+            Assert.True(viewer.SetActiveLayout("Detail"));
+            completed(viewer, success);
+            AssertSelection(1, "Detail");
+            layouts.Insert(0, CreateLayout("Overview"));
+            changed(viewer, EventArgs.Empty);
+            completed(viewer, success);
+            AssertSelection(2, "Detail");
+            completed(viewer, new DxfLoadCompletedEventArgs("missing.dxf", new DxfLoadResult(DxfLoadStatus.Failed)));
+            AssertSelection(2, "Detail");
+
+            layouts.Reverse();
+            changed(viewer, EventArgs.Empty);
+            AssertSelection(1, "Detail");
+            combo.SelectedIndex = 0;
+            AssertSelection(0, "Model");
+            Assert.Equal(new[] { "Model", "Detail", "Overview" }, combo.Items.Cast<string>());
+        });
+    }
+
     [Fact]
     public void MainPresenterMapsShadedResyncsLayoutAndPreservesLayersOnLoad()
     {

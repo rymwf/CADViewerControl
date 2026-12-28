@@ -512,15 +512,27 @@ namespace Demo.Presenters
             }
             LoadProgressVisibility = Visibility.Collapsed;
             LoadProgressIsIndeterminate = false;
-            SyncLayoutOptions();
             ApplyLoadResult(e.Result);
         }
 
         private void SyncLayoutOptions()
         {
-            LayoutOptions.Clear();
-            foreach (var layoutName in _viewer.LayoutNames)
-                LayoutOptions.Add(layoutName);
+            // Clearing the list drops the ComboBox selection even when the active name stays the same.
+            var names = _viewer.LayoutNames;
+            for (var i = 0; i < names.Count; i++)
+            {
+                if (i < LayoutOptions.Count && LayoutOptions[i] == names[i])
+                    continue;
+
+                var previousIndex = LayoutOptions.IndexOf(names[i]);
+                if (previousIndex >= 0)
+                    LayoutOptions.Move(previousIndex, i);
+                else
+                    LayoutOptions.Insert(i, names[i]);
+            }
+            while (LayoutOptions.Count > names.Count)
+                LayoutOptions.RemoveAt(LayoutOptions.Count - 1);
+
             _selectedLayoutOption = _viewer.ActiveLayoutName;
             OnPropertyChanged(nameof(SelectedLayoutOption));
         }
