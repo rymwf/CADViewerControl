@@ -21,8 +21,9 @@ namespace CadViewer3D.Load
 
         internal bool IsCurrent(DxfLoadRequest request) => !disposed && request.Generation == generation;
 
+        // Completion still needs IsCurrent to raise LoadCompleted, but queued progress must stop here.
         internal bool CanCommit(DxfLoadRequest request) =>
-            IsCurrent(request) && !request.Token.IsCancellationRequested;
+            activeLoad != null && IsCurrent(request) && !request.Token.IsCancellationRequested;
 
         internal void Complete(DxfLoadRequest request)
         {

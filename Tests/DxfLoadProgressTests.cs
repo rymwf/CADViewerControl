@@ -81,6 +81,7 @@ public sealed class DxfLoadProgressTests
         {
             var document = new CadDocument();
             document.Entities.Add(new Line(new XYZ(0, 0, 0), new XYZ(10, 0, 0)));
+            document.PaperSpace.Entities.Add(new Line(XYZ.Zero, XYZ.AxisY));
             DxfWriter.Write(path, document, binary: false);
 
             var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -91,18 +92,23 @@ public sealed class DxfLoadProgressTests
                 {
                     try
                     {
-                        var viewer = new ViewerControl();
+                        using var viewer = new ViewerControl();
                         var stages = new List<DxfLoadProgressStage>();
                         var completedCount = 0;
+                        var progressCountAtCompletion = 0;
                         viewer.LoadProgressChanged += (_, progress) =>
                         {
                             stages.Add(progress.Stage);
                             if (progress.Stage == DxfLoadProgressStage.ReadingFile)
                                 throw new InvalidOperationException("Progress callback failure.");
                         };
-                        viewer.LoadCompleted += (_, _) => completedCount++;
+                        viewer.LoadCompleted += (_, _) =>
+                        {
+                            completedCount++;
+                            progressCountAtCompletion = stages.Count;
+                        };
 
-                        var result = await viewer.LoadDxfAsyncCore(path, CancellationToken.None, outcome =>
+                        static DxfLoadResult ApplyWithoutGpu(DxfLoadOutcome outcome)
                         {
                             outcome.Scene?.Dispose();
                             foreach (var layout in outcome.Layouts ?? [])
@@ -112,11 +118,36 @@ public sealed class DxfLoadProgressTests
                                 layout.ViewportBorderScene.Dispose();
                             }
                             return outcome.Result;
-                        });
+                        }
 
-                        Assert.Equal(DxfLoadStatus.Success, result.Status);
-                        Assert.Equal(1, stages.Count(stage => stage == DxfLoadProgressStage.UploadingToGpu));
+                        var first = await viewer.LoadDxfAsyncCore(path, CancellationToken.None, ApplyWithoutGpu);
+                        Assert.Equal(DxfLoadStatus.Success, first.Status);
                         Assert.Equal(1, completedCount);
+                        Assert.Equal(1, stages.Count(stage => stage == DxfLoadProgressStage.UploadingToGpu));
+                        stages.Clear();
+
+                        // Hold the second load's background notifications until the normal-priority completion has run.
+                        var queued = new List<DispatcherOperation>();
+                        void DeferProgress(object? sender, DispatcherHookEventArgs args)
+                        {
+                            if (args.Operation.Priority == DispatcherPriority.Background)
+                            {
+                                args.Operation.Priority = DispatcherPriority.Inactive;
+                                queued.Add(args.Operation);
+                            }
+                        }
+                        dispatcher.Hooks.OperationPosted += DeferProgress;
+                        var second = await viewer.LoadDxfAsyncCore(path, CancellationToken.None, ApplyWithoutGpu);
+                        dispatcher.Hooks.OperationPosted -= DeferProgress;
+                        Assert.Equal(DxfLoadStatus.Success, second.Status);
+                        Assert.Equal(2, completedCount);
+                        Assert.NotEmpty(queued);
+                        foreach (var operation in queued)
+                            operation.Priority = DispatcherPriority.Background;
+                        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                        Assert.Equal(progressCountAtCompletion, stages.Count);
+                        Assert.Equal(DxfLoadProgressStage.UploadingToGpu, stages[^1]);
+                        Assert.Equal(1, stages.Count(stage => stage == DxfLoadProgressStage.UploadingToGpu));
                         completion.SetResult();
                     }
                     catch (Exception exception)

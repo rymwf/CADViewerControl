@@ -33,6 +33,22 @@ public sealed class DxfLoadCoordinatorTests
     }
 
     [Fact]
+    public void CompletedLoadRemainsCurrentForNotificationButRejectsQueuedProgress()
+    {
+        using var coordinator = new DxfLoadCoordinator();
+        var first = coordinator.Begin(CancellationToken.None);
+        Assert.True(coordinator.CanCommit(first));
+        coordinator.Complete(first);
+
+        Assert.True(coordinator.IsCurrent(first));
+        Assert.False(coordinator.CanCommit(first));
+
+        var next = coordinator.Begin(CancellationToken.None);
+        Assert.False(coordinator.CanCommit(first));
+        Assert.True(coordinator.CanCommit(next));
+    }
+
+    [Fact]
     public void ExternalCancellationPreventsCommitWithoutTreatingRequestAsSuperseded()
     {
         using var coordinator = new DxfLoadCoordinator();
