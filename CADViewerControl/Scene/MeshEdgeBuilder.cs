@@ -8,11 +8,13 @@ namespace CadViewer3D.Scene
     /// <summary>Builds unique triangle-mesh boundary/shared edges into Scene.Indices.</summary>
     internal static class MeshEdgeBuilder
     {
-        public static void BuildAll(Scene scene)
+        public static void BuildAll(Scene scene, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var layer in scene.Layers)
             foreach (var geometry in layer.Drawables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 geometry.edgeFirstIndex = 0;
                 geometry.edgeIndexCount = 0;
                 geometry.facetEdgeFirstIndex = 0;

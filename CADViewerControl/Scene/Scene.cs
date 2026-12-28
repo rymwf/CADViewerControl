@@ -325,10 +325,12 @@ namespace CadViewer3D.Scene
             RefreshRenderFeatureFlags();
         }
 
-        internal void BuildSpatialIndex()
+        internal void BuildSpatialIndex(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             foreach (var entity in entitiesById.Values)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 entity.GeometryRanges.Clear();
                 entity.AABB = new AABB();
             }
@@ -336,6 +338,7 @@ namespace CadViewer3D.Scene
             foreach (var layer in Layers)
             foreach (var geometry in layer.Drawables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (geometry.Id < 0)
                     geometry.Id = nextGeometryId++;
 
@@ -349,7 +352,7 @@ namespace CadViewer3D.Scene
                     }
             }
 
-            spatialIndex = SceneSpatialIndex.Build(Layers);
+            spatialIndex = SceneSpatialIndex.Build(Layers, cancellationToken: cancellationToken);
         }
 
         private static void AddEntityGeometry(SceneEntity entity, EntityGeometryRange range, string layerName)
@@ -421,14 +424,16 @@ namespace CadViewer3D.Scene
 
             return layerIndex.TryGetValue(name, out var match) ? match : null!;
         }
-        public void UpdateAABB()
+        public void UpdateAABB(CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             AABB.Reset();
             foreach (var layer in Layers)
             {
                 layer.AABB.Reset();
                 foreach (var geometry in layer.Drawables)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     geometry.AABB.Reset();
                     if (geometry.InfiniteLine.HasValue)
                     {

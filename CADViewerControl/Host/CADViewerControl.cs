@@ -412,8 +412,8 @@ namespace CadViewer3D
 
             try
             {
-                // Register before Start so our GL resources are released before GLWpfControl
-                // tears down its context from its own Unloaded handler.
+                // Suspend drawing and cancel requests before the host handles Unloaded.
+                // Permanent teardown is the owner's responsibility via Dispose().
                 Unloaded -= OnControlUnloaded;
                 Unloaded += OnControlUnloaded;
                 if (!glWpfStarted)
@@ -488,9 +488,16 @@ namespace CadViewer3D
         {
             if (disposed)
                 return;
-            ReleaseResources(permanent: true);
-            base.Dispose();
-            GC.SuppressFinalize(this);
+            VerifyDispatcherAccess();
+            try
+            {
+                ReleaseResources(permanent: true);
+            }
+            finally
+            {
+                base.Dispose();
+                GC.SuppressFinalize(this);
+            }
         }
 
         /// <summary>Switches to the model space or a loaded paper-space layout.</summary>
@@ -780,6 +787,13 @@ namespace CadViewer3D
             }
             catch (Exception e)
             {
+                // Before model upload succeeds, the loader still owns *all* CPU scenes.
+                // The camera is untouched and there may be no current OpenGL context.
+                if (candidate == null)
+                {
+                    DisposeOutcomeScenes(outcome);
+                    return SetLoadResult(outcome.Result.WithFailure(e.Message));
+                }
                 RestoreCameraState(mainCamera, previousCamera);
                 mainCameraController.InitCamera = previousInitCamera;
                 mainCameraController.MoveSpeed3D = previousMoveSpeed;
@@ -794,11 +808,8 @@ namespace CadViewer3D
                 }
                 try
                 {
-                    DisposeLayoutSet(candidateLayouts);
-                    if (candidate != null)
-                        candidate.Dispose();
-                    else
-                        candidateData.Dispose();
+                    try { DisposeLayoutSet(candidateLayouts); }
+                    finally { candidate.Dispose(); }
                 }
                 catch (Exception disposeError)
                 {
@@ -807,11 +818,16 @@ namespace CadViewer3D
                 return SetLoadResult(outcome.Result.WithFailure(e.Message));
             }
 
-            SetSelectedEntity(null);
+            // A host callback can synchronously open another drawing or dispose the viewer.
+            // Publish only after the swap and all GL work for this request are complete.
+            var previousSelection = selectedEntity;
+            selectedEntity = null;
+            selectedEntityScene = null;
+            RebuildSelectionOverlay();
             var previousScene = testScene;
             var previousRenderScene = testRenderScene;
             var previousLayouts = loadedLayouts;
-            ExitViewport();
+            var wasInViewport = DetachViewport();
             testScene = candidateData;
             testRenderScene = candidate;
             loadedLayouts = candidateLayouts;
@@ -821,29 +837,62 @@ namespace CadViewer3D
             pendingInitialCameraFit = cameraInitialized && !hasRenderSize;
             activeLayout = loadedLayouts.FirstOrDefault(layout => layout.Data.IsInitiallyActive);
             SyncLayoutLayerVisibility();
-            try
-            {
-                ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
-            }
-            catch (Exception exception)
-            {
-                Trace.WriteLine($"Active layout callback failed: {exception.Message}");
-            }
             RequestRender();
             var result = SetLoadResult(outcome.Result);
             try
             {
-                DisposeLayoutSet(previousLayouts);
-                if (previousRenderScene != null)
-                    previousRenderScene.Dispose();
-                else
-                    previousScene.Dispose();
+                try { DisposeLayoutSet(previousLayouts); }
+                finally
+                {
+                    if (previousRenderScene != null)
+                        previousRenderScene.Dispose();
+                    else
+                        previousScene.Dispose();
+                }
             }
             catch (Exception e)
             {
                 Trace.WriteLine($"Failed to release previous DXF scene: {e.Message}");
             }
+            NotifySceneTransition(previousSelection, wasInViewport, candidate);
             return result;
+        }
+
+        private void NotifySceneTransition(ViewerEntityDetails? previousSelection, bool wasInViewport, RenderScene? committed)
+        {
+            if (previousSelection != null)
+            {
+                try
+                {
+                    SelectionChanged?.Invoke(this, new ViewerEntitySelectionChangedEventArgs(previousSelection, null));
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Selection callback failed: {exception.Message}");
+                }
+            }
+            if (wasInViewport && ReferenceEquals(testRenderScene, committed))
+            {
+                try
+                {
+                    ActiveViewportChanged?.Invoke(this, EventArgs.Empty);
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Active viewport callback failed: {exception.Message}");
+                }
+            }
+            if (committed != null && ReferenceEquals(testRenderScene, committed))
+            {
+                try
+                {
+                    ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
+                }
+                catch (Exception exception)
+                {
+                    Trace.WriteLine($"Active layout callback failed: {exception.Message}");
+                }
+            }
         }
 
         internal static List<LoadedLayout> UploadLayouts(
@@ -1061,8 +1110,7 @@ namespace CadViewer3D
             var previousSelection = selectedEntity;
             selectedEntity = null;
             selectedEntityScene = null;
-            if (previousSelection != null)
-                SelectionChanged?.Invoke(this, new ViewerEntitySelectionChangedEventArgs(previousSelection, null));
+            var wasInViewport = enteredViewport != null;
 
             glReady = false;
             initStarted = false;
@@ -1100,7 +1148,7 @@ namespace CadViewer3D
 
             if (contextCurrent)
             {
-                ExitViewport();
+                DetachViewport();
                 foreach (var layout in loadedLayouts)
                 {
                     Release(layout.PaperRenderScene.Dispose, "paper-space scene GPU resources");
@@ -1164,6 +1212,7 @@ namespace CadViewer3D
             activeLayout = null;
             leftClickStart = null;
             compassDragActive = false;
+            NotifySceneTransition(previousSelection, wasInViewport, committed: null);
         }
 
         protected override void OnDrop(DragEventArgs e)
@@ -2372,6 +2421,15 @@ namespace CadViewer3D
 
         private void ExitViewport()
         {
+            if (DetachViewport())
+            {
+                ActiveViewportChanged?.Invoke(this, EventArgs.Empty);
+                RequestRender();
+            }
+        }
+
+        private bool DetachViewport()
+        {
             var wasInViewport = enteredViewport != null;
             enteredViewportController?.CancelDrag();
             if (enteredViewportCamera != null)
@@ -2390,11 +2448,7 @@ namespace CadViewer3D
             enteredViewport = null;
             enteredViewportCamera = null;
             enteredViewportController = null;
-            if (wasInViewport)
-            {
-                ActiveViewportChanged?.Invoke(this, EventArgs.Empty);
-                RequestRender();
-            }
+            return wasInViewport;
         }
 
         private static bool TryGetViewportRectangle(LoadedLayout layout, LoadedViewport viewport, out System.Drawing.Rectangle rectangle)

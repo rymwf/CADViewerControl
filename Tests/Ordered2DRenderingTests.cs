@@ -1378,6 +1378,49 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Fact]
+    public void DisposingUploadedScenesReleasesTheirGlObjectsAndKeepsTheRendererReusable()
+    {
+        using var context = new WglOffscreenContext();
+        using var renderer = new RendererContext();
+        var pipeline = renderer.Pipelines.GetPipeline<GraphicsPipelineContinuous>();
+        pipeline.Bind();
+        var vao = GL.GetInteger(GetPName.VertexArrayBinding);
+        var program = GL.GetInteger(GetPName.CurrentProgram);
+        Assert.True(GL.IsVertexArray(vao));
+        Assert.True(GL.IsProgram(program));
+        GL.BindVertexArray(0);
+        GL.UseProgram(0);
+
+        for (var i = 0; i < 5; i++)
+        {
+            var scene = new Scene();
+            scene.Vertices.AddRange([new ViewerVertex(0, 0, 0), new ViewerVertex(1, 0, 0)]);
+            scene.Indices.AddRange([0, 1]);
+            scene.InstanceAttributes.Add(new InstanceAttribute());
+            scene.ImageTextures.Add(new SceneImageTexture(1, 1, [255, 0, 0, 255]));
+            var layer = new ViewerLayer("test");
+            scene.Layers.Add(layer);
+            layer.Drawables.Add(new SceneGeometry { primitiveType = GeometryPrimitive.Lines, vertexCount = 2, indexCount = 2 });
+            using var uploaded = renderer.UploadScene(scene);
+            var gpu = uploaded.Resources;
+            var buffers = new[] { gpu.VertexBuffer, gpu.IndexBuffer, gpu.InstanceBuffer, gpu.GetIndirectCommandHandle(0) };
+            var texture = gpu.GetTextureHandle(0);
+            Assert.All(buffers, handle => Assert.True(GL.IsBuffer(handle)));
+            Assert.True(GL.IsTexture(texture));
+            uploaded.Dispose();
+            Assert.All(buffers, handle => Assert.False(GL.IsBuffer(handle)));
+            Assert.False(GL.IsTexture(texture));
+            Assert.Empty(scene.Vertices);
+            Assert.True(GL.IsVertexArray(vao));
+        }
+
+        renderer.Dispose();
+        Assert.False(GL.IsVertexArray(vao));
+        Assert.False(GL.IsProgram(program));
+        Assert.Equal(ErrorCode.NoError, GL.GetError());
+    }
+
+    [Fact]
     public void RepeatedFramesReuseOrderedCommandsAndClippedGeometry()
     {
         const int size = 64;

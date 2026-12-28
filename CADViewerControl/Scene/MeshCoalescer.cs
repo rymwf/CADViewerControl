@@ -31,6 +31,7 @@ namespace CadViewer3D.Scene
             if (maxVerticesPerMesh < 2)
                 throw new ArgumentOutOfRangeException(nameof(maxVerticesPerMesh));
 
+            cancellationToken.ThrowIfCancellationRequested();
             var sourceVertices = scene.Vertices;
             var sourceIndices = scene.Indices;
             var sourceInstances = scene.InstanceAttributes;
@@ -51,6 +52,7 @@ namespace CadViewer3D.Scene
                 var passthroughCount = 0;
                 for (var i = 0; i < layer.Drawables.Count; i++)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     var geometry = layer.Drawables[i];
                     if (!IsMergeCandidate(geometry, sourceInstances))
                     {
@@ -78,8 +80,11 @@ namespace CadViewer3D.Scene
 
                 layer.Drawables.RemoveRange(passthroughCount, layer.Drawables.Count - passthroughCount);
                 for (var i = 0; i < passthroughCount; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
                     CopyGeometryUnchanged(layer.Drawables[i], sourceVertices, sourceIndices, sourceInstances,
                         newVertices, newIndices, newInstances);
+                }
 
                 foreach (var key in groupOrder)
                 {
@@ -94,7 +99,8 @@ namespace CadViewer3D.Scene
                         sourceInstances,
                         newVertices,
                         newIndices,
-                        newInstances);
+                        newInstances,
+                        cancellationToken);
                 }
             }
 
@@ -139,7 +145,8 @@ namespace CadViewer3D.Scene
             List<InstanceAttribute> sourceInstances,
             List<Vertex> newVertices,
             List<ushort> newIndices,
-            List<InstanceAttribute> newInstances)
+            List<InstanceAttribute> newInstances,
+            CancellationToken cancellationToken)
         {
             if (geometries.Count > 1)
             {
@@ -147,7 +154,7 @@ namespace CadViewer3D.Scene
                 for (var i = 0; i < geometries.Count; i++)
                     totalPacked += EstimatePackedVertexCount(geometries[i]);
                 if (totalPacked > maxVerticesPerMesh)
-                    SortByMortonOrder(geometries, sourceVertices);
+                    SortByMortonOrder(geometries, sourceVertices, cancellationToken);
             }
 
             var run = new List<SceneGeometry>();
@@ -177,6 +184,7 @@ namespace CadViewer3D.Scene
 
             foreach (var geometry in geometries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var packed = EstimatePackedVertexCount(geometry);
                 if (packed == 0)
                     continue;
@@ -347,7 +355,7 @@ namespace CadViewer3D.Scene
             }
         }
 
-        private static void SortByMortonOrder(List<SceneGeometry> geometries, List<Vertex> sourceVertices)
+        private static void SortByMortonOrder(List<SceneGeometry> geometries, List<Vertex> sourceVertices, CancellationToken cancellationToken)
         {
             var count = geometries.Count;
             var centroids = new Vec3[count];
@@ -357,6 +365,7 @@ namespace CadViewer3D.Scene
 
             for (var i = 0; i < count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var geometry = geometries[i];
                 if (geometry.vertexCount == 0 || geometry.vertexOffset < 0 ||
                     geometry.vertexOffset + (int)geometry.vertexCount > sourceVertices.Count)
@@ -399,6 +408,7 @@ namespace CadViewer3D.Scene
             var keys = new (uint Morton, int OriginalIndex, SceneGeometry Geometry)[count];
             for (var i = 0; i < count; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 uint morton = uint.MaxValue;
                 if (hasCentroid[i])
                 {
@@ -410,11 +420,13 @@ namespace CadViewer3D.Scene
                 keys[i] = (morton, i, geometries[i]);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             Array.Sort(keys, static (a, b) =>
             {
                 var cmp = a.Morton.CompareTo(b.Morton);
                 return cmp != 0 ? cmp : a.OriginalIndex.CompareTo(b.OriginalIndex);
             });
+            cancellationToken.ThrowIfCancellationRequested();
             for (var i = 0; i < count; i++)
                 geometries[i] = keys[i].Geometry;
         }

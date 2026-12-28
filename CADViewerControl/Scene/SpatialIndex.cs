@@ -381,13 +381,15 @@ namespace CadViewer3D.Scene
         internal static SceneSpatialIndex Build(
             IReadOnlyList<Layer> layers,
             int maxGeometryPerChunk = DefaultMaxGeometryPerChunk,
-            int maxElementsPerChunk = DefaultMaxElementsPerChunk)
+            int maxElementsPerChunk = DefaultMaxElementsPerChunk,
+            CancellationToken cancellationToken = default)
         {
             if (maxGeometryPerChunk < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxGeometryPerChunk));
             if (maxElementsPerChunk < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxElementsPerChunk));
 
+            cancellationToken.ThrowIfCancellationRequested();
             var total = layers.Sum(layer => layer.Drawables.Count);
             var index = new SceneSpatialIndex();
             index.geometryById.EnsureCapacity(total);
@@ -398,6 +400,7 @@ namespace CadViewer3D.Scene
             foreach (var layer in layers)
             foreach (var geometry in layer.Drawables)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 index.geometryById.Add(geometry.Id, geometry);
                 index.layerByGeometryId.Add(geometry.Id, layer);
                 if (HasFiniteBounds(geometry.AABB))
@@ -406,7 +409,7 @@ namespace CadViewer3D.Scene
                     (invalidIds ??= []).Add(geometry.Id);
             }
             if (validCount > 0)
-                index.root = index.BuildNode(entries.AsSpan(0, validCount), maxGeometryPerChunk, maxElementsPerChunk);
+                index.root = index.BuildNode(entries.AsSpan(0, validCount), maxGeometryPerChunk, maxElementsPerChunk, cancellationToken);
 
             if (invalidIds != null)
             {
@@ -417,8 +420,9 @@ namespace CadViewer3D.Scene
             index.visibleChunkGeneration = new int[index.chunks.Count];
             index.visibleChunkFlags = new bool[index.chunks.Count];
             index.indexedLayerCount = layers.Count;
-            index.BuildChunkBatches(layers);
-            index.BuildOrderedPlanarEntries(layers);
+            index.BuildChunkBatches(layers, cancellationToken);
+            index.BuildOrderedPlanarEntries(layers, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             return index;
         }
 
@@ -754,7 +758,7 @@ namespace CadViewer3D.Scene
             elementCommands.AddRange(sourceElements);
         }
 
-        private void BuildOrderedPlanarEntries(IReadOnlyList<Layer> layers)
+        private void BuildOrderedPlanarEntries(IReadOnlyList<Layer> layers, CancellationToken cancellationToken = default)
         {
             var layerSet = new HashSet<Layer>(layers, ReferenceEqualityComparer.Instance);
             orderedPlanarEntries.Clear();
@@ -774,6 +778,7 @@ namespace CadViewer3D.Scene
             foreach (var chunk in chunks)
             foreach (var id in chunk.GeometryIds)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var geometry = geometryById[id];
                 if (geometry.EntityRanges.Count == 0)
                     continue;
@@ -816,6 +821,7 @@ namespace CadViewer3D.Scene
                 return MathF.Round(z * 1000f) / 1000f;
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             pending.Sort((left, right) =>
             {
                 var compare = 0;
@@ -837,6 +843,7 @@ namespace CadViewer3D.Scene
             orderedPlanarEntries.Capacity = Math.Max(orderedPlanarEntries.Capacity, pending.Count);
             foreach (var item in pending)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var usesIndices = item.Range.IndexCount > 0;
                 var geometryKey = new DrawBatchKey(
                     item.Geometry.RenderState.CreateBatchKey(item.Layer),
@@ -959,10 +966,10 @@ namespace CadViewer3D.Scene
             for (var c = 0; c < chunks.Count; c++)
                 orderedEntryIndicesByChunk[c] = chunkIndexLists[c]?.ToArray() ?? [];
 
-            BuildFullOrderedCommandBuffers();
+            BuildFullOrderedCommandBuffers(cancellationToken);
         }
 
-        private void BuildFullOrderedCommandBuffers()
+        private void BuildFullOrderedCommandBuffers(CancellationToken cancellationToken)
         {
             fullOrderedBatches.Clear();
             fullOrderedArrayCommands.Clear();
@@ -971,6 +978,7 @@ namespace CadViewer3D.Scene
             var splitByPlaneZ = hasMultiplePlanarZPlanes;
             foreach (var entry in orderedPlanarEntries)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var planeZ = splitByPlaneZ ? entry.PlaneZ : 0f;
                 if (entry.UsesIndices)
                     AppendOrderedElementCommand(ref currentBatch, entry.GeometryKey, entry.Layer, planeZ, splitByPlaneZ, fullOrderedBatches,
@@ -1048,8 +1056,10 @@ namespace CadViewer3D.Scene
             }
         }
 
-        private int BuildNode(Span<BuildEntry> entries, int maxGeometryPerChunk, int maxElementsPerChunk, int parentAxis = -1)
+        private int BuildNode(Span<BuildEntry> entries, int maxGeometryPerChunk, int maxElementsPerChunk,
+            CancellationToken cancellationToken, int parentAxis = -1)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var bounds = new AABB();
             long elementCount = 0;
             foreach (ref readonly var entry in entries)
@@ -1075,21 +1085,22 @@ namespace CadViewer3D.Scene
             var size = bounds.Size();
             var axis = size.X >= size.Y && size.X >= size.Z ? 0 : size.Y >= size.Z ? 1 : 2;
             var middle = entries.Length / 2;
-            PartitionAtMedian(entries, middle, new CenterComparer(axis));
-            var leftIndex = BuildNode(entries[..middle], maxGeometryPerChunk, maxElementsPerChunk, axis);
-            var rightIndex = BuildNode(entries[middle..], maxGeometryPerChunk, maxElementsPerChunk, axis);
+            PartitionAtMedian(entries, middle, new CenterComparer(axis), cancellationToken);
+            var leftIndex = BuildNode(entries[..middle], maxGeometryPerChunk, maxElementsPerChunk, cancellationToken, axis);
+            var rightIndex = BuildNode(entries[middle..], maxGeometryPerChunk, maxElementsPerChunk, cancellationToken, axis);
             var nodeIndex = nodes.Count;
             nodes.Add(new Node { Bounds = bounds, Left = leftIndex, Right = rightIndex });
             return nodeIndex;
         }
 
-        private static void PartitionAtMedian(Span<BuildEntry> entries, int middle, CenterComparer comparer)
+        private static void PartitionAtMedian(Span<BuildEntry> entries, int middle, CenterComparer comparer, CancellationToken cancellationToken)
         {
             // Each partition puts the pivot in its final position. The ID tie-break makes the
             // two halves unique even for coincident centers. Bound work on adversarial inputs.
             long budget = 4L * entries.Length;
             while (entries.Length > 24 && (budget -= entries.Length) >= 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var pivotIndex = entries.Length / 2;
                 var pivot = entries[pivotIndex];
                 entries[pivotIndex] = entries[^1];
@@ -1123,7 +1134,7 @@ namespace CadViewer3D.Scene
             return chunk;
         }
 
-        private void BuildChunkBatches(IReadOnlyList<Layer> layers)
+        private void BuildChunkBatches(IReadOnlyList<Layer> layers, CancellationToken cancellationToken = default)
         {
             var layerOrders = new Dictionary<Layer, int>(layers.Count, ReferenceEqualityComparer.Instance);
             for (var i = 0; i < layers.Count; i++)
@@ -1131,6 +1142,7 @@ namespace CadViewer3D.Scene
             var chunkGeometry = new List<SceneGeometry>();
             foreach (var chunk in chunks)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 chunkGeometry.Clear();
                 foreach (var id in chunk.GeometryIds)
                 {

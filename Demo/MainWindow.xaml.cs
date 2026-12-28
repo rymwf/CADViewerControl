@@ -33,6 +33,7 @@ namespace Demo
             CADViewerControl.Render -= OnRender;
             _presenter?.Dispose();
             _presenter = null;
+            CADViewerControl.Dispose();
         }
 
         private void OnRender(TimeSpan dt) => _presenter?.OnRenderTick(dt);

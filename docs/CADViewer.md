@@ -21,6 +21,7 @@
 | 签名 | 说明 |
 | --- | --- |
 | `void Init()` | 初始化控件和渲染资源；加载图纸前必须调用。 |
+| `void Dispose()` | 在控件的 Dispatcher 线程上永久释放资源。宿主窗口关闭时调用；重复调用安全。 |
 | `DxfLoadResult LoadDxf(string path)` | 同步加载 DXF，阻塞控件 Dispatcher 直至完成；返回[加载诊断](#加载诊断)。 |
 | `Task<DxfLoadResult> LoadDxfAsync(string path, CancellationToken cancellationToken = default)` | 推荐的加载入口。后台解析，在控件 Dispatcher 上上传并换景；支持取消。拖放 DXF 也走异步加载。 |
 | `bool SetActiveLayout(string name)` | 按名称切换到 `Model` 或已加载的纸空间布局，不区分大小写；未找到返回 `false`，空白或 `null` 名称会抛出参数异常。 |
@@ -96,8 +97,15 @@
 
 - 在控件所属的 WPF Dispatcher 线程上调用 `Init()` 并操作控件状态。校验线程访问的成员在跨线程调用时会抛出 `InvalidOperationException`；不要依赖个别属性 getter 未校验线程这一实现细节。
 - `LoadDxf` 从非 Dispatcher 线程调用时返回 `Failed`，不修改 `LastLoadedPath` 或 `LastDxfLoadResult`。`LoadDxfAsync` 可在控件 Dispatcher 仍可用时从任意线程发起；不要在 Dispatcher 上同步等待异步加载。
-- 新加载会取消尚未完成的旧请求。场景提交前检测到当前请求的 `CancellationToken` 已取消时，返回 `Failed` 并报告 `Load cancelled.`；GPU 上传开始后不保证能中止。被取代的请求不提交场景，也不发布自己的 `LoadCompleted`；其任务可能返回控件最近记录的结果，宿主不应据此更新当前加载的 UI。
-- 控件卸载时会取消进行中的加载并释放渲染资源。已初始化的控件卸载后不支持重新初始化，再次调用 `Init()` 会抛出 `ObjectDisposedException`。
+- 新加载会取消尚未完成的旧请求。上传前检测到当前请求的 `CancellationToken` 已取消时，返回 `Failed` 并报告 `Load cancelled.`，保留原场景。实体转换、包围盒更新、几何合并、网格边和空间索引构建会检查取消请求。同步 `DxfReader.Read`、单次排序和已经开始的 GPU 上传无法保证立即中断。
+- 上传前已被取代的请求返回 `Failed`（`Load superseded.`），不提交场景，也不发布自己的 `LoadCompleted`。换图时先提交场景、设置 `LastDxfLoadResult`、释放旧资源，再通知选择清空、视口退出和布局变化。若回调同步打开另一张图，后一次加载的结果保留，先前已提交的请求仍返回它自己的结果。换图及永久释放期间，这些事件处理器抛出的异常会写入 Trace。
+- 临时 `Unloaded` 会暂停渲染、取消进行中的加载并保留图纸。重新挂载到可视树后控件自动恢复。永久关闭窗口时，宿主应解除事件订阅并调用控件的 `Dispose()`；此后 `Init()` 抛出 `ObjectDisposedException`。
+
+本机 WPF 生命周期测试需要 Windows 桌面会话和支持 `WGL_NV_DX_interop` 的驱动。使用单独的构建输出目录，避免加载 CI 离屏测试目录中的 Mesa DLL。该测试只使用仓库随附的样图，普通测试与 CI 默认跳过：
+
+```powershell
+dotnet test Tests/CADViewerControl.Tests.csproj -c Release -f net10.0-windows -p:BaseOutputPath=bin/Native/ --filter Category=LocalWpf -e CADVIEWER_WPF_TESTS=1
+```
 
 ## 加载诊断
 

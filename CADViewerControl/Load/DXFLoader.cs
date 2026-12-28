@@ -87,6 +87,7 @@ namespace CadViewer3D.Load
                     // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
                     document = DxfReader.Read(versionStream, new DxfReaderConfiguration { ClearCache = false });
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (document == null)
                     return Failed(scene, $"Failed to load DXF file '{file}'.");
 
@@ -235,7 +236,7 @@ namespace CadViewer3D.Load
                 // their final endpoints are recomputed from the camera frustum during rendering.
                 ReportProgress(progress, file, DxfLoadProgressStage.FinalizingScene, "Model", 0, 0);
                 stageWatch.Restart();
-                scene.UpdateAABB();
+                scene.UpdateAABB(cancellationToken);
                 unresolvedInfiniteCount = ResolvePendingInfiniteLines(scene, context);
                 }
                 loadedEntityCount -= unresolvedInfiniteCount;
@@ -250,9 +251,9 @@ namespace CadViewer3D.Load
                 stageWatch.Restart();
                 // Wireframe / Hidden styles draw triangle meshes via MeshEdges batches.
                 // Edges must exist before BuildSpatialIndex or those batches are never created.
-                CadViewer3D.Scene.MeshEdgeBuilder.BuildAll(scene);
-                scene.UpdateAABB();
-                scene.BuildSpatialIndex();
+                CadViewer3D.Scene.MeshEdgeBuilder.BuildAll(scene, cancellationToken);
+                scene.UpdateAABB(cancellationToken);
+                scene.BuildSpatialIndex(cancellationToken);
                 var spatialIndexMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 layoutScenes.AddRange(LoadPaperLayouts(
@@ -269,6 +270,7 @@ namespace CadViewer3D.Load
                     file,
                     progress,
                     maxHatchPatternSegments));
+                cancellationToken.ThrowIfCancellationRequested();
 
                 totalWatch.Stop();
                 var meshCount = 0;
@@ -521,12 +523,12 @@ namespace CadViewer3D.Load
                 context.CurrentEntityHandle = null;
                 context.CurrentDrawOrderPath = null;
                 ReportProgress(progress, file, DxfLoadProgressStage.FinalizingScene, layoutName, 0, 0);
-                paperScene.UpdateAABB();
+                paperScene.UpdateAABB(cancellationToken);
                 ResolvePendingInfiniteLines(paperScene, context);
                 MeshCoalescer.Coalesce(paperScene, cancellationToken: cancellationToken);
-                MeshEdgeBuilder.BuildAll(paperScene);
-                paperScene.UpdateAABB();
-                paperScene.BuildSpatialIndex();
+                MeshEdgeBuilder.BuildAll(paperScene, cancellationToken);
+                paperScene.UpdateAABB(cancellationToken);
+                paperScene.BuildSpatialIndex(cancellationToken);
 
                 foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
                 {
@@ -553,9 +555,9 @@ namespace CadViewer3D.Load
                 }
 
                 MeshCoalescer.Coalesce(borderScene, cancellationToken: cancellationToken);
-                MeshEdgeBuilder.BuildAll(borderScene);
-                borderScene.UpdateAABB();
-                borderScene.BuildSpatialIndex();
+                MeshEdgeBuilder.BuildAll(borderScene, cancellationToken);
+                borderScene.UpdateAABB(cancellationToken);
+                borderScene.BuildSpatialIndex(cancellationToken);
 
                 var paperSheet = CreatePaperSheet(layout);
                 var paperSheetScene = CreatePaperSheetScene(paperSheet);
