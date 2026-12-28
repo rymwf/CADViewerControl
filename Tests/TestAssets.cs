@@ -106,7 +106,7 @@ internal static class TestAssets
         return Directory.Exists(sibling) ? sibling : null;
     }
 
-    private static string? FindRepoRoot()
+    internal static string? FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 8 && dir is not null; i++, dir = dir.Parent)

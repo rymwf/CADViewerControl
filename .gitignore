@@ -14,6 +14,14 @@
 TestResults/
 *.trx
 
+# Private drawings, their companion files and local regression reports
+/Tests/Fixtures/External/*
+!/Tests/Fixtures/External/README.md
+# Guard against dropping a private DXF next to the bundled samples.
+/Tests/Fixtures/*.[dD][xX][fF]
+!/Tests/Fixtures/sample.dxf
+!/Tests/Fixtures/sample binary.dxf
+
 # Python scripts
 __pycache__/
 *.py[cod]
