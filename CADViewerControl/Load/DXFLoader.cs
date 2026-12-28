@@ -116,10 +116,7 @@ namespace CadViewer3D.Load
                 AssociateSequentialInsertAttributes(document.ModelSpace);
 
                 var modelSpaceEntities = BlockInstancing.GetBlockEntitiesInDrawOrder(
-                        document.ModelSpace,
-                        excludeAttributeDefinitions: false)
-                    .Where(entity => entity is not AttributeEntity and not Seqend)
-                    .ToArray();
+                    document.ModelSpace, excludeAttributeDefinitions: false);
                 var parseMilliseconds = stageWatch.ElapsedMilliseconds;
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -164,6 +161,8 @@ namespace CadViewer3D.Load
 
                 var originOffset = ComputeModelOriginOffset(document, modelSpaceEntities);
                 scene.OriginOffset = new Vec3d(originOffset.X, originOffset.Y, originOffset.Z);
+                scene.ReserveEntityCapacity(modelSpaceEntities.Length);
+                ReserveFaceBuffers(scene, modelSpaceEntities, cancellationToken);
 
                 int unresolvedInfiniteCount;
                 long entityConversionMilliseconds;
@@ -321,6 +320,29 @@ namespace CadViewer3D.Load
             {
                 fonts?.Dispose();
             }
+        }
+
+        private static void ReserveFaceBuffers(SceneGraph scene, Entity[] entities, CancellationToken cancellationToken)
+        {
+            // Avoid repeatedly doubling and copying the vertex buffer on dense 3DFACE imports.
+            // Budget only directly visible faces. A quad emits 6 fill + 8 boundary vertices;
+            // a repeated last corner reduces that to 3 + 6. This is capacity, never draw count.
+            long vertices = 0;
+            var faces = 0;
+            foreach (var entity in entities)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (entity is not Face3D face || face.IsInvisible)
+                    continue;
+                faces++;
+                vertices += DxfCoordinateMap.SamePoint(face.ThirdCorner, face.FourthCorner) ||
+                    DxfCoordinateMap.SamePoint(face.FirstCorner, face.FourthCorner) ? 9 : 14;
+            }
+
+            if (faces == 0 || vertices > Array.MaxLength)
+                return;
+            scene.Vertices.EnsureCapacity((int)vertices);
+            scene.InstanceAttributes.EnsureCapacity(faces * 2);
         }
 
         private static IReadOnlyList<DxfLayoutSceneData> LoadPaperLayouts(
@@ -1001,8 +1023,7 @@ namespace CadViewer3D.Load
             var vertexCount = scene.Vertices.Count;
             var indexCount = scene.Indices.Count;
             var instanceCount = scene.InstanceAttributes.Count;
-            var layers = scene.Layers.ToArray();
-            var meshCounts = layers.Select(layer => layer.Drawables.Count).ToArray();
+            var (layers, meshCounts) = context.CaptureLayers(scene.Layers);
             var pendingCount = context.PendingInfiniteLines.Count;
             var textureCount = scene.ImageTextures.Count;
             var issueCount = context.Issues.Count;
@@ -1041,6 +1062,10 @@ namespace CadViewer3D.Load
                     context.Issues.RemoveRange(issueCount, context.Issues.Count - issueCount);
                 AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.ConversionFailed, exception.Message);
                 return false;
+            }
+            finally
+            {
+                context.ReleaseLayers(layers, meshCounts);
             }
         }
 

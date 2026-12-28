@@ -181,11 +181,14 @@ flowchart TD
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
 | Entities | 按有效绘制顺序逐个转换模型空间实体。`register`、`properties`、`geometry` 分别计量注册、属性快照、`AddEntity`（含块内转换），均包含在 Entities 内；循环中的其他开销单独计入 Entities 总时间。纸空间布局在 Spatial 后加载，计入总耗时 |
 | Infinite | 保存挂起的 Ray/XLine；每帧按相机视锥裁剪可见线段 |
-| Coalesce | `MeshCoalescer` 打包密集短线，降低后续 BVH 成本 |
-| Spatial | 再 `UpdateAABB` + `BuildSpatialIndex` |
+| Coalesce | `MeshCoalescer` 打包密集短线；无需合并的几何复用原对象，更新缓冲偏移，保留网格内相对索引与实体归属 |
+| Spatial | 提取网格边，更新包围盒并建立 BVH。内部节点按最长轴进行中位划分，同中心按几何 ID 排序，叶子保留原有的提交顺序 |
+
+三维绘制批次在构建或重建时按图层、渲染状态和分块 ID 排序。视口变化时，大范围视图按可见分块和图层筛选已排序批次；可见分块不超过总数的 1/8 时，仅收集可见分块并用相同规则排序。平面实体仍按 DXF 绘制顺序单独回放。
 
 单实体转换（`AddEntity` → `AddEntityCore`）：
 
+- `3DFACE` 在加载时保存四个双精度世界坐标角点。查询实体详情时才格式化属性字符串，不保留解析文档的引用。
 - 实体自身不可见（DXF 组码 60=1）时按 DXF 语义直接跳过，不记录诊断；不可见 / 冻结图层保留可见性状态交由渲染层处理。
 - 失败时 **回滚** 本实体写入的顶点、索引、实例、纹理与 mesh，避免脏数据。
 - 支持类型经 `EntityConverterRegistry` 分发到 `Load/Conversion/Converters/*`（曲线、网格、文字、块、无限线等）。

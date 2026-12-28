@@ -14,6 +14,90 @@ namespace CADViewerControl.Tests;
 public sealed class SpatialIndexTests
 {
     [Fact]
+    public void MovingViewKeepsGlobalBatchOrderWithoutPerComparisonAllocations()
+    {
+        var layers = new[] { new Layer("front"), new Layer("back") };
+        for (var i = 0; i < 1024; i++)
+        {
+            var layer = layers[i % 2];
+            layer.Drawables.Add(MeshAt(layer, i, i, 2, textureIndex: i % 3));
+        }
+        var index = SceneSpatialIndex.Build(layers, maxGeometryPerChunk: 1);
+        var visible = new List<ChunkDrawBatch>();
+        var full = Frustum(-1, 1025);
+        var partial = Frustum(31.5f, 993.5f);
+        var zoom = Frustum(32.5f, 60.5f);
+        var expected = index.Chunks.SelectMany(c => c.Batches).OrderBy(b => b.LayerOrder)
+            .ThenBy(b => b.Key.RenderKey.TextureIndex).ThenBy(b => b.Chunk.Id).ToArray();
+        Collect(full);
+        Assert.Equal(expected, visible);
+        Collect(zoom);
+        Assert.Equal(expected.Where(b => b.Chunk.Id >= 33 && b.Chunk.Id <= 60), visible);
+        Collect(partial);
+        Assert.Equal(expected.Where(b => b.Chunk.Id >= 32 && b.Chunk.Id <= 993), visible);
+
+        for (var i = 0; i < 8; i++) Collect(i % 2 == 0 ? zoom : full);
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 32; i++) Collect(i % 2 == 0 ? zoom : partial);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.True(allocated <= 32 * 128, $"Moving views allocated {allocated} bytes over 32 collections.");
+
+        layers[0].Frozen = true;
+        index.RebuildDrawBatches(layers);
+        Collect(full);
+        Assert.Equal(expected.Where(b => b.LayerOrder == 1).Select(b => b.Chunk.Id), visible.Select(b => b.Chunk.Id));
+        Assert.All(visible, batch => Assert.Contains(batch, batch.Chunk.Batches));
+
+        void Collect(ViewFrustum frustum) => index.CollectVisibleBatches(frustum, layers, visible, out _, out _, out _);
+        static ViewFrustum Frustum(float left, float right) => new(OpenTkAdapter.FromOpenTk(
+            Matrix4.CreateOrthographicOffCenter(left, right, -1, 1, -1, 1)));
+    }
+
+    [Theory]
+    [InlineData(17, 64, 1000, false)] // Unsplit root preserves input order.
+    [InlineData(257, 11, 1000, true)] // Ties use geometry IDs, including sparse IDs.
+    [InlineData(513, 16, 43, false)]  // Mixed axes and element-limited leaves.
+    public void MedianPartitionMatchesFullSortForEveryLeaf(int count, int maxMeshes, int maxElements, bool coincident)
+    {
+        var layer = new Layer("model");
+        var random = new Random(173);
+        for (var i = 0; i < count; i++)
+        {
+            var center = coincident ? Vec3.Zero : new Vec3(random.Next(13), random.Next(29), random.Next(7));
+            var mesh = MeshAt(layer, 3 * (count - i), 0, 2 + i % 5, center - Vec3.One, center + Vec3.One);
+            mesh.vertexOffset = i * 10;
+            if (i % 7 == 0)
+                mesh.indexCount = 12;
+            layer.Drawables.Add(mesh);
+        }
+
+        var expected = new List<int[]>();
+        Split(layer.Drawables.ToArray());
+        var index = SceneSpatialIndex.Build([layer], maxMeshes, maxElements);
+        Assert.Equal(expected.Count, index.Chunks.Count);
+        for (var i = 0; i < expected.Count; i++)
+            Assert.Equal(expected[i], index.Chunks[i].GeometryIds);
+
+        void Split(SceneGeometry[] meshes)
+        {
+            if (meshes.Length == 1 || meshes.Length <= maxMeshes &&
+                meshes.Sum(m => m.indexCount > 0 ? m.indexCount : m.vertexCount) <= maxElements)
+            {
+                expected.Add(meshes.Select(m => m.Id).ToArray());
+                return;
+            }
+            var bounds = new AABB();
+            foreach (var mesh in meshes)
+                bounds.Merge(mesh.AABB);
+            var size = bounds.Size();
+            var axis = size.X >= size.Y && size.X >= size.Z ? Vec3.UnitX : size.Y >= size.Z ? Vec3.UnitY : Vec3.UnitZ;
+            var sorted = meshes.OrderBy(m => Vec3.Dot(m.AABB.Center(), axis)).ThenBy(m => m.Id).ToArray();
+            Split(sorted[..(meshes.Length / 2)]);
+            Split(sorted[(meshes.Length / 2)..]);
+        }
+    }
+
+    [Fact]
     public void SpatialSplitKeepsEveryGeometryExactlyOnceAndHonorsLeafGeometryLimit()
     {
         var layer = new Layer("wide-layer");

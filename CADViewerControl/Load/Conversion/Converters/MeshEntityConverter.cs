@@ -33,25 +33,34 @@ namespace CadViewer3D.Load
         private static bool ConvertFace3D(SceneGraph scene, Face3D face, LoadContext context)
         {
             var layer = GeometryWriter.GetLayer(scene, face.Layer?.Name);
-            var vertices = new[]
-            {
-                DxfCoordinateMap.Map(face.FirstCorner), DxfCoordinateMap.Map(face.SecondCorner), DxfCoordinateMap.Map(face.ThirdCorner), DxfCoordinateMap.Map(face.FourthCorner)
-            };
+            var a = DxfCoordinateMap.Map(face.FirstCorner);
+            var b = DxfCoordinateMap.Map(face.SecondCorner);
+            var c = DxfCoordinateMap.Map(face.ThirdCorner);
+            var d = DxfCoordinateMap.Map(face.FourthCorner);
             var hasFourthVertex = !DxfCoordinateMap.SamePoint(face.ThirdCorner, face.FourthCorner) &&
                                   !DxfCoordinateMap.SamePoint(face.FirstCorner, face.FourthCorner);
-            var triangles = new List<Vec3> { vertices[0], vertices[1], vertices[2] };
+            var triangles = context.FaceTriangles;
+            triangles.Clear();
+            triangles.Add(a);
+            triangles.Add(b);
+            triangles.Add(c);
             if (hasFourthVertex)
-                triangles.AddRange([vertices[0], vertices[2], vertices[3]]);
+            {
+                triangles.Add(a);
+                triangles.Add(c);
+                triangles.Add(d);
+            }
 
             GeometryWriter.AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
 
-            var visibleEdges = new List<Vec3>(8);
+            var visibleEdges = context.FaceEdges;
+            visibleEdges.Clear();
             List<Vec3>? visiblePoints = null;
             // DXF group 70 masks the four source edges, including repeated corners.
-            AddVisibleEdge(InvisibleEdgeFlags.First, vertices[0], vertices[1]);
-            AddVisibleEdge(InvisibleEdgeFlags.Second, vertices[1], vertices[2]);
-            AddVisibleEdge(InvisibleEdgeFlags.Third, vertices[2], vertices[3]);
-            AddVisibleEdge(InvisibleEdgeFlags.Fourth, vertices[3], vertices[0]);
+            AddVisibleEdge(InvisibleEdgeFlags.First, a, b);
+            AddVisibleEdge(InvisibleEdgeFlags.Second, b, c);
+            AddVisibleEdge(InvisibleEdgeFlags.Third, c, d);
+            AddVisibleEdge(InvisibleEdgeFlags.Fourth, d, a);
             GeometryWriter.AddLineSegments(scene, layer, visibleEdges, face, GeometryRenderRole.SurfaceMeshEdge);
 
             if (visiblePoints != null)

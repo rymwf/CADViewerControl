@@ -18,20 +18,27 @@ namespace CadViewer3D.Scene
             this.components = (int[])components.Clone();
         }
 
+        internal EntityDrawOrderKey(int component)
+        {
+            components = [component];
+        }
+
+        // Appending creates a private array; only caller-supplied arrays need a defensive copy.
+        private EntityDrawOrderKey(EntityDrawOrderKey prefix, ReadOnlySpan<int> suffix)
+        {
+            components = new int[prefix.components.Length + suffix.Length];
+            prefix.components.CopyTo(components, 0);
+            suffix.CopyTo(components.AsSpan(prefix.components.Length));
+        }
+
         internal EntityDrawOrderKey Append(int component)
         {
-            var appended = new int[components.Length + 1];
-            Array.Copy(components, appended, components.Length);
-            appended[^1] = component;
-            return new EntityDrawOrderKey(appended);
+            return new EntityDrawOrderKey(this, [component]);
         }
 
         internal EntityDrawOrderKey Append(EntityDrawOrderKey suffix)
         {
-            var appended = new int[components.Length + suffix.components.Length];
-            Array.Copy(components, appended, components.Length);
-            Array.Copy(suffix.components, 0, appended, components.Length, suffix.components.Length);
-            return new EntityDrawOrderKey(appended);
+            return new EntityDrawOrderKey(this, suffix.components);
         }
 
         internal IReadOnlyList<int> Components => components;
@@ -303,20 +310,46 @@ namespace CadViewer3D.Scene
         public GeometryPrimitive primitiveType = GeometryPrimitive.LineStrip;
 
         internal GeometryRenderState RenderState { get; set; } = new();
-        internal InfiniteLineDefinition? InfiniteLine { get; set; }
+        // Only RAY/XLINE drawables need clipping state. Keep it off the millions of finite meshes.
+        private sealed class InfiniteLineState
+        {
+            internal InfiniteLineDefinition? Definition;
+            internal double? Start;
+            internal double? End;
+            internal bool GrowthFailed;
+        }
+
+        private InfiniteLineState? clipping;
+        internal InfiniteLineDefinition? InfiniteLine
+        {
+            get => clipping?.Definition;
+            set => (clipping ??= new()).Definition = value;
+        }
         /// <summary>Cached clipped parameter interval for patterned infinite lines; skips unchanged views.</summary>
-        internal double? InfiniteClipStartParameter { get; set; }
-        internal double? InfiniteClipEndParameter { get; set; }
+        internal double? InfiniteClipStartParameter
+        {
+            get => clipping?.Start;
+            set => (clipping ??= new()).Start = value;
+        }
+        internal double? InfiniteClipEndParameter
+        {
+            get => clipping?.End;
+            set => (clipping ??= new()).End = value;
+        }
         /// <summary>One-time Trace when capacity growth fails for this patterned infinite line.</summary>
-        internal bool InfiniteCapacityGrowthFailed { get; set; }
+        internal bool InfiniteCapacityGrowthFailed
+        {
+            get => clipping?.GrowthFailed ?? false;
+            set => (clipping ??= new()).GrowthFailed = value;
+        }
         internal EntityDrawOrderKey? DrawOrderKey { get; set; }
         internal bool IsPlanar2D { get; set; }
-        internal List<EntityGeometryRange> EntityRanges { get; } = [];
+        internal List<EntityGeometryRange> EntityRanges { get; } = new(1);
         public AABB AABB = new AABB();
 
         internal bool HasMeshEdges => edgeIndexCount >= 2;
         internal bool HasFacetEdges => facetEdgeIndexCount >= 2;
         internal bool HasSilhouetteEdges => silhouetteEdgeIndexCount >= 2;
-        internal bool IsVisible => EntityRanges.Count == 0 || EntityRanges.Any(range => range.IsVisible);
+        internal bool IsVisible => EntityRanges.Count == 0 || EntityRanges.Exists(static range => range.IsVisible);
     }
 }

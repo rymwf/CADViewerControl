@@ -21,7 +21,7 @@ namespace CadViewer3D.Scene
         internal string? LayerName { get; set; }
         internal bool Visible { get; set; } = true;
         internal List<EntityGeometryRange> GeometryRanges { get; } = [];
-        internal List<ViewerEntityProperty> Properties { get; } = [];
+        internal IReadOnlyList<ViewerEntityProperty> Properties { get; set; } = [];
         internal AABB AABB { get; set; } = new AABB();
     }
 

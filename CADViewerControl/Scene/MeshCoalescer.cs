@@ -44,18 +44,17 @@ namespace CadViewer3D.Scene
             foreach (var layer in scene.Layers)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var originalGeometry = layer.Drawables.ToArray();
-                layer.Drawables.Clear();
-
                 var mergeGroups = new Dictionary<StyleKey, List<SceneGeometry>>();
                 var groupOrder = new List<StyleKey>();
-                var passthrough = new List<SceneGeometry>();
-
-                foreach (var geometry in originalGeometry)
+                // Compact passthrough references in the consumed list. Never write past
+                // the current read position; packed groups keep their own source references.
+                var passthroughCount = 0;
+                for (var i = 0; i < layer.Drawables.Count; i++)
                 {
+                    var geometry = layer.Drawables[i];
                     if (!IsMergeCandidate(geometry, sourceInstances))
                     {
-                        passthrough.Add(geometry);
+                        layer.Drawables[passthroughCount++] = geometry;
                         continue;
                     }
 
@@ -77,8 +76,9 @@ namespace CadViewer3D.Scene
                     list.Add(geometry);
                 }
 
-                foreach (var geometry in passthrough)
-                    CopyGeometryUnchanged(layer, geometry, sourceVertices, sourceIndices, sourceInstances,
+                layer.Drawables.RemoveRange(passthroughCount, layer.Drawables.Count - passthroughCount);
+                for (var i = 0; i < passthroughCount; i++)
+                    CopyGeometryUnchanged(layer.Drawables[i], sourceVertices, sourceIndices, sourceInstances,
                         newVertices, newIndices, newInstances);
 
                 foreach (var key in groupOrder)
@@ -161,8 +161,9 @@ namespace CadViewer3D.Scene
                 if (run.Count == 1)
                 {
                     // Keep a lone drawable intact so its entity range and primitive type stay simple.
-                    CopyGeometryUnchanged(layer, run[0], sourceVertices, sourceIndices, sourceInstances,
+                    CopyGeometryUnchanged(run[0], sourceVertices, sourceIndices, sourceInstances,
                         newVertices, newIndices, newInstances);
+                    layer.Drawables.Add(run[0]);
                 }
                 else
                 {
@@ -199,7 +200,6 @@ namespace CadViewer3D.Scene
         }
 
         private static void CopyGeometryUnchanged(
-            Layer layer,
             SceneGeometry geometry,
             List<Vertex> sourceVertices,
             List<ushort> sourceIndices,
@@ -208,33 +208,9 @@ namespace CadViewer3D.Scene
             List<ushort> newIndices,
             List<InstanceAttribute> newInstances)
         {
-            var copy = new SceneGeometry
-            {
-                primitiveType = geometry.primitiveType,
-                RenderState = geometry.RenderState.Clone(),
-                InfiniteLine = geometry.InfiniteLine,
-                DrawOrderKey = geometry.DrawOrderKey,
-                IsPlanar2D = geometry.IsPlanar2D,
-                ExplicitEdgeIndices = geometry.ExplicitEdgeIndices is null ? null : new List<ushort>(geometry.ExplicitEdgeIndices),
-                HasExplicitEdgeTopology = geometry.HasExplicitEdgeTopology,
-                SurfaceFaces = geometry.SurfaceFaces?.Clone(),
-                vertexOffset = newVertices.Count,
-                firstIndex = (uint)newIndices.Count,
-                firstInstance = (uint)newInstances.Count,
-                instanceCount = geometry.instanceCount,
-                AABB = geometry.AABB
-            };
-
-            foreach (var range in geometry.EntityRanges)
-                copy.EntityRanges.Add(new EntityGeometryRange(
-                    range.Entity,
-                    range.FirstVertex,
-                    range.VertexCount,
-                    range.FirstIndex,
-                    range.IndexCount,
-                    range.Bounds,
-                    range.DrawOrderKey,
-                    range.IsPlanar2D));
+            var vertexOffset = newVertices.Count;
+            var indexOffset = newIndices.Count;
+            var instanceOffset = newInstances.Count;
 
             for (var i = 0; i < geometry.vertexCount; i++)
                 newVertices.Add(sourceVertices[geometry.vertexOffset + i]);
@@ -244,20 +220,22 @@ namespace CadViewer3D.Scene
                 for (var i = (int)geometry.vertexCount; i < reserved; i++)
                     newVertices.Add(default);
             }
-            copy.vertexCount = geometry.vertexCount;
 
             if (geometry.indexCount > 0)
             {
                 for (var i = 0; i < geometry.indexCount; i++)
                     newIndices.Add(sourceIndices[(int)geometry.firstIndex + i]);
-                copy.indexCount = geometry.indexCount;
             }
 
             var firstInstance = (int)geometry.firstInstance;
             for (var i = 0; i < geometry.instanceCount; i++)
                 newInstances.Add(sourceInstances[firstInstance + (int)i]);
 
-            layer.Drawables.Add(copy);
+            // Coalesce consumes the layer's drawables before edge extraction and indexing.
+            // Ranges and explicit topology are mesh-relative, so only buffer offsets move.
+            geometry.vertexOffset = vertexOffset;
+            geometry.firstIndex = (uint)indexOffset;
+            geometry.firstInstance = (uint)instanceOffset;
         }
 
         private static void EmitPackedLines(
@@ -374,7 +352,7 @@ namespace CadViewer3D.Scene
             var count = geometries.Count;
             var centroids = new Vec3[count];
             var hasCentroid = new bool[count];
-            var entityAnchor = new Dictionary<SceneEntity, Vec3>(ReferenceEqualityComparer.Instance);
+            var entityAnchor = new Dictionary<SceneEntity, Vec3>(count, ReferenceEqualityComparer.Instance);
             var bounds = new AABB();
 
             for (var i = 0; i < count; i++)

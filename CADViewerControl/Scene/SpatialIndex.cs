@@ -237,12 +237,8 @@ namespace CadViewer3D.Scene
 
         internal void AddBatch(Layer layer, int layerOrder, DrawBatchKey key, IEnumerable<SceneGeometry> geometries)
         {
-            var commands = geometries.ToArray();
-            if (commands.Length == 0)
-                return;
-
             var offset = key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count;
-            foreach (var geometry in commands)
+            foreach (var geometry in geometries)
             {
                 if (key.Kind == DrawBatchKind.MeshEdges)
                 {
@@ -310,6 +306,9 @@ namespace CadViewer3D.Scene
                 }
             }
 
+            var count = (key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count) - offset;
+            if (count == 0)
+                return;
             Batches.Add(new ChunkDrawBatch
             {
                 Chunk = this,
@@ -319,10 +318,8 @@ namespace CadViewer3D.Scene
                 CommandOffsetBytes = key.UsesIndices
                     ? ArrayCommands.Count * Unsafe.SizeOf<ChunkDrawArraysCommand>() + offset * Unsafe.SizeOf<ChunkDrawElementsCommand>()
                     : offset * Unsafe.SizeOf<ChunkDrawArraysCommand>(),
-                CommandCount = (key.UsesIndices ? ElementCommands.Count : ArrayCommands.Count) - offset
+                CommandCount = count
             });
-            if (Batches[^1].CommandCount == 0)
-                Batches.RemoveAt(Batches.Count - 1);
         }
 
         private static (uint FirstIndex, uint IndexCount) EdgeRangeFor(
@@ -353,6 +350,7 @@ namespace CadViewer3D.Scene
         private readonly List<Node> nodes = [];
         private readonly List<SpatialChunk> chunks = [];
         private readonly List<SpatialChunk> visibleChunks = [];
+        private readonly List<ChunkDrawBatch> sortedBatches = [];
         private readonly HashSet<Layer> activeLayers = new(ReferenceEqualityComparer.Instance);
         private readonly List<OrderedPlanarEntry> orderedPlanarEntries = [];
         private int[][] orderedEntryIndicesByChunk = [];
@@ -390,22 +388,30 @@ namespace CadViewer3D.Scene
             if (maxElementsPerChunk < 1)
                 throw new ArgumentOutOfRangeException(nameof(maxElementsPerChunk));
 
-            var allGeometry = layers.SelectMany(layer => layer.Drawables).ToArray();
-            var validGeometry = allGeometry.Where(geometry => HasFiniteBounds(geometry.AABB)).ToList();
-            var invalidGeometry = allGeometry.Where(geometry => !HasFiniteBounds(geometry.AABB)).ToArray();
+            var total = layers.Sum(layer => layer.Drawables.Count);
             var index = new SceneSpatialIndex();
-            index.geometryById = allGeometry.ToDictionary(geometry => geometry.Id);
-            index.layerByGeometryId = layers
-                .SelectMany(layer => layer.Drawables.Select(geometry => (geometry.Id, Layer: layer)))
-                .ToDictionary(pair => pair.Id, pair => pair.Layer);
-            if (validGeometry.Count > 0)
-                index.root = index.BuildNode(validGeometry, maxGeometryPerChunk, maxElementsPerChunk);
+            index.geometryById.EnsureCapacity(total);
+            index.layerByGeometryId.EnsureCapacity(total);
+            var entries = new BuildEntry[total];
+            var validCount = 0;
+            List<int>? invalidIds = null;
+            foreach (var layer in layers)
+            foreach (var geometry in layer.Drawables)
+            {
+                index.geometryById.Add(geometry.Id, geometry);
+                index.layerByGeometryId.Add(geometry.Id, layer);
+                if (HasFiniteBounds(geometry.AABB))
+                    entries[validCount++] = new BuildEntry(geometry);
+                else
+                    (invalidIds ??= []).Add(geometry.Id);
+            }
+            if (validCount > 0)
+                index.root = index.BuildNode(entries.AsSpan(0, validCount), maxGeometryPerChunk, maxElementsPerChunk);
 
-            if (invalidGeometry.Length > 0)
+            if (invalidIds != null)
             {
                 var fallback = index.CreateChunk(new AABB(), true);
-                foreach (var geometry in invalidGeometry)
-                    fallback.GeometryIds.Add(geometry.Id);
+                fallback.GeometryIds.AddRange(invalidIds);
             }
 
             index.visibleChunkGeneration = new int[index.chunks.Count];
@@ -445,9 +451,12 @@ namespace CadViewer3D.Scene
             output.Clear();
             visibleChunks.Clear();
             activeLayers.Clear();
-            foreach (var layer in currentLayers)
+            for (var i = 0; i < currentLayers.Count; i++)
+            {
+                var layer = currentLayers[i];
                 if (layer.Enable && !layer.Frozen)
                     activeLayers.Add(layer);
+            }
 
             if (++generation == int.MaxValue)
             {
@@ -473,6 +482,19 @@ namespace CadViewer3D.Scene
             visibleChunkCount = visibleChunks.Count;
 
             visibleMeshCount = 0;
+            // Filtering a pre-sorted list preserves batch order. For a small zoomed-in
+            // subset, keep BVH locality instead of scanning all offscreen batches.
+            if (visibleChunkCount > chunks.Count / 8)
+            {
+                foreach (var batch in sortedBatches)
+                {
+                    if (visibleChunkGeneration[batch.Chunk.Id] != generation || !activeLayers.Contains(batch.Layer))
+                        continue;
+                    output.Add(batch);
+                    visibleMeshCount += batch.CommandCount;
+                }
+                return;
+            }
             foreach (var chunk in visibleChunks)
             {
                 foreach (var batch in chunk.Batches)
@@ -739,11 +761,6 @@ namespace CadViewer3D.Scene
             fullOrderedBatches.Clear();
             fullOrderedArrayCommands.Clear();
             fullOrderedElementCommands.Clear();
-            var geometryChunkIds = new Dictionary<int, int>(geometryById.Count);
-            foreach (var chunk in chunks)
-            foreach (var geometryId in chunk.GeometryIds)
-                geometryChunkIds[geometryId] = chunk.Id;
-
             var pending = new List<(
                 SceneGeometry Geometry,
                 Layer Layer,
@@ -752,13 +769,13 @@ namespace CadViewer3D.Scene
                 int RangeOrder,
                 int ChunkId)>();
 
-            foreach (var pair in geometryById)
+            // The final sort includes geometry ID and range ordinal. Walking chunks directly
+            // avoids a temporary geometry-to-chunk dictionary even for fully 3D scenes.
+            foreach (var chunk in chunks)
+            foreach (var id in chunk.GeometryIds)
             {
-                var geometry = pair.Value;
-                if (geometry.EntityRanges.Count == 0 ||
-                    !layerByGeometryId.TryGetValue(geometry.Id, out var layer) ||
-                    !layerSet.Contains(layer) ||
-                    !geometryChunkIds.TryGetValue(geometry.Id, out var chunkId))
+                var geometry = geometryById[id];
+                if (geometry.EntityRanges.Count == 0)
                     continue;
 
                 for (var rangeIndex = 0; rangeIndex < geometry.EntityRanges.Count; rangeIndex++)
@@ -769,7 +786,9 @@ namespace CadViewer3D.Scene
                     if (range.IndexCount == 0 && range.VertexCount == 0)
                         continue;
 
-                    pending.Add((geometry, layer, range, drawOrderKey, rangeIndex, chunkId));
+                    var layer = layerByGeometryId[id];
+                    if (layerSet.Contains(layer))
+                        pending.Add((geometry, layer, range, drawOrderKey, rangeIndex, chunk.Id));
                 }
             }
 
@@ -1011,15 +1030,43 @@ namespace CadViewer3D.Scene
             }
         }
 
-        private int BuildNode(List<SceneGeometry> geometries, int maxGeometryPerChunk, int maxElementsPerChunk)
+        // Keep the build working set contiguous: neither sorting nor bounds reduction needs
+        // to follow references to millions of SceneGeometry objects at each tree level.
+        private readonly struct BuildEntry(SceneGeometry geometry)
         {
-            var bounds = BoundsOf(geometries);
-            var elementCount = geometries.Sum(geometry => (long)(geometry.indexCount > 0 ? geometry.indexCount : geometry.vertexCount));
-            if (geometries.Count <= maxGeometryPerChunk && elementCount <= maxElementsPerChunk || geometries.Count == 1)
+            internal readonly AABB Bounds = geometry.AABB;
+            internal readonly int Id = geometry.Id;
+            internal readonly uint Elements = geometry.indexCount > 0 ? geometry.indexCount : geometry.vertexCount;
+        }
+
+        private readonly struct CenterComparer(int axis) : IComparer<BuildEntry>
+        {
+            public int Compare(BuildEntry left, BuildEntry right)
             {
+                var compare = CenterComponent(left.Bounds, axis).CompareTo(CenterComponent(right.Bounds, axis));
+                return compare != 0 ? compare : left.Id.CompareTo(right.Id);
+            }
+        }
+
+        private int BuildNode(Span<BuildEntry> entries, int maxGeometryPerChunk, int maxElementsPerChunk, int parentAxis = -1)
+        {
+            var bounds = new AABB();
+            long elementCount = 0;
+            foreach (ref readonly var entry in entries)
+            {
+                bounds.Merge(entry.Bounds);
+                elementCount += entry.Elements;
+            }
+            if (entries.Length <= maxGeometryPerChunk && elementCount <= maxElementsPerChunk || entries.Length == 1)
+            {
+                // A full sort at the parent used to define the order within each leaf.
+                // Restore that exact order after partitioning. An unsplit root keeps input order.
+                if (parentAxis >= 0)
+                    entries.Sort(new CenterComparer(parentAxis));
                 var chunk = CreateChunk(bounds, false);
-                foreach (var geometry in geometries)
-                    chunk.GeometryIds.Add(geometry.Id);
+                chunk.GeometryIds.EnsureCapacity(entries.Length);
+                foreach (ref readonly var entry in entries)
+                    chunk.GeometryIds.Add(entry.Id);
                 var leafIndex = nodes.Count;
                 nodes.Add(new Node { Bounds = bounds, Chunk = chunk });
                 return leafIndex;
@@ -1027,19 +1074,46 @@ namespace CadViewer3D.Scene
 
             var size = bounds.Size();
             var axis = size.X >= size.Y && size.X >= size.Z ? 0 : size.Y >= size.Z ? 1 : 2;
-            geometries.Sort((left, right) =>
-            {
-                var compare = CenterComponent(left.AABB, axis).CompareTo(CenterComponent(right.AABB, axis));
-                return compare != 0 ? compare : left.Id.CompareTo(right.Id);
-            });
-
-            // Median splitting remains balanced even when many entities share the same center.
-            var middle = geometries.Count / 2;
-            var leftIndex = BuildNode(geometries.GetRange(0, middle), maxGeometryPerChunk, maxElementsPerChunk);
-            var rightIndex = BuildNode(geometries.GetRange(middle, geometries.Count - middle), maxGeometryPerChunk, maxElementsPerChunk);
+            var middle = entries.Length / 2;
+            PartitionAtMedian(entries, middle, new CenterComparer(axis));
+            var leftIndex = BuildNode(entries[..middle], maxGeometryPerChunk, maxElementsPerChunk, axis);
+            var rightIndex = BuildNode(entries[middle..], maxGeometryPerChunk, maxElementsPerChunk, axis);
             var nodeIndex = nodes.Count;
             nodes.Add(new Node { Bounds = bounds, Left = leftIndex, Right = rightIndex });
             return nodeIndex;
+        }
+
+        private static void PartitionAtMedian(Span<BuildEntry> entries, int middle, CenterComparer comparer)
+        {
+            // Each partition puts the pivot in its final position. The ID tie-break makes the
+            // two halves unique even for coincident centers. Bound work on adversarial inputs.
+            long budget = 4L * entries.Length;
+            while (entries.Length > 24 && (budget -= entries.Length) >= 0)
+            {
+                var pivotIndex = entries.Length / 2;
+                var pivot = entries[pivotIndex];
+                entries[pivotIndex] = entries[^1];
+                var split = 0;
+                for (var i = 0; i < entries.Length - 1; i++)
+                {
+                    if (comparer.Compare(entries[i], pivot) >= 0)
+                        continue;
+                    (entries[i], entries[split]) = (entries[split], entries[i]);
+                    split++;
+                }
+                entries[^1] = entries[split];
+                entries[split] = pivot;
+                if (middle == split || middle == split + 1)
+                    return;
+                if (middle < split)
+                    entries = entries[..split];
+                else
+                {
+                    entries = entries[(split + 1)..];
+                    middle -= split + 1;
+                }
+            }
+            entries.Sort(comparer);
         }
 
         private SpatialChunk CreateChunk(AABB bounds, bool alwaysVisible)
@@ -1051,16 +1125,47 @@ namespace CadViewer3D.Scene
 
         private void BuildChunkBatches(IReadOnlyList<Layer> layers)
         {
+            var layerOrders = new Dictionary<Layer, int>(layers.Count, ReferenceEqualityComparer.Instance);
+            for (var i = 0; i < layers.Count; i++)
+                layerOrders.Add(layers[i], i);
+            var chunkGeometry = new List<SceneGeometry>();
             foreach (var chunk in chunks)
             {
-                var chunkGeometry = chunk.GeometryIds.Select(id => geometryById[id]).ToArray();
+                chunkGeometry.Clear();
+                foreach (var id in chunk.GeometryIds)
+                {
+                    var geometry = geometryById[id];
+                    if (geometry.IsVisible && layerOrders.ContainsKey(layerByGeometryId[id]))
+                        chunkGeometry.Add(geometry);
+                }
+                if (chunkGeometry.Count == 0)
+                    continue;
+
+                // Most spatial leaves of a tessellated model have just one batch. Preserve
+                // leaf order and let AddBatch handle per-entity visibility and planar ranges.
+                var first = chunkGeometry[0];
+                var firstLayer = layerByGeometryId[first.Id];
+                var firstKey = new DrawBatchKey(first.RenderState.CreateBatchKey(firstLayer), first.primitiveType, first.indexCount > 0);
+                var uniform = !first.HasMeshEdges;
+                for (var i = 1; uniform && i < chunkGeometry.Count; i++)
+                {
+                    var mesh = chunkGeometry[i];
+                    uniform = !mesh.HasMeshEdges && ReferenceEquals(layerByGeometryId[mesh.Id], firstLayer) &&
+                        mesh.primitiveType == firstKey.PrimitiveType && (mesh.indexCount > 0) == firstKey.UsesIndices &&
+                        mesh.RenderState.CreateBatchKey(firstLayer) == firstKey.RenderKey;
+                }
+                if (uniform)
+                {
+                    chunk.AddBatch(firstLayer, layerOrders[firstLayer], firstKey, chunkGeometry);
+                    continue;
+                }
+
                 for (var indexed = 0; indexed < 2; indexed++)
                 for (var layerOrder = 0; layerOrder < layers.Count; layerOrder++)
                 {
                     var usesIndices = indexed != 0;
                     var layer = layers[layerOrder];
-                    var layerGeometry = chunkGeometry
-                        .Where(geometry => geometry.IsVisible && ReferenceEquals(layerByGeometryId[geometry.Id], layer));
+                    var layerGeometry = chunkGeometry.Where(geometry => ReferenceEquals(layerByGeometryId[geometry.Id], layer));
                     var groups = layerGeometry
                         .Where(geometry => (geometry.indexCount > 0) == usesIndices)
                         .GroupBy(geometry => new DrawBatchKey(
@@ -1139,17 +1244,22 @@ namespace CadViewer3D.Scene
                         chunk.AddBatch(layer, layerOrder, group.Key, group.Select(item => item.Geometry));
                 }
             }
+
+            sortedBatches.Clear();
+            foreach (var chunk in chunks)
+                sortedBatches.AddRange(chunk.Batches);
+            sortedBatches.Sort(CompareBatches);
         }
 
         private static int CompareBatches(ChunkDrawBatch left, ChunkDrawBatch right)
         {
             var result = left.LayerOrder.CompareTo(right.LayerOrder);
             if (result == 0)
-                result = left.Key.Kind.CompareTo(right.Key.Kind);
+                result = ((byte)left.Key.Kind).CompareTo((byte)right.Key.Kind);
             if (result == 0)
                 result = left.Key.UsesIndices.CompareTo(right.Key.UsesIndices);
             if (result == 0)
-                result = left.Key.RenderKey.LineType.CompareTo(right.Key.RenderKey.LineType);
+                result = ((int)left.Key.RenderKey.LineType).CompareTo((int)right.Key.RenderKey.LineType);
             if (result == 0)
                 result = left.Key.RenderKey.TextureIndex.CompareTo(right.Key.RenderKey.TextureIndex);
             if (result == 0)
@@ -1161,11 +1271,11 @@ namespace CadViewer3D.Scene
             if (result == 0)
                 result = left.Key.RenderKey.MaterialGloss.CompareTo(right.Key.RenderKey.MaterialGloss);
             if (result == 0)
-                result = left.Key.PrimitiveType.CompareTo(right.Key.PrimitiveType);
+                result = ((int)left.Key.PrimitiveType).CompareTo((int)right.Key.PrimitiveType);
             if (result == 0)
-                result = left.Key.RenderKey.Role.CompareTo(right.Key.RenderKey.Role);
+                result = ((byte)left.Key.RenderKey.Role).CompareTo((byte)right.Key.RenderKey.Role);
             if (result == 0)
-                result = left.Key.RenderKey.PointMarkerStyle.CompareTo(right.Key.RenderKey.PointMarkerStyle);
+                result = ((byte)left.Key.RenderKey.PointMarkerStyle).CompareTo((byte)right.Key.RenderKey.PointMarkerStyle);
             if (result == 0)
                 result = left.Key.RenderKey.HasMaterial.CompareTo(right.Key.RenderKey.HasMaterial);
             if (result == 0)
@@ -1273,14 +1383,6 @@ namespace CadViewer3D.Scene
                 return;
             visibleChunkGeneration[chunk.Id] = generation;
             visibleChunks.Add(chunk);
-        }
-
-        private static AABB BoundsOf(IEnumerable<SceneGeometry> geometries)
-        {
-            var result = new AABB();
-            foreach (var geometry in geometries)
-                result.Merge(geometry.AABB);
-            return result;
         }
 
         private static float CenterComponent(AABB bounds, int axis)

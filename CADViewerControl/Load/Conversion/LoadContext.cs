@@ -4,6 +4,7 @@ using ACadSharp;
 using ACadSharp.Entities;
 using ACadSharp.Header;
 using CSMath;
+using Vec3 = CadViewer3D.Mathematics.Vec3;
 using CadViewer3D.Render;
 using CadViewer3D.Scene;
 using ViewerLayer = CadViewer3D.Scene.Layer;
@@ -47,6 +48,28 @@ namespace CadViewer3D.Load
         internal FontCatalog Fonts { get; }
         internal CancellationToken Cancellation { get; }
         internal List<PendingInfiniteLine> PendingInfiniteLines { get; } = [];
+        // Consumed synchronously by GeometryWriter. A block bake has its own load context.
+        internal List<Vec3> FaceTriangles { get; } = new(6);
+        internal List<Vec3> FaceEdges { get; } = new(8);
+        // AddEntity can recurse through INSERT. Check out the snapshot for the whole
+        // conversion (including rollback), so children cannot overwrite parent counts.
+        private (ViewerLayer[] Layers, int[] Counts)? spareLayerSnapshot;
+
+        internal (ViewerLayer[] Layers, int[] Counts) CaptureLayers(List<ViewerLayer> layers)
+        {
+            var snapshot = spareLayerSnapshot is { } cached && cached.Layers.Length == layers.Count
+                ? cached : (Layers: new ViewerLayer[layers.Count], Counts: new int[layers.Count]);
+            spareLayerSnapshot = null;
+            for (var i = 0; i < layers.Count; i++)
+            {
+                snapshot.Layers[i] = layers[i];
+                snapshot.Counts[i] = layers[i].Drawables.Count;
+            }
+            return snapshot;
+        }
+
+        internal void ReleaseLayers(ViewerLayer[] layers, int[] counts) => spareLayerSnapshot = (layers, counts);
+
         internal Dictionary<string, BlockTemplate> BlockTemplates { get; }
         internal HashSet<string> BlockTemplatesInProgress { get; }
         internal HashSet<string> ExplodingBlocksInProgress { get; } = new(StringComparer.OrdinalIgnoreCase);

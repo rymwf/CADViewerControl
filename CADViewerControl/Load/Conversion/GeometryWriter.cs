@@ -59,13 +59,10 @@ namespace CadViewer3D.Load
             {
                 vertexOffset = scene.Vertices.Count,
                 primitiveType = primitiveType,
-                firstInstance = (uint)scene.InstanceAttributes.Count,
-                RenderState = new GeometryRenderState
-                {
-                    AssignedLineType = StyleResolver.MapLineType(entity.LineType),
-                    Role = entity is Wipeout ? GeometryRenderRole.Wipeout : GeometryRenderRole.Standard
-                }
+                firstInstance = (uint)scene.InstanceAttributes.Count
             };
+            mesh.RenderState.AssignedLineType = StyleResolver.MapLineType(entity.LineType);
+            mesh.RenderState.Role = entity is Wipeout ? GeometryRenderRole.Wipeout : GeometryRenderRole.Standard;
             layer.Drawables.Add(mesh);
 
             scene.InstanceAttributes.Add(new ViewerInstanceAttribute
@@ -165,8 +162,8 @@ namespace CadViewer3D.Load
                     entity,
                     hasColorOverride: true);
             }
-            foreach (var point in points)
-                scene.Vertices.Add(new ViewerVertex(point));
+            for (var i = 0; i < points.Count; i++)
+                scene.Vertices.Add(new ViewerVertex(points[i]));
             mesh.vertexCount = (uint)points.Count;
             return true;
         }
@@ -376,18 +373,21 @@ namespace CadViewer3D.Load
         {
             scene.TryGetSceneEntity(context.CurrentSceneEntityId, out var sceneEntity);
 
-            var newMeshes = new List<ViewerMesh>();
-            for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
+            var planar2D = false;
+            if (HasPlanarEntitySemantics(sourceEntity))
             {
-                var layer = scene.Layers[layerIndex];
-                var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
-                    ? originalMeshCounts[layerIndex]
-                    : 0;
-                for (var meshIndex = firstMesh; meshIndex < layer.Drawables.Count; meshIndex++)
-                    newMeshes.Add(layer.Drawables[meshIndex]);
+                var newMeshes = new List<ViewerMesh>();
+                for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
+                {
+                    var layer = scene.Layers[layerIndex];
+                    var firstMesh = layerIndex < originalLayers.Length && ReferenceEquals(layer, originalLayers[layerIndex])
+                        ? originalMeshCounts[layerIndex]
+                        : 0;
+                    for (var meshIndex = firstMesh; meshIndex < layer.Drawables.Count; meshIndex++)
+                        newMeshes.Add(layer.Drawables[meshIndex]);
+                }
+                planar2D = IsPlanar2DEntity(scene, sourceEntity, newMeshes);
             }
-
-            var planar2D = sourceEntity is not Insert && IsPlanar2DEntity(scene, sourceEntity, newMeshes);
             var newMeshOrder = 0;
 
             for (var layerIndex = 0; layerIndex < scene.Layers.Count; layerIndex++)
@@ -411,9 +411,16 @@ namespace CadViewer3D.Load
                     if (sceneEntity == null || geometry.vertexCount == 0 && geometry.indexCount == 0)
                         continue;
 
-                    var alreadyAssigned = geometry.EntityRanges.Any(range =>
-                        ReferenceEquals(range.Entity, sceneEntity) &&
-                        SameDrawOrderPath(range.DrawOrderKey, geometry.DrawOrderKey));
+                    var alreadyAssigned = false;
+                    foreach (var range in geometry.EntityRanges)
+                    {
+                        if (ReferenceEquals(range.Entity, sceneEntity) &&
+                            SameDrawOrderPath(range.DrawOrderKey, geometry.DrawOrderKey))
+                        {
+                            alreadyAssigned = true;
+                            break;
+                        }
+                    }
                     if (!alreadyAssigned)
                         geometry.EntityRanges.Add(new CadViewer3D.Scene.EntityGeometryRange(
                             sceneEntity,

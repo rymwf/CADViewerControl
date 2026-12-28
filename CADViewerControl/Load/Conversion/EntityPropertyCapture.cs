@@ -11,6 +11,11 @@ namespace CadViewer3D.Load
     {
         internal static IReadOnlyList<ViewerEntityProperty> Capture(Entity entity)
         {
+            // Copy WCS values now; formatting every corner of a large face model eagerly
+            // creates millions of strings that are only needed when inspecting a face.
+            if (entity is Face3D face)
+                return new FaceProperties(face.FirstCorner, face.SecondCorner, face.ThirdCorner, face.FourthCorner);
+
             var properties = new List<ViewerEntityProperty>();
 
             void Add(string name, string? value)
@@ -20,7 +25,6 @@ namespace CadViewer3D.Load
             }
 
             string Format(double value) => value.ToString("G6", CultureInfo.InvariantCulture);
-            string FormatVector3(XYZ point) => $"({Format(point.X)}, {Format(point.Y)}, {Format(point.Z)})";
             string FormatVector2(XY point) => $"({Format(point.X)}, {Format(point.Y)})";
 
             switch (entity)
@@ -80,12 +84,6 @@ namespace CadViewer3D.Load
                     Add("SecondCorner", FormatVector3(solid.SecondCorner));
                     Add("ThirdCorner", FormatVector3(solid.ThirdCorner));
                     Add("FourthCorner", FormatVector3(solid.FourthCorner));
-                    break;
-                case Face3D face3D:
-                    Add("FirstCorner", FormatVector3(face3D.FirstCorner));
-                    Add("SecondCorner", FormatVector3(face3D.SecondCorner));
-                    Add("ThirdCorner", FormatVector3(face3D.ThirdCorner));
-                    Add("FourthCorner", FormatVector3(face3D.FourthCorner));
                     break;
                 case Wipeout wipeout:
                     Add("Position", FormatVector3(wipeout.InsertPoint));
@@ -208,5 +206,30 @@ namespace CadViewer3D.Load
 
         internal static IReadOnlyList<ViewerEntityProperty> Capture(AttributeDefinition attribute) =>
             Capture((Entity)attribute);
+
+        private static string FormatVector3(XYZ point) =>
+            string.Create(CultureInfo.InvariantCulture, $"({point.X:G6}, {point.Y:G6}, {point.Z:G6})");
+
+        private sealed class FaceProperties(XYZ a, XYZ b, XYZ c, XYZ d) : IReadOnlyList<ViewerEntityProperty>
+        {
+            public int Count => 4;
+
+            public ViewerEntityProperty this[int index] => index switch
+            {
+                0 => new("FirstCorner", FormatVector3(a)),
+                1 => new("SecondCorner", FormatVector3(b)),
+                2 => new("ThirdCorner", FormatVector3(c)),
+                3 => new("FourthCorner", FormatVector3(d)),
+                _ => throw new ArgumentOutOfRangeException(nameof(index))
+            };
+
+            public IEnumerator<ViewerEntityProperty> GetEnumerator()
+            {
+                for (var i = 0; i < Count; i++)
+                    yield return this[i];
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
     }
 }

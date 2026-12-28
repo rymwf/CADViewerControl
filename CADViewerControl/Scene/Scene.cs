@@ -94,6 +94,12 @@ namespace CadViewer3D.Scene
         internal int InfiniteLineClipPassCount { get; private set; }
         internal int SurfaceSilhouetteUpdatePassCount { get; private set; }
 
+        internal void ReserveEntityCapacity(int count)
+        {
+            entitiesById.EnsureCapacity(count);
+            entityIdsByHandle.EnsureCapacity(count);
+        }
+
         internal int RegisterSceneEntity(string? handle, string? entityType = null, string? layerName = null)
         {
             var id = nextEntityId;
@@ -124,13 +130,12 @@ namespace CadViewer3D.Scene
             return false;
         }
 
-        internal void SetSceneEntityProperties(int id, IEnumerable<ViewerEntityProperty> properties)
+        internal void SetSceneEntityProperties(int id, IReadOnlyList<ViewerEntityProperty> properties)
         {
             if (!entitiesById.TryGetValue(id, out var entity))
                 return;
 
-            entity.Properties.Clear();
-            entity.Properties.AddRange(properties);
+            entity.Properties = properties;
         }
 
         internal bool SetEntityVisibility(int id, bool visible)
