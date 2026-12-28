@@ -966,6 +966,16 @@ namespace CadViewer3D.Load
                     else
                     {
                         geometry.primitiveType = GeometryPrimitive.Triangles;
+                        // Mirroring swaps the second and third vertices of each unindexed
+                        // triangle. Keep masked 3DFACE perimeter references on the same corners.
+                        if (renderState.IsFace3DFill && geometry.ExplicitEdgeIndices is { } sides)
+                        {
+                            for (var i = 0; i < sides.Count; i++)
+                            {
+                                var index = sides[i];
+                                sides[i] = (ushort)(index % 3 == 1 ? index + 1 : index % 3 == 2 ? index - 1 : index);
+                            }
+                        }
                         var emitted = 0u;
                         foreach (var (first, second, third) in EnumerateTriangles(primitiveType, vertices, indices))
                         {

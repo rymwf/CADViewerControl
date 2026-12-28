@@ -154,7 +154,8 @@ namespace CadViewer3D.Scene
             out int entityId,
             float minDistance = 0f,
             float maxDistance = float.PositiveInfinity,
-            bool allowSurfaceTrianglePick = true)
+            bool allowSurfaceTrianglePick = true,
+            SceneDrawFilter face3DEdges = default)
         {
             entityId = -1;
             if (spatialIndex == null || rayDirection.LengthSquared <= 1e-20f)
@@ -173,6 +174,12 @@ namespace CadViewer3D.Scene
             var bestIsPlanar2D = false;
             foreach (var geometry in pickCandidates)
             {
+                var role = geometry.RenderState.Role;
+                if (role is (GeometryRenderRole.Face3DOutline or GeometryRenderRole.Face3DPoint or GeometryRenderRole.Face3DMaskedPoint) &&
+                    !face3DEdges.IsSurfaceEdgeRoleIncluded(role))
+                    continue;
+                if (!allowSurfaceTrianglePick && !face3DEdges.IncludeFace3DOutlines && geometry.RenderState.IsFace3DFill)
+                    continue;
                 if (!EntityPicker.TryPickGeometry(
                         geometry,
                         Vertices,
@@ -1272,6 +1279,9 @@ namespace CadViewer3D.Scene
             public bool IncludeSurfaceMeshIsolines { get; init; }
             public bool IncludeSurfaceMeshFacetEdges { get; init; }
             public bool IncludeSurfaceMeshSilhouettes { get; init; }
+            public bool IncludeFace3DOutlines { get; init; }
+            public bool IncludeFace3DPoints { get; init; }
+            public bool IncludeFace3DMaskedPoints { get; init; }
             public bool ExcludeFace3DFill { get; init; }
             public bool ExcludeSurfaceMeshFill { get; init; }
             public bool? TransparentMaterialFilter { get; init; }
@@ -1429,7 +1439,8 @@ namespace CadViewer3D.Scene
                 if (batch.Key.Kind == DrawBatchKind.MeshEdges)
                     return IncludeMeshEdges && IsSurfaceEdgeRoleIncluded(role);
 
-                if (role is GeometryRenderRole.SurfaceMeshIsoline or
+                if (role is GeometryRenderRole.Face3DOutline or GeometryRenderRole.Face3DPoint or GeometryRenderRole.Face3DMaskedPoint or
+                    GeometryRenderRole.SurfaceMeshIsoline or
                     GeometryRenderRole.SurfaceMeshFacetEdge or
                     GeometryRenderRole.SurfaceMeshSilhouetteEdge)
                     return IncludeMeshEdges && IsSurfaceEdgeRoleIncluded(role);
@@ -1446,8 +1457,11 @@ namespace CadViewer3D.Scene
                 return IncludeSolidFaces;
             }
 
-            private bool IsSurfaceEdgeRoleIncluded(GeometryRenderRole role) => role switch
+            internal bool IsSurfaceEdgeRoleIncluded(GeometryRenderRole role) => role switch
             {
+                GeometryRenderRole.Face3DOutline => IncludeFace3DOutlines,
+                GeometryRenderRole.Face3DPoint => IncludeFace3DPoints,
+                GeometryRenderRole.Face3DMaskedPoint => IncludeFace3DMaskedPoints,
                 GeometryRenderRole.SurfaceMeshIsoline => IncludeSurfaceMeshIsolines,
                 GeometryRenderRole.SurfaceMeshFacetEdge => IncludeSurfaceMeshFacetEdges,
                 GeometryRenderRole.SurfaceMeshSilhouetteEdge => IncludeSurfaceMeshSilhouettes,

@@ -2140,7 +2140,8 @@ namespace CadViewer3D
                         OpenTkAdapter.FromOpenTk(pDir),
                         distance => paperCam.OrthoScale * pixelTolerance,
                         out var paperEntityId,
-                        allowSurfaceTrianglePick: false))
+                        allowSurfaceTrianglePick: false,
+                        face3DEdges: StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.TwoDWireframe)).MeshEdgesFilter))
                 {
                     SetSelectedEntity(paperEntityId, activeLayout.PaperRenderScene.Data);
                     return;
@@ -2202,7 +2203,8 @@ namespace CadViewer3D
                     out var entityId,
                     minDistance: minDist,
                     maxDistance: maxDist,
-                    allowSurfaceTrianglePick: allowSurfaceTriangles);
+                    allowSurfaceTrianglePick: allowSurfaceTriangles,
+                    face3DEdges: StyleRenderPlan.From(styleDesc).MeshEdgesFilter);
 
                 SetSelectedEntity(picked ? entityId : null, testScene);
             }

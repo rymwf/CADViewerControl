@@ -70,6 +70,9 @@ namespace CadViewer3D.Render.VisualStyles
         public uint DefaultMaterialSpecularColor { get; init; } = 0;
         public float DefaultMaterialGloss { get; init; } = 0.5f;
         public bool ShowFace3DFill { get; init; } = true;
+        public bool ShowFace3DOutlines { get; init; }
+        public bool ShowFace3DPoints { get; init; }
+        public bool ShowFace3DMaskedPoints { get; init; }
         public bool ShowSurfaceMeshFill { get; init; } = true;
 
         /// <summary>

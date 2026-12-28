@@ -1206,7 +1206,7 @@ namespace CadViewer3D.Scene
                     foreach (var geometry in layerGeometry)
                     {
                         if (!geometry.HasMeshEdges ||
-                            geometry.RenderState.EdgePolicy != GeometryEdgePolicy.Generate)
+                            (!geometry.RenderState.IsFace3DFill && geometry.RenderState.EdgePolicy != GeometryEdgePolicy.Generate))
                             continue;
 
                         var baseKey = new DrawBatchKey(
@@ -1219,7 +1219,7 @@ namespace CadViewer3D.Scene
                                 MaterialGloss = 0.5f,
                                 HasMaterial = false,
                                 MaterialHasTransparency = false,
-                                Role = GeometryRenderRole.Standard,
+                                Role = geometry.RenderState.IsFace3DFill ? GeometryRenderRole.Face3DOutline : GeometryRenderRole.Standard,
                                 PointMarkerStyle = PointMarkerStyle.Native
                             },
                             GeometryPrimitive.Lines,

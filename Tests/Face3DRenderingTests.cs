@@ -7,6 +7,7 @@ using ACadSharp.IO;
 using CadViewer3D;
 using CadViewer3D.Load;
 using CadViewer3D.Mathematics;
+using CadViewer3D.Render.VisualStyles;
 using CadViewer3D.Scene;
 using CSMath;
 using Xunit;
@@ -15,6 +16,43 @@ namespace CADViewerControl.Tests;
 
 public sealed class Face3DRenderingTests
 {
+    [Fact]
+    public void MaskedOutlineSurvivesMirroredNestedInsertAndFollowsPickingStyle()
+    {
+        var document = new CadDocument();
+        var inner = new ACadSharp.Tables.BlockRecord("InnerFace");
+        var outer = new ACadSharp.Tables.BlockRecord("OuterFace");
+        inner.Entities.Add(new Face3D
+        {
+            FirstCorner = new XYZ(0, 0, 0), SecondCorner = new XYZ(4, 0, 0),
+            ThirdCorner = new XYZ(4, 2, 0), FourthCorner = new XYZ(0, 2, 0),
+            Color = Color.ByBlock, Flags = InvisibleEdgeFlags.Second
+        });
+        outer.Entities.Add(new Insert(inner) { XScale = -1, Color = Color.ByBlock });
+        document.Entities.Add(new Insert(outer) { InsertPoint = new XYZ(10, 3, 0), Color = new Color(3) });
+        var path = Path.Combine(Path.GetTempPath(), $"face-mirror-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            var fill = Assert.Single(scene.Layers.SelectMany(l => l.Drawables), m => m.RenderState.IsFace3DFill);
+            Assert.Equal(2u, fill.edgeIndexCount);
+            Assert.Equal(0xFF00FF00u, scene.InstanceAttributes[(int)fill.firstInstance].Color);
+            // x' = 10 - x, y' = 3 + y: edge 11 -> 12 has midpoint (6,4).
+            var origin = new Vec3(6, 4, 10);
+            Assert.False(scene.TryPickEntity(origin, -Vec3.UnitZ, _ => 0.01f, out _, allowSurfaceTrianglePick: false));
+            var hidden = StyleRenderPlan.From(VisualStyleCatalog.Get(VisualStyle.Hidden)).MeshEdgesFilter;
+            Assert.True(scene.TryPickEntity(origin, -Vec3.UnitZ, _ => 0.01f, out var picked,
+                allowSurfaceTrianglePick: false, face3DEdges: hidden));
+            Assert.Equal(Assert.Single(scene.Entities).Id, picked);
+            Assert.False(scene.TryPickEntity(new Vec3(8, 4, 10), -Vec3.UnitZ, _ => 0.01f, out _,
+                allowSurfaceTrianglePick: false, face3DEdges: hidden));
+        }
+        finally { File.Delete(path); }
+    }
+
     public static TheoryData<int, int> BoundaryCases
     {
         get
@@ -81,6 +119,13 @@ public sealed class Face3DRenderingTests
             }
             // A point already covered by a visible segment needs no extra draw.
             points.ExceptWith(segments.SelectMany(edge => new[] { edge.Start, edge.End }));
+            if (shape == 5 && flags == 15)
+            {
+                // AutoCAD preserves an outline-only point for fully masked coincident corners.
+                var masked = Assert.Single(scene.Layers.SelectMany(l => l.Drawables));
+                Assert.Equal(GeometryRenderRole.Face3DMaskedPoint, masked.RenderState.Role);
+                points.Add(Map(first));
+            }
 
             var actualSegments = ReadPositions(scene, GeometryPrimitive.Lines).Chunk(2).ToArray();
             Assert.Equal(segments.Count, actualSegments.Length);
@@ -213,12 +258,21 @@ public sealed class Face3DRenderingTests
             using var scene = Assert.IsType<Scene>(outcome.Scene);
             Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
             Assert.Empty(outcome.Result.Issues);
-            var mesh = Assert.Single(scene.Layers.SelectMany(item => item.Drawables));
+            var drawables = scene.Layers.SelectMany(item => item.Drawables).ToArray();
+            var mesh = Assert.Single(drawables, item => item.primitiveType == GeometryPrimitive.Points);
+            var outline = Assert.Single(drawables, item => item.RenderState.Role == GeometryRenderRole.Face3DOutline);
+            Assert.Equal(2, drawables.Length);
+            Assert.Equal(2u, outline.vertexCount);
+            Assert.Equal(GeometryPrimitive.LineStrip, outline.primitiveType);
             Assert.Equal(GeometryPrimitive.Points, mesh.primitiveType);
             Assert.Equal(PointMarkerStyle.Native, mesh.RenderState.PointMarkerStyle);
             Assert.Equal(CadViewer3D.Mathematics.LineType.Dashed,
                 mesh.RenderState.ResolveLineType(scene.GetLayer("FaceStyle")!));
             var instance = scene.InstanceAttributes[(int)mesh.firstInstance];
+            Assert.Equal(instance.Color, scene.InstanceAttributes[(int)outline.firstInstance].Color);
+            Assert.Equal(instance.LineWidth, scene.InstanceAttributes[(int)outline.firstInstance].LineWidth);
+            Assert.Equal(ReadPositions(scene, GeometryPrimitive.Points).ToHashSet(),
+                ReadPositions(scene, GeometryPrimitive.LineStrip).ToHashSet());
             Assert.Equal(styleSource switch { 0 => 0xFF0A32F0u, 1 => 0xFF28C814u, _ => 0xFFDC503Cu }, instance.Color);
             var expectedWeight = styleSource switch { 0 => 30, 1 => 50, _ => 70 };
             Assert.Equal(LineweightMapping.ToScreenPixels(expectedWeight), instance.LineWidth);

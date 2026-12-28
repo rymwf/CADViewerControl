@@ -65,6 +65,9 @@ namespace CadViewer3D.Render.VisualStyles
 
         internal bool IsMeshEdgeRoleVisible(GeometryRenderRole role) => role switch
         {
+            GeometryRenderRole.Face3DOutline => Descriptor.ShowFace3DOutlines && DrawModelEdges,
+            GeometryRenderRole.Face3DPoint => Descriptor.ShowFace3DPoints && DrawModelEdges,
+            GeometryRenderRole.Face3DMaskedPoint => Descriptor.ShowFace3DMaskedPoints && DrawModelEdges,
             GeometryRenderRole.SurfaceMeshIsoline => ShowSurfaceMeshIsolines,
             GeometryRenderRole.SurfaceMeshFacetEdge => ShowSurfaceMeshFacetEdges,
             GeometryRenderRole.SurfaceMeshSilhouetteEdge => ShowSurfaceMeshSilhouettes,
@@ -110,6 +113,9 @@ namespace CadViewer3D.Render.VisualStyles
                 IncludeSurfaceMeshIsolines = ShowSurfaceMeshIsolines,
                 IncludeSurfaceMeshFacetEdges = ShowSurfaceMeshFacetEdges,
                 IncludeSurfaceMeshSilhouettes = ShowSurfaceMeshSilhouettes,
+                IncludeFace3DOutlines = Descriptor.ShowFace3DOutlines && DrawModelEdges,
+                IncludeFace3DPoints = Descriptor.ShowFace3DPoints && DrawModelEdges,
+                IncludeFace3DMaskedPoints = Descriptor.ShowFace3DMaskedPoints && DrawModelEdges,
             };
 
         internal SceneData.SceneDrawFilter FaceFilter(
@@ -153,6 +159,9 @@ namespace CadViewer3D.Render.VisualStyles
             DefaultMaterialSpecularColor = descriptor.DefaultMaterialSpecularColor,
             DefaultMaterialGloss = descriptor.DefaultMaterialGloss,
             ShowFace3DFill = descriptor.ShowFace3DFill,
+            ShowFace3DOutlines = descriptor.ShowFace3DOutlines,
+            ShowFace3DPoints = descriptor.ShowFace3DPoints,
+            ShowFace3DMaskedPoints = descriptor.ShowFace3DMaskedPoints,
             ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
             ShowFill2D = descriptor.ShowFill2D,
             ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,

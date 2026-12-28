@@ -311,7 +311,8 @@ namespace CadViewer3D.Render
                     hasMaterial,
                     batch.Key.RenderKey.MaterialColor,
                     hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
-                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
+                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f,
+                    twoSided: batch.Key.RenderKey.Role == GeometryRenderRole.Face3DFill);
 
                 if (textureHandle != lastTextureHandle)
                 {
@@ -419,7 +420,8 @@ namespace CadViewer3D.Render
                     hasMaterial,
                     batch.Key.RenderKey.MaterialColor,
                     hasMaterial ? batch.Key.RenderKey.MaterialSpecularColor : pipelines.ActiveDescriptor?.DefaultMaterialSpecularColor ?? 0u,
-                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f);
+                    hasMaterial ? batch.Key.RenderKey.MaterialGloss : pipelines.ActiveDescriptor?.DefaultMaterialGloss ?? 0.5f,
+                    twoSided: batch.Key.RenderKey.Role == GeometryRenderRole.Face3DFill);
 
                 if (textureHandle != lastTextureHandle)
                 {
@@ -483,6 +485,8 @@ namespace CadViewer3D.Render
         {
             var isEdgeRole = key.Kind == DrawBatchKind.MeshEdges ||
                              key.RenderKey.Role is GeometryRenderRole.WidePolylineOutline or
+                                 GeometryRenderRole.Face3DOutline or
+                                 GeometryRenderRole.Face3DPoint or GeometryRenderRole.Face3DMaskedPoint or
                                  GeometryRenderRole.SurfaceMeshEdge or
                                  GeometryRenderRole.SurfaceMeshIsoline or
                                  GeometryRenderRole.SurfaceMeshFacetEdge or

@@ -112,6 +112,7 @@ namespace CadViewer3D.Scene
         private static bool IsMergeCandidate(SceneGeometry geometry, List<InstanceAttribute> instances)
         {
             if (geometry.InfiniteLine.HasValue || geometry.RenderState.TextureIndex >= 0 ||
+                geometry.RenderState.Role == GeometryRenderRole.Face3DOutline ||
                 geometry.HasMeshEdges || geometry.instanceCount != 1 || geometry.indexCount > 0)
                 return false;
             if (geometry.firstInstance >= (uint)instances.Count)

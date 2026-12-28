@@ -91,6 +91,11 @@ namespace CadViewer3D.Scene
         SurfaceMeshSilhouetteEdge = 16,
         /// <summary>Analytic DXF curve strokes (circle/arc/ellipse/spline) that stay smooth under Sketchy.</summary>
         CurveStroke = 17,
+        /// <summary>Open 3DFACE outline whose source edge is masked by group 70.</summary>
+        Face3DOutline = 18,
+        /// <summary>Isolated zero-length 3DFACE sides, independent of the POINT marker setting.</summary>
+        Face3DPoint = 19,
+        Face3DMaskedPoint = 20,
     }
 
     /// <summary>

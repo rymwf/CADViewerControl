@@ -16,6 +16,7 @@ namespace CadViewer3D.Render.VisualStyles
         {
             [VisualStyle.TwoDWireframe] = new VisualStyleDescriptor
             {
+                ShowFace3DPoints = true,
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.MeshEdges,
@@ -39,6 +40,9 @@ namespace CadViewer3D.Render.VisualStyles
             },
             [VisualStyle.Hidden] = new VisualStyleDescriptor
             {
+                ShowFace3DPoints = true,
+                ShowFace3DMaskedPoints = true,
+                ShowFace3DOutlines = true,
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Off,
                 EdgeMode = EdgeMode.HiddenLines,
@@ -59,6 +63,9 @@ namespace CadViewer3D.Render.VisualStyles
             },
             [VisualStyle.Conceptual] = new VisualStyleDescriptor
             {
+                ShowFace3DPoints = true,
+                ShowFace3DMaskedPoints = true,
+                ShowFace3DOutlines = true,
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Conceptual,
                 // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); AutoCAD 2026 keeps Conceptual
@@ -83,6 +90,9 @@ namespace CadViewer3D.Render.VisualStyles
             },
             [VisualStyle.ShadedWithEdges] = new VisualStyleDescriptor
             {
+                ShowFace3DPoints = true,
+                ShowFace3DMaskedPoints = true,
+                ShowFace3DOutlines = true,
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Lambert,
                 EdgeMode = EdgeMode.MeshEdges,
@@ -97,6 +107,7 @@ namespace CadViewer3D.Render.VisualStyles
             },
             [VisualStyle.Grayscale] = new VisualStyleDescriptor
             {
+                ShowFace3DOutlines = true,
                 FaceMode = FaceMode.Solid,
                 LightingModel = LightingModel.Lambert,
                 // Drawing VISUALSTYLE EdgeStyleModel=2 (FacetEdges); EdgeColor=7 (white).
@@ -111,6 +122,8 @@ namespace CadViewer3D.Render.VisualStyles
             },
             [VisualStyle.Sketchy] = new VisualStyleDescriptor
             {
+                ShowFace3DPoints = true,
+                ShowFace3DOutlines = true,
                 FaceMode = FaceMode.None,
                 LightingModel = LightingModel.Flat,
                 EdgeMode = EdgeMode.HiddenLines,
@@ -160,6 +173,9 @@ namespace CadViewer3D.Render.VisualStyles
                     DefaultMaterialSpecularColor = descriptor.DefaultMaterialSpecularColor,
                     DefaultMaterialGloss = descriptor.DefaultMaterialGloss,
                     ShowFace3DFill = descriptor.ShowFace3DFill,
+                    ShowFace3DOutlines = descriptor.ShowFace3DOutlines,
+                    ShowFace3DPoints = descriptor.ShowFace3DPoints,
+                    ShowFace3DMaskedPoints = descriptor.ShowFace3DMaskedPoints,
                     ShowSurfaceMeshFill = descriptor.ShowSurfaceMeshFill,
                     ShowFill2D = descriptor.ShowFill2D,
                     ShowPdfUnderlayContent = descriptor.ShowPdfUnderlayContent,

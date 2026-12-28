@@ -51,7 +51,35 @@ namespace CadViewer3D.Load
                 triangles.Add(d);
             }
 
-            GeometryWriter.AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
+            var hasFill = GeometryWriter.AddTriangles(scene, layer, triangles, face, generateMeshEdges: false, isFace3DFill: true, context: context);
+            if (hasFill && face.Flags != 0)
+            {
+                // Retain only masked source sides for silhouette-capable styles. The fill can
+                // omit degenerate triangles, so locate endpoints in the actual emitted vertices.
+                var fill = layer.Drawables[^1];
+                AddMaskedSide(InvisibleEdgeFlags.First, a, b);
+                AddMaskedSide(InvisibleEdgeFlags.Second, b, c);
+                AddMaskedSide(InvisibleEdgeFlags.Third, c, d);
+                AddMaskedSide(InvisibleEdgeFlags.Fourth, d, a);
+
+                void AddMaskedSide(InvisibleEdgeFlags flag, Vec3 start, Vec3 end)
+                {
+                    if ((face.Flags & flag) == 0 || SameMappedPoint(start, end))
+                        return;
+                    int first = -1, second = -1;
+                    for (var i = 0; i < fill.vertexCount; i++)
+                    {
+                        var point = scene.Vertices[fill.vertexOffset + i].Position;
+                        if (point == start) first = i;
+                        if (point == end) second = i;
+                    }
+                    if (first < 0 || second < 0)
+                        return;
+                    fill.ExplicitEdgeIndices ??= [];
+                    fill.ExplicitEdgeIndices.Add((ushort)first);
+                    fill.ExplicitEdgeIndices.Add((ushort)second);
+                }
+            }
 
             var visibleEdges = context.FaceEdges;
             visibleEdges.Clear();
@@ -62,6 +90,31 @@ namespace CadViewer3D.Load
             AddVisibleEdge(InvisibleEdgeFlags.Third, c, d);
             AddVisibleEdge(InvisibleEdgeFlags.Fourth, d, a);
             GeometryWriter.AddLineSegments(scene, layer, visibleEdges, face, GeometryRenderRole.SurfaceMeshEdge);
+
+            // In outline styles AutoCAD also shows a face collapsed to a segment when
+            // both nonzero sides are masked. Keep the native isolated points below.
+            if (!hasFill && visibleEdges.Count == 0 && face.Flags != 0)
+            {
+                var end = !SameMappedPoint(a, b) ? b : !SameMappedPoint(a, c) ? c : d;
+                if (!SameMappedPoint(a, end) && OnSegmentEnd(b) && OnSegmentEnd(c) && OnSegmentEnd(d))
+                {
+                    var outline = GeometryWriter.BeginMesh(scene, layer, face, GeometryPrimitive.LineStrip);
+                    outline.RenderState.Role = GeometryRenderRole.Face3DOutline;
+                    scene.Vertices.Add(new ViewerVertex(a));
+                    scene.Vertices.Add(new ViewerVertex(end));
+                    outline.vertexCount = 2;
+                }
+                else if (SameMappedPoint(a, end) && visiblePoints == null)
+                {
+                    // All four corners coincide and every source side is hidden.
+                    var point = GeometryWriter.BeginMesh(scene, layer, face, GeometryPrimitive.Points);
+                    point.RenderState.Role = GeometryRenderRole.Face3DMaskedPoint;
+                    scene.Vertices.Add(new ViewerVertex(a));
+                    point.vertexCount = 1;
+                }
+
+                bool OnSegmentEnd(Vec3 point) => SameMappedPoint(point, a) || SameMappedPoint(point, end);
+            }
 
             if (visiblePoints != null)
             {
@@ -74,6 +127,7 @@ namespace CadViewer3D.Load
                     if (pointMesh == null)
                     {
                         pointMesh = GeometryWriter.BeginMesh(scene, layer, face, GeometryPrimitive.Points);
+                        pointMesh.RenderState.Role = GeometryRenderRole.Face3DPoint;
                         pointMesh.RenderState.PointMarkerStyle = PointMarkerStyle.Native;
                     }
                     scene.Vertices.Add(new ViewerVertex(point));

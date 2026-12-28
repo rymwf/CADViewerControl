@@ -219,6 +219,7 @@ namespace CadViewer3D.Render
         private int _sketchyAmountLocation = int.MinValue;
         private int _materialColorLocation = int.MinValue;
         private int _hasMaterialLocation = int.MinValue;
+        private int _twoSidedMaterialLocation = int.MinValue;
         private int _materialSpecularColorLocation = int.MinValue;
         private int _materialGlossLocation = int.MinValue;
         private int _pointModeLocation = int.MinValue;
@@ -241,6 +242,7 @@ namespace CadViewer3D.Render
 
         private bool _hasMaterialState;
         private bool _lastHasMaterial;
+        private bool _lastTwoSidedMaterial;
         private uint _lastMaterialColor;
         private uint _lastMaterialSpecularColor;
         private float _lastMaterialGloss;
@@ -354,18 +356,21 @@ namespace CadViewer3D.Render
             _lastSketchyAmount = sketchy;
         }
 
-        public void ApplyMaterial(bool hasMaterial, uint materialColor, uint materialSpecularColor = 0, float materialGloss = 0.5f)
+        public void ApplyMaterial(bool hasMaterial, uint materialColor, uint materialSpecularColor = 0, float materialGloss = 0.5f,
+            bool twoSided = false)
         {
             if (_materialColorLocation == int.MinValue)
             {
                 _materialColorLocation = GL.GetUniformLocation(Program, "uMaterialColor");
                 _hasMaterialLocation = GL.GetUniformLocation(Program, "uHasMaterial");
+                _twoSidedMaterialLocation = GL.GetUniformLocation(Program, "uTwoSidedMaterial");
                 _materialSpecularColorLocation = GL.GetUniformLocation(Program, "uMaterialSpecularColor");
                 _materialGlossLocation = GL.GetUniformLocation(Program, "uMaterialGloss");
             }
 
             if (_hasMaterialState &&
                 _lastHasMaterial == hasMaterial &&
+                _lastTwoSidedMaterial == twoSided &&
                 _lastMaterialColor == materialColor &&
                 _lastMaterialSpecularColor == materialSpecularColor &&
                 _lastMaterialGloss == materialGloss)
@@ -375,6 +380,8 @@ namespace CadViewer3D.Render
                 GL.Uniform1(_materialColorLocation, materialColor);
             if (_hasMaterialLocation >= 0)
                 GL.Uniform1(_hasMaterialLocation, hasMaterial ? 1 : 0);
+            if (_twoSidedMaterialLocation >= 0 && (!_hasMaterialState || _lastTwoSidedMaterial != twoSided))
+                GL.Uniform1(_twoSidedMaterialLocation, twoSided ? 1 : 0);
             if (_materialSpecularColorLocation >= 0)
                 GL.Uniform1(_materialSpecularColorLocation, materialSpecularColor);
             if (_materialGlossLocation >= 0)
@@ -382,6 +389,7 @@ namespace CadViewer3D.Render
 
             _hasMaterialState = true;
             _lastHasMaterial = hasMaterial;
+            _lastTwoSidedMaterial = twoSided;
             _lastMaterialColor = materialColor;
             _lastMaterialSpecularColor = materialSpecularColor;
             _lastMaterialGloss = materialGloss;
@@ -583,6 +591,7 @@ uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
 uniform int uHasMaterial;
+uniform bool uTwoSidedMaterial;
 uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
 uniform int uHasColorOverride;
@@ -714,14 +723,14 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
     if (nLen <= 1e-4)
         return color;
     vec3 N = normal / nLen;
-    if (uLightingModel != 4 && !gl_FrontFacing)
+    if ((uLightingModel != 4 || uTwoSidedMaterial) && !gl_FrontFacing)
         N = -N;
     vec3 L1 = defaultLightDirection(DefaultViewLight1);
     vec3 L2 = defaultLightDirection(DefaultViewLight2);
     float nl1 = max(dot(N, L1), 0.0);
     float nl2 = max(dot(N, L2), 0.0);
     if (uLightingModel == 4) // Material
-        return applyMaterialLighting(color, normal, position);
+        return applyMaterialLighting(color, N, position);
     if (uLightingModel == 2) // Phong/Lambert default lighting
     {
         vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);
@@ -1193,6 +1202,7 @@ uniform int uColorMode;
 uniform float uFaceOpacity;
 uniform uint uMaterialColor;
 uniform int uHasMaterial;
+uniform bool uTwoSidedMaterial;
 uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
 
@@ -1321,14 +1331,14 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
     if (nLen <= 1e-4)
         return color;
     vec3 N = normal / nLen;
-    if (uLightingModel != 4 && !gl_FrontFacing)
+    if ((uLightingModel != 4 || uTwoSidedMaterial) && !gl_FrontFacing)
         N = -N;
     vec3 L1 = defaultLightDirection(DefaultViewLight1);
     vec3 L2 = defaultLightDirection(DefaultViewLight2);
     float nl1 = max(dot(N, L1), 0.0);
     float nl2 = max(dot(N, L2), 0.0);
     if (uLightingModel == 4)
-        return applyMaterialLighting(color, normal, position);
+        return applyMaterialLighting(color, N, position);
     if (uLightingModel == 2)
     {
         vec3 lit = color * (uLightingAmbient + uLightingDiffusePrimary * nl1 + uLightingDiffuseSecondary * nl2);

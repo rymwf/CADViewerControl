@@ -2097,6 +2097,9 @@ public sealed class Ordered2DRenderingTests
     [InlineData(VisualStyle.TwoDWireframe, 1)]
     [InlineData(VisualStyle.Wireframe, 34)]
     [InlineData(VisualStyle.Hidden, 34)]
+    [InlineData(VisualStyle.ShadedWithEdges, 34)]
+    [InlineData(VisualStyle.Grayscale, 34)]
+    [InlineData(VisualStyle.XRay, 34)]
     [InlineData(VisualStyle.Shaded, 1)]
     public void ThreeDFaceBoundaryPointsRenderAcrossStylesAndReuseWarmFrameBuffers(VisualStyle style, int pointMode)
     {
@@ -2175,14 +2178,19 @@ public sealed class Ordered2DRenderingTests
 
         void AssertBoundaryPixels(bool visible)
         {
+            // AutoCAD 2026, 3dface.dxf: the four collapsed sides connect their
+            // endpoints in outline styles. Probe perpendicular to the segment for extra ink.
+            var connected = style is VisualStyle.Hidden or VisualStyle.ShadedWithEdges or VisualStyle.Grayscale;
+            var showEndpoints = connected || style == VisualStyle.TwoDWireframe;
             foreach (var pair in endpoints)
             {
+                var offLine = pair[0].X == pair[1].X ? new Vec3(40, 0, 0) : new Vec3(0, 40, 0);
                 foreach (var point in pair)
                 {
-                    AssertPainted(point, visible);
-                    AssertPainted(point + new Vec3(40, 0, 0), false);
+                    AssertPainted(point, visible && showEndpoints);
+                    AssertPainted(point + offLine, false);
                 }
-                AssertPainted((pair[0] + pair[1]) * 0.5f, false);
+                AssertPainted((pair[0] + pair[1]) * 0.5f, visible && connected);
             }
         }
 
@@ -3061,6 +3069,154 @@ public sealed class Ordered2DRenderingTests
             camera.GPUBuffer?.Dispose();
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.TwoDWireframe, false, false)]
+    [InlineData(VisualStyle.Wireframe, false, false)]
+    [InlineData(VisualStyle.Hidden, true, true)]
+    [InlineData(VisualStyle.Shaded, false, true)]
+    [InlineData(VisualStyle.ShadedWithEdges, true, true)]
+    [InlineData(VisualStyle.Realistic, false, true)]
+    [InlineData(VisualStyle.Conceptual, true, true)]
+    [InlineData(VisualStyle.Grayscale, true, true)]
+    [InlineData(VisualStyle.XRay, false, false)]
+    [InlineData(VisualStyle.Sketchy, true, true)]
+    public void Face3DOutlineAndOcclusionMatchAutoCad(VisualStyle style, bool outline, bool occludes)
+    {
+        // Two abutting coplanar faces, both with all four group-70 bits set. The
+        // silhouette forms a rectangle; the common side and the fill diagonals stay hidden.
+        var document = new CadDocument();
+        foreach (var x in new[] { -6, 0 })
+            document.Entities.Add(new Face3D
+            {
+                FirstCorner = new XYZ(x, -4, 1), SecondCorner = new XYZ(x + 6, -4, 1),
+                ThirdCorner = new XYZ(x + 6, 4, 1), FourthCorner = new XYZ(x, 4, 1),
+                Flags = (InvisibleEdgeFlags)15, Color = new ACadSharp.Color(1)
+            });
+        document.Entities.Add(new Line(new XYZ(-7, -2, 0), new XYZ(7, -2, 0)) { Color = new ACadSharp.Color(3) });
+        document.Entities.Add(new Line(new XYZ(-7, 2, 2), new XYZ(7, 2, 2)) { Color = new ACadSharp.Color(3) });
+        foreach (var x in new[] { -3, 3 })
+        {
+            var point = new XYZ(x, 6, 1);
+            document.Entities.Add(new Face3D
+            {
+                FirstCorner = point, SecondCorner = point, ThirdCorner = point, FourthCorner = point,
+                Flags = (InvisibleEdgeFlags)(x < 0 ? 0 : 15), Color = new ACadSharp.Color(1)
+            });
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"face-outline-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            using var context = new WglOffscreenContext();
+            using var target = new OffscreenFramebuffer(160, 160);
+            using var renderer = new RendererContext();
+            using var uploaded = renderer.UploadScene(scene);
+            var camera = new Camera { Width = 160, Height = 160, IsOrtho = true, OrthoScale = 0.1f };
+            camera.LocalTransform.Translation = new Vector3(0, 0, 20);
+            try
+            {
+                // Match the WPF host's initial depth state on the first frame of a fresh context.
+                GL.Enable(EnableCap.DepthTest);
+                GL.DepthFunc(DepthFunction.Lequal);
+                GL.DepthMask(true);
+                FrameRenderer.Render(renderer, camera, uploaded, VisualStyleCatalog.Get(style), false,
+                    System.Windows.Media.Color.FromRgb(33, 40, 48));
+                var interior = ReadPixel(50, 90);
+                // Vertical outside edge, shared edge, diagonal of the left quad.
+                Assert.Equal(outline, MaxChannel(20, 80, 0) > Math.Max(33, (int)interior[0]) + 5);
+                Assert.InRange(MaxChannel(80, 80, 0), 0, interior[0] + 2);
+                Assert.InRange(MaxChannel(50, 80, 0), 0, interior[0] + 2);
+                Assert.True(MaxChannel(50, 100, 1) > interior[1] + 10);
+                Assert.Equal(!occludes, MaxChannel(50, 60, 1) > interior[1] + 10);
+                var maskedPoint = style is VisualStyle.Hidden or VisualStyle.ShadedWithEdges or VisualStyle.Conceptual;
+                Assert.Equal(maskedPoint, MaxChannel(110, 140, 0) > 33);
+                Assert.Equal(maskedPoint || style is VisualStyle.TwoDWireframe or VisualStyle.Sketchy,
+                    MaxChannel(50, 140, 0) > 33);
+                Assert.Equal(ErrorCode.NoError, GL.GetError());
+            }
+            finally { camera.GPUBuffer?.Dispose(); }
+        }
+        finally { File.Delete(path); }
+
+        static int MaxChannel(int x, int y, int channel)
+        {
+            int max = 0;
+            for (var dx = -3; dx <= 3; dx++)
+            for (var dy = -3; dy <= 3; dy++)
+                max = Math.Max(max, (int)ReadPixel(x + dx, y + dy)[channel]);
+            return max;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RealisticFace3DLightingIsIndependentOfWindingOnBothSides(bool textured)
+    {
+        // AutoCAD 2026: two coplanar red 3DFACEs with opposite winding have the same
+        // interior intensity. The front and back views must agree for each camera pose.
+        var document = new CadDocument();
+        foreach (var left in new[] { -3, 1 })
+        {
+            var a = new XYZ(left, -1, 0);
+            var b = new XYZ(left + 2, -1, 0);
+            var c = new XYZ(left + 2, 1, 0);
+            var d = new XYZ(left, 1, 0);
+            document.Entities.Add(new Face3D
+            {
+                FirstCorner = a, SecondCorner = left < 0 ? b : d,
+                ThirdCorner = c, FourthCorner = left < 0 ? d : b, Color = new ACadSharp.Color(1)
+            });
+        }
+        var path = Path.Combine(Path.GetTempPath(), $"face-lighting-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            DxfWriter.Write(path, document);
+            var outcome = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(outcome.Scene);
+            Assert.Empty(outcome.Result.Issues);
+            var faces = scene.Layers.SelectMany(l => l.Drawables).Where(g => g.RenderState.IsFace3DFill).ToArray();
+            Assert.Equal(2, faces.Length);
+            Assert.Equal(Vec3.UnitZ, scene.Vertices[faces[0].vertexOffset].Normal);
+            Assert.Equal(-Vec3.UnitZ, scene.Vertices[faces[1].vertexOffset].Normal);
+            if (textured)
+            {
+                scene.ImageTextures.Add(new SceneImageTexture(1, 1, [255, 0, 0, 255]));
+                foreach (var face in faces)
+                {
+                    face.RenderState.HasMaterial = true;
+                    face.RenderState.MaterialColor = 0xFFFFFFFF;
+                    face.RenderState.MaterialTextureIndex = 0;
+                }
+            }
+            using var context = new WglOffscreenContext();
+            using var target = new OffscreenFramebuffer(64, 64);
+            using var renderer = new RendererContext();
+            using var uploaded = renderer.UploadScene(scene);
+            var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+            camera.LocalTransform.Translation = new Vector3(0, 0, 10);
+            try
+            {
+                foreach (var angle in new[] { 0f, MathF.PI })
+                {
+                    camera.ParentTransform.Rotation = OpenTkQuaternion.FromAxisAngle(Vector3.UnitY, angle);
+                    FrameRenderer.Render(renderer, camera, uploaded, VisualStyleCatalog.Get(VisualStyle.Realistic),
+                        false, System.Windows.Media.Colors.Black);
+                    var left = ReadPixel(16, 32);
+                    var right = ReadPixel(48, 32);
+                    Assert.True(left[0] > 150 && right[0] > 150, $"Expected both faces lit, red channels: {left[0]}, {right[0]}");
+                    AssertColorNear(right, left[0], left[1], left[2], 1);
+                    Assert.Equal(ErrorCode.NoError, GL.GetError());
+                }
+            }
+            finally { camera.GPUBuffer?.Dispose(); }
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

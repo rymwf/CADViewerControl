@@ -12,6 +12,12 @@ namespace CadViewer3D.Scene
         {
             cancellationToken.ThrowIfCancellationRequested();
             foreach (var layer in scene.Layers)
+                BuildLayer(scene, layer, cancellationToken);
+        }
+
+        private static void BuildLayer(Scene scene, Layer layer, CancellationToken cancellationToken)
+        {
+            Dictionary<(Vec3, Vec3), int>? maskedSides = null;
             foreach (var geometry in layer.Drawables)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -22,6 +28,15 @@ namespace CadViewer3D.Scene
                 geometry.silhouetteEdgeFirstIndex = 0;
                 geometry.silhouetteEdgeIndexCount = 0;
                 geometry.SurfaceSilhouette = null;
+                if (geometry.RenderState.IsFace3DFill && geometry.ExplicitEdgeIndices is { Count: > 0 } sides)
+                {
+                    maskedSides ??= [];
+                    for (var i = 0; i < sides.Count; i += 2)
+                    {
+                        var side = FaceSide(scene, geometry, sides[i], sides[i + 1]);
+                        maskedSides[side] = maskedSides.GetValueOrDefault(side) + 1;
+                    }
+                }
                 // Annotation fills (TEXT/MTEXT) stay shaded in wireframe; skip edge extraction.
                 if (geometry.RenderState.EdgePolicy == GeometryEdgePolicy.Suppress ||
                     geometry.RenderState.SuppressesMeshEdges ||
@@ -46,6 +61,38 @@ namespace CadViewer3D.Scene
                 // view-dependent silhouettes for visual styles using EdgeStyleModel.
                 if (geometry.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
                     BuildSurfaceEdgeGroups(scene, geometry, edges);
+            }
+            if (maskedSides is { Count: > 0 })
+                AppendOpenFaceSides(scene, layer, maskedSides, cancellationToken);
+        }
+
+        // Key the masked source sides by their unordered, transformed endpoints. Neither
+        // opposite winding nor a mirrored block changes whether two sides coincide.
+        private static (Vec3, Vec3) FaceSide(Scene scene, SceneGeometry face, ushort first, ushort second)
+        {
+            var a = scene.Vertices[face.vertexOffset + first].Position;
+            var b = scene.Vertices[face.vertexOffset + second].Position;
+            var aFirst = a.X < b.X || a.X == b.X && (a.Y < b.Y || a.Y == b.Y && a.Z <= b.Z);
+            return aFirst ? (a, b) : (b, a);
+        }
+
+        private static void AppendOpenFaceSides(Scene scene, Layer layer, Dictionary<(Vec3, Vec3), int> maskedSides,
+            CancellationToken cancellationToken)
+        {
+            foreach (var geometry in layer.Drawables)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!geometry.RenderState.IsFace3DFill || geometry.ExplicitEdgeIndices is not { } sides)
+                    continue;
+                geometry.edgeFirstIndex = (uint)scene.Indices.Count;
+                for (var i = 0; i < sides.Count; i += 2)
+                {
+                    if (maskedSides[FaceSide(scene, geometry, sides[i], sides[i + 1])] != 1)
+                        continue;
+                    scene.Indices.Add(sides[i]);
+                    scene.Indices.Add(sides[i + 1]);
+                    geometry.edgeIndexCount += 2;
+                }
             }
         }
 
