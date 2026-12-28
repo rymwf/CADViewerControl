@@ -338,6 +338,10 @@ namespace CadViewer3D.Load
                 if (layout.AssociatedBlock == null)
                     continue;
 
+                // With TILEMODE off the unsuffixed *Paper_Space identifies the saved tab, regardless of tab order.
+                var isInitiallyActive = !document.Header.ShowModelSpace &&
+                    string.Equals(layout.AssociatedBlock.Name, ACadSharp.Tables.BlockRecord.PaperSpaceName, StringComparison.OrdinalIgnoreCase);
+
                 var viewportData = new List<DxfViewportData>();
                 foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
                 {
@@ -523,7 +527,7 @@ namespace CadViewer3D.Load
                 var paperSheetScene = CreatePaperSheetScene(paperSheet);
                 pendingPaperSheetScene = paperSheetScene;
                 var paperBounds = CreatePaperBounds(layout, paperScene, viewportData, paperSheet);
-                if (entities.Length == 0 && viewportData.Count == 0)
+                if (!isInitiallyActive && entities.Length == 0 && viewportData.Count == 0)
                 {
                     paperScene.Dispose();
                     paperSheetScene?.Dispose();
@@ -544,7 +548,10 @@ namespace CadViewer3D.Load
                     paperBounds,
                     paperSheet,
                     ReadGridSettings(layout.PaperViewport),
-                    viewportData.AsReadOnly()));
+                    viewportData.AsReadOnly())
+                {
+                    IsInitiallyActive = isInitiallyActive
+                });
                 pendingPaperScene = null;
                 pendingPaperSheetScene = null;
                 pendingBorderScene = null;

@@ -1512,6 +1512,79 @@ public sealed class DxfLoaderTests
         }
     }
 
+    [Theory]
+    [InlineData("viewport_frozen_layers.dxf", "Layout1")]
+    [InlineData("text_in_viewports.dxf", "Layout1")]
+    [InlineData("image/viewports.dxf", "Layout1")]
+    [InlineData("VP4.dxf", null)]
+    [InlineData("Minimal_DXF_AC1021.dxf", null)]
+    public void InitialPaperLayoutMatchesSavedTab(string file, string? expectedPaperLayout)
+    {
+        var outcome = DXFLoader.Load(Path.Combine(TestAssets.ExamplesDxfDirectory!, file));
+        try
+        {
+            Assert.NotNull(outcome.Scene);
+            var initial = outcome.Layouts!.SingleOrDefault(layout => layout.IsInitiallyActive);
+            Assert.Equal(expectedPaperLayout, initial?.Name);
+            if (initial != null)
+                Assert.NotEmpty(initial.Viewports);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "*Paper_Space", true, "Detail")]
+    [InlineData(false, "*PAPER_SPACE", false, "Detail")]
+    [InlineData(false, "*Paper_Space1", true, null)]
+    [InlineData(true, "*Paper_Space", true, null)]
+    [InlineData(null, "*Paper_Space", true, null)]
+    public void InitialPaperLayoutUsesUnsuffixedBlockRegardlessOfTabOrder(
+        bool? showModelSpace, string blockName, bool hasPaperEntity, string? expectedPaperLayout)
+    {
+        var document = new CadDocument();
+        var current = document.PaperSpace.Layout;
+        current.Name = "Detail";
+        current.TabOrder = 2;
+        if (hasPaperEntity)
+            current.AssociatedBlock.Entities.Add(new Line(XYZ.Zero, XYZ.AxisX));
+        var first = new ACadSharp.Objects.Layout("Overview", "*Paper_Space0") { TabOrder = 1 };
+        document.Layouts.Add(first);
+        first.AssociatedBlock.Entities.Add(new Line(XYZ.Zero, XYZ.AxisY));
+
+        var config = new DxfWriterConfiguration();
+        if (showModelSpace.HasValue)
+            config.AddHeaderVariable("$TILEMODE");
+        document.Header.ShowModelSpace = showModelSpace.GetValueOrDefault();
+        var path = Path.Combine(Path.GetTempPath(), $"initial-layout-{Guid.NewGuid():N}.dxf");
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            DxfWriter.Write(path, document, configuration: config);
+            // The writer protects the reserved block name. Vary only its exact DXF values, preserving *Paper_Space0.
+            if (blockName != BlockRecord.PaperSpaceName)
+            {
+                var lines = File.ReadAllLines(path);
+                Assert.Contains(BlockRecord.PaperSpaceName, lines);
+                File.WriteAllLines(path, lines.Select(line => line == BlockRecord.PaperSpaceName ? blockName : line));
+            }
+            outcome = DXFLoader.Load(path);
+            Assert.NotNull(outcome.Scene);
+            Assert.Equal(new[] { "Overview", "Detail" }, outcome.Layouts!.Select(layout => layout.Name));
+            var initial = outcome.Layouts!.SingleOrDefault(layout => layout.IsInitiallyActive);
+            Assert.Equal(expectedPaperLayout, initial?.Name);
+            if (initial != null)
+                Assert.Equal(hasPaperEntity, initial.PaperScene.Vertices.Count > 0);
+        }
+        finally
+        {
+            DisposeDxfLoadOutcome(outcome);
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void PaperSpaceNestedBlockGeometryLoadsIntoItsOwnScene()
     {

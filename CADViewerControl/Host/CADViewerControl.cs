@@ -819,9 +819,7 @@ namespace CadViewer3D
             if (outcome.ActiveViewport?.VisualStyle is { } loadedVisualStyle)
                 visualStyle = loadedVisualStyle;
             pendingInitialCameraFit = cameraInitialized && !hasRenderSize;
-            activeLayout = null;
-            foreach (var layout in loadedLayouts)
-                DxfViewportCamera.ConfigurePaper(layout.PaperCamera, layout.Data.PaperBounds, mainCamera.Width, mainCamera.Height);
+            activeLayout = loadedLayouts.FirstOrDefault(layout => layout.Data.IsInitiallyActive);
             SyncLayoutLayerVisibility();
             try
             {
@@ -1410,15 +1408,22 @@ namespace CadViewer3D
             var height = Math.Max((int)Math.Round(logicalSize.Height * dpiScale.DpiScaleY), 1);
             Trace.WriteLine($"{width} {height}");
 
+            var firstSize = !hasRenderSize;
             hasRenderSize = true;
             mainCamera.Width = width;
             mainCamera.Height = height;
-            if (pendingInitialCameraFit && activeLayout == null && enteredViewport == null && mainCameraController != null)
+            if (pendingInitialCameraFit && mainCameraController != null)
             {
                 ApplyInitialModelCamera(mainCamera, mainCameraController, testScene, loadedActiveViewport, initialCameraMode);
                 pendingInitialCameraFit = false;
             }
-            if (activeLayout != null)
+            if (firstSize && activeLayout != null)
+            {
+                // A drawing loaded before layout used the provisional framebuffer aspect ratio.
+                DxfViewportCamera.ConfigurePaper(activeLayout.PaperCamera, activeLayout.Data.PaperBounds, width, height);
+                activeLayout.PaperController.SetInitCamera(activeLayout.PaperCamera);
+            }
+            else if (activeLayout != null)
                 ResizePaperCamera(activeLayout, width, height);
             if (enteredViewportCamera != null)
                 ResizeViewportCamera(enteredViewportCamera, width, height);

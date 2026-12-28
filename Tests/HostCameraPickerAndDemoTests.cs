@@ -172,6 +172,42 @@ public sealed class HostCameraPickerAndDemoTests
     }
 
     [Fact]
+    public void InitialPaperLayoutFitsFirstFramebufferAndPreparesModelCamera()
+    {
+        RunOnSta(() =>
+        {
+            var viewer = new ViewerControl();
+            var main = GetPrivateField<Camera>(viewer, "mainCamera");
+            var controller = new CameraController(main);
+            SetPrivateField(viewer, "mainCameraController", controller);
+            SetPrivateField(viewer, "pendingInitialCameraFit", true);
+            var bounds = MakeBounds(Vec3.Zero, new Vec3(300, 100, 0));
+            GetPrivateField<Scene>(viewer, "testScene").AABB = bounds;
+            using var paper = new Scene();
+            using var border = new Scene();
+            var data = new DxfLayoutSceneData("Detail", 2, paper, null, border, bounds, bounds, default, []);
+            var camera = new Camera();
+            var paperController = new CameraController(camera, adjustOrthographicDistance: false);
+            DxfViewportCamera.ConfigurePaper(camera, bounds, main.Width, main.Height);
+            var layout = new ViewerControl.LoadedLayout(data, null!, null, null!, camera, paperController, []);
+            SetPrivateField(viewer, "activeLayout", layout);
+
+            var applySize = typeof(ViewerControl).GetMethod("ApplyFramebufferSize", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            applySize.Invoke(viewer, [new Size(200, 600)]);
+            Assert.True(camera.Width * camera.OrthoScale >= bounds.Size().X);
+            Assert.True(main.Width * main.OrthoScale >= bounds.Size().X);
+            Assert.Equal(main.Width, controller.InitCamera.Width);
+            Assert.False(GetPrivateField<bool>(viewer, "pendingInitialCameraFit"));
+            var initialScale = camera.OrthoScale;
+            camera.OrthoScale /= 2;
+            applySize.Invoke(viewer, [new Size(220, 600)]);
+            Assert.Equal(initialScale / 2, camera.OrthoScale, 5);
+            paperController.Reset();
+            Assert.Equal(initialScale, camera.OrthoScale, 5);
+        });
+    }
+
+    [Fact]
     public void SupersededLoadReturnsFailedWithoutPollutingLastResult()
     {
         RunOnSta(() =>

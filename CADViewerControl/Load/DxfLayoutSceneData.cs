@@ -62,5 +62,8 @@ namespace CadViewer3D.Load
         AABB PaperBounds,
         AABB PaperSheet,
         DxfGridSettings PaperGrid,
-        IReadOnlyList<DxfViewportData> Viewports);
+        IReadOnlyList<DxfViewportData> Viewports)
+    {
+        internal bool IsInitiallyActive { get; init; }
+    }
 }
