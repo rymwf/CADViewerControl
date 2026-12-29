@@ -604,7 +604,7 @@ namespace CadViewer3D.Render.Passes
                     var attribute = scene.Data.InstanceAttributes[instanceIndex];
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
-                        (IntPtr)(instanceIndex * instanceSize),
+                        SceneGpuResources.ByteCount<InstanceAttribute>(instanceIndex),
                         instanceSize,
                         ref attribute);
                 }

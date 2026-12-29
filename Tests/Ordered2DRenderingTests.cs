@@ -489,6 +489,81 @@ public sealed class Ordered2DRenderingTests
         Assert.Equal([11, 22, 33, 44, 55], readback5);
     }
 
+    [Theory]
+    [InlineData(0, 0L)]
+    [InlineData(67_108_863, 2_147_483_616L)]
+    [InlineData(67_108_864, 2_147_483_648L)]
+    [InlineData(67_108_865, 2_147_483_680L)]
+    [InlineData(134_217_727, 4_294_967_264L)]
+    [InlineData(134_217_728, 4_294_967_296L)]
+    [InlineData(134_217_729, 4_294_967_328L)]
+    public void SceneBufferByteCountsPreserveNativeOffsets(int vertices, long bytes)
+    {
+        // The vertex layout is 32 bytes, instance data 16, and indices 2. Exercise
+        // both sides of the 2 and 4 GiB boundaries without allocating large arrays.
+        if (IntPtr.Size == 4 && bytes > int.MaxValue)
+        {
+            Assert.Throws<OverflowException>(() => SceneGpuResources.ByteCount<ViewerVertex>(vertices));
+            return;
+        }
+
+        Assert.Equal(bytes, (long)SceneGpuResources.ByteCount<ViewerVertex>(vertices));
+        Assert.Equal(bytes, (long)SceneGpuResources.ByteCount<InstanceAttribute>(vertices * 2));
+        if (vertices <= int.MaxValue / 16)
+            Assert.Equal(bytes, (long)SceneGpuResources.ByteCount<ushort>(vertices * 16));
+    }
+
+    [Fact]
+    public void SceneVertexUpdatesPreserveSurroundingDataAcrossGrowth()
+    {
+        using var context = new WglOffscreenContext();
+        using var scene = new Scene();
+        scene.Vertices.AddRange([new ViewerVertex(1, 0, 0), new ViewerVertex(2, 0, 0)]);
+        using var resources = SceneGpuResources.Upload(scene);
+        var handle = resources.VertexBuffer;
+        scene.Vertices.Add(new ViewerVertex(3, 0, 0));
+        resources.ReuploadVertices(scene);
+        Assert.Equal(handle, resources.VertexBuffer);
+        scene.Vertices[1] = new ViewerVertex(4, 0, 0);
+        resources.UpdateVertices(scene, [
+            new SceneGeometry { vertexOffset = int.MaxValue, vertexCount = 2 },
+            new SceneGeometry { vertexOffset = 1, vertexCount = uint.MaxValue },
+            new SceneGeometry { vertexOffset = 1, vertexCount = 1 }
+        ]);
+        Assert.Equal(3, resources.VertexUploadCount);
+        var readback = new ViewerVertex[3];
+        GL.BindBuffer(BufferTarget.ArrayBuffer, handle);
+        GL.GetBufferParameter(BufferTarget.ArrayBuffer, BufferParameterName.BufferSize, out long allocated);
+        Assert.Equal(96L, allocated);
+        GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, 96, readback);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        Assert.Equal(scene.Vertices, readback);
+        Assert.Equal(ErrorCode.NoError, GL.GetError());
+    }
+
+    [Fact]
+    public void FailedVertexBufferGrowthDoesNotCountAsAnUpload()
+    {
+        using var context = new WglOffscreenContext();
+        using var scene = new Scene();
+        scene.Vertices.Add(new ViewerVertex(1, 0, 0));
+        using var resources = SceneGpuResources.Upload(scene);
+        var handle = resources.VertexBuffer;
+        // Force GL to reject the resize without exhausting the machine's GPU memory.
+        GL.BindBuffer(BufferTarget.ArrayBuffer, handle);
+        GL.BufferStorage(BufferTarget.ArrayBuffer, 32, IntPtr.Zero, BufferStorageFlags.None);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        Assert.Equal(ErrorCode.NoError, GL.GetError());
+
+        scene.Vertices.Add(new ViewerVertex(2, 0, 0));
+        Assert.Throws<InvalidOperationException>(() => resources.ReuploadVertices(scene));
+        Assert.Equal(ErrorCode.InvalidOperation, GL.GetError());
+        Assert.Equal(0, GL.GetInteger(GetPName.ArrayBufferBinding));
+        Assert.Equal(1, resources.VertexUploadCount);
+        resources.Dispose();
+        Assert.False(GL.IsBuffer(handle));
+    }
+
     [Fact]
     public void UpdateIndexRangesUploadsSafelyWhenNoVaoIsBound()
     {
@@ -532,7 +607,15 @@ public sealed class Ordered2DRenderingTests
         scene.Indices[first + 1] = 1;
         GL.BindVertexArray(0);
         while (GL.GetError() != ErrorCode.NoError) { }
-        renderScene.Resources.UpdateIndexRanges(scene, [geometry]);
+        renderScene.Resources.UpdateIndexRanges(scene, [
+            new SceneGeometry { silhouetteEdgeFirstIndex = int.MaxValue, silhouetteEdgeIndexCount = 2 },
+            geometry
+        ]);
+        var readback = new ushort[scene.Indices.Count];
+        GL.BindBuffer(BufferTarget.ArrayBuffer, renderScene.Resources.IndexBuffer);
+        GL.GetBufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero, readback.Length * sizeof(ushort), readback);
+        GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+        Assert.Equal(scene.Indices, readback);
         Assert.Equal(ErrorCode.NoError, GL.GetError());
         Assert.Equal(1, renderScene.Resources.IndexUploadCount);
     }

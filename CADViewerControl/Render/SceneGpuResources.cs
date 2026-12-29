@@ -304,20 +304,19 @@ namespace CadViewer3D.Render
             GL.BindBuffer(BufferTarget.ArrayBuffer, vertexBuffer);
             try
             {
-                var vertexSize = Unsafe.SizeOf<Vertex>();
                 var allVertices = CollectionsMarshal.AsSpan(scene.Vertices);
                 foreach (var geometry in geometryRanges)
                 {
                     var count = (int)geometry.vertexCount;
-                    if (count <= 0 || geometry.vertexOffset < 0 ||
-                        geometry.vertexOffset + count > allVertices.Length)
+                    var first = geometry.vertexOffset;
+                    if (count <= 0 || first < 0 || first > allVertices.Length - count)
                         continue;
 
-                    var slice = allVertices.Slice(geometry.vertexOffset, count);
+                    var slice = allVertices.Slice(first, count);
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
-                        (IntPtr)(geometry.vertexOffset * vertexSize),
-                        count * vertexSize,
+                        ByteCount<Vertex>(first),
+                        ByteCount<Vertex>(count),
                         ref MemoryMarshal.GetReference(slice));
                     VertexUploadCount++;
                 }
@@ -362,14 +361,14 @@ namespace CadViewer3D.Render
                 {
                     var count = (int)geometry.silhouetteEdgeIndexCount;
                     var first = (int)geometry.silhouetteEdgeFirstIndex;
-                    if (count <= 0 || first < 0 || first + count > allIndices.Length)
+                    if (count <= 0 || first < 0 || first > allIndices.Length - count)
                         continue;
 
                     var slice = allIndices.Slice(first, count);
                     GL.BufferSubData(
                         BufferTarget.ArrayBuffer,
-                        (IntPtr)(first * sizeof(ushort)),
-                        count * sizeof(ushort),
+                        ByteCount<ushort>(first),
+                        ByteCount<ushort>(count),
                         ref MemoryMarshal.GetReference(slice));
                     IndexUploadCount++;
                 }
@@ -400,19 +399,31 @@ namespace CadViewer3D.Render
                 indexBuffer = GL.GenBuffer();
                 UploadArrayBuffer(indexBuffer, scene.Indices);
             }
-
-            GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
         }
 
-        private static void UploadArrayBuffer<T>(int handle, List<T> data) where T : struct
+        // GLsizeiptr and GLintptr are pointer-sized. Widen before multiplying so that
+        // both buffer sizes and offsets can cross the 2 GiB boundary on a 64-bit host.
+        internal static nint ByteCount<T>(int count) where T : unmanaged =>
+            checked((nint)count * Unsafe.SizeOf<T>());
+
+        private static void UploadArrayBuffer<T>(int handle, List<T> data) where T : unmanaged
         {
             var span = CollectionsMarshal.AsSpan(data);
+            var bytes = ByteCount<T>(span.Length);
             GL.BindBuffer(BufferTarget.ArrayBuffer, handle);
-            GL.BufferData(
-                BufferTarget.ArrayBuffer,
-                span.Length * Unsafe.SizeOf<T>(),
-                ref MemoryMarshal.GetReference(span),
-                BufferUsageHint.StaticDraw);
+            try
+            {
+                GL.BufferData(BufferTarget.ArrayBuffer, bytes, ref MemoryMarshal.GetReference(span), BufferUsageHint.StaticDraw);
+                // A failed allocation can leave the previous (smaller) store in place.
+                GL.GetBufferParameter(BufferTarget.ArrayBuffer, BufferParameterName.BufferSize, out long allocated);
+                if (allocated != bytes)
+                    throw new InvalidOperationException(
+                        $"OpenGL {typeof(T).Name} buffer allocation failed: requested {bytes} bytes, got {allocated}.");
+            }
+            finally
+            {
+                GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
+            }
         }
 
         internal static SceneImageTexture ClampTextureToMaxSize(SceneImageTexture image, int maxTextureSize)
