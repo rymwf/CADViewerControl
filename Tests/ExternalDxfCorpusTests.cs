@@ -82,11 +82,33 @@ public sealed class ExternalDxfCorpusTests(ITestOutputHelper output)
         try
         {
             using var geometry = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            void AppendVertices(Scene scene)
+            {
+                const int chunkSize = 16_384;
+                for (var start = 0; start < scene.Vertices.Count; start += chunkSize)
+                {
+                    var count = Math.Min(chunkSize, scene.Vertices.Count - start);
+                    geometry.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(scene.Vertices)
+                        .Slice(start, count)));
+                }
+            }
+
+            void AppendIndices(Scene scene)
+            {
+                const int chunkSize = 32_768;
+                for (var start = 0; start < scene.Indices.Count; start += chunkSize)
+                {
+                    var count = Math.Min(chunkSize, scene.Indices.Count - start);
+                    geometry.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(scene.Indices)
+                        .Slice(start, count)));
+                }
+            }
+
             void AddGeometry(Scene? scene)
             {
                 if (scene == null) return;
-                geometry.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(scene.Vertices)));
-                geometry.AppendData(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(scene.Indices)));
+                AppendVertices(scene);
+                AppendIndices(scene);
             }
 
             AddGeometry(model);

@@ -302,20 +302,23 @@ public sealed class VisualStyleTests
     {
         var shaded = VisualStyleCatalog.Get(VisualStyle.Shaded);
         Assert.Equal(0.102f, shaded.LightingAmbient, 4);
-        Assert.Equal(0.786f, shaded.LightingDiffusePrimary, 4);
-        Assert.Equal(0.440f, shaded.LightingDiffuseSecondary, 4);
-        Assert.Equal(24f, shaded.SpecularExponent, 4);
+        Assert.Equal(200f / 255f, shaded.LightingDiffusePrimary, 4);
+        Assert.Equal(112.2f / 255f, shaded.LightingDiffuseSecondary, 4);
+        Assert.Equal(25.05f, shaded.SpecularExponent, 4);
         Assert.True(shaded.SpecularPrimary > 0f);
         Assert.True(shaded.SpecularSecondary > 0f);
 
         var xray = VisualStyleCatalog.Get(VisualStyle.XRay);
         Assert.Equal(0.5f, xray.FaceOpacity, 4);
+        Assert.Equal(0.2f, xray.LightingAmbient, 4);
+        Assert.Equal(147f / 255f, xray.LightingDiffusePrimary, 4);
+        Assert.Equal(89f / 255f, xray.LightingDiffuseSecondary, 4);
         Assert.Equal(0f, xray.SpecularPrimary, 4);
         Assert.Equal(0f, xray.SpecularSecondary, 4);
 
         var realistic = VisualStyleCatalog.Get(VisualStyle.Realistic);
         Assert.NotEqual(0u, realistic.DefaultMaterialSpecularColor);
-        Assert.InRange(realistic.DefaultMaterialGloss, 0.12f, 0.14f);
+        Assert.InRange(realistic.DefaultMaterialGloss, 0.13f, 0.14f);
     }
 
     [Fact]

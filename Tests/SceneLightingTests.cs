@@ -33,14 +33,20 @@ public sealed class SceneLightingTests
         var lighting = new SceneLighting
         {
             DefaultLightingEnabled = true,
-            UseTwoDefaultLights = false,
+            UseTwoDefaultLights = true,
         };
 
-        var initial = lighting.GetGpuData(Matrix4.Identity).ToArray()[2].Xyz;
-        var rotated = lighting.GetGpuData(Matrix4.CreateRotationZ(MathHelper.PiOver2)).ToArray()[2].Xyz;
+        var initial = lighting.GetGpuData(Matrix4.Identity).ToArray();
+        var rotated = lighting.GetGpuData(Matrix4.CreateRotationZ(MathHelper.PiOver2)).ToArray();
 
-        Assert.NotEqual(initial, rotated);
-        Assert.Equal(1f, rotated.Length, 5);
+        Assert.Equal(-initial[2].Y, rotated[2].X, 4);
+        Assert.Equal(initial[2].X, rotated[2].Y, 4);
+        Assert.Equal(initial[2].Z, rotated[2].Z, 4);
+        Assert.Equal(-initial[6].Y, rotated[6].X, 4);
+        Assert.Equal(initial[6].X, rotated[6].Y, 4);
+        Assert.Equal(initial[6].Z, rotated[6].Z, 4);
+        Assert.Equal(1f, rotated[2].Xyz.Length, 5);
+        Assert.Equal(1f, rotated[6].Xyz.Length, 5);
     }
 
     [Fact]
@@ -56,14 +62,14 @@ public sealed class SceneLightingTests
 
         Assert.Equal(0.2f, data[0].X, 5);
         Assert.Equal(1.0f, data[0].W, 5);
-        Assert.Equal(-0.582899f, data[2].X, 5);
-        Assert.Equal(0.496914f, data[2].Y, 5);
-        Assert.Equal(0.642888f, data[2].Z, 5);
-        Assert.Equal(0.582f, data[3].W, 5);
-        Assert.Equal(0.872680f, data[6].X, 5);
-        Assert.Equal(-0.347271f, data[6].Y, 5);
-        Assert.Equal(0.343268f, data[6].Z, 5);
-        Assert.Equal(0.356f, data[7].W, 5);
+        Assert.Equal(-0.573462f, data[2].X, 4);
+        Assert.Equal(0.491539f, data[2].Y, 4);
+        Assert.Equal(0.655386f, data[2].Z, 4);
+        Assert.Equal(0.58f, data[3].W, 5);
+        Assert.Equal(0.870388f, data[6].X, 4);
+        Assert.Equal(-0.348155f, data[6].Y, 4);
+        Assert.Equal(0.348155f, data[6].Z, 4);
+        Assert.Equal(0.35f, data[7].W, 5);
     }
 
     [Fact]

@@ -37,11 +37,11 @@ internal sealed class SceneLighting
 {
     // AutoCAD 2026 default "Two distant lights" follow the camera. Directions are in
     // camera space (+X right, +Y up, +Z toward viewer) and were calibrated from the
-    // sample.dxf sphere screenshot with the two-light Phong model.
-    private static readonly Vec3 DefaultLight1CameraSpace = new(-0.582899f, 0.496914f, 0.642888f);
-    private static readonly Vec3 DefaultLight2CameraSpace = new(0.872680f, -0.347271f, 0.343268f);
-    private const float DefaultLight1Intensity = 0.582f;
-    private const float DefaultLight2Intensity = 0.356f;
+    // independently generated AutoCAD 2026 sloped-face arrays.
+    private static readonly Vec3 DefaultLight1CameraSpace = new(-0.573462f, 0.491539f, 0.655386f);
+    private static readonly Vec3 DefaultLight2CameraSpace = new(0.870388f, -0.348155f, 0.348155f);
+    private const float DefaultLight1Intensity = 0.58f;
+    private const float DefaultLight2Intensity = 0.35f;
     private const float DefaultAmbientColorFallback = 0.2f;
 
     private Vector4[] gpuData = [];

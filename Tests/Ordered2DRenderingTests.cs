@@ -2980,8 +2980,8 @@ public sealed class Ordered2DRenderingTests
     }
 
     [Theory]
-    [InlineData(VisualStyle.Shaded, 15, 167, 15)]
-    [InlineData(VisualStyle.Realistic, 20, 160, 20)]
+    [InlineData(VisualStyle.Shaded, 20, 173, 20)]
+    [InlineData(VisualStyle.Realistic, 20, 164, 20)]
     [InlineData(VisualStyle.Conceptual, 105, 216, 85)]
     [InlineData(VisualStyle.Grayscale, 127, 129, 127)]
     [InlineData(VisualStyle.XRay, 17, 90, 24)]
@@ -3007,6 +3007,143 @@ public sealed class Ordered2DRenderingTests
             Assert.True(CountPixelsNear(pixels, 0, 200, 0, 1) > 0,
                 $"{style} must keep the native {role} stroke unlit and opaque (planar={planar}).");
         }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Shaded, 200, 200, 200, 112, 112, 112, 115, 115, 115, 65, 65, 65)]
+    [InlineData(VisualStyle.Realistic, 148, 148, 148, 89, 89, 89, 93, 95, 94, 56, 57, 56)]
+    public void DefaultLightingMatchesAutoCadSpecularHighlights(
+        VisualStyle style,
+        int firstPeakR, int firstPeakG, int firstPeakB,
+        int secondPeakR, int secondPeakG, int secondPeakB,
+        int firstShoulderR, int firstShoulderG, int firstShoulderB,
+        int secondShoulderR, int secondShoulderG, int secondShoulderB)
+    {
+        // AutoCAD 2026: black 3DFACE normals N0=normalize(L+V), then
+        // N12=N0*cos(12°)+normalize(cross(N0,+Z))*sin(12°), around both default
+        // light half-vectors. The center samples catch diffuse-only shading too.
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(96, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        var firstNormal = new Vec3(-0.3151667f, 0.2701429f, 0.9097762f);
+        var secondNormal = new Vec3(0.5300637f, -0.2120255f, 0.8210223f);
+        var firstShoulderNormal = new Vec3(-0.1729724f, 0.4220979f, 0.8898954f);
+        var secondShoulderNormal = new Vec3(0.4412641f, -0.4004334f, 0.8030810f);
+        AddQuad(scene, layer, "highlight-peak-one", -5f, -1f, -4f, 1f, 0f, 0xFF000000u, false, null,
+            normal: firstNormal);
+        AddQuad(scene, layer, "highlight-peak-two", -2f, -1f, -1f, 1f, 0f, 0xFF000000u, false, null,
+            normal: secondNormal);
+        AddQuad(scene, layer, "highlight-shoulder-one", 1f, -1f, 2f, 1f, 0f, 0xFF000000u, false, null,
+            normal: firstShoulderNormal);
+        AddQuad(scene, layer, "highlight-shoulder-two", 4f, -1f, 5f, 1f, 0f, 0xFF000000u, false, null,
+            normal: secondShoulderNormal);
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 96, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(style), false,
+                System.Windows.Media.Colors.Black);
+            var first = ReadPixel(12, 32);
+            var second = ReadPixel(36, 32);
+            var shoulderPixel = ReadPixel(60, 32);
+            var secondShoulderPixel = ReadPixel(84, 32);
+            AssertColorNear(first, (byte)firstPeakR, (byte)firstPeakG, (byte)firstPeakB, 1);
+            AssertColorNear(second, (byte)secondPeakR, (byte)secondPeakG, (byte)secondPeakB, 1);
+            AssertColorNear(shoulderPixel, (byte)firstShoulderR, (byte)firstShoulderG, (byte)firstShoulderB, 1);
+            AssertColorNear(secondShoulderPixel, (byte)secondShoulderR, (byte)secondShoulderG,
+                (byte)secondShoulderB, 1);
+            if (style == VisualStyle.Realistic)
+            {
+                // The green channel follows AutoCAD's small default-light tint, and black
+                // faces expose the two weak shoulder contributions without clamping.
+                AssertColorNear(first, 148, 149, 147, 1);
+                AssertColorNear(shoulderPixel, 93, 95, 94, 1);
+                AssertColorNear(secondShoulderPixel, 56, 57, 56, 1);
+            }
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally { camera.GPUBuffer?.Dispose(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExplicitMaterialKeepsItsSpecularColorAndGloss(bool textured)
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(96, 64);
+        var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "explicit-material", -1f, -1f, 1f, 1f, 0f,
+            textured ? 0xFFFFFFFFu : 0xFF000000u, false, null,
+            normal: new Vec3(-0.3151667f, 0.2701429f, 0.9097762f));
+        var geometry = Assert.Single(layer.Drawables);
+        geometry.RenderState.HasMaterial = true;
+        geometry.RenderState.MaterialColor = 0xFFFFFFFFu;
+        geometry.RenderState.MaterialSpecularColor = 0xFF640000u;
+        geometry.RenderState.MaterialGloss = 0.75f;
+        if (textured)
+        {
+            geometry.RenderState.MaterialTextureIndex = 0;
+            scene.ImageTextures.Add(new SceneImageTexture(1, 1, [255, 255, 255, 255]));
+        }
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 96, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Realistic), false,
+                System.Windows.Media.Colors.Black);
+            var pixel = ReadPixel(48, 32);
+            Assert.True(pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1] + 20,
+                $"Explicit blue specular must remain blue with textured={textured}, got ({pixel[0]}, {pixel[1]}, {pixel[2]}).");
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally { camera.GPUBuffer?.Dispose(); }
+    }
+
+    [Fact]
+    public void UserLightKeepsItsWorldDirectionAndMaterialResponse()
+    {
+        using var context = new WglOffscreenContext();
+        using var framebuffer = new OffscreenFramebuffer(96, 64);
+        var scene = new Scene();
+        scene.Lighting.DefaultLightingEnabled = false;
+        scene.Lighting.AmbientColor = Vec3.Zero;
+        var lightDirection = new Vec3(0.2f, 0.1f, 1f).Normalized();
+        scene.Lighting.Lights.Add(new SceneLight(
+            SceneLightType.Distant, Vec3.Zero, -lightDirection, Vec3.One, 0.7f,
+            SceneLightAttenuation.None, false, 0f, 0f, 0f, 0f));
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        AddQuad(scene, layer, "user-lit-material", -2f, -1f, 2f, 1f, 0f, 0xFF000000u, false, null,
+            normal: lightDirection);
+        var geometry = Assert.Single(layer.Drawables);
+        geometry.RenderState.HasMaterial = true;
+        geometry.RenderState.MaterialColor = 0xFFFFFFFFu;
+        geometry.RenderState.MaterialSpecularColor = 0xFF40C020u;
+        geometry.RenderState.MaterialGloss = 0.5f;
+        using var renderer = new RendererContext();
+        using var renderScene = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 96, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0f, 0f, 10f);
+        try
+        {
+            FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Realistic), false,
+                System.Windows.Media.Colors.Black);
+            var pixel = ReadPixel(48, 32);
+            Assert.True(pixel[0] > 20 && pixel[1] > 150 && pixel[2] > 70 && pixel[1] > pixel[2] && pixel[2] > pixel[0],
+                $"The user light and its explicit material response must remain active, got ({pixel[0]}, {pixel[1]}, {pixel[2]}).");
+            Assert.Equal(1, renderScene.Resources.LightingBufferUpdateCount);
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
+        finally { camera.GPUBuffer?.Dispose(); }
     }
 
     [Fact]
@@ -3396,7 +3533,7 @@ public sealed class Ordered2DRenderingTests
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.Shaded),
                 showGrid: false, System.Windows.Media.Color.FromRgb(33, 40, 48));
             // Shaded uses the calibrated AutoCAD default two-light Phong model.
-            AssertPixel(ReadPixel(32, 32), 15, 167, 15,
+            AssertPixel(ReadPixel(32, 32), 20, 173, 20,
                 "Shaded without edges must not draw model-edge geometry as a native line.");
 
             FrameRenderer.Render(renderer, camera, renderScene, VisualStyleCatalog.Get(VisualStyle.ShadedWithEdges),
@@ -3456,7 +3593,7 @@ public sealed class Ordered2DRenderingTests
                 showGrid: false,
                 System.Windows.Media.Color.FromRgb(33, 40, 48));
             Assert.Equal(0, renderScene.Resources.LightingBufferUpdateCount);
-            AssertPixel(ReadPixel(32, 32), 15, 167, 15, "Non-Realistic shading must keep entity color and ignore material textures.");
+            AssertPixel(ReadPixel(32, 32), 20, 173, 20, "Non-Realistic shading must keep entity color and ignore material textures.");
 
             FrameRenderer.Render(
                 renderer,
@@ -3612,7 +3749,8 @@ public sealed class Ordered2DRenderingTests
         uint color,
         bool planar,
         EntityDrawOrderKey? drawOrderKey,
-        GeometryRenderRole role = GeometryRenderRole.Standard)
+        GeometryRenderRole role = GeometryRenderRole.Standard,
+        Vec3? normal = null)
     {
         var entityId = scene.RegisterSceneEntity(handle, "TEST");
         Assert.True(scene.TryGetSceneEntity(entityId, out var entity));
@@ -3626,10 +3764,11 @@ public sealed class Ordered2DRenderingTests
             DrawOrderKey = drawOrderKey,
             IsPlanar2D = planar,
         };
-        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, minY, z), Vec3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, minY, z), Vec3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, maxY, z), Vec3.UnitZ));
-        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, maxY, z), Vec3.UnitZ));
+        var faceNormal = normal ?? Vec3.UnitZ;
+        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, minY, z), faceNormal));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, minY, z), faceNormal));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(maxX, maxY, z), faceNormal));
+        scene.Vertices.Add(new ViewerVertex(new Vec3(minX, maxY, z), faceNormal));
         var firstIndex = (uint)scene.Indices.Count;
         scene.Indices.AddRange([0, 1, 2, 0, 2, 3]);
         geometry.vertexCount = 4;

@@ -758,8 +758,8 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
     return result;
 }
 
-const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
-const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+const vec3 DefaultViewLight1 = vec3(-0.573462, 0.491539, 0.655386);
+const vec3 DefaultViewLight2 = vec3(0.870388, -0.348155, 0.348155);
 
 vec3 defaultLightDirection(vec3 viewDirection)
 {
@@ -1366,8 +1366,8 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
     return result;
 }
 
-const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
-const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+const vec3 DefaultViewLight1 = vec3(-0.573462, 0.491539, 0.655386);
+const vec3 DefaultViewLight2 = vec3(0.870388, -0.348155, 0.348155);
 
 vec3 defaultLightDirection(vec3 viewDirection)
 {
@@ -1903,8 +1903,8 @@ vec3 applyMaterialLighting(vec3 color, vec3 normal, vec3 position)
     return result;
 }
 
-const vec3 DefaultViewLight1 = vec3(-0.582899, 0.496914, 0.642888);
-const vec3 DefaultViewLight2 = vec3(0.872680, -0.347271, 0.343268);
+const vec3 DefaultViewLight1 = vec3(-0.573462, 0.491539, 0.655386);
+const vec3 DefaultViewLight2 = vec3(0.870388, -0.348155, 0.348155);
 
 vec3 defaultLightDirection(vec3 viewDirection)
 {
