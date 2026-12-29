@@ -258,7 +258,7 @@ namespace CadViewer3D.Render
             var vbos = renderScene.VertexAndInstanceBuffers;
             var pipelines = renderer.Pipelines;
             GraphicsPipeline? boundPipeline = null;
-            (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
+            (ShadingRole Role, uint? ColorOverride) activeRoleStyle = default;
             var lastTextureHandle = -1;
             var lastIndirectBuffer = -1;
             var lastElementBuffer = -1;
@@ -296,12 +296,12 @@ namespace CadViewer3D.Render
                     boundPipeline = pipeline;
                     lastElementBuffer = -1;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor, vboToken);
-                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    pipeline.ApplyEdgeStyle(roleStyle.Role, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
                 else if (roleStyle != activeRoleStyle)
                 {
-                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    pipeline.ApplyEdgeStyle(roleStyle.Role, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
                 pipeline.ApplySketchyStyle(sketchySmooth);
@@ -366,7 +366,7 @@ namespace CadViewer3D.Render
             var pipelines = renderer.Pipelines;
             var vbos = renderScene.VertexAndInstanceBuffers;
             GraphicsPipeline? boundPipeline = null;
-            (bool IsEdgeRole, uint? ColorOverride) activeRoleStyle = default;
+            (ShadingRole Role, uint? ColorOverride) activeRoleStyle = default;
             var lastTextureHandle = -1;
             var lastIndirectBuffer = -1;
             var lastElementBuffer = -1;
@@ -405,12 +405,12 @@ namespace CadViewer3D.Render
                     boundPipeline = pipeline;
                     lastElementBuffer = -1;
                     pipeline.Bind(vbos, pipelines.ActiveDescriptor, vboToken);
-                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    pipeline.ApplyEdgeStyle(roleStyle.Role, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
                 else if (roleStyle != activeRoleStyle)
                 {
-                    pipeline.ApplyEdgeStyle(roleStyle.IsEdgeRole, roleStyle.ColorOverride);
+                    pipeline.ApplyEdgeStyle(roleStyle.Role, roleStyle.ColorOverride);
                     activeRoleStyle = roleStyle;
                 }
                 pipeline.ApplySketchyStyle(sketchySmooth);
@@ -479,7 +479,7 @@ namespace CadViewer3D.Render
                 GeometryRenderRole.PdfUnderlay or GeometryRenderRole.PdfUnderlayPlaceholder or
                 GeometryRenderRole.WidePolylineFill or GeometryRenderRole.RasterImage);
 
-        private static (bool IsEdgeRole, uint? ColorOverride) RoleStyleFor(
+        private static (ShadingRole Role, uint? ColorOverride) RoleStyleFor(
             VisualStyleDescriptor? descriptor,
             DrawBatchKey key)
         {
@@ -491,9 +491,21 @@ namespace CadViewer3D.Render
                                  GeometryRenderRole.SurfaceMeshIsoline or
                                  GeometryRenderRole.SurfaceMeshFacetEdge or
                                  GeometryRenderRole.SurfaceMeshSilhouetteEdge;
-            return isEdgeRole
-                ? (true, descriptor?.EdgeColorOverride)
-                : (false, null);
+            if (isEdgeRole)
+                return (ShadingRole.ModelEdge, descriptor?.EdgeColorOverride);
+
+            // Standard is used for both native lines and triangle faces. The primitive
+            // must participate in the cached role even when neither has an edge override.
+            if (descriptor?.LightingModel is LightingModel.Lambert or LightingModel.Conceptual or LightingModel.Material)
+            {
+                if (key.RenderKey.Role is GeometryRenderRole.Standard or GeometryRenderRole.CurveStroke &&
+                    key.PrimitiveType is GeometryPrimitive.Lines or GeometryPrimitive.LineStrip or GeometryPrimitive.LineLoop)
+                    return (ShadingRole.NativeStroke, null);
+                if (key.RenderKey.Role is GeometryRenderRole.Standard or GeometryRenderRole.Face3DFill or GeometryRenderRole.SurfaceMeshFill &&
+                    key.PrimitiveType is GeometryPrimitive.Triangles or GeometryPrimitive.TriangleStrip or GeometryPrimitive.TriangleFan)
+                    return (ShadingRole.ModelFace, null);
+            }
+            return (ShadingRole.Default, null);
         }
 
         private static bool IsMaterialBatch(DrawBatchKey key, VisualStyleDescriptor? descriptor) =>

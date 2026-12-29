@@ -66,6 +66,39 @@ public sealed class DxfLightImportTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LoaderKeepsUnspecifiedViewportAmbientSeparateFromExplicitBlack(bool binary)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"cadviewer-ambient-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            // AutoCAD 2026: omitted color has the same ambient contribution as RGB 51,51,51.
+            Check(null, new Vector3(0.2f));
+            Check(Color.Black, Vector3.Zero);
+            Check(new Color(0, 0, 0), Vector3.Zero);
+            Check(new Color(51, 51, 51), new Vector3(0.2f));
+            Check(new Color(1), Vector3.UnitX);
+
+            void Check(Color? ambient, Vector3 expected)
+            {
+                var document = new CadDocument(ACadVersion.AC1032);
+                if (ambient is { } color)
+                    document.VPorts[VPort.DefaultName].AmbientColor = color;
+                document.Entities.Add(new Line(CSMath.XYZ.Zero, CSMath.XYZ.AxisX));
+                DxfWriter.Write(path, document, binary);
+                var outcome = DXFLoader.Load(path);
+                using var scene = outcome.Scene;
+                Assert.True(scene != null, outcome.Result.ErrorMessage);
+                Assert.Equal(ambient.HasValue, scene.Lighting.AmbientColor.HasValue);
+                var data = scene.Lighting.GetGpuData(Matrix4.Identity);
+                Assert.Equal(new Vector4(expected, 1f), data[0]);
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
     [SkippableFact]
     public void UnsupportedLightTypeProducesDiagnosticWithoutDroppingDrawing()
     {

@@ -2982,13 +2982,155 @@ public sealed class Ordered2DRenderingTests
     [Theory]
     [InlineData(VisualStyle.Shaded, 15, 167, 15)]
     [InlineData(VisualStyle.Realistic, 20, 160, 20)]
-    [InlineData(VisualStyle.Conceptual, 192, 213, 78)]
-    [InlineData(VisualStyle.Grayscale, 79, 79, 79)]
+    [InlineData(VisualStyle.Conceptual, 105, 216, 85)]
+    [InlineData(VisualStyle.Grayscale, 127, 129, 127)]
     [InlineData(VisualStyle.XRay, 17, 90, 24)]
     public void DefaultLightingCalibrationMatchesAutoCadSample(VisualStyle style, int red, int green, int blue)
     {
         var pixel = RenderRoleQuad(style, GeometryRenderRole.Standard, planar: false, sampleX: 28, sampleY: 36);
         AssertColorNear(pixel, (byte)red, (byte)green, (byte)blue, 4);
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Conceptual)]
+    [InlineData(VisualStyle.Grayscale)]
+    [InlineData(VisualStyle.Shaded)]
+    [InlineData(VisualStyle.ShadedWithEdges)]
+    [InlineData(VisualStyle.Realistic)]
+    [InlineData(VisualStyle.XRay)]
+    public void NativeStrokesKeepObjectColorInLitStyles(VisualStyle style)
+    {
+        foreach (var planar in new[] { true, false })
+        foreach (var role in new[] { GeometryRenderRole.Standard, GeometryRenderRole.CurveStroke })
+        {
+            var pixels = RenderRoleLine(style, role, planar);
+            Assert.True(CountPixelsNear(pixels, 0, 200, 0, 1) > 0,
+                $"{style} must keep the native {role} stroke unlit and opaque (planar={planar}).");
+        }
+    }
+
+    [Fact]
+    public void ExpandedNativeStrokeBypassesFaceLightingAndOpacity()
+    {
+        var descriptor = new VisualStyleDescriptor
+        {
+            FaceMode = FaceMode.Solid, EdgeMode = EdgeMode.MeshEdges,
+            LightingModel = LightingModel.Lambert, ColorMode = ColorMode.Grayscale,
+            ShowLineweightAndLinetype = true, FaceOpacity = 0.5f, EdgeColorOverride = 0xFFFFFFFFu
+        };
+        var pixels = RenderRoleLine(VisualStyle.Grayscale, GeometryRenderRole.Standard, true, descriptor);
+        Assert.True(CountPixelsNear(pixels, 0, 200, 0, 1) > 0);
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Conceptual, 105, 216, 85)]
+    [InlineData(VisualStyle.Grayscale, 127, 129, 127)]
+    public void TexturedMeshUsesTheSameFaceTonesInBothDrawPaths(VisualStyle style, byte r, byte g, byte b)
+    {
+        foreach (var planar in new[] { true, false })
+        {
+            var pixel = RenderRoleQuad(style, GeometryRenderRole.SurfaceMeshFill, planar, 28, 36, textured: true);
+            AssertColorNear(pixel, r, g, b, 1);
+        }
+    }
+
+    [Theory]
+    [InlineData(VisualStyle.Conceptual, 215, 95, 83, 79, 148, 161, 112, 188, 172)]
+    [InlineData(VisualStyle.Grayscale, 127, 129, 127, 61, 62, 61, 119, 121, 119)]
+    public void FaceTonesFollowTheViewingSideAndNormal(VisualStyle style,
+        byte r, byte g, byte b, byte topR, byte topG, byte topB, byte bottomR, byte bottomG, byte bottomB)
+    {
+        // AutoCAD 2026: horizontal red and reversed RGB(16,128,240) on z=y.
+        // The tilted normal faces the observer at (0,-1,1)/sqrt(2) above, (0,1,1)/sqrt(2) below in view space.
+        var document = new CadDocument(ACadVersion.AC1032);
+        var redLayer = new ACadSharp.Tables.Layer("Red faces") { Color = new ACadSharp.Color(1) };
+        document.Layers.Add(redLayer);
+        document.Entities.Add(new Face3D
+        {
+            FirstCorner = new XYZ(-3, -1, 0), SecondCorner = new XYZ(-1, -1, 0),
+            ThirdCorner = new XYZ(-1, 1, 0), FourthCorner = new XYZ(-3, 1, 0),
+            Layer = redLayer, Color = ACadSharp.Color.ByLayer
+        });
+        var inner = new BlockRecord("TiltedFace");
+        var outer = new BlockRecord("NestedFace");
+        inner.Entities.Add(new Face3D
+        {
+            FirstCorner = new XYZ(1, -1, -1), SecondCorner = new XYZ(1, 1, 1),
+            ThirdCorner = new XYZ(3, 1, 1), FourthCorner = new XYZ(3, -1, -1), Color = ACadSharp.Color.ByBlock
+        });
+        outer.Entities.Add(new Insert(inner) { Color = ACadSharp.Color.ByBlock });
+        document.Entities.Add(new Insert(outer) { Color = new ACadSharp.Color(16, 128, 240) });
+        var path = Path.Combine(Path.GetTempPath(), $"face-tones-{Guid.NewGuid():N}.dxf");
+        try
+        {
+            DxfWriter.Write(path, document);
+            var result = DXFLoader.Load(path);
+            using var scene = Assert.IsType<Scene>(result.Scene);
+            Assert.Empty(result.Result.Issues);
+            using var context = new WglOffscreenContext();
+            using var target = new OffscreenFramebuffer(64, 64);
+            using var renderer = new RendererContext();
+            using var uploaded = renderer.UploadScene(scene);
+            var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+            camera.LocalTransform.Translation = new Vector3(0, 0, 10);
+            try
+            {
+                foreach (var below in new[] { false, true })
+                {
+                    camera.ParentTransform.Rotation = OpenTkQuaternion.FromAxisAngle(Vector3.UnitY, below ? MathF.PI : 0);
+                    FrameRenderer.Render(renderer, camera, uploaded, VisualStyleCatalog.Get(style), false,
+                        System.Windows.Media.Colors.Black);
+                    AssertColorNear(ReadPixel(below ? 48 : 16, 32), r, g, b, 1);
+                    var tilted = ReadPixel(below ? 16 : 48, 32);
+                    if (below) AssertColorNear(tilted, bottomR, bottomG, bottomB, 1);
+                    else AssertColorNear(tilted, topR, topG, topB, 1);
+                    Assert.Equal(ErrorCode.NoError, GL.GetError());
+                }
+            }
+            finally { camera.GPUBuffer?.Dispose(); }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void OrderedFaceStrokeFaceSwitchesRolesWithoutRebindingTheProgram()
+    {
+        using var context = new WglOffscreenContext();
+        using var target = new OffscreenFramebuffer(64, 64);
+        using var scene = new Scene();
+        var layer = new ViewerLayer("0");
+        scene.Layers.Add(layer);
+        // All three batches are Standard, with no color override and no generated edges.
+        // Only the primitive changes. The right face must cover the earlier stroke at y=0.0625.
+        AddQuad(scene, layer, "left", -3, -1, -1, 1, 0, 0xFF00C800u, true, new EntityDrawOrderKey(0));
+        AddLine(scene, layer, "stroke", -3, 0.0625f, 3, 0.0625f, 0, 0xFF0000FFu, new EntityDrawOrderKey(1));
+        AddQuad(scene, layer, "right", 1, -1, 3, 1, 0, 0xFF00C800u, true, new EntityDrawOrderKey(2));
+        foreach (var geometry in layer.Drawables)
+            geometry.RenderState.EdgePolicy = GeometryEdgePolicy.Suppress;
+
+        using var renderer = new RendererContext();
+        using var uploaded = renderer.UploadScene(scene);
+        var camera = new Camera { Width = 64, Height = 64, IsOrtho = true, OrthoScale = 0.125f };
+        camera.LocalTransform.Translation = new Vector3(0, 0, 10);
+        try
+        {
+            GL.Enable(EnableCap.DepthTest);
+            GL.DepthFunc(DepthFunction.Lequal);
+            GL.DepthMask(true);
+            Draw(VisualStyle.Conceptual, 105, 216, 85);
+            Draw(VisualStyle.Grayscale, 127, 129, 127);
+            Draw(VisualStyle.Conceptual, 105, 216, 85);
+        }
+        finally { camera.GPUBuffer?.Dispose(); }
+
+        void Draw(VisualStyle style, byte r, byte g, byte b)
+        {
+            FrameRenderer.Render(renderer, camera, uploaded, VisualStyleCatalog.Get(style), false, ViewportBackground.DefaultColor);
+            AssertColorNear(ReadPixel(16, 36), r, g, b, 1);
+            AssertPixel(ReadPixel(16, 32), 255, 0, 0, $"{style}: native stroke after face");
+            AssertColorNear(ReadPixel(48, 32), r, g, b, 1);
+            Assert.Equal(ErrorCode.NoError, GL.GetError());
+        }
     }
 
     private static byte[] RenderRoleLine(
@@ -3037,15 +3179,21 @@ public sealed class Ordered2DRenderingTests
         GeometryRenderRole role,
         bool planar = true,
         int sampleX = 32,
-        int sampleY = 32)
+        int sampleY = 32,
+        bool textured = false)
     {
         using var context = new WglOffscreenContext();
         using var framebuffer = new OffscreenFramebuffer(64, 64);
         var scene = new Scene();
         var layer = new ViewerLayer("0");
         scene.Layers.Add(layer);
-        AddQuad(scene, layer, "role", -1f, -1f, 1f, 1f, 0f, 0xFF00C800u, planar,
+        AddQuad(scene, layer, "role", -1f, -1f, 1f, 1f, 0f, textured ? 0xFFFFFFFFu : 0xFF00C800u, planar,
             planar ? new EntityDrawOrderKey(0) : null, role);
+        if (textured)
+        {
+            scene.ImageTextures.Add(new SceneImageTexture(1, 1, [0, 200, 0, 255]));
+            layer.Drawables[0].RenderState.TextureIndex = 0;
+        }
 
         using var renderer = new RendererContext();
         using var renderScene = renderer.UploadScene(scene);

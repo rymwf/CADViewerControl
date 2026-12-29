@@ -203,8 +203,62 @@ namespace CadViewer3D.Render
             ActiveDescriptor = null;
         }
     }
+
+    // Values shared with uShadingRole in the fragment shaders.
+    internal enum ShadingRole { Default = 0, ModelEdge = 1, NativeStroke = 2, ModelFace = 3 }
+
     class GraphicsPipeline : Pipeline
     {
+        // Shared by the continuous and textured fragment shaders, after applyLighting.
+        // The coefficients are fitted in display RGB; see docs/autocad-entity-visual-styles.md.
+        protected const string SurfaceColorSource = @"
+uniform int uShadingRole;
+
+vec3 conceptualColor(vec3 c, float t)
+{
+    // Trilinear warm and cool endpoints. Clamp each endpoint before the Gooch blend.
+    float rg = c.r * c.g;
+    float rb = c.r * c.b;
+    float gb = c.g * c.b;
+    float rgb = rg * c.b;
+    vec3 warm = vec3(0.55)
+        + c.r * vec3( 0.55, -0.10, -0.30)
+        + c.g * vec3(-0.10,  0.55, -0.35)
+        + c.b * vec3(-0.20, -0.15,  0.20)
+        + rg  * vec3( 0.15,  0.15,  0.30)
+        + rb  * vec3( 0.10,  0.00,  0.30)
+        + gb  * vec3( 0.25,  0.20,  0.25)
+        + rgb * vec3(-0.05,  0.05, -0.10);
+    vec3 cool = vec3(0.20, 0.20, 0.30)
+        + c.r * vec3(-0.10, -0.20,  0.40)
+        + c.g * vec3(-0.10,  0.00,  0.40)
+        + c.b * vec3(-0.10,  0.30, -0.05)
+        + rg  * vec3( 0.20,  0.20, -0.35)
+        + rb  * vec3( 0.20, -0.15,  0.15)
+        + gb  * vec3( 0.10, -0.30,  0.20)
+        + rgb * vec3(-0.30,  0.05, -0.35);
+    return mix(clamp(cool, 0.0, 1.0), clamp(warm, 0.0, 1.0), clamp(t, 0.0, 1.0));
+}
+
+vec3 surfaceColor(vec3 color, vec3 normal, vec3 position)
+{
+    bool grayFace = uLightingModel == 2 && uColorMode == 1;
+    if (uShadingRole == 3 && (grayFace || uLightingModel == 3) && dot(normal, normal) > 1e-8)
+    {
+        vec3 N = normalize(gl_FrontFacing ? normal : -normal);
+        float primary = dot(N, defaultLightDirection(vec3(-7.0, 6.0, 8.0)));
+        if (!grayFace)
+            return conceptualColor(color, 0.5 * (primary + 1.0));
+        // Shades of Gray ignores object RGB but retains a small green bias in both lights.
+        float secondary = dot(N, defaultLightDirection(vec3(5.0, -2.0, 2.0)));
+        return (max(primary, 0.0) * vec3(147.0, 149.0, 147.0) +
+                max(secondary, 0.0) * vec3(89.0, 90.0, 89.0)) / 255.0;
+    }
+    vec3 lit = uShadingRole == 1 ? color : applyLighting(color, normal, position);
+    return uColorMode == 1 ? vec3(dot(lit, vec3(0.299, 0.587, 0.114))) : lit;
+}
+";
+
         protected int vao = GL.GenVertexArray();
         protected List<VertexInputAttributeDescription> vertexInputAttributes = [];
         private int _lightingModelLocation = int.MinValue;
@@ -226,7 +280,7 @@ namespace CadViewer3D.Render
         private int _pointSizeLocation = int.MinValue;
         private int _hasColorOverrideLocation = int.MinValue;
         private int _colorOverrideLocation = int.MinValue;
-        private int _edgeRoleLocation = int.MinValue;
+        private int _shadingRoleLocation = int.MinValue;
 
         private bool _hasStyleState;
         private int _lastLighting;
@@ -248,7 +302,7 @@ namespace CadViewer3D.Render
         private float _lastMaterialGloss;
 
         private bool _hasEdgeStyleState;
-        private bool _lastIsEdgeRole;
+        private ShadingRole _lastShadingRole;
         private uint? _lastColorOverride;
 
         private bool _hasPointStyleState;
@@ -402,31 +456,31 @@ namespace CadViewer3D.Render
         public virtual void ApplySketchyStyle(bool smoothSilhouette) { }
 
         /// <summary>
-        /// Edge roles bypass face lighting; an optional ARGB override supplies the style edge color.
+        /// Selects the batch's shading path and optional packed edge color in one cached update.
         /// </summary>
-        public void ApplyEdgeStyle(bool isEdgeRole, uint? color)
+        public void ApplyEdgeStyle(ShadingRole role, uint? color)
         {
             if (_hasColorOverrideLocation == int.MinValue)
             {
                 _hasColorOverrideLocation = GL.GetUniformLocation(Program, "uHasColorOverride");
                 _colorOverrideLocation = GL.GetUniformLocation(Program, "uColorOverride");
-                _edgeRoleLocation = GL.GetUniformLocation(Program, "uEdgeRole");
+                _shadingRoleLocation = GL.GetUniformLocation(Program, "uShadingRole");
             }
 
             if (_hasEdgeStyleState &&
-                _lastIsEdgeRole == isEdgeRole &&
+                _lastShadingRole == role &&
                 _lastColorOverride == color)
                 return;
 
-            if (_edgeRoleLocation >= 0)
-                GL.Uniform1(_edgeRoleLocation, isEdgeRole ? 1 : 0);
-            if (_hasColorOverrideLocation >= 0)
+            if (_shadingRoleLocation >= 0 && (!_hasEdgeStyleState || _lastShadingRole != role))
+                GL.Uniform1(_shadingRoleLocation, (int)role);
+            if (_hasColorOverrideLocation >= 0 && (!_hasEdgeStyleState || _lastColorOverride.HasValue != color.HasValue))
                 GL.Uniform1(_hasColorOverrideLocation, color.HasValue ? 1 : 0);
-            if (_colorOverrideLocation >= 0)
-                GL.Uniform1(_colorOverrideLocation, color ?? 0u);
+            if (_colorOverrideLocation >= 0 && color.HasValue && _lastColorOverride != color)
+                GL.Uniform1(_colorOverrideLocation, color.Value);
 
             _hasEdgeStyleState = true;
-            _lastIsEdgeRole = isEdgeRole;
+            _lastShadingRole = role;
             _lastColorOverride = color;
         }
 
@@ -596,7 +650,6 @@ uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
 uniform int uHasColorOverride;
 uniform uint uColorOverride;
-uniform int uEdgeRole;
 
 vec3 safeNormalize(vec3 v, vec3 fallback)
 {
@@ -768,7 +821,7 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
     }
     return color; // Off / Flat
 }
-
+" + SurfaceColorSource + @"
 void main()
 {
     // DXF/ACI colors are display-space; GLWpfControl's DXGI target is not sRGB-capable,
@@ -783,12 +836,12 @@ void main()
         oColor = vec4(overrideRgb, overrideColor.a);
         return;
     }
-    vec3 color = uEdgeRole != 0 ? baseColor.rgb : applyLighting(baseColor.rgb, vsNormal, vsPosition);
-    if (uColorMode == 1)
+    if (uShadingRole == 2) // Native strokes retain source alpha, including in X-Ray.
     {
-        float g = dot(color, vec3(0.299, 0.587, 0.114));
-        color = vec3(g);
+        oColor = baseColor;
+        return;
     }
+    vec3 color = surfaceColor(baseColor.rgb, vsNormal, vsPosition);
     oColor = vec4(color, baseColor.a * uFaceOpacity);
 }
 ";
@@ -1376,20 +1429,18 @@ vec3 applyLighting(vec3 color, vec3 normal, vec3 position)
     }
     return color;
 }
-
+" + SurfaceColorSource + @"
 void main()
 {
     vec4 baseColor = uHasMaterial != 0 ? unpackUnorm4x8(uMaterialColor) : vsColor;
     vec4 color = texture(imageTexture, vsTexCoord) * baseColor;
     if (color.a <= 0.001)
         discard;
-    color.rgb = applyLighting(color.rgb, vsNormal, vsPosition);
-    if (uColorMode == 1)
+    if (uShadingRole != 2)
     {
-        float g = dot(color.rgb, vec3(0.299, 0.587, 0.114));
-        color.rgb = vec3(g);
+        color.rgb = surfaceColor(color.rgb, vsNormal, vsPosition);
+        color.a *= uFaceOpacity;
     }
-    color.a *= uFaceOpacity;
     oColor = color;
 }
 ";
@@ -1753,7 +1804,7 @@ uniform uint uMaterialSpecularColor;
 uniform float uMaterialGloss;
 uniform int uHasColorOverride;
 uniform uint uColorOverride;
-uniform int uEdgeRole;
+uniform int uShadingRole;
 
 vec3 safeNormalize(vec3 v, vec3 fallback)
 {
@@ -1911,7 +1962,12 @@ void main()
         oColor = vec4(overrideRgb, overrideColor.a);
         return;
     }
-    vec3 color = uEdgeRole != 0 ? gsColor.rgb : applyLighting(gsColor.rgb, gsNormal, gsPosition);
+    if (uShadingRole == 2)
+    {
+        oColor = gsColor;
+        return;
+    }
+    vec3 color = uShadingRole == 1 ? gsColor.rgb : applyLighting(gsColor.rgb, gsNormal, gsPosition);
     if (uColorMode == 1)
     {
         float g = dot(color, vec3(0.299, 0.587, 0.114));
