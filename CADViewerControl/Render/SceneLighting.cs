@@ -52,7 +52,8 @@ internal sealed class SceneLighting
 
     internal bool DefaultLightingEnabled { get; set; } = true;
     internal bool UseTwoDefaultLights { get; set; } = true;
-    internal Vec3 AmbientColor { get; set; }
+    // Missing viewport color uses the default light rig; explicit black means zero.
+    internal Vec3? AmbientColor { get; set; }
     internal int LightingUnits { get; set; } = 2;
     internal List<SceneLight> Lights { get; } = [];
     internal int GpuLightCount { get; private set; }
@@ -69,9 +70,8 @@ internal sealed class SceneLighting
             return gpuData.AsSpan(0, gpuDataLength);
 
         var defaultCount = DefaultLightingEnabled ? (UseTwoDefaultLights ? 2 : 1) : 0;
-        var hasAmbientColor = AmbientColor != Vec3.Zero;
-        var ambientColor = hasAmbientColor ? AmbientColor : new Vec3(DefaultAmbientColorFallback);
-        var ambientIntensity = DefaultLightingEnabled ? 1.0f : hasAmbientColor ? 0.15f : 0f;
+        var ambientColor = AmbientColor ?? new Vec3(DefaultAmbientColorFallback);
+        var ambientIntensity = DefaultLightingEnabled ? 1.0f : AmbientColor.HasValue ? 0.15f : 0f;
         var sceneLightCount = Lights.Count;
         var requiredLength = 2 + (defaultCount + sceneLightCount) * 4;
         if (gpuData.Length < requiredLength)

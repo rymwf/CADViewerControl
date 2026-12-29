@@ -1186,9 +1186,9 @@ namespace CadViewer3D.Load
                 scene.Lighting.UseTwoDefaultLights =
                     activeViewport.DefaultLighting == ACadSharp.Tables.DefaultLightingType.TwoDistantLights;
                 var ambient = activeViewport.AmbientColor;
-                scene.Lighting.AmbientColor = ambient.Index == ACadSharp.Color.Black.Index
-                    ? Vec3.One
-                    : new Vec3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f);
+                scene.Lighting.AmbientColor = activeViewport.HasAmbientColor
+                    ? new Vec3(ambient.R / 255f, ambient.G / 255f, ambient.B / 255f)
+                    : null;
             }
 
             if (document.Header.HasLightingUnits)

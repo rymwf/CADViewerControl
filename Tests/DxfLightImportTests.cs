@@ -40,17 +40,13 @@ public sealed class DxfLightImportTests
 
         try
         {
-            var parsedDocument = DxfReader.Read(path);
-            var parsedAmbientColor = parsedDocument.VPorts[VPort.DefaultName].AmbientColor;
             var outcome = DXFLoader.Load(path);
             Assert.True(outcome.Scene != null, outcome.Result.ErrorMessage);
             Assert.True(outcome.Result.LoadedEntityCount > 0);
             Assert.True(outcome.Scene!.Lighting.DefaultLightingEnabled);
             Assert.False(outcome.Scene.Lighting.UseTwoDefaultLights);
             Assert.Equal(1, outcome.Scene.Lighting.LightingUnits);
-            Assert.Equal(
-                new CadViewer3D.Mathematics.Vec3(parsedAmbientColor.R / 255f, parsedAmbientColor.G / 255f, parsedAmbientColor.B / 255f),
-                outcome.Scene.Lighting.AmbientColor);
+            Assert.Equal(new CadViewer3D.Mathematics.Vec3(1, 0, 0), outcome.Scene.Lighting.AmbientColor);
             Assert.Equal(3, outcome.Scene.Lighting.Lights.Count);
             Assert.Collection(
                 outcome.Scene.Lighting.Lights,
@@ -154,6 +150,13 @@ public sealed class DxfLightImportTests
         var viewportStart = activeViewportIndex - 1;
         SetGroupValue(lines, viewportStart, viewportEnd, 292, defaultLightingOn ? "1" : "0");
         SetGroupValue(lines, viewportStart, viewportEnd, 282, defaultLightingType.ToString(CultureInfo.InvariantCulture));
+        for (var index = viewportEnd - 2; index >= viewportStart; index -= 2)
+        {
+            if (lines[index].Trim() is not ("63" or "421" or "431"))
+                continue;
+            lines.RemoveRange(index, 2);
+            viewportEnd -= 2;
+        }
         if (ambientColorIndex != 0)
             SetGroupValue(lines, viewportStart, viewportEnd, 63, ambientColorIndex.ToString(CultureInfo.InvariantCulture));
 
