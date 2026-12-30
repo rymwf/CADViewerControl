@@ -176,6 +176,7 @@ namespace CadViewer3D
                 return;
             pendingInitialCameraFit = false;
             InteractionController?.ToggleProjection();
+            SyncCameraNotifications();
             RequestRender();
         }
         public void ResetView()
@@ -183,6 +184,7 @@ namespace CadViewer3D
             VerifyDispatcherAccess();
             pendingInitialCameraFit = false;
             InteractionController?.Reset();
+            SyncCameraNotifications();
             RequestRender();
         }
         public void CenterAndFitContent()
@@ -210,6 +212,7 @@ namespace CadViewer3D
             }
 
             InteractionController?.Reset();
+            SyncCameraNotifications();
             RequestRender();
         }
         public void CenterAndFitLayer(string name)
@@ -341,6 +344,7 @@ namespace CadViewer3D
             var controller = ReferenceEquals(targetScene, testScene) ? InteractionController : activeLayout!.PaperController;
             var moveSpeed = CameraFitter.FitBounds(camera, entity.AABB, preserveOrientation: true);
             controller.MoveSpeed3D = moveSpeed;
+            SyncCameraNotifications();
             RequestRender();
             return true;
         }
@@ -460,6 +464,7 @@ namespace CadViewer3D
                 return false;
             pendingInitialCameraFit = false;
             controller.MoveSpeed3D = CameraFitter.FitBounds(camera, entity.AABB, preserveOrientation: true);
+            SyncCameraNotifications();
             RequestRender();
             return true;
         }
@@ -518,18 +523,21 @@ namespace CadViewer3D
             var moveSpeed = CameraFitter.FitBounds(camera, bounds, preserveOrientation: true);
             if (controller != null)
                 controller.MoveSpeed3D = moveSpeed;
+            SyncCameraNotifications();
             RequestRender();
         }
         public void ZoomIn()
         {
             VerifyDispatcherAccess();
             InteractionController?.OnMouseWheel(120);
+            SyncCameraNotifications();
             RequestRender();
         }
         public void ZoomOut()
         {
             VerifyDispatcherAccess();
             InteractionController?.OnMouseWheel(-120);
+            SyncCameraNotifications();
             RequestRender();
         }
         //public void GetLayerContent(string name)
@@ -610,6 +618,7 @@ namespace CadViewer3D
             }
             InteractionCamera.ParentTransform.Translation = ((float)x, (float)y, (float)z);
             InteractionCamera.LocalTransform.Translation = new Vector3(0f, 0f, InteractionCamera.LocalTransform.Translation.Z);
+            SyncCameraNotifications();
             RequestRender();
         }
     }

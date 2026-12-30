@@ -32,22 +32,39 @@ namespace CadViewer3D
     {
         protected override void OnDrop(DragEventArgs e)
         {
+            if (!interactionOptions.EnableFileDrop)
+                return;
             if (e.Data?.GetDataPresent(DataFormats.FileDrop) != true)
                 return;
 
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files &&
-                !string.IsNullOrWhiteSpace(files[0]))
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files)
             {
-                var fileName = files[0];
+                var nonEmptyFiles = files.Where(file => !string.IsNullOrWhiteSpace(file)).ToArray();
+                if (nonEmptyFiles.Length == 0)
+                    return;
+
+                var fileName = nonEmptyFiles[0];
+                var droppingHandler = FileDropping;
+                if (droppingHandler != null)
+                {
+                    var droppingArgs = new ViewerFileDroppingEventArgs(fileName, Array.AsReadOnly(nonEmptyFiles));
+                    droppingHandler(this, droppingArgs);
+                    if (droppingArgs.Cancel || droppingArgs.Handled)
+                    {
+                        e.Handled = true;
+                        return;
+                    }
+                }
+
                 if (fileName.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase))
                     _ = LoadDxfAsync(fileName);
                 else
-                    Trace.WriteLine($"Ignoring dropped non-DXF file: {fileName}");
+                    LogDiagnostic(ViewerLogLevel.Info, "Input", $"Ignoring dropped non-DXF file: {fileName}");
             }
         }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.Key == Key.Escape && enteredViewport != null)
+            if (e.Key == Key.Escape && interactionOptions.EnableEscapeExitViewport && enteredViewport != null)
             {
                 ExitViewport();
                 e.Handled = true;
@@ -55,12 +72,18 @@ namespace CadViewer3D
         }
         protected override void OnKeyUp(KeyEventArgs e)
         {
-            if (activeLayout == null || enteredViewport != null)
+            if (e.Key == Key.Space &&
+                interactionOptions.EnableSpaceProjectionToggle &&
+                (activeLayout == null || enteredViewport != null))
             {
-                if (e.Key == Key.Space)
-                    pendingInitialCameraFit = false;
+                pendingInitialCameraFit = false;
                 InteractionController?.OnKeyUp(e);
+                SyncCameraNotifications();
+                RequestRender();
             }
+
+            if (!interactionOptions.EnableLayerHotkeys)
+                return;
 
             if (e.Key == Key.D0)
             {
@@ -93,7 +116,8 @@ namespace CadViewer3D
             if (Focusable && !IsKeyboardFocused)
                 Focus();
             var pos = Map2Pixel(e.GetPosition(this));
-            if (activeLayout != null && enteredViewport == null && e.ClickCount >= 2 &&
+            if (interactionOptions.EnableViewportDoubleClickEnter &&
+                activeLayout != null && enteredViewport == null && e.ClickCount >= 2 &&
                 TryGetViewportAt(pos, out var targetViewport, out _))
             {
                 EnterViewport(targetViewport);
@@ -101,7 +125,8 @@ namespace CadViewer3D
                 return;
             }
 
-            if (activeLayout == null && enteredViewport == null && compassScene != null && TryGetCompassBounds(out var compassBounds) &&
+            if (interactionOptions.EnableNavigationCompassDrag &&
+                activeLayout == null && enteredViewport == null && compassScene != null && TryGetCompassBounds(out var compassBounds) &&
                 compassBounds.Contains((float)pos.X, (float)pos.Y))
             {
                 pendingInitialCameraFit = false;
@@ -109,6 +134,7 @@ namespace CadViewer3D
                 lastCompassDragPosition = pos;
                 leftClickStart = null;
                 leftClickMoved = false;
+                ApplyInteractionCursor(Cursors.SizeAll);
                 CaptureMouse();
                 e.Handled = true;
                 return;
@@ -116,10 +142,11 @@ namespace CadViewer3D
 
             leftClickStart = e.GetPosition(this);
             leftClickMoved = false;
-            if (!InteractionCamera.IsOrtho)
+            if (!InteractionCamera.IsOrtho && interactionOptions.EnableOrbitDrag)
             {
                 pendingInitialCameraFit = false;
                 InteractionController.OnMouseLeftButtonDown(pos);
+                ApplyInteractionCursor(Cursors.Hand);
                 CaptureMouse();
             }
         }
@@ -132,27 +159,31 @@ namespace CadViewer3D
                 compassDragActive = false;
                 if (IsMouseCaptured)
                     ReleaseMouseCapture();
+                UpdateIdleCursor(Map2Pixel(e.GetPosition(this)));
                 e.Handled = true;
                 return;
             }
 
             var position = e.GetPosition(this);
-            var pos = Map2Pixel(e.GetPosition(this));
+            var pos = Map2Pixel(position);
             InteractionController.OnMouseLeftButtonUp(pos);
             ReleaseCaptureIfIdle();
-            if (leftClickStart is Point start && !leftClickMoved && (position - start).Length <= 4.0)
+            UpdateIdleCursor(pos);
+            if (interactionOptions.EnableEntityPicking &&
+                leftClickStart is Point start && !leftClickMoved && (position - start).Length <= 4.0)
                 PickEntityAtPixel(pos);
             leftClickStart = null;
             leftClickMoved = false;
         }
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
-            if (mainCameraController == null || resourcesReleased) return;
+            if (mainCameraController == null || resourcesReleased || !interactionOptions.EnablePanDrag) return;
             if (Focusable && !IsKeyboardFocused)
                 Focus();
             pendingInitialCameraFit = false;
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseRightButtonDown(pos);
+            ApplyInteractionCursor(Cursors.SizeAll);
             CaptureMouse();
             e.Handled = true;
         }
@@ -162,18 +193,20 @@ namespace CadViewer3D
             var pos = Map2Pixel(e.GetPosition(this));
             InteractionController.OnMouseRightButtonUp(pos);
             ReleaseCaptureIfIdle();
+            UpdateIdleCursor(pos);
             e.Handled = true;
         }
 
         protected override void OnMouseDown(MouseButtonEventArgs e)
         {
-            if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
+            if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased && interactionOptions.EnablePanDrag)
             {
                 if (Focusable && !IsKeyboardFocused)
                     Focus();
                 pendingInitialCameraFit = false;
                 var pos = Map2Pixel(e.GetPosition(this));
                 InteractionController.OnMouseMiddleButtonDown(pos);
+                ApplyInteractionCursor(Cursors.SizeAll);
                 CaptureMouse();
                 e.Handled = true;
             }
@@ -186,18 +219,20 @@ namespace CadViewer3D
                 var pos = Map2Pixel(e.GetPosition(this));
                 InteractionController.OnMouseMiddleButtonUp(pos);
                 ReleaseCaptureIfIdle();
+                UpdateIdleCursor(pos);
                 e.Handled = true;
             }
             base.OnMouseUp(e);
         }
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
-            if (resourcesReleased) return;
+            if (resourcesReleased || !interactionOptions.EnableMouseWheelZoom) return;
             if (Focusable && !IsKeyboardFocused)
                 Focus();
             pendingInitialCameraFit = false;
             InteractionController?.OnMouseWheel(e.Delta);
             e.Handled = true;
+            SyncCameraNotifications();
             RequestRender();
         }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -210,6 +245,7 @@ namespace CadViewer3D
                 InteractionController.RotateFromNavigationCompass((float)delta.X, (float)delta.Y);
                 lastCompassDragPosition = pos;
                 e.Handled = true;
+                SyncCameraNotifications();
                 RequestRender();
                 return;
             }
@@ -219,7 +255,69 @@ namespace CadViewer3D
             var wasDragging = InteractionController.IsDragging;
             InteractionController.OnMouseMove(pos);
             if (wasDragging)
+            {
+                SyncCameraNotifications();
                 RequestRender();
+                return;
+            }
+
+            UpdateIdleCursor(pos);
+        }
+
+        protected override void OnMouseLeave(MouseEventArgs e)
+        {
+            if (!compassDragActive && (InteractionController == null || !InteractionController.IsDragging))
+                ClearInteractionCursor();
+            base.OnMouseLeave(e);
+        }
+
+        private void UpdateIdleCursor(Point pixelPos)
+        {
+            if (compassDragActive || (InteractionController != null && InteractionController.IsDragging))
+                return;
+
+            if (interactionOptions.EnableViewportDoubleClickEnter &&
+                activeLayout != null && enteredViewport == null &&
+                TryGetViewportAt(pixelPos, out _, out _))
+            {
+                ApplyInteractionCursor(Cursors.Hand);
+                return;
+            }
+
+            if (interactionOptions.EnableNavigationCompassDrag &&
+                activeLayout == null && enteredViewport == null && compassScene != null &&
+                TryGetCompassBounds(out var compassBounds) &&
+                compassBounds.Contains((float)pixelPos.X, (float)pixelPos.Y))
+            {
+                ApplyInteractionCursor(Cursors.Hand);
+                return;
+            }
+
+            ClearInteractionCursor();
+        }
+
+        private void ApplyInteractionCursor(Cursor cursor)
+        {
+            if (!interactionCursorActive)
+            {
+                savedCursorLocalValue = ReadLocalValue(CursorProperty);
+                interactionCursorActive = true;
+            }
+            if (!ReferenceEquals(Cursor, cursor))
+                Cursor = cursor;
+        }
+
+        private void ClearInteractionCursor()
+        {
+            if (!interactionCursorActive)
+                return;
+            interactionCursorActive = false;
+            var previous = savedCursorLocalValue;
+            savedCursorLocalValue = DependencyProperty.UnsetValue;
+            if (ReferenceEquals(previous, DependencyProperty.UnsetValue))
+                ClearValue(CursorProperty);
+            else
+                Cursor = previous as Cursor;
         }
 
         private void CancelInteractionDrag()
@@ -228,6 +326,7 @@ namespace CadViewer3D
             leftClickStart = null;
             leftClickMoved = false;
             InteractionController?.CancelDrag();
+            ClearInteractionCursor();
         }
 
         private void ReleaseCaptureIfIdle()

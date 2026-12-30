@@ -139,9 +139,18 @@ public sealed class HostCameraPickerAndDemoTests
             for (var i = 0; i < 12; i++)
                 scene.Layers.Add(new Layer($"Layer{i}") { Enable = true });
 
-            // Simulate Key.D1 + 9 (Key.A in WPF Key enum) — must NOT isolate a 10th layer.
             var onKeyUp = typeof(ViewerControl).GetMethod("OnKeyUp", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var keySource = new DummyPresentationSource();
+
+            // By default, layer hotkeys are disabled so D0/D9 must NOT alter layer visibility.
+            Assert.False(viewer.InteractionOptions.EnableLayerHotkeys);
+            onKeyUp.Invoke(viewer, [new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.D9) { RoutedEvent = Keyboard.KeyUpEvent }]);
+            Assert.All(scene.Layers, layer => Assert.True(layer.Enable));
+
+            // Opt in to layer hotkeys and verify D1+9 does not isolate a 10th layer while D9 isolates index 8.
+            viewer.InteractionOptions = new ViewerInteractionOptions { EnableLayerHotkeys = true };
+
+            // Simulate Key.D1 + 9 (Key.A in WPF Key enum) — must NOT isolate a 10th layer.
             var invalidKeyArgs = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.D1 + 9)
             {
                 RoutedEvent = Keyboard.KeyUpEvent

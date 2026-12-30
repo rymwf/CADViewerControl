@@ -53,6 +53,180 @@ namespace CadViewer3D
             typeof(CADViewerControl),
             new PropertyMetadata(null, OnFallbackContentChanged));
 
+        /// <summary>Identifies the <see cref="AutoInitialize"/> dependency property.</summary>
+        public static readonly DependencyProperty AutoInitializeProperty = DependencyProperty.Register(
+            nameof(AutoInitialize),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new PropertyMetadata(true, OnAutoInitializePropertyChanged));
+
+        /// <summary>Identifies the <see cref="RenderOnDemand"/> dependency property.</summary>
+        public static readonly DependencyProperty RenderOnDemandProperty = DependencyProperty.Register(
+            nameof(RenderOnDemand),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new PropertyMetadata(true, OnRenderOnDemandPropertyChanged));
+
+        /// <summary>Identifies the <see cref="ShowGrid"/> dependency property.</summary>
+        public static readonly DependencyProperty ShowGridProperty = DependencyProperty.Register(
+            nameof(ShowGrid),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnShowGridPropertyChanged));
+
+        /// <summary>Identifies the <see cref="VisualStyle"/> dependency property.</summary>
+        public static readonly DependencyProperty VisualStyleProperty = DependencyProperty.Register(
+            nameof(VisualStyle),
+            typeof(VisualStyle),
+            typeof(CADViewerControl),
+            new FrameworkPropertyMetadata(VisualStyle.TwoDWireframe, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnVisualStylePropertyChanged));
+
+        /// <summary>Identifies the <see cref="ViewportBackgroundColor"/> dependency property.</summary>
+        public static readonly DependencyProperty ViewportBackgroundColorProperty = DependencyProperty.Register(
+            nameof(ViewportBackgroundColor),
+            typeof(System.Windows.Media.Color),
+            typeof(CADViewerControl),
+            new PropertyMetadata(ViewportBackground.DefaultColor, OnViewportBackgroundColorPropertyChanged));
+
+        /// <summary>Identifies the <see cref="IsOrtho"/> dependency property.</summary>
+        public static readonly DependencyProperty IsOrthoProperty = DependencyProperty.Register(
+            nameof(IsOrtho),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnIsOrthoPropertyChanged));
+
+        /// <summary>Identifies the <see cref="InitialCameraMode"/> dependency property.</summary>
+        public static readonly DependencyProperty InitialCameraModeProperty = DependencyProperty.Register(
+            nameof(InitialCameraMode),
+            typeof(InitialCameraMode),
+            typeof(CADViewerControl),
+            new PropertyMetadata(InitialCameraMode.FitVisibleExtents, OnInitialCameraModePropertyChanged));
+
+        /// <summary>Identifies the <see cref="FontOptions"/> dependency property.</summary>
+        public static readonly DependencyProperty FontOptionsProperty = DependencyProperty.Register(
+            nameof(FontOptions),
+            typeof(FontOptions),
+            typeof(CADViewerControl),
+            new PropertyMetadata(FontOptions.Default, OnFontOptionsPropertyChanged, CoerceFontOptions));
+
+        /// <summary>Identifies the <see cref="HatchPatternFiles"/> dependency property.</summary>
+        public static readonly DependencyProperty HatchPatternFilesProperty = DependencyProperty.Register(
+            nameof(HatchPatternFiles),
+            typeof(IReadOnlyList<string>),
+            typeof(CADViewerControl),
+            new PropertyMetadata(Array.Empty<string>(), OnHatchPatternFilesPropertyChanged, CoerceHatchPatternFiles));
+
+        /// <summary>Identifies the <see cref="MaxHatchPatternSegments"/> dependency property.</summary>
+        public static readonly DependencyProperty MaxHatchPatternSegmentsProperty = DependencyProperty.Register(
+            nameof(MaxHatchPatternSegments),
+            typeof(int),
+            typeof(CADViewerControl),
+            new PropertyMetadata(HatchConversion.DefaultMaxHatchPatternSegments, OnMaxHatchPatternSegmentsPropertyChanged, CoerceMaxHatchPatternSegments));
+
+        /// <summary>Identifies the <see cref="GradientShiftOptions"/> dependency property.</summary>
+        public static readonly DependencyProperty GradientShiftOptionsProperty = DependencyProperty.Register(
+            nameof(GradientShiftOptions),
+            typeof(HatchGradientShiftOptions),
+            typeof(CADViewerControl),
+            new PropertyMetadata(HatchGradientShiftOptions.Default, OnGradientShiftOptionsPropertyChanged, CoerceGradientShiftOptions));
+
+        /// <summary>Identifies the <see cref="InteractionOptions"/> dependency property.</summary>
+        public static readonly DependencyProperty InteractionOptionsProperty = DependencyProperty.Register(
+            nameof(InteractionOptions),
+            typeof(ViewerInteractionOptions),
+            typeof(CADViewerControl),
+            new PropertyMetadata(ViewerInteractionOptions.Default, OnInteractionOptionsPropertyChanged, CoerceInteractionOptions));
+
+        private static readonly DependencyPropertyKey IsInitializedPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(IsInitialized),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new PropertyMetadata(false));
+
+        /// <summary>Identifies the read-only <see cref="IsInitialized"/> dependency property.</summary>
+        public static readonly DependencyProperty IsInitializedProperty = IsInitializedPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey InitializationStatePropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(InitializationState),
+            typeof(ViewerInitializationState),
+            typeof(CADViewerControl),
+            new PropertyMetadata(ViewerInitializationState.Uninitialized));
+
+        /// <summary>Identifies the read-only <see cref="InitializationState"/> dependency property.</summary>
+        public static readonly DependencyProperty InitializationStateProperty = InitializationStatePropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey InitializationErrorPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(InitializationError),
+            typeof(ViewerInitializationError),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null));
+
+        /// <summary>Identifies the read-only <see cref="InitializationError"/> dependency property.</summary>
+        public static readonly DependencyProperty InitializationErrorProperty = InitializationErrorPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey ActiveLayoutNamePropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(ActiveLayoutName),
+            typeof(string),
+            typeof(CADViewerControl),
+            new PropertyMetadata("Model"));
+
+        /// <summary>Identifies the read-only <see cref="ActiveLayoutName"/> dependency property.</summary>
+        public static readonly DependencyProperty ActiveLayoutNameProperty = ActiveLayoutNamePropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey LayoutNamesPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(LayoutNames),
+            typeof(IReadOnlyList<string>),
+            typeof(CADViewerControl),
+            new PropertyMetadata(Array.AsReadOnly(new[] { "Model" })));
+
+        /// <summary>Identifies the read-only <see cref="LayoutNames"/> dependency property.</summary>
+        public static readonly DependencyProperty LayoutNamesProperty = LayoutNamesPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey SelectedEntityPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(SelectedEntity),
+            typeof(ViewerEntityDetails),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null));
+
+        /// <summary>Identifies the read-only <see cref="SelectedEntity"/> dependency property.</summary>
+        public static readonly DependencyProperty SelectedEntityProperty = SelectedEntityPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey IsInViewportPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(IsInViewport),
+            typeof(bool),
+            typeof(CADViewerControl),
+            new PropertyMetadata(false));
+
+        /// <summary>Identifies the read-only <see cref="IsInViewport"/> dependency property.</summary>
+        public static readonly DependencyProperty IsInViewportProperty = IsInViewportPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey CurrentGridSpacingPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(CurrentGridSpacing),
+            typeof(GridSpacingInfo),
+            typeof(CADViewerControl),
+            new PropertyMetadata(default(GridSpacingInfo)));
+
+        /// <summary>Identifies the read-only <see cref="CurrentGridSpacing"/> dependency property.</summary>
+        public static readonly DependencyProperty CurrentGridSpacingProperty = CurrentGridSpacingPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey LastLoadedPathPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(LastLoadedPath),
+            typeof(string),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null));
+
+        /// <summary>Identifies the read-only <see cref="LastLoadedPath"/> dependency property.</summary>
+        public static readonly DependencyProperty LastLoadedPathProperty = LastLoadedPathPropertyKey.DependencyProperty;
+
+        private static readonly DependencyPropertyKey LastDxfLoadResultPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(LastDxfLoadResult),
+            typeof(DxfLoadResult),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null));
+
+        /// <summary>Identifies the read-only <see cref="LastDxfLoadResult"/> dependency property.</summary>
+        public static readonly DependencyProperty LastDxfLoadResultProperty = LastDxfLoadResultPropertyKey.DependencyProperty;
+
         private GLWpfControl? glControl;
         private Border? viewportHost;
         private Border? placeholderHost;
@@ -101,20 +275,86 @@ namespace CadViewer3D
         private bool showGrid = true;
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
         private System.Windows.Media.Color viewportBackgroundColor = ViewportBackground.DefaultColor;
+        private ViewerInteractionOptions interactionOptions = ViewerInteractionOptions.Default;
+        private DxfLoadResult? lastDxfLoadResult;
+        private string? lastLoadedPath;
         private ViewerEntityDetails? selectedEntity;
         private Point? leftClickStart;
         private bool leftClickMoved;
         private bool compassDragActive;
         private Point lastCompassDragPosition;
+        private bool syncingIsOrtho;
+        private bool lastNotifiedIsOrtho;
+        private GridSpacingInfo lastNotifiedGridSpacing;
+        private Action<ViewerLogEntry>? diagnosticLogger;
+        private bool interactionCursorActive;
+        private object? savedCursorLocalValue = DependencyProperty.UnsetValue;
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
-        public DxfLoadResult? LastDxfLoadResult { get; private set; }
+        public DxfLoadResult? LastDxfLoadResult
+        {
+            get => lastDxfLoadResult;
+            private set
+            {
+                lastDxfLoadResult = value;
+                SetValue(LastDxfLoadResultPropertyKey, value);
+            }
+        }
 
         /// <summary>Raised on the viewer Dispatcher after each rendered frame with the elapsed frame delta.</summary>
         public event EventHandler<TimeSpan>? FrameRendered;
 
         /// <summary>Raised on the viewer Dispatcher when OpenGL viewport initialization fails.</summary>
         public event EventHandler<ViewerInitializationFailedEventArgs>? InitializationFailed;
+
+        /// <summary>Raised on the viewer Dispatcher when <see cref="VisualStyle"/> changes.</summary>
+        public event EventHandler? VisualStyleChanged;
+
+        /// <summary>Raised on the viewer Dispatcher when <see cref="ShowGrid"/> changes.</summary>
+        public event EventHandler? ShowGridChanged;
+
+        /// <summary>Raised on the viewer Dispatcher when the active camera projection (<see cref="IsOrtho"/>) changes.</summary>
+        public event EventHandler? ProjectionChanged;
+
+        /// <summary>Raised on the viewer Dispatcher when <see cref="CurrentGridSpacing"/> changes.</summary>
+        public event EventHandler? GridSpacingChanged;
+
+        /// <summary>Raised on the viewer Dispatcher when the active camera position, orientation, scale, or projection changes.</summary>
+        public event EventHandler? CameraChanged;
+
+        /// <summary>Raised on the viewer Dispatcher before a dropped file is loaded, allowing the host to cancel or handle it.</summary>
+        public event EventHandler<ViewerFileDroppingEventArgs>? FileDropping;
+
+        /// <summary>Raised when the control emits a structured diagnostic log entry.</summary>
+        public event EventHandler<ViewerLogEntry>? DiagnosticLogReceived;
+
+        /// <summary>
+        /// Optional callback invoked synchronously when the control emits a structured diagnostic log entry.
+        /// Exceptions thrown by the callback are swallowed.
+        /// </summary>
+        public Action<ViewerLogEntry>? DiagnosticLogger
+        {
+            get => Volatile.Read(ref diagnosticLogger);
+            set => Volatile.Write(ref diagnosticLogger, value);
+        }
+
+        /// <summary>
+        /// Interaction settings controlling keyboard shortcuts, mouse gestures, entity picking, and file drop behavior.
+        /// </summary>
+        public ViewerInteractionOptions InteractionOptions
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return interactionOptions;
+            }
+            set
+            {
+                VerifyDispatcherAccess();
+                ArgumentNullException.ThrowIfNull(value);
+                SetValue(InteractionOptionsProperty, value);
+            }
+        }
 
         /// <summary>
         /// When true (the default), the control automatically calls <see cref="TryInit"/> when loaded
@@ -130,7 +370,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                autoInitialize = value;
+                SetValue(AutoInitializeProperty, value);
             }
         }
 
@@ -225,7 +465,15 @@ namespace CadViewer3D
         }
 
         /// <summary>Path of the most recent DXF load attempt (including drag-and-drop).</summary>
-        public string? LastLoadedPath { get; private set; }
+        public string? LastLoadedPath
+        {
+            get => lastLoadedPath;
+            private set
+            {
+                lastLoadedPath = value;
+                SetValue(LastLoadedPathPropertyKey, value);
+            }
+        }
 
         /// <summary>
         /// Ordered PAT files or directories used when a predefined or custom DXF hatch has no embedded
@@ -242,7 +490,7 @@ namespace CadViewer3D
             {
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
-                hatchPatternFiles = Array.AsReadOnly(value.ToArray());
+                SetValue(HatchPatternFilesProperty, Array.AsReadOnly(value.ToArray()));
             }
         }
 
@@ -257,7 +505,8 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                maxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(value, nameof(value));
+                var validated = HatchConversion.ValidateMaxHatchPatternSegments(value, nameof(value));
+                SetValue(MaxHatchPatternSegmentsProperty, validated);
             }
         }
 
@@ -272,7 +521,7 @@ namespace CadViewer3D
             {
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
-                gradientShiftOptions = value;
+                SetValue(GradientShiftOptionsProperty, value);
             }
         }
 
@@ -287,7 +536,7 @@ namespace CadViewer3D
             {
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
-                fontOptions = value;
+                SetValue(FontOptionsProperty, value);
             }
         }
 
@@ -301,7 +550,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                initialCameraMode = value;
+                SetValue(InitialCameraModeProperty, value);
             }
         }
 
@@ -333,14 +582,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                if (renderOnDemand == value)
-                    return;
-                renderOnDemand = value;
-                if (initStarted && !resourcesReleased && !disposed)
-                {
-                    SyncContinuousRendering();
-                    RequestRender();
-                }
+                SetValue(RenderOnDemandProperty, value);
             }
         }
 
@@ -369,10 +611,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                if (showGrid == value)
-                    return;
-                showGrid = value;
-                RequestRender();
+                SetValue(ShowGridProperty, value);
             }
         }
 
@@ -382,13 +621,18 @@ namespace CadViewer3D
             get
             {
                 VerifyDispatcherAccess();
-                var scale = enteredViewport != null && enteredViewportCamera != null
-                    ? GridScaleFor(enteredViewportCamera, enteredViewport.Data.Grid)
-                    : activeLayout != null
-                        ? GridScaleFor(activeLayout.PaperCamera, activeLayout.Data.PaperGrid)
-                        : GridScale.ForCamera(InteractionCamera);
-                return new GridSpacingInfo(scale.MinorStep, scale.MajorStep);
+                return ComputeCurrentGridSpacing();
             }
+        }
+
+        private GridSpacingInfo ComputeCurrentGridSpacing()
+        {
+            var scale = enteredViewport != null && enteredViewportCamera != null
+                ? GridScaleFor(enteredViewportCamera, enteredViewport.Data.Grid)
+                : activeLayout != null
+                    ? GridScaleFor(activeLayout.PaperCamera, activeLayout.Data.PaperGrid)
+                    : GridScale.ForCamera(InteractionCamera);
+            return new GridSpacingInfo(scale.MinorStep, scale.MajorStep);
         }
 
         /// <summary>Viewport visual style (AutoCAD-like: wireframe, shaded, realistic, x-ray, …).</summary>
@@ -398,10 +642,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                if (visualStyle == value)
-                    return;
-                visualStyle = value;
-                RequestRender();
+                SetValue(VisualStyleProperty, value);
             }
         }
 
@@ -416,10 +657,7 @@ namespace CadViewer3D
             set
             {
                 VerifyDispatcherAccess();
-                if (viewportBackgroundColor == value)
-                    return;
-                viewportBackgroundColor = value;
-                RequestRender();
+                SetValue(ViewportBackgroundColorProperty, value);
             }
         }
 
@@ -436,15 +674,7 @@ namespace CadViewer3D
                 VerifyDispatcherAccess();
                 if (activeLayout != null && enteredViewport == null)
                     return;
-                var camera = InteractionCamera;
-                if (camera.IsOrtho == value)
-                    return;
-                pendingInitialCameraFit = false;
-                if (InteractionController != null)
-                    InteractionController.SetProjection(value);
-                else
-                    camera.IsOrtho = value;
-                RequestRender();
+                SetCurrentValue(IsOrthoProperty, value);
             }
         }
 
@@ -467,15 +697,279 @@ namespace CadViewer3D
         /// <summary>Creates a new <see cref="CADViewerControl"/> instance.</summary>
         public CADViewerControl()
         {
+            mainCameraController = new CameraController(mainCamera);
             Loaded += OnControlLoaded;
+            lastNotifiedIsOrtho = mainCamera.IsOrtho;
+            lastNotifiedGridSpacing = ComputeCurrentGridSpacing();
+            SetValue(CurrentGridSpacingPropertyKey, lastNotifiedGridSpacing);
             if (IsInDesignMode())
-                initializationState = ViewerInitializationState.DesignMode;
+                SetInitializationState(ViewerInitializationState.DesignMode, null);
         }
 
         private static void OnFallbackContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is CADViewerControl viewer)
                 viewer.UpdatePlaceholderVisual();
+        }
+
+        private static void OnAutoInitializePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.autoInitialize = (bool)e.NewValue;
+        }
+
+        private static void OnRenderOnDemandPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not CADViewerControl viewer)
+                return;
+            var value = (bool)e.NewValue;
+            if (viewer.renderOnDemand == value)
+                return;
+            viewer.renderOnDemand = value;
+            if (viewer.initStarted && !viewer.resourcesReleased && !viewer.disposed)
+            {
+                viewer.SyncContinuousRendering();
+                viewer.RequestRender();
+            }
+        }
+
+        private static void OnShowGridPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not CADViewerControl viewer)
+                return;
+            var value = (bool)e.NewValue;
+            if (viewer.showGrid == value)
+                return;
+            viewer.showGrid = value;
+            viewer.RequestRender();
+            viewer.SafeInvokeEvent(viewer.ShowGridChanged, nameof(ShowGridChanged));
+            viewer.SyncCameraNotifications(raiseCameraChanged: false);
+        }
+
+        private static void OnVisualStylePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not CADViewerControl viewer)
+                return;
+            var value = (VisualStyle)e.NewValue;
+            if (viewer.visualStyle == value)
+                return;
+            viewer.visualStyle = value;
+            viewer.RequestRender();
+            viewer.SafeInvokeEvent(viewer.VisualStyleChanged, nameof(VisualStyleChanged));
+        }
+
+        private static void OnViewportBackgroundColorPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not CADViewerControl viewer)
+                return;
+            var value = (System.Windows.Media.Color)e.NewValue;
+            if (viewer.viewportBackgroundColor == value)
+                return;
+            viewer.viewportBackgroundColor = value;
+            viewer.RequestRender();
+        }
+
+        private static void OnIsOrthoPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is not CADViewerControl viewer || viewer.syncingIsOrtho)
+                return;
+            var value = (bool)e.NewValue;
+            if (viewer.activeLayout != null && viewer.enteredViewport == null)
+            {
+                viewer.syncingIsOrtho = true;
+                try
+                {
+                    viewer.SetCurrentValue(IsOrthoProperty, viewer.InteractionCamera.IsOrtho);
+                }
+                finally
+                {
+                    viewer.syncingIsOrtho = false;
+                }
+                return;
+            }
+            var camera = viewer.InteractionCamera;
+            if (camera.IsOrtho == value)
+                return;
+            viewer.pendingInitialCameraFit = false;
+            if (viewer.InteractionController != null)
+                viewer.InteractionController.SetProjection(value);
+            else
+                camera.IsOrtho = value;
+            viewer.RequestRender();
+            viewer.SyncCameraNotifications();
+        }
+
+        private static void OnInitialCameraModePropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.initialCameraMode = (InitialCameraMode)e.NewValue;
+        }
+
+        private static object CoerceFontOptions(DependencyObject d, object baseValue) =>
+            baseValue as FontOptions ?? FontOptions.Default;
+
+        private static void OnFontOptionsPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.fontOptions = (FontOptions?)e.NewValue ?? FontOptions.Default;
+        }
+
+        private static object CoerceHatchPatternFiles(DependencyObject d, object baseValue) =>
+            baseValue is IReadOnlyList<string> list ? Array.AsReadOnly(list.ToArray()) : Array.Empty<string>();
+
+        private static void OnHatchPatternFilesPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.hatchPatternFiles = (IReadOnlyList<string>?)e.NewValue ?? Array.Empty<string>();
+        }
+
+        private static object CoerceMaxHatchPatternSegments(DependencyObject d, object baseValue) =>
+            HatchConversion.ValidateMaxHatchPatternSegments(baseValue is int count ? count : HatchConversion.DefaultMaxHatchPatternSegments);
+
+        private static void OnMaxHatchPatternSegmentsPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.maxHatchPatternSegments = (int)e.NewValue;
+        }
+
+        private static object CoerceGradientShiftOptions(DependencyObject d, object baseValue) =>
+            baseValue as HatchGradientShiftOptions ?? HatchGradientShiftOptions.Default;
+
+        private static void OnGradientShiftOptionsPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.gradientShiftOptions = (HatchGradientShiftOptions?)e.NewValue ?? HatchGradientShiftOptions.Default;
+        }
+
+        private static object CoerceInteractionOptions(DependencyObject d, object baseValue) =>
+            baseValue as ViewerInteractionOptions ?? ViewerInteractionOptions.Default;
+
+        private static void OnInteractionOptionsPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.interactionOptions = (ViewerInteractionOptions?)e.NewValue ?? ViewerInteractionOptions.Default;
+        }
+
+        private void SetInitializationState(ViewerInitializationState state, ViewerInitializationError? error)
+        {
+            initializationState = state;
+            initializationError = error;
+            SetValue(InitializationStatePropertyKey, state);
+            SetValue(IsInitializedPropertyKey, state == ViewerInitializationState.Initialized);
+            SetValue(InitializationErrorPropertyKey, error);
+        }
+
+        private void SyncLayoutDependencyProperties()
+        {
+            SetValue(ActiveLayoutNamePropertyKey, activeLayout?.Data.Name ?? "Model");
+            SetValue(LayoutNamesPropertyKey, Array.AsReadOnly(new[] { "Model" }.Concat(loadedLayouts.Select(layout => layout.Data.Name)).ToArray()));
+            SetValue(IsInViewportPropertyKey, enteredViewport != null);
+        }
+
+        private void SyncCameraNotifications(bool raiseCameraChanged = true)
+        {
+            var ortho = InteractionCamera.IsOrtho;
+            var projectionChanged = ortho != lastNotifiedIsOrtho;
+            if (projectionChanged)
+            {
+                lastNotifiedIsOrtho = ortho;
+                syncingIsOrtho = true;
+                try
+                {
+                    SetCurrentValue(IsOrthoProperty, ortho);
+                }
+                finally
+                {
+                    syncingIsOrtho = false;
+                }
+            }
+
+            var spacing = ComputeCurrentGridSpacing();
+            var spacingChanged = spacing != lastNotifiedGridSpacing;
+            if (spacingChanged)
+            {
+                lastNotifiedGridSpacing = spacing;
+                SetValue(CurrentGridSpacingPropertyKey, spacing);
+            }
+
+            if (projectionChanged)
+                SafeInvokeEvent(ProjectionChanged, nameof(ProjectionChanged));
+            if (spacingChanged)
+                SafeInvokeEvent(GridSpacingChanged, nameof(GridSpacingChanged));
+            if (raiseCameraChanged)
+                SafeInvokeEvent(CameraChanged, nameof(CameraChanged));
+        }
+
+        internal void LogDiagnostic(ViewerLogLevel level, string category, string message, Exception? exception = null)
+        {
+            Trace.WriteLine($"[CADViewerControl][{level}][{category}] {message}");
+            var entry = new ViewerLogEntry(level, category, message, exception);
+            var logger = Volatile.Read(ref diagnosticLogger);
+            if (logger != null)
+            {
+                try
+                {
+                    logger(entry);
+                }
+                catch (Exception loggerError)
+                {
+                    Trace.WriteLine($"[CADViewerControl][Error][Diagnostics] DiagnosticLogger threw: {loggerError.Message}");
+                }
+            }
+
+            var handler = DiagnosticLogReceived;
+            if (handler == null)
+                return;
+
+            if (Dispatcher.CheckAccess())
+            {
+                try
+                {
+                    handler(this, entry);
+                }
+                catch (Exception handlerError)
+                {
+                    Trace.WriteLine($"[CADViewerControl][Error][Diagnostics] DiagnosticLogReceived threw: {handlerError.Message}");
+                }
+                return;
+            }
+
+            if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+                return;
+
+            try
+            {
+                _ = Dispatcher.BeginInvoke(
+                    DispatcherPriority.Background,
+                    new Action(() =>
+                    {
+                        try
+                        {
+                            DiagnosticLogReceived?.Invoke(this, entry);
+                        }
+                        catch (Exception handlerError)
+                        {
+                            Trace.WriteLine($"[CADViewerControl][Error][Diagnostics] DiagnosticLogReceived threw: {handlerError.Message}");
+                        }
+                    }));
+            }
+            catch (Exception dispatchError) when (dispatchError is InvalidOperationException or TaskCanceledException)
+            {
+            }
+        }
+
+        private void SafeInvokeEvent(EventHandler? handler, string eventName)
+        {
+            if (handler == null)
+                return;
+            try
+            {
+                handler(this, EventArgs.Empty);
+            }
+            catch (Exception exception)
+            {
+                LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"{eventName} callback failed: {exception.Message}", exception);
+            }
         }
 
         public override void OnApplyTemplate()
@@ -564,6 +1058,7 @@ namespace CadViewer3D
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Stretch,
+                Focusable = false,
             };
             if (viewportHost != null)
                 viewportHost.Child = glControl;

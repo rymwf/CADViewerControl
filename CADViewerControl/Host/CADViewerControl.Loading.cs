@@ -72,7 +72,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Load completed callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Load completed callback failed: {exception.Message}", exception);
                 }
                 return notInitialized;
             }
@@ -197,7 +197,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Load progress callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Load progress callback failed: {exception.Message}", exception);
                 }
             }
         }
@@ -213,7 +213,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Load completed callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Load completed callback failed: {exception.Message}", exception);
                 }
             }
             return result;
@@ -315,7 +315,7 @@ namespace CadViewer3D
                 }
                 catch (Exception restoreError)
                 {
-                    Trace.WriteLine($"Failed to restore camera after DXF upload failure: {restoreError.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "Load", $"Failed to restore camera after DXF upload failure: {restoreError.Message}", restoreError);
                 }
                 try
                 {
@@ -324,7 +324,7 @@ namespace CadViewer3D
                 }
                 catch (Exception disposeError)
                 {
-                    Trace.WriteLine($"Failed to release temporary DXF scene: {disposeError.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "Load", $"Failed to release temporary DXF scene: {disposeError.Message}", disposeError);
                 }
                 return SetLoadResult(outcome.Result.WithFailure(e.Message));
             }
@@ -334,6 +334,7 @@ namespace CadViewer3D
             var previousSelection = selectedEntity;
             selectedEntity = null;
             selectedEntityScene = null;
+            SetValue(SelectedEntityPropertyKey, null);
             RebuildSelectionOverlay();
             var previousScene = testScene;
             var previousRenderScene = testRenderScene;
@@ -344,10 +345,14 @@ namespace CadViewer3D
             loadedLayouts = candidateLayouts;
             loadedActiveViewport = outcome.ActiveViewport;
             if (outcome.ActiveViewport?.VisualStyle is { } loadedVisualStyle)
-                visualStyle = loadedVisualStyle;
+                VisualStyle = loadedVisualStyle;
             pendingInitialCameraFit = cameraInitialized && !hasRenderSize;
             activeLayout = loadedLayouts.FirstOrDefault(layout => layout.Data.IsInitiallyActive);
             SyncLayoutLayerVisibility();
+            SyncLayoutDependencyProperties();
+            SyncCameraNotifications();
+            if (outcome.Profile != null)
+                LogDiagnostic(ViewerLogLevel.Info, "Load", outcome.Profile.FormatSummary());
             RequestRender();
             var result = SetLoadResult(outcome.Result);
             try
@@ -363,7 +368,7 @@ namespace CadViewer3D
             }
             catch (Exception e)
             {
-                Trace.WriteLine($"Failed to release previous DXF scene: {e.Message}");
+                LogDiagnostic(ViewerLogLevel.Error, "Load", $"Failed to release previous DXF scene: {e.Message}", e);
             }
             NotifySceneTransition(previousSelection, wasInViewport, candidate);
             return result;
@@ -379,7 +384,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Selection callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Selection callback failed: {exception.Message}", exception);
                 }
             }
             if (wasInViewport && ReferenceEquals(testRenderScene, committed))
@@ -390,7 +395,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Active viewport callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Active viewport callback failed: {exception.Message}", exception);
                 }
             }
             if (committed != null && ReferenceEquals(testRenderScene, committed))
@@ -401,7 +406,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Active layout callback failed: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Active layout callback failed: {exception.Message}", exception);
                 }
             }
         }

@@ -7,6 +7,8 @@
                     xmlns:local="clr-namespace:CadViewer3D">
     <Style TargetType="{x:Type local:CADViewerControl}">
         <Setter Property="Focusable" Value="True" />
+        <Setter Property="KeyboardNavigation.TabNavigation" Value="None" />
+        <Setter Property="KeyboardNavigation.IsTabStop" Value="True" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Template">
             <Setter.Value>

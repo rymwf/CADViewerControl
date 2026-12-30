@@ -50,6 +50,8 @@ namespace CadViewer3D
             if (activeLayout != null)
                 ResizePaperCamera(activeLayout, mainCamera.Width, mainCamera.Height);
             SetSelectedEntity(null);
+            SyncLayoutDependencyProperties();
+            SyncCameraNotifications();
             ActiveLayoutChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
             return true;
@@ -191,6 +193,8 @@ namespace CadViewer3D
             leftClickStart = null;
             leftClickMoved = false;
             SetSelectedEntity(null);
+            SyncLayoutDependencyProperties();
+            SyncCameraNotifications();
             ActiveViewportChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
         }
@@ -199,6 +203,8 @@ namespace CadViewer3D
         {
             if (DetachViewport())
             {
+                SyncLayoutDependencyProperties();
+                SyncCameraNotifications();
                 ActiveViewportChanged?.Invoke(this, EventArgs.Empty);
                 RequestRender();
             }
@@ -218,7 +224,7 @@ namespace CadViewer3D
                 }
                 catch (Exception exception)
                 {
-                    Trace.WriteLine($"Failed to release entered viewport camera: {exception.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "Layouts", $"Failed to release entered viewport camera: {exception.Message}", exception);
                 }
             }
             enteredViewport = null;

@@ -86,6 +86,10 @@ namespace Demo.Presenters
             _viewer.ActiveViewportChanged += OnViewerActiveViewportChanged;
             _viewer.LoadProgressChanged += OnViewerLoadProgressChanged;
             _viewer.LoadCompleted += OnViewerLoadCompleted;
+            _viewer.ProjectionChanged += OnViewerProjectionChanged;
+            _viewer.GridSpacingChanged += OnViewerGridSpacingChanged;
+            _viewer.ShowGridChanged += OnViewerShowGridChanged;
+            _viewer.VisualStyleChanged += OnViewerVisualStyleChanged;
             UpdateProjectionText();
             UpdateGridSpacingText();
         }
@@ -101,6 +105,10 @@ namespace Demo.Presenters
             _viewer.ActiveViewportChanged -= OnViewerActiveViewportChanged;
             _viewer.LoadProgressChanged -= OnViewerLoadProgressChanged;
             _viewer.LoadCompleted -= OnViewerLoadCompleted;
+            _viewer.ProjectionChanged -= OnViewerProjectionChanged;
+            _viewer.GridSpacingChanged -= OnViewerGridSpacingChanged;
+            _viewer.ShowGridChanged -= OnViewerShowGridChanged;
+            _viewer.VisualStyleChanged -= OnViewerVisualStyleChanged;
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
@@ -306,24 +314,7 @@ namespace Demo.Presenters
                 FpsText = $"FPS: {_fps}";
             }
 
-            SyncProjectionFromViewer();
-            UpdateGridSpacingText();
-
-            var result = _viewer.LastDxfLoadResult;
-            if (!ReferenceEquals(result, _lastSeenLoadResult))
-            {
-                _lastSeenLoadResult = result;
-                if (result != null)
-                {
-                    if (result.Status != DxfLoadStatus.Failed && !string.IsNullOrEmpty(_viewer.LastLoadedPath))
-                    {
-                        _activeFilePath = _viewer.LastLoadedPath;
-                        FileNameText = Path.GetFileName(_activeFilePath);
-                        WindowTitle = $"DXF 三维查看器 — {FileNameText}";
-                    }
-                    ApplyLoadResult(result);
-                }
-            }
+            // State updates are event-driven; OnRenderTick only samples FPS.
         }
 
         public void ShowShortcutsHelp()
@@ -338,7 +329,7 @@ namespace Demo.Presenters
                 "工具栏样式：二维线框 / 线框 / 隐藏 / 真实 / 概念 / 着色 / 带边着色 / 灰度 / 勾画 / X 射线\n" +
                 "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "左侧眼睛：切换图层/实体可见性\n" +
-                "数字键 0：显示全部图层；1–9：仅显示对应图层\n" +
+                "数字键 0 / 1–9：默认关闭，可通过 InteractionOptions.EnableLayerHotkeys 启用\n" +
                 "适应：全部内容\n" +
                 "加载详情：视图菜单或点击状态栏统计/状态",
                 "快捷键说明",
@@ -473,6 +464,31 @@ namespace Demo.Presenters
 
         private void OnViewerActiveViewportChanged(object? sender, EventArgs e) =>
             ExitViewportButtonVisibility = _viewer.IsInViewport ? Visibility.Visible : Visibility.Collapsed;
+
+        private void OnViewerProjectionChanged(object? sender, EventArgs e) => SyncProjectionFromViewer();
+
+        private void OnViewerGridSpacingChanged(object? sender, EventArgs e) => UpdateGridSpacingText();
+
+        private void OnViewerShowGridChanged(object? sender, EventArgs e)
+        {
+            var show = _viewer.ShowGrid;
+            if (_showGrid != show)
+            {
+                _showGrid = show;
+                OnPropertyChanged(nameof(ShowGrid));
+            }
+            UpdateGridSpacingText();
+        }
+
+        private void OnViewerVisualStyleChanged(object? sender, EventArgs e)
+        {
+            var option = ToStyleOption(_viewer.VisualStyle);
+            if (_selectedVisualStyleOption != option)
+            {
+                _selectedVisualStyleOption = option;
+                OnPropertyChanged(nameof(SelectedVisualStyleOption));
+            }
+        }
 
         private void OnViewerLoadProgressChanged(object? sender, DxfLoadProgressEventArgs e)
         {

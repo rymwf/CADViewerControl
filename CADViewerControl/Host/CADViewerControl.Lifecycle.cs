@@ -73,7 +73,7 @@ namespace CadViewer3D
                 throw new ObjectDisposedException(nameof(CADViewerControl));
             if (IsInDesignMode())
             {
-                initializationState = ViewerInitializationState.DesignMode;
+                SetInitializationState(ViewerInitializationState.DesignMode, null);
                 UpdatePlaceholderVisual();
                 return;
             }
@@ -94,7 +94,7 @@ namespace CadViewer3D
                 return false;
             if (IsInDesignMode())
             {
-                initializationState = ViewerInitializationState.DesignMode;
+                SetInitializationState(ViewerInitializationState.DesignMode, null);
                 UpdatePlaceholderVisual();
                 return false;
             }
@@ -172,11 +172,11 @@ namespace CadViewer3D
                 testRenderScene = rendererContext.UploadScene(testScene);
 
                 glReady = true;
-                initializationState = ViewerInitializationState.Initialized;
-                initializationError = null;
+                SetInitializationState(ViewerInitializationState.Initialized, null);
                 UpdatePlaceholderVisual();
                 host.Render -= OnGlRender;
                 host.Render += OnGlRender;
+                SyncCameraNotifications(raiseCameraChanged: false);
                 RequestRender();
                 return true;
             }
@@ -197,8 +197,8 @@ namespace CadViewer3D
                 rendererContext = null;
 
                 var error = CreateInitializationError(ex);
-                initializationState = ViewerInitializationState.Failed;
-                initializationError = error;
+                SetInitializationState(ViewerInitializationState.Failed, error);
+                LogDiagnostic(ViewerLogLevel.Error, "Lifecycle", $"{error.Message} {error.Details}", ex);
                 UpdatePlaceholderVisual();
                 try
                 {
@@ -206,7 +206,7 @@ namespace CadViewer3D
                 }
                 catch (Exception callbackError)
                 {
-                    Trace.WriteLine($"InitializationFailed callback failed: {callbackError.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"InitializationFailed callback failed: {callbackError.Message}", callbackError);
                 }
 
                 if (throwOnFailure)
@@ -300,7 +300,7 @@ namespace CadViewer3D
             }
             if (IsInDesignMode())
             {
-                initializationState = ViewerInitializationState.DesignMode;
+                SetInitializationState(ViewerInitializationState.DesignMode, null);
                 UpdatePlaceholderVisual();
                 return;
             }
@@ -316,6 +316,7 @@ namespace CadViewer3D
             glReady = false;
             resourcesReleased = true;
             CancelInteractionDrag();
+            ClearInteractionCursor();
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
             if (glControl != null)
@@ -346,7 +347,7 @@ namespace CadViewer3D
 
             resourcesReleased = false;
             glReady = true;
-            initializationState = ViewerInitializationState.Initialized;
+            SetInitializationState(ViewerInitializationState.Initialized, null);
             UpdatePlaceholderVisual();
             reinitOnNextLoad = false;
             Unloaded -= OnControlUnloaded;
@@ -382,6 +383,7 @@ namespace CadViewer3D
             initStarted = false;
             resourcesReleased = true;
             CancelInteractionDrag();
+            ClearInteractionCursor();
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
             if (glControl != null)
@@ -399,7 +401,7 @@ namespace CadViewer3D
             }
             catch (Exception contextError)
             {
-                Trace.WriteLine($"Unable to make the viewer context current during release: {contextError.Message}");
+                LogDiagnostic(ViewerLogLevel.Warning, "Lifecycle", $"Unable to make the viewer context current during release: {contextError.Message}", contextError);
             }
 
             void Release(Action dispose, string resourceName)
@@ -410,7 +412,7 @@ namespace CadViewer3D
                 }
                 catch (Exception disposeError)
                 {
-                    Trace.WriteLine($"Failed to release {resourceName}: {disposeError.Message}");
+                    LogDiagnostic(ViewerLogLevel.Error, "Lifecycle", $"Failed to release {resourceName}: {disposeError.Message}", disposeError);
                 }
             }
 
@@ -480,8 +482,9 @@ namespace CadViewer3D
             activeLayout = null;
             leftClickStart = null;
             compassDragActive = false;
-            initializationState = ViewerInitializationState.Disposed;
-            initializationError = null;
+            SetInitializationState(ViewerInitializationState.Disposed, null);
+            SetValue(SelectedEntityPropertyKey, null);
+            SyncLayoutDependencyProperties();
             UpdatePlaceholderVisual();
             NotifySceneTransition(previousSelection, wasInViewport, committed: null);
         }
@@ -540,6 +543,7 @@ namespace CadViewer3D
                 ResizePaperCamera(activeLayout, width, height);
             if (enteredViewportCamera != null)
                 ResizeViewportCamera(enteredViewportCamera, width, height);
+            SyncCameraNotifications();
             RequestRender();
         }
 

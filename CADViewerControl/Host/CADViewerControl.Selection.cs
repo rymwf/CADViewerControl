@@ -142,6 +142,7 @@ namespace CadViewer3D
             var previous = selectedEntity;
             selectedEntity = current;
             selectedEntityScene = current == null ? null : targetScene;
+            SetValue(SelectedEntityPropertyKey, current);
             RebuildSelectionOverlay();
             SelectionChanged?.Invoke(this, new ViewerEntitySelectionChangedEventArgs(previous, current));
             RequestRender();
@@ -208,7 +209,7 @@ namespace CadViewer3D
             {
                 next?.Dispose();
                 data?.Dispose();
-                Trace.WriteLine($"Failed to update the selection outline: {exception.Message}");
+                LogDiagnostic(ViewerLogLevel.Error, "Selection", $"Failed to update the selection outline: {exception.Message}", exception);
             }
 
             var previous = selectionRenderScene;
@@ -224,7 +225,7 @@ namespace CadViewer3D
             }
             catch (Exception exception)
             {
-                Trace.WriteLine($"Failed to release the previous selection outline: {exception.Message}");
+                LogDiagnostic(ViewerLogLevel.Error, "Selection", $"Failed to release the previous selection outline: {exception.Message}", exception);
             }
         }
 
