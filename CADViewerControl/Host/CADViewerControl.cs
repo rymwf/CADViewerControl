@@ -4,6 +4,7 @@ using System;
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Runtime.InteropServices;
@@ -28,12 +29,17 @@ using SceneType = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D
 {
-    public partial class CADViewerControl : GLWpfControl, IDisposable
+    [TemplatePart(Name = ViewportHostPartName, Type = typeof(Border))]
+    public partial class CADViewerControl : Control, IDisposable
     {
+        private const string ViewportHostPartName = "PART_ViewportHost";
         private static readonly PropertyInfo? GlWpfContextProperty = typeof(GLWpfControl).GetProperty("Context");
         private static Type? cachedContextType;
         private static PropertyInfo? cachedIsCurrentProperty;
         private static MethodInfo? cachedMakeCurrentMethod;
+
+        private GLWpfControl? glControl;
+        private Border? viewportHost;
 
         private SceneType testScene = new SceneType();
         private SceneType? selectedEntityScene;
@@ -80,6 +86,9 @@ namespace CadViewer3D
 
         /// <summary>Outcome of the most recent DXF load, including loads initiated by file drop.</summary>
         public DxfLoadResult? LastDxfLoadResult { get; private set; }
+
+        /// <summary>Raised on the viewer Dispatcher after each rendered frame with the elapsed frame delta.</summary>
+        public event EventHandler<TimeSpan>? FrameRendered;
 
         /// <summary>Raised on the viewer Dispatcher as the current asynchronous DXF load advances.</summary>
         public event EventHandler<DxfLoadProgressEventArgs>? LoadProgressChanged;
@@ -258,8 +267,8 @@ namespace CadViewer3D
 
         private void SyncContinuousRendering()
         {
-            if (glWpfStarted)
-                RenderContinuously = IsContinuousRenderingActive;
+            if (glWpfStarted && glControl != null)
+                glControl.RenderContinuously = IsContinuousRenderingActive;
         }
 
         /// <summary>Marks the viewport dirty and schedules a frame when <see cref="RenderOnDemand"/> is enabled.</summary>
@@ -267,7 +276,10 @@ namespace CadViewer3D
         {
             VerifyDispatcherAccess();
             if (!resourcesReleased && !disposed)
+            {
+                glControl?.InvalidateVisual();
                 InvalidateVisual();
+            }
         }
 
         public bool ShowGrid
@@ -364,7 +376,36 @@ namespace CadViewer3D
             return new Point(pos.X * dpiScale.DpiScaleX, pos.Y * dpiScale.DpiScaleY);
         }
 
-        static CADViewerControl() { }
+        static CADViewerControl()
+        {
+            DefaultStyleKeyProperty.OverrideMetadata(
+                typeof(CADViewerControl),
+                new FrameworkPropertyMetadata(typeof(CADViewerControl)));
+        }
+
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            if (viewportHost != null)
+                viewportHost.Child = null;
+            viewportHost = GetTemplateChild(ViewportHostPartName) as Border;
+            if (viewportHost != null && glControl != null)
+                viewportHost.Child = glControl;
+        }
+
+        private GLWpfControl EnsureGlControl()
+        {
+            if (glControl != null)
+                return glControl;
+            glControl = new GLWpfControl
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+            };
+            if (viewportHost != null)
+                viewportHost.Child = glControl;
+            return glControl;
+        }
 
         private void VerifyDispatcherAccess() => Dispatcher.VerifyAccess();
 

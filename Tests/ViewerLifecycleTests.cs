@@ -192,14 +192,14 @@ public sealed class ViewerLifecycleTests
     private static async Task NextFrame(Viewer viewer)
     {
         var rendered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnRender(TimeSpan _) => rendered.TrySetResult();
-        viewer.Render += OnRender;
+        void OnRender(object? _, TimeSpan __) => rendered.TrySetResult();
+        viewer.FrameRendered += OnRender;
         try
         {
             viewer.RequestRender();
             await rendered.Task.WaitAsync(TimeSpan.FromSeconds(10));
         }
-        finally { viewer.Render -= OnRender; }
+        finally { viewer.FrameRendered -= OnRender; }
     }
 
     private static T Field<T>(Viewer viewer, string name) =>

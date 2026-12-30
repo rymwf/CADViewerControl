@@ -6,7 +6,7 @@ namespace CadViewer3D.Scene
     /// CPU draw topology. Numeric values match OpenGL / OpenTK PrimitiveType
     /// so GPU uploads can cast without remapping tables.
     /// </summary>
-    public enum GeometryPrimitive
+    internal enum GeometryPrimitive
     {
         Points = 0,
         Lines = 1,

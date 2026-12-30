@@ -20,7 +20,7 @@ namespace Demo
 
             _presenter = new MainPresenter(CADViewerControl);
             DataContext = _presenter;
-            CADViewerControl.Render += OnRender;
+            CADViewerControl.FrameRendered += OnRender;
             Closed += OnWindowClosed;
 
             CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => _presenter.OpenFile()));
@@ -30,13 +30,13 @@ namespace Demo
         private void OnWindowClosed(object? sender, EventArgs e)
         {
             Closed -= OnWindowClosed;
-            CADViewerControl.Render -= OnRender;
+            CADViewerControl.FrameRendered -= OnRender;
             _presenter?.Dispose();
             _presenter = null;
             CADViewerControl.Dispose();
         }
 
-        private void OnRender(TimeSpan dt) => _presenter?.OnRenderTick(dt);
+        private void OnRender(object? sender, TimeSpan dt) => _presenter?.OnRenderTick(dt);
 
         private void Open_Click(object sender, RoutedEventArgs e) => _presenter?.OpenFile();
 

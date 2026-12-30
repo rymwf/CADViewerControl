@@ -88,9 +88,10 @@ namespace CadViewer3D
                 // Permanent teardown is the owner's responsibility via Dispose().
                 Unloaded -= OnControlUnloaded;
                 Unloaded += OnControlUnloaded;
+                var host = EnsureGlControl();
                 if (!glWpfStarted)
                 {
-                    base.Start(settings);
+                    host.Start(settings);
                     glWpfStarted = true;
                 }
                 else
@@ -107,7 +108,7 @@ namespace CadViewer3D
                 Trace.WriteLine(GL.GetString(StringName.Version));
                 Trace.WriteLine(GL.GetString(StringName.Renderer));
                 Trace.WriteLine(GL.GetString(StringName.ShadingLanguageVersion));
-                Trace.WriteLine($"MSAA Samples={settings.Samples}, SupportsMSAA={SupportsMSAA}");
+                Trace.WriteLine($"MSAA Samples={settings.Samples}, SupportsMSAA={host.SupportsMSAA}");
                 GL.Enable(EnableCap.DebugOutput);
                 GL.DebugMessageCallback(DebugMessageCallbackDelegate, IntPtr.Zero);
 #endif
@@ -134,15 +135,16 @@ namespace CadViewer3D
                 testRenderScene = rendererContext.UploadScene(testScene);
 
                 glReady = true;
-                Render -= Draw;
-                Render += Draw;
+                host.Render -= OnGlRender;
+                host.Render += OnGlRender;
                 RequestRender();
             }
             catch
             {
                 glReady = false;
                 initStarted = false;
-                Render -= Draw;
+                if (glControl != null)
+                    glControl.Render -= OnGlRender;
                 Unloaded -= OnControlUnloaded;
                 axisScene?.Dispose();
                 axisScene = null;
@@ -156,7 +158,7 @@ namespace CadViewer3D
             }
         }
 
-        public new void Dispose()
+        public void Dispose()
         {
             if (disposed)
                 return;
@@ -167,7 +169,10 @@ namespace CadViewer3D
             }
             finally
             {
-                base.Dispose();
+                if (viewportHost != null)
+                    viewportHost.Child = null;
+                glControl?.Dispose();
+                glControl = null;
                 GC.SuppressFinalize(this);
             }
         }
@@ -175,7 +180,7 @@ namespace CadViewer3D
         private void MakeControlContextCurrent()
         {
             // GLWpfControl exposes a context from its own OpenTK dependency version.
-            var context = GlWpfContextProperty?.GetValue(this)
+            var context = (glControl != null ? GlWpfContextProperty?.GetValue(glControl) : null)
                 ?? throw new InvalidOperationException("The OpenGL context is not available.");
             var contextType = context.GetType();
             if (!ReferenceEquals(cachedContextType, contextType))
@@ -215,7 +220,8 @@ namespace CadViewer3D
             CancelInteractionDrag();
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
-            Render -= Draw;
+            if (glControl != null)
+                glControl.Render -= OnGlRender;
             SyncContinuousRendering();
             Unloaded -= OnControlUnloaded;
             loadCoordinator.CancelPending();
@@ -245,8 +251,11 @@ namespace CadViewer3D
             reinitOnNextLoad = false;
             Unloaded -= OnControlUnloaded;
             Unloaded += OnControlUnloaded;
-            Render -= Draw;
-            Render += Draw;
+            if (glControl != null)
+            {
+                glControl.Render -= OnGlRender;
+                glControl.Render += OnGlRender;
+            }
             SyncContinuousRendering();
             RequestRender();
         }
@@ -274,7 +283,8 @@ namespace CadViewer3D
             CancelInteractionDrag();
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
-            Render -= Draw;
+            if (glControl != null)
+                glControl.Render -= OnGlRender;
             SyncContinuousRendering();
             Unloaded -= OnControlUnloaded;
 
@@ -422,6 +432,12 @@ namespace CadViewer3D
             if (enteredViewportCamera != null)
                 ResizeViewportCamera(enteredViewportCamera, width, height);
             RequestRender();
+        }
+
+        private void OnGlRender(TimeSpan dt)
+        {
+            Draw(dt);
+            FrameRendered?.Invoke(this, dt);
         }
 
         private void Draw(TimeSpan dt)

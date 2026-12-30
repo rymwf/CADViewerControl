@@ -6,7 +6,7 @@ namespace CadViewer3D.Mathematics
 {
     /// <summary>CPU-side 3D float vector used by Scene/Load (layout matches float3 uploads).</summary>
     [StructLayout(LayoutKind.Sequential)]
-    public readonly struct Vec3 : IEquatable<Vec3>
+    internal readonly struct Vec3 : IEquatable<Vec3>
     {
         public readonly float X;
         public readonly float Y;

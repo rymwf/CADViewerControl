@@ -9,7 +9,7 @@ namespace CadViewer3D.Mathematics
     /// for CPU frustum extraction without referencing OpenTK in Scene.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    public readonly struct Mat4
+    internal readonly struct Mat4
     {
         public readonly float M11, M12, M13, M14;
         public readonly float M21, M22, M23, M24;

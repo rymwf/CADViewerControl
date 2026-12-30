@@ -12,7 +12,7 @@
 
 ## Host API Reference
 
-下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性和事件，不包含 WPF 或 OpenTK 基类成员。首次接入见 [README 的嵌入示例](../README.md#嵌入宿主应用)，完整宿主示例见 [`Demo`](../Demo/)。
+下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性和事件，不包含 WPF `Control` 基类成员。控件继承自 `System.Windows.Controls.Control` 并实现 `IDisposable`，通过组合封装渲染宿主，公开继承链与导出类型不再暴露 OpenTK 或内部数学/图元类型。首次接入见 [README 的嵌入示例](../README.md#嵌入宿主应用)，完整宿主示例见 [`Demo`](../Demo/)。
 
 控件、加载结果、事件参数、实体快照、`VisualStyle` 和 `GridSpacingInfo` 位于 `CadViewer3D`；`FontOptions` 和 `HatchGradientShiftOptions` 位于 `CadViewer3D.Load`。公开 API 不返回解析器文档、完整有序的 DXF group code 列表或原始文件字节。
 
@@ -72,6 +72,7 @@
 
 | 事件 | 类型 | 何时触发 |
 | --- | --- | --- |
+| `FrameRendered` | `EventHandler<TimeSpan>?` | 每次完成一帧 OpenGL 绘制后（替代原基类 `GLWpfControl.Render` 事件）。 |
 | `LoadProgressChanged` | `EventHandler<DxfLoadProgressEventArgs>?` | 当前异步加载报告进度时。 |
 | `LoadCompleted` | `EventHandler<DxfLoadCompletedEventArgs>?` | 当前异步加载结束时，包括成功、部分成功、失败或取消。参数的 `FilePath` 和 `Result` 对应同一次加载。 |
 | `ActiveLayoutChanged` | `EventHandler?` | 切换到另一布局或新图纸已提交时。用 `LoadCompleted` 或加载返回值读取本次加载结果。 |
