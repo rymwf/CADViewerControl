@@ -40,6 +40,9 @@ namespace CadViewer3D.Load
         /// </summary>
         public double RadialEndTangent { get; }
 
+        /// <summary>Creates a new <see cref="HatchGradientShiftOptions"/> with default radial Hermite tangents.</summary>
+        /// <param name="centeredPosition">Normalized unshifted center position in [0, 1].</param>
+        /// <param name="maximumOffsetFraction">Maximum normalized offset when DXF shift equals 1.</param>
         public HatchGradientShiftOptions(
             double centeredPosition = 0.5,
             double maximumOffsetFraction = 0.25)
@@ -47,6 +50,11 @@ namespace CadViewer3D.Load
         {
         }
 
+        /// <summary>Creates a new <see cref="HatchGradientShiftOptions"/> with custom radial Hermite tangents.</summary>
+        /// <param name="centeredPosition">Normalized unshifted center position in [0, 1].</param>
+        /// <param name="maximumOffsetFraction">Maximum normalized offset when DXF shift equals 1.</param>
+        /// <param name="radialStartTangent">Cubic Hermite tangent at the gradient center.</param>
+        /// <param name="radialEndTangent">Cubic Hermite tangent at the gradient edge.</param>
         public HatchGradientShiftOptions(
             double centeredPosition,
             double maximumOffsetFraction,

@@ -1,0 +1,10 @@
+{
+  "solution": {
+    "path": "CADViewerControl.sln",
+    "projects": [
+      "CADViewerControl\\CADViewerControl.csproj",
+      "Demo\\Demo.csproj",
+      "Tests\\CADViewerControl.Tests.csproj"
+    ]
+  }
+}

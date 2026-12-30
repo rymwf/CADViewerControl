@@ -241,6 +241,7 @@ namespace CadViewer3D
                 exception);
         }
 
+        /// <summary>Permanently releases OpenGL and managed resources owned by this control.</summary>
         public void Dispose()
         {
             if (disposed)
@@ -489,6 +490,7 @@ namespace CadViewer3D
             NotifySceneTransition(previousSelection, wasInViewport, committed: null);
         }
 
+        /// <inheritdoc />
         protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
         {
             base.OnDpiChanged(oldDpi, newDpi);
@@ -509,6 +511,7 @@ namespace CadViewer3D
                 ApplyFramebufferSize(new Size(ActualWidth, ActualHeight));
         }
 
+        /// <inheritdoc />
         protected override void OnRenderSizeChanged(SizeChangedInfo info)
         {
             base.OnRenderSizeChanged(info);

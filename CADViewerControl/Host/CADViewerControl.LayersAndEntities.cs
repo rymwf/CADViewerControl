@@ -30,6 +30,7 @@ namespace CadViewer3D
 {
     public partial class CADViewerControl
     {
+        /// <summary>Enables and thaws all model-space layers and synchronizes loaded layouts.</summary>
         public void ShowAllLayers()
         {
             VerifyDispatcherAccess();
@@ -43,6 +44,7 @@ namespace CadViewer3D
             LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
         }
+        /// <summary>Turns off all model-space layers and synchronizes loaded layouts.</summary>
         public void HideAllLayers()
         {
             VerifyDispatcherAccess();
@@ -123,12 +125,14 @@ namespace CadViewer3D
             return true;
         }
 
+        /// <summary>Returns the number of layers in the active layout or model space.</summary>
         public int GetLayerCount()
         {
             VerifyDispatcherAccess();
             return GetActiveEntityScene().Layers.Count;
         }
 
+        /// <summary>Returns the layer name at the specified zero-based index in the active space, or null when out of range.</summary>
         [Obsolete("Use GetLayers() or TryGetLayer(string, out ViewerLayerInfo?) instead.")]
         public string GetLayerName(int index)
         {
@@ -139,6 +143,7 @@ namespace CadViewer3D
             return layers[index].Name;
         }
 
+        /// <summary>Sets the visibility of the named model-space layer (case-insensitive), thawing it when shown.</summary>
         public void SetLayerVisibility(string name, bool isVisible)
         {
             VerifyDispatcherAccess();
@@ -260,6 +265,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <summary>Resets the active camera to its initial view state.</summary>
         public void ResetView()
         {
             VerifyDispatcherAccess();
@@ -268,6 +274,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <summary>Centers and fits visible drawing extents into the active camera (or resets paper space).</summary>
         public void CenterAndFitContent()
         {
             VerifyDispatcherAccess();
@@ -296,6 +303,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <summary>Centers and fits the visible bounds of the named layer into the active camera.</summary>
         public void CenterAndFitLayer(string name)
         {
             VerifyDispatcherAccess();
@@ -471,6 +479,7 @@ namespace CadViewer3D
             return testScene;
         }
 
+        /// <summary>Sets a layer's visibility using the document/active-layout layer scope.</summary>
         public bool SetActiveLayoutLayerVisibility(string name, bool isVisible)
         {
             VerifyDispatcherAccess();
@@ -499,6 +508,7 @@ namespace CadViewer3D
             return changed;
         }
 
+        /// <summary>Returns immutable summaries for top-level entities in the active layout or model space.</summary>
         public IReadOnlyList<ViewerEntitySummary> GetActiveLayoutEntitySummaries()
         {
             VerifyDispatcherAccess();
@@ -515,14 +525,17 @@ namespace CadViewer3D
                 .ToArray();
         }
 
+        /// <summary>Returns immutable summaries for top-level entities in the active layout or model space.</summary>
         public IReadOnlyList<ViewerEntitySummary> GetEntitySummaries() => GetActiveLayoutEntitySummaries();
 
+        /// <summary>Returns immutable property details for an entity in the active layout or model space, or null if not found.</summary>
         public ViewerEntityDetails? GetActiveLayoutEntityDetails(int entityId)
         {
             VerifyDispatcherAccess();
             return GetEntityDetailsFromScene(GetActiveEntityScene(), entityId);
         }
 
+        /// <summary>Selects a visible entity in the active layout or model space.</summary>
         public bool SelectActiveLayoutEntity(int entityId)
         {
             VerifyDispatcherAccess();
@@ -533,6 +546,7 @@ namespace CadViewer3D
             return true;
         }
 
+        /// <summary>Centers and fits an entity in the active layout or model space into the active camera.</summary>
         public bool CenterAndFitActiveLayoutEntity(int entityId)
         {
             VerifyDispatcherAccess();
@@ -550,6 +564,7 @@ namespace CadViewer3D
             return true;
         }
 
+        /// <summary>Returns the visibility flag of an entity in the active layout or model space.</summary>
         public bool GetActiveLayoutEntityVisibility(int entityId)
         {
             VerifyDispatcherAccess();
@@ -557,6 +572,7 @@ namespace CadViewer3D
             return scene.TryGetSceneEntity(entityId, out var entity) && entity?.Visible == true;
         }
 
+        /// <summary>Returns whether the named layer is visible in the active layout or model space.</summary>
         public bool GetActiveLayoutLayerVisibility(string name)
         {
             VerifyDispatcherAccess();
@@ -564,6 +580,7 @@ namespace CadViewer3D
             return layer != null && layer.Enable && !layer.Frozen;
         }
 
+        /// <summary>Shows or hides an entity in the active layout or model space and rebuilds draw batches.</summary>
         public bool SetActiveLayoutEntityVisibility(int entityId, bool isVisible)
         {
             VerifyDispatcherAccess();
@@ -607,6 +624,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <summary>Zooms the active camera in by one standard wheel increment.</summary>
         public void ZoomIn()
         {
             VerifyDispatcherAccess();
@@ -614,6 +632,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <summary>Zooms the active camera out by one standard wheel increment.</summary>
         public void ZoomOut()
         {
             VerifyDispatcherAccess();
@@ -631,6 +650,7 @@ namespace CadViewer3D
         //    var layer = testScene.Layers.Find(x => x.Name == name);
         //    if (layer == null) return;
         //}
+        /// <summary>Removes the named layer and its geometry from the loaded scene without modifying the source DXF.</summary>
         public void RemoveLayer(string name)
         {
             VerifyDispatcherAccess();
@@ -682,8 +702,10 @@ namespace CadViewer3D
             RequestRender();
         }
 
+        /// <summary>Moves the active camera focus target to the specified world-space coordinates.</summary>
         public void MoveToPoint(float x, float y, float z) => MoveToPoint((double)x, (double)y, (double)z);
 
+        /// <summary>Moves the active camera focus target to the specified double-precision world-space coordinates.</summary>
         public void MoveToPoint(double x, double y, double z)
         {
             VerifyDispatcherAccess();

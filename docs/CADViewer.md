@@ -1,117 +1,161 @@
 # CADViewer
 
-宿主 API 最后核验：2026-12-10。
+宿主 API 最后核验：2026-12-30。
 
 ## 目录
 
 - [Host API Reference](#host-api-reference)
-  - [方法](#方法) · [属性](#属性) · [事件](#事件) · [线程与资源生命周期](#线程与资源生命周期)
+  - [方法](#方法) · [属性与依赖属性](#属性与依赖属性) · [事件](#事件) · [辅助公开类型](#辅助公开类型)
+  - [交互、光标与焦点契约](#交互光标与焦点契约) · [线程与资源生命周期](#线程与资源生命周期)
 - [加载诊断](#加载诊断)
+- [v1.0 预发布迁移说明（M1/M2）](#v10-预发布迁移说明m1m2)
 - [内部实现](#内部实现)
   - [加载流程](#加载流程) · [渲染流程](#渲染流程)
 
 ## Host API Reference
 
-下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性和事件，不包含 WPF `Control` 基类成员。控件继承自 `System.Windows.Controls.Control` 并实现 `IDisposable`，通过组合封装渲染宿主，公开继承链与导出类型不再暴露 OpenTK 或内部数学/图元类型。首次接入见 [README 的嵌入示例](../README.md#嵌入宿主应用)，完整宿主示例见 [`Demo`](../Demo/)。
+下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性（含 WPF 依赖属性）和事件，不包含 WPF `Control` 基类成员。控件继承自 `System.Windows.Controls.Control` 并实现 `IDisposable`，通过组合封装内部 `GLWpfControl`，公开继承链与导出类型不再暴露 OpenTK 或内部数学/图元类型（`Vec2`、`Vec3`、`Mat4`、`GeometryPrimitive`）。首次接入见 [README 的嵌入示例](../README.md#嵌入宿主应用)，完整宿主示例见 [`Demo`](../Demo/)。
 
-控件、加载结果、事件参数、实体快照、`VisualStyle` 和 `GridSpacingInfo` 位于 `CadViewer3D`；`FontOptions` 和 `HatchGradientShiftOptions` 位于 `CadViewer3D.Load`。公开 API 不返回解析器文档、完整有序的 DXF group code 列表或原始文件字节。
+控件、加载结果、诊断、交互配置、图层快照、相机类型、事件参数、`VisualStyle` 和 `GridSpacingInfo` 位于 `CadViewer3D`；`FontOptions` 和 `HatchGradientShiftOptions` 位于 `CadViewer3D.Load`。
 
 ### 方法
 
 | 签名 | 说明 |
 | --- | --- |
-| `void Init()` | 显式初始化控件和渲染资源；默认 `AutoInitialize = true` 时会在 `Loaded` 自动调用 `TryInit()`，也可手动提前调用（幂等，失败时抛出异常）。 |
-| `bool TryInit()` | 尝试初始化控件和渲染资源；失败时不抛异常，改为更新 `InitializationState`/`InitializationError`、显示降级占位并触发 `InitializationFailed`。 |
-| `void Dispose()` | 在控件的 Dispatcher 线程上永久释放资源。宿主窗口关闭时调用；重复调用安全。 |
-| `DxfLoadResult LoadDxf(string path)` | 同步加载 DXF，阻塞控件 Dispatcher 直至完成；返回[加载诊断](#加载诊断)。 |
-| `Task<DxfLoadResult> LoadDxfAsync(string path, CancellationToken cancellationToken = default)` | 推荐的加载入口。后台解析，在控件 Dispatcher 上上传并换景；支持取消。拖放 DXF 也走异步加载。 |
-| `bool SetActiveLayout(string name)` | 按名称切换到 `Model` 或已加载的纸空间布局，不区分大小写；未找到返回 `false`，空白或 `null` 名称会抛出参数异常。 |
-| `void ShowAllLayers()` | 显示所有图层。 |
-| `void HideAllLayers()` | 隐藏所有图层。 |
-| `int GetLayerCount()` | 获取图层数。 |
-| `string GetLayerName(int index)` | 按从零开始的索引获取图层名；越界时实际返回 `null`。 |
-| `void SetLayerVisibility(string name, bool isVisible)` | 设置指定图层的可见性。 |
-| `bool GetLayerVisibility(string name)` | 查询图层是否可见；未找到返回 `false`。 |
+| `void Init()` | 显式初始化控件和渲染资源（幂等，失败时抛出异常）。默认 `AutoInitialize = true` 时会在 `Loaded` 自动调用 `TryInit()`。 |
+| `bool TryInit()` | 尝试初始化 OpenGL 视口；失败时不抛异常，改为记录 `InitializationError`、置 `InitializationState = Failed`、显示降级占位并触发 `InitializationFailed`。 |
+| `void Dispose()` | 在控件 Dispatcher 线程上永久释放资源；重复调用安全。 |
+| `DxfLoadResult LoadDxf(string path)` | 同步加载磁盘 DXF，阻塞 Dispatcher 直至完成；返回[加载诊断](#加载诊断)。 |
+| `DxfLoadResult LoadDxf(Stream stream, string? baseDirectory = null, string? displayName = null)` | 同步加载 DXF 流（不释放调用方流；非可寻址或非零位置流自动内存缓冲）。`baseDirectory` 用于解析相对外部资源。 |
+| `Task<DxfLoadResult> LoadDxfAsync(string path, CancellationToken cancellationToken = default)` | 推荐的磁盘加载入口。后台解析并在 Dispatcher 上传与换景；支持取消与并发抢占。 |
+| `Task<DxfLoadResult> LoadDxfAsync(Stream stream, string? baseDirectory = null, string? displayName = null, CancellationToken cancellationToken = default)` | 推荐的流加载入口，不释放调用方流，支持取消与并发抢占。 |
+| `void Clear()` | 清空当前图纸、释放场景/布局/选区/视口 GPU 资源并复位相机、`LastLoadedPath`、`LastDxfLoadResult` 与依赖属性，保留 OpenGL 上下文以供后续加载。 |
+| `bool SetActiveLayout(string name)` | 按名称切换到 `Model` 或已加载的纸空间布局（不区分大小写）；未找到返回 `false`。 |
+| `void ExitActiveViewport()` | 从当前双击进入的纸空间模型视口返回纸空间布局。 |
+| `IReadOnlyList<ViewerLayerInfo> GetLayers()` | 返回活动空间（模型空间、纸空间或已进入视口）的结构化只读图层集合，含名称、开关、冻结、有效可见性、颜色及视口冻结状态。 |
+| `bool TryGetLayer(string name, out ViewerLayerInfo? layer)` | 按名称（不区分大小写）查询活动空间图层快照。 |
+| `bool TrySetLayerVisibility(string name, bool isVisible)` | 设置图层可见性（显示时自动解冻）；不存在返回 `false`。 |
+| `bool TrySetLayerFrozen(string name, bool isFrozen)` | 设置图层文档级冻结状态；不存在返回 `false`。 |
+| `void ShowAllLayers()` | 启用并解冻所有模型空间图层，并同步已加载布局。 |
+| `void HideAllLayers()` | 关闭所有模型空间图层，并同步已加载布局。 |
+| `int GetLayerCount()` | 获取活动空间（模型空间或当前布局）图层数量。 |
+| `string GetLayerName(int index)` | *[已过时]* 请改用 `GetLayers()` / `TryGetLayer(...)`。按索引返回活动空间图层名；越界返回 `null`。 |
+| `void SetLayerVisibility(string name, bool isVisible)` | 设置指定模型空间图层可见性并同步布局。 |
+| `bool GetLayerVisibility(string name)` | 查询活动空间图层有效可见性（启用、未冻结且未在进入视口中冻结）。 |
+| `bool GetLayerFrozen(string name)` | 查询活动空间图层是否文档级冻结或在当前进入视口中冻结。 |
+| `void SetLayerFrozen(string name, bool isFrozen)` | 设置指定模型空间图层冻结状态并同步布局。 |
+| `bool SetActiveLayoutLayerVisibility(string name, bool isVisible)` | 按文档/活动布局作用域设置图层可见性。 |
+| `bool GetActiveLayoutLayerVisibility(string name)` | 查询活动布局/模型空间中指定图层的可见性。 |
 | `void RemoveLayer(string name)` | 从当前场景移除指定图层，不修改源 DXF。 |
-| `IReadOnlyList<ViewerEntitySummary> GetEntitySummaries()` | 获取模型空间顶层实体的摘要快照。 |
+| `IReadOnlyList<ViewerEntitySummary> GetEntitySummaries()` | 获取活动空间顶层实体的摘要快照（与 `GetActiveLayoutEntitySummaries()` 语义一致）。 |
+| `IReadOnlyList<ViewerEntitySummary> GetActiveLayoutEntitySummaries()` | 获取活动布局/模型空间顶层实体的摘要快照。 |
 | `ViewerEntityDetails? GetEntityDetails(int entityId)` | 查询实体属性与世界空间边界框快照；未知 ID 返回 `null`。 |
-| `bool SelectEntity(int entityId)` | 按 ID 选择实体，不移动相机；未知 ID 返回 `false`。 |
-| `void ClearEntitySelection()` | 清除选择，不移动相机。 |
-| `bool SetEntityVisibility(int entityId, bool isVisible)` | 设置实体可见性；未知 ID 或实体无可更新的几何时返回 `false`。 |
-| `bool GetEntityVisibility(int entityId)` | 读取实体自身的可见性标记；未知 ID 返回 `false`。 |
-| `bool CenterAndFitEntity(int entityId)` | 将视图定位到实体范围；未知 ID 或无有效边界框时返回 `false`。 |
-| `void CenterAndFitLayer(string name)` | 将视图定位到图层范围；未找到时不更新视图。 |
+| `ViewerEntityDetails? GetActiveLayoutEntityDetails(int entityId)` | 查询活动布局/模型空间实体的属性与边界框快照。 |
+| `bool SelectEntity(int entityId)` | 按 ID 选择可见实体并触发 `SelectionChanged`。 |
+| `bool SelectActiveLayoutEntity(int entityId)` | 在活动布局/模型空间按 ID 选择可见实体。 |
+| `void ClearEntitySelection()` | 清除当前选择。 |
+| `bool SetEntityVisibility(int entityId, bool isVisible)` | 设置实体可见性并重建绘制批次。 |
+| `bool SetActiveLayoutEntityVisibility(int entityId, bool isVisible)` | 在活动布局/模型空间设置实体可见性。 |
+| `bool GetEntityVisibility(int entityId)` | 读取实体自身可见性标记。 |
+| `bool GetActiveLayoutEntityVisibility(int entityId)` | 读取活动布局/模型空间实体可见性标记。 |
+| `bool CenterAndFitEntity(int entityId)` | 将活动相机定位到实体范围。 |
+| `bool CenterAndFitActiveLayoutEntity(int entityId)` | 将活动相机定位到活动布局/模型空间实体范围。 |
+| `void CenterAndFitLayer(string name)` | 将活动相机定位到指定图层范围。 |
+| `void CenterAndFitContent()` | 居中并适配可见图纸范围（纸空间下复位布局视角）。 |
 | `void ResetView()` | 将当前交互相机恢复到初始视图。 |
-| `void CenterAndFitContent()` | 当前与 `ResetView()` 相同，恢复加载或布局设定的初始视图。 |
-| `void ZoomIn()` | 放大当前视图。 |
-| `void ZoomOut()` | 缩小当前视图。 |
-| `void ToggleProjection()` | 在正交和透视投影间切换；未进入模型视口时不改变纸空间投影。 |
-| `void MoveToPoint(float x, float y, float z)` | 设置当前交互相机的平移坐标。 |
+| `void ZoomIn()` / `void ZoomOut()` | 按标准滚轮步进放大/缩小。 |
+| `bool ZoomToWindow(Point firstCorner, Point secondCorner)` | 按控件 DIP 矩形框选缩放并居中；小于 2 px 或射线退化时返回 `false`。 |
+| `void ToggleProjection()` | 在正交和透视投影间切换；纸空间未进入视口时不改变投影。 |
+| `void SetStandardView(StandardView view, bool fitContent = true)` | 切换为 10 种标准 AutoCAD 视角之一（`Top`/`Bottom`/`Front`/`Back`/`Left`/`Right`/`IsometricSW`/`SE`/`NE`/`NW`），可选适配可见范围。 |
+| `ViewerCameraState GetCameraState()` | 捕获双精度世界坐标相机状态快照（已含 RTC `OriginOffset`）。 |
+| `void SetCameraState(ViewerCameraState state)` | 恢复由 `GetCameraState()` 获取的相机状态（校验有限值与合法比例）。 |
+| `void MoveToPoint(float x, float y, float z)` / `MoveToPoint(double x, double y, double z)` | 将当前交互相机目标平移到指定世界坐标（支持大坐标 RTC 偏移）。 |
+| `bool TryScreenToWorld(Point screenPoint, out ViewerPoint3D worldPoint, double planeZ = 0.0)` | 将控件 DIP 坐标投射到水平面 `Z = planeZ`（考虑 HiDPI 与 RTC `OriginOffset`）。 |
+| `bool TryWorldToScreen(ViewerPoint3D worldPoint, out Point screenPoint)` | 将双精度世界坐标投射为控件 DIP 坐标（点在相机后方时返回 `false`）。 |
+| `BitmapSource? RenderToBitmap(int? pixelWidth = null, int? pixelHeight = null)` | 在临时离屏 FBO 中渲染当前视图为冻结 `BitmapSource`（BGRA32），不破坏实时缓冲与相机状态；未初始化时返回 `null`。 |
 | `void RequestRender()` | 标记视口脏并调度一次重绘（默认按需渲染开启时用于外部触发刷新）。 |
 
-### 属性
+### 属性与依赖属性
 
-| 属性 | 类型 | 访问 | 说明 |
-| --- | --- | --- | --- |
-| `LastLoadedPath` | `string?` | 只读 | 最近一次加载**尝试**的路径，含拖放，不一定是当前显示的图纸。 |
-| `LastDxfLoadResult` | `DxfLoadResult?` | 只读 | 最近记录的加载结果；没有结果时为 `null`。加载进行中时可能仍是上一次的结果。 |
-| `HatchPatternFiles` | `IReadOnlyList<string>` | 读写 | 后续加载使用的有序 PAT 文件或目录列表（目录按文件名不区分大小写扫描顶层 `*.pat`）；相对路径以图纸目录为基准。应用程序基目录下 `Patterns\` 中的顶层 `*.pat` 也会在该列表之后自动加载。 |
-| `MaxHatchPatternSegments` | `int` | 读写 | 单个图案 `HATCH` 允许生成的最大线段与点数量，默认 `100000`、范围 `100`–`10000000`（对齐 AutoCAD `MAXHATCH`）；对后续加载生效。 |
-| `GradientShiftOptions` | `HatchGradientShiftOptions` | 读写 | 后续加载使用的带偏移径向 HATCH 渐变配置。 |
-| `FontOptions` | `FontOptions` | 读写 | 后续加载使用的[字体搜索、替代和回退配置](../README.md#字体搜索与回退)。 |
-| `LayoutNames` | `IReadOnlyList<string>` | 只读 | 可用布局名，始终包含 `Model`。 |
-| `ActiveLayoutName` | `string` | 只读 | 当前显示的布局名；模型空间为 `Model`。 |
-| `SelectedEntity` | `ViewerEntityDetails?` | 只读 | 当前选中实体的详情快照；未选择时为 `null`。 |
-| `ShowGrid` | `bool` | 读写 | 控制网格显示。 |
-| `CurrentGridSpacing` | `GridSpacingInfo` | 只读 | 当前自适应网格间距 `MinorStep` / `MajorStep`，单位为图纸单位。 |
-| `VisualStyle` | `VisualStyle` | 读写 | 视口视觉样式，如线框、着色、真实和 X 射线。 |
-| `ViewportBackgroundColor` | `System.Windows.Media.Color` | 读写 | 视口背景色，也用于 `WIPEOUT` 遮罩。 |
-| `IsOrtho` | `bool` | 读写 | 当前交互相机是否使用正交投影；未进入模型视口时不改变纸空间投影。 |
-| `AutoInitialize` | `bool` | 读写 | 是否在 `Loaded` 时自动调用 `TryInit()`（设计时自动跳过），默认 `true`。 |
-| `IsInitialized` | `bool` | 只读 | OpenGL 视口与核心渲染资源是否已就绪。 |
-| `InitializationState` | `ViewerInitializationState` | 只读 | 初始化生命周期状态：`Uninitialized`、`DesignMode`、`Initialized`、`Failed`、`Disposed`。 |
-| `InitializationError` | `ViewerInitializationError?` | 只读 | 最近一次初始化失败的结构化错误（消息、诊断说明与原始异常）。 |
-| `FallbackContent` | `object?` | 读写 | 依赖属性；初始化失败时显示在占位层上的自定义降级内容，为 `null` 时显示默认提示。 |
-| `RenderOnDemand` | `bool` | 读写 | 是否启用按需渲染，默认 `true`（仅在状态/输入变更或调用 `RequestRender()` 时重绘）；设为 `false` 可切换为连续渲染，支持初始化前后动态切换。 |
+| 属性 | 类型 | 访问 | DP | 说明 |
+| --- | --- | --- | --- | --- |
+| `AutoInitialize` | `bool` | 读写 | 是 | 是否在 `Loaded` 时自动调用 `TryInit()`（设计时跳过），默认 `true`。 |
+| `IsInitialized` | `bool` | 只读 | 只读 DP | OpenGL 视口与渲染资源是否就绪。 |
+| `InitializationState` | `ViewerInitializationState` | 只读 | 只读 DP | `Uninitialized` / `DesignMode` / `Initialized` / `Failed` / `Disposed`。 |
+| `InitializationError` | `ViewerInitializationError?` | 只读 | 只读 DP | 最近一次初始化失败的结构化错误（消息、诊断说明与原始异常）。 |
+| `FallbackContent` | `object?` | 读写 | 是 | 初始化失败时显示的自定义降级 UI，为 `null` 时展示默认提示。 |
+| `RenderOnDemand` | `bool` | 读写 | 是 | 默认 `true`（按需渲染）；设为 `false` 切为连续渲染，支持 `Init()` 前后切换。 |
+| `ShowGrid` | `bool` | 读写（TwoWay 默认） | 是 | 控制背景网格显示；变更触发 `ShowGridChanged` 与 `GridSpacingChanged`。 |
+| `CurrentGridSpacing` | `GridSpacingInfo` | 只读 | 只读 DP | 当前自适应次/主网格间距（图纸单位）。 |
+| `VisualStyle` | `VisualStyle` | 读写（TwoWay 默认） | 是 | 视口视觉样式；变更触发 `VisualStyleChanged`。 |
+| `ViewportBackgroundColor` | `Color` | 读写 | 是 | 视口背景色，也用于 `WIPEOUT` 遮罩。 |
+| `IsOrtho` | `bool` | 读写（TwoWay 默认） | 是 | 是否正交投影（默认 `true`）；变更触发 `ProjectionChanged`。 |
+| `InitialCameraMode` | `InitialCameraMode` | 读写 | 是 | 加载后初始模型相机模式（`FitVisibleExtents` / `DxfActiveViewportOrFit`）。 |
+| `InteractionOptions` | `ViewerInteractionOptions` | 读写 | 是 | 键鼠、拾取、双进视口与文件拖放配置（默认关闭 `0`–`9` 图层热键）。 |
+| `DiagnosticLogger` | `Action<ViewerLogEntry>?` | 读写 | 否 | 轻量同步结构化诊断日志回调（零外部依赖，吞掉回调异常）。 |
+| `HatchPatternFiles` | `IReadOnlyList<string>` | 读写 | 是 | 后续加载使用的有序 `.pat` 文件或目录列表。 |
+| `MaxHatchPatternSegments` | `int` | 读写 | 是 | 单个图案 `HATCH` 最大线段/点数（默认 `100,000`，范围 `100`–`10,000,000`）。 |
+| `GradientShiftOptions` | `HatchGradientShiftOptions` | 读写 | 是 | 径向 `HATCH` 渐变偏移与切线参数。 |
+| `FontOptions` | `FontOptions` | 读写 | 是 | 字体搜索路径、替代映射与回退字体配置。 |
+| `LayoutNames` | `IReadOnlyList<string>` | 只读 | 只读 DP | 可用布局名列表，始终包含 `Model`。 |
+| `ActiveLayoutName` | `string` | 只读 | 只读 DP | 当前显示的布局名；模型空间为 `Model`。 |
+| `IsInViewport` | `bool` | 只读 | 只读 DP | 是否已进入纸空间模型视口进行交互。 |
+| `SelectedEntity` | `ViewerEntityDetails?` | 只读 | 只读 DP | 当前选中实体快照；未选择时为 `null`。 |
+| `LastLoadedPath` | `string?` | 只读 | 只读 DP | 最近一次加载尝试的路径或流显示名（`Clear()` 后重置为 `null`）。 |
+| `LastDxfLoadResult` | `DxfLoadResult?` | 只读 | 只读 DP | 最近记录的加载结果（`Clear()` 后重置为 `null`）。 |
 
 ### 事件
 
 | 事件 | 类型 | 何时触发 |
 | --- | --- | --- |
-| `FrameRendered` | `EventHandler<TimeSpan>?` | 每次完成一帧 OpenGL 绘制后（替代原基类 `GLWpfControl.Render` 事件）。 |
-| `InitializationFailed` | `EventHandler<ViewerInitializationFailedEventArgs>?` | OpenGL 视口初始化失败时（`Loaded` 自动初始化、`TryInit()` 或 `Init()`）。 |
+| `FrameRendered` | `EventHandler<TimeSpan>?` | 每次完成一帧 OpenGL 绘制后（替代原基类 `GLWpfControl.Render`）。 |
+| `InitializationFailed` | `EventHandler<ViewerInitializationFailedEventArgs>?` | OpenGL 视口初始化失败时。 |
 | `LoadProgressChanged` | `EventHandler<DxfLoadProgressEventArgs>?` | 当前异步加载报告进度时。 |
-| `LoadCompleted` | `EventHandler<DxfLoadCompletedEventArgs>?` | 当前异步加载结束时，包括成功、部分成功、失败或取消。参数的 `FilePath` 和 `Result` 对应同一次加载。 |
-| `ActiveLayoutChanged` | `EventHandler?` | 切换到另一布局或新图纸已提交时。用 `LoadCompleted` 或加载返回值读取本次加载结果。 |
-| `SelectionChanged` | `EventHandler<ViewerEntitySelectionChangedEventArgs>?` | 选中项改变时；`PreviousEntity` / `CurrentEntity` 是变更前后的快照，可以为 `null`。 |
+| `LoadCompleted` | `EventHandler<DxfLoadCompletedEventArgs>?` | 当前异步加载结束时（含成功、部分成功、失败或取消）。 |
+| `ActiveLayoutChanged` | `EventHandler?` | 切换布局、提交新图纸或 `Clear()` 后。 |
+| `ActiveViewportChanged` | `EventHandler?` | 进入或退出纸空间模型视口时。 |
+| `LayerVisibilityChanged` | `EventHandler?` | 图层可见性/冻结状态变更、移除图层或 `Clear()` 后。 |
+| `SelectionChanged` | `EventHandler<ViewerEntitySelectionChangedEventArgs>?` | 选中实体变化时。 |
+| `VisualStyleChanged` | `EventHandler?` | `VisualStyle` 属性变更时。 |
+| `ShowGridChanged` | `EventHandler?` | `ShowGrid` 属性变更时。 |
+| `ProjectionChanged` | `EventHandler?` | 投影模式（`IsOrtho`）变更时。 |
+| `GridSpacingChanged` | `EventHandler?` | `CurrentGridSpacing` 变更时。 |
+| `CameraChanged` | `EventHandler?` | 相机平移、旋转、缩放、标准视角或状态恢复后。 |
+| `FileDropping` | `EventHandler<ViewerFileDroppingEventArgs>?` | 文件拖放执行内置加载前；设置 `Cancel = true` 或 `Handled = true` 可阻断加载。 |
+| `DiagnosticLogReceived` | `EventHandler<ViewerLogEntry>?` | 控件输出结构化诊断日志条目时（在 Dispatcher 上触发）。 |
 
-上述事件均在控件 Dispatcher 上触发。同步 `LoadDxf` 不触发 `LoadProgressChanged` 或 `LoadCompleted`。进度参数通过 `FilePath` 标识图纸，`Stage` 区分 `ReadingFile`、`ConvertingEntities`、`FinalizingScene` 与 `UploadingToGpu`。当 `IsIndeterminate` 为 `false` 时，`CurrentEntity`、`TotalEntities` 和 `Percentage` 表示 `Context` 对应的模型空间或纸空间布局内的实体转换进度，不是整份文件的进度。
+### 辅助公开类型
+
+- 初始化：`ViewerInitializationState`、`ViewerInitializationError`、`ViewerInitializationFailedEventArgs`
+- 交互：`ViewerInteractionOptions`、`ViewerFileDroppingEventArgs`
+- 图层：`ViewerLayerInfo`
+- 相机与坐标：`ViewerPoint3D`、`StandardView`、`ViewerCameraState`、`InitialCameraMode`
+- 诊断日志：`ViewerLogLevel`、`ViewerLogEntry`
+- 加载结果：`DxfLoadStatus`、`DxfLoadErrorCode`、`DxfLoadIssueKind`、`DxfLoadIssue`、`DxfLoadResult`、`DxfLoadProgressStage`、`DxfLoadProgressEventArgs`、`DxfLoadCompletedEventArgs`
+- 实体：`ViewerEntitySummary`、`ViewerEntityDetails`、`ViewerEntityBounds`、`ViewerEntityProperty`、`ViewerEntitySelectionChangedEventArgs`
+- 显示：`VisualStyle`、`GridSpacingInfo`
+
+### 交互、光标与焦点契约
+
+- 默认 `InteractionOptions.EnableLayerHotkeys = false`（避免数字键 `0`–`9` 与宿主快捷键冲突）；如需旧行为，可显式设为 `true`。
+- 拖放 `.dxf` 文件前先触发 `FileDropping`；宿主可校验路径或接管加载。
+- 光标反馈：平移或罗盘拖拽时使用 `Cursors.SizeAll`，透视 3D 旋转及悬停可进入视口/罗盘时使用 `Cursors.Hand`；松开、移出控件、丢失捕获、`Unloaded` 或 `Dispose()` 后自动恢复宿主原有 `Cursor`（未本地设置时恢复为 `DependencyProperty.UnsetValue`）。
+- 焦点契约：`Generic.xaml` 中默认设置 `Focusable="True"`、`KeyboardNavigation.TabNavigation="None"`、`KeyboardNavigation.IsTabStop="True"`，内部 `GLWpfControl.Focusable = false`，确保 `Tab` 焦点在宿主控件间正常流转而不会卡在渲染子控件内。
 
 ### 纸空间布局与 VIEWPORT
 
-加载成功后，控件恢复 DXF 保存时的活动选项卡。`$TILEMODE=0` 时打开与无数字后缀的 `*Paper_Space` 块记录关联的布局，即使该布局为空；`$TILEMODE=1`、缺少该变量或找不到对应布局时显示 `Model`。`LayoutNames` 提供 `Model` 与按 `TabOrder` 排列的已加载纸空间布局，宿主可通过 `SetActiveLayout` 切换。切换布局不会写回 DXF。
+加载成功后恢复 DXF 保存时的活动选项卡。`$TILEMODE=0` 时打开与无数字后缀 `*Paper_Space` 关联的布局；`$TILEMODE=1` 或缺失时显示 `Model`。纸空间实体按纸空间坐标绘制，活动矩形模型视口使用目标点、DCS 视图中心、视向、扭转角、视高、渲染模式和冻结图层绘制模型空间；纸张有效时绘制白色纸张矩形及深灰色边界。双击矩形视口进入临时模型导航，按 `Esc` 返回纸空间。
 
-纸空间实体按纸空间坐标绘制，活动矩形模型视口使用其目标点、DCS 视图中心、视向、扭转角、视高、渲染模式和冻结图层绘制模型空间。纸张尺寸有效时，布局在白色画布上绘制白色纸张矩形及其深灰色边界（与 AutoCAD 2026 实测的纸空间背景和纸张边界一致），视口内的模型内容也使用白色纸张背景；纸张宽高缺失或无效时回退为白色布局背景。Demo 提供布局选择框；双击矩形视口进入临时模型导航，按 `Esc` 返回纸空间布局。
-
-纸空间与各矩形视口的网格按 DXF `VIEWPORT` 状态位 `GridMode` / `AdaptiveGridDisplay`、组码 `15/25` 网格间距和组码 `61` 主网格频率读取：未启用网格的布局或视口不绘制网格；非自适应设置使用固定间距，自适应设置沿用查看器的自适应网格。当前尚未实现 `GRIDSTYLE` 点/线样式、`LIMITS` 外裁剪和运行时 `F7` 切换。
-
-当前为基础支持，尚未与 AutoCAD 运行时对照验证。非矩形视口边界按矩形范围显示；透视视口以视高近似推导视场角，未映射镜头长度；前/后裁剪面未应用。模型空间的 `RAY` / `XLINE` 在纸空间视口中受视口矩形裁剪限制在视口区域内，不按单个视口重新计算共享无限线几何。
-
-### 实体拾取与选择
-
-视口中的左键按下并释放位移不超过 4 DIP 时按拾取处理；中键拖动平移视图。透视模式下，左键拖动旋转，右键拖动也可平移。拾取按相机射线选择最近的可见实体，选中实体会显示边界框描边并触发 `SelectionChanged`；点击空白清除选择。`SelectedEntity` 与 `GetEntityDetails` 返回当前加载场景的不可变快照；`entityId` 只用于当前场景。属性快照包含句柄、实体类型、图层、有效几何边界框和常见类型专属属性；未转换的实体仍可显示来源属性，但不可被视口拾取。控件 API 更新选择只改变选择状态，宿主可自行决定是否移动相机。
-
-实体树选择仍会适应到该实体；视口拾取会同步树项高亮和左侧属性区，不会适应视图。Demo 属性区显示实体类型、句柄、图层、边界框以及加载时采集的属性。
+非矩形视口边界当前按矩形范围显示；前/后裁剪面未应用。
 
 ### 线程与资源生命周期
 
-- 在控件所属的 WPF Dispatcher 线程上调用 `Init()` 并操作控件状态。校验线程访问的成员在跨线程调用时会抛出 `InvalidOperationException`；不要依赖个别属性 getter 未校验线程这一实现细节。
-- `LoadDxf` 从非 Dispatcher 线程调用时返回 `Failed`，不修改 `LastLoadedPath` 或 `LastDxfLoadResult`。`LoadDxfAsync` 可在控件 Dispatcher 仍可用时从任意线程发起；不要在 Dispatcher 上同步等待异步加载。
-- 新加载会取消尚未完成的旧请求。上传前检测到当前请求的 `CancellationToken` 已取消时，返回 `Failed` 并报告 `Load cancelled.`，保留原场景。实体转换、包围盒更新、几何合并、网格边和空间索引构建会检查取消请求。同步 `DxfReader.Read`、单次排序和已经开始的 GPU 上传无法保证立即中断。
-- 上传前已被取代的请求返回 `Failed`（`Load superseded.`），不提交场景，也不发布自己的 `LoadCompleted`。换图时先提交场景、设置 `LastDxfLoadResult`、释放旧资源，再通知选择清空、视口退出和布局变化。若回调同步打开另一张图，后一次加载的结果保留，先前已提交的请求仍返回它自己的结果。换图及永久释放期间，这些事件处理器抛出的异常会写入 Trace。
-- 临时 `Unloaded` 会暂停渲染、取消进行中的加载并保留图纸。重新挂载到可视树后控件自动恢复。永久关闭窗口时，宿主应解除事件订阅并调用控件的 `Dispose()`；此后 `Init()` 抛出 `ObjectDisposedException`。
+- 在控件所属 WPF Dispatcher 线程上操作控件状态。跨线程调用同步 `LoadDxf` 返回 `DxfLoadStatus.Failed`（`ErrorCode = DxfLoadErrorCode.WrongThread`）；`LoadDxfAsync` 可从任意线程发起并自动封送至 Dispatcher。
+- 新加载会取消尚未完成的旧请求。上传前取消返回 `DxfLoadStatus.Cancelled`（`ErrorCode = Cancelled`）；被新请求取代返回 `DxfLoadStatus.Superseded`（`ErrorCode = Superseded`），均保留原场景。
+- 临时 `Unloaded` 会暂停渲染、取消进行中的加载并保留图纸；重新挂载后自动恢复并同步当前 DPI。
+- 永久关闭窗口时应解除事件订阅并调用 `Dispose()`；此后 `Init()` 抛出 `ObjectDisposedException`。
 
-本机 WPF 生命周期测试需要 Windows 桌面会话和支持 `WGL_NV_DX_interop` 的驱动。使用单独的构建输出目录，避免加载 CI 离屏测试目录中的 Mesa DLL。该测试只使用仓库随附的样图，普通测试与 CI 默认跳过：
+本机 WPF 生命周期测试需要桌面会话与支持 `WGL_NV_DX_interop` 的驱动：
 
 ```powershell
 dotnet test Tests/CADViewerControl.Tests.csproj -c Release -f net10.0-windows -p:BaseOutputPath=bin/Native/ --filter Category=LocalWpf -e CADVIEWER_WPF_TESTS=1
@@ -119,22 +163,40 @@ dotnet test Tests/CADViewerControl.Tests.csproj -c Release -f net10.0-windows -p
 
 ## 加载诊断
 
-[`DxfLoadResult`](../CADViewerControl/Load/DxfLoadResult.cs) 是同步和异步加载返回的不可变结果；异步宿主也可通过 `LoadCompleted` 的 `FilePath` 与 `Result` 一起获取诊断。
+[`DxfLoadResult`](../CADViewerControl/Load/DxfLoadResult.cs) 提供机器可读的状态、错误码与实体级诊断：
 
 | `DxfLoadStatus` | 含义 |
 | --- | --- |
-| `Success` | 新图纸已提交，渲染资源上传成功，`Issues` 为空。 |
-| `PartialSuccess` | 新图纸已提交且可用，但有跳过、降级或缺失资源等问题；查看 `Issues`。 |
-| `Failed` | 本次未提交新图纸。初始化、文件解析、取消或 GPU 上传等失败原因见 `ErrorMessage`；解析或上传失败时保留之前已显示的图纸。 |
+| `Success` | 新图纸已提交，`Issues` 为空（`IsSuccess == true`）。 |
+| `PartialSuccess` | 新图纸已提交且可用，但存在跳过、降级或缺失资源（`IsSuccess == true`）。 |
+| `Failed` | 加载或上传失败，保留之前已显示的图纸（`IsSuccess == false`）。 |
+| `Cancelled` | 提交前已取消，保留之前已显示的图纸（`IsSuccess == false`）。 |
+| `Superseded` | 提交前已被新请求取代，不污染 `LastDxfLoadResult` 且不发布 `LoadCompleted`（`IsSuccess == false`）。 |
 
-| 属性 | 说明 |
+| `DxfLoadErrorCode` | 含义 |
 | --- | --- |
-| `Status` | 本次加载状态，见上表。 |
-| `LoadedEntityCount` / `SkippedEntityCount` | 模型空间顶层实体中生成 / 未生成几何的数量，不是网格数，也不包含纸空间实体。 |
-| `Issues` | 实体级问题列表，可包含块内部或纸空间布局的问题。 |
-| `ErrorMessage` | 加载失败的说明，可为 `null`。 |
+| `None` | 成功或部分成功。 |
+| `NotInitialized` | 控件尚未初始化。 |
+| `WrongThread` | 同步加载在非 Dispatcher 线程调用。 |
+| `InvalidInput` | 路径为空或流为 `null` / 不可读。 |
+| `FileNotFound` | 指定文件不存在。 |
+| `UnsupportedFormat` | 扩展名不是 `.dxf`。 |
+| `MissingVersionHeader` | ASCII DXF 缺少 `$ACADVER` 或内容过短/非法。 |
+| `UnsupportedVersion` | DXF 版本超出支持范围。 |
+| `ParseFailed` | `ACadSharp` 解析抛出异常或返回空文档。 |
+| `GpuUploadFailed` | 上传 GPU 缓冲或布局场景失败。 |
+| `Cancelled` | 加载被取消。 |
+| `Superseded` | 加载被新请求取代。 |
+| `UnexpectedError` | 其他未预期异常。 |
 
-每条 `DxfLoadIssue` 提供实体类型 `EntityType`、可空的 DXF 句柄 `EntityHandle`、类别 `Kind` 和说明 `Message`。`Kind` 为 `UnsupportedEntity`、`ConversionFailed`、`MissingExternalResource` 或 `StyleDegraded`。上传失败时结果仍可能带有解析阶段的计数和问题；宿主应先检查 `Status`，不要用计数是否为零判断换景是否成功。
+## v1.0 预发布迁移说明（M1/M2）
+
+1. **控件基类变更（M1-01 / ADR-0002）**：`CADViewerControl` 改为继承 `System.Windows.Controls.Control`（不再继承 `GLWpfControl`）。原基类 `Render` 事件请迁移为 `FrameRendered`。
+2. **内部类型收敛（M1-01）**：`Vec2`、`Vec3`、`Mat4`、`GeometryPrimitive` 收敛为 `internal`；公开 API 改用纯 BCL/WPF 类型（如 `ViewerPoint3D`、`ViewerCameraState`、`ViewerLayerInfo`、`System.Windows.Media.Color`）。
+3. **默认按需渲染与自动初始化（M1-02 / M1-04）**：`RenderOnDemand` 默认变为 `true`；`AutoInitialize` 默认变为 `true`（`Loaded` 自动调用非抛出的 `TryInit()`）。若宿主在 XAML 外手动控时机，请设置 `AutoInitialize = false`。
+4. **数字键图层热键默认关闭（M2-02）**：如需 `0`–`9` 快捷切换图层，请设置 `InteractionOptions = new ViewerInteractionOptions { EnableLayerHotkeys = true }`。
+5. **取消与覆盖状态细分（M2-09）**：取消与被取代的加载不再返回 `DxfLoadStatus.Failed`，而是分别返回 `DxfLoadStatus.Cancelled` 与 `DxfLoadStatus.Superseded`（并配合 `ErrorCode`）。判断加载是否提交请使用 `result.IsSuccess`。
+6. **图层索引接口标记过时（M2-03）**：`GetLayerName(int)` 已标记 `[Obsolete]`，请改用 `GetLayers()` 或 `TryGetLayer(...)`。
 
 ## 内部实现
 
@@ -224,7 +286,7 @@ flowchart TD
 
 | 文件 | 职责 |
 | --- | --- |
-| `Host/CADViewerControl.cs` | `LoadDxf` / `LoadDxfAsync` / `ApplyLoadOutcome` |
+| `Host/CADViewerControl*.cs` | 拆分后的宿主控件（生命周期、加载、输入、图层与实体、选区、布局、相机与快照） |
 | `Load/DXFLoader.cs` | 加载编排、AddEntity 包装、Registry 调度、灯光/无限线收尾 |
 | `Load/Conversion/EntityConverterRegistry.cs` | 实体族 Converter 注册 |
 | `Load/Conversion/Converters/*` | Mesh/Curve/Text 族（TEXT/MTEXT/Dimension/Shape·Tolerance）/Block/Infinite 转换 |
@@ -238,7 +300,7 @@ flowchart TD
 
 ### 渲染流程
 
-控件基于 OpenTK / OpenGL 4.5，通过 `GLWpfControl` 嵌入 WPF。控件自身的 `Render` 事件驱动每帧绘制，经 `FrameRenderer` 按视觉样式执行多个 Pass。
+控件继承 `System.Windows.Controls.Control` 并通过组合封装内部 `GLWpfControl`（OpenGL 4.5），在每次绘制完成后触发公开的 `FrameRendered` 事件，经 `FrameRenderer` 按视觉样式执行多个 Pass。
 
 #### 渲染总览
 

@@ -37,12 +37,10 @@
 ```bash
 git clone --recurse-submodules https://github.com/rymwf/CADViewerControl.git
 cd CADViewerControl
-dotnet build CADViewerControl/CADViewerControl.csproj
-dotnet build Demo/Demo.csproj
-dotnet build Tests/CADViewerControl.Tests.csproj
+dotnet build CADViewerControl.slnf -c Release
 ```
 
-`CADViewerControl.sln` 同时收录了多目标子模块项目 `ACadSharp`（含 `net48`）；仅安装 .NET 10 SDK 时请直接按上述命令构建各项目，不必直接 `dotnet build CADViewerControl.sln`。
+仅安装 .NET 10 SDK 时，推荐使用解决方案过滤文件 `CADViewerControl.slnf`（仅加载 `CADViewerControl`、`Demo` 与 `Tests` 三个主工程，避开 `CADViewerControl.sln` 中 `ACadSharp` 的 `net48` 目标）。也可按项目分别构建。
 
 若已克隆但未拉取 submodule：
 

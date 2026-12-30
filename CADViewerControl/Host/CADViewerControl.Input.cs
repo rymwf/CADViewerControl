@@ -30,6 +30,7 @@ namespace CadViewer3D
 {
     public partial class CADViewerControl
     {
+        /// <inheritdoc />
         protected override void OnDrop(DragEventArgs e)
         {
             if (!interactionOptions.EnableFileDrop)
@@ -62,6 +63,7 @@ namespace CadViewer3D
                     LogDiagnostic(ViewerLogLevel.Info, "Input", $"Ignoring dropped non-DXF file: {fileName}");
             }
         }
+        /// <inheritdoc />
         protected override void OnKeyDown(KeyEventArgs e)
         {
             if (e.Key == Key.Escape && interactionOptions.EnableEscapeExitViewport && enteredViewport != null)
@@ -70,6 +72,7 @@ namespace CadViewer3D
                 e.Handled = true;
             }
         }
+        /// <inheritdoc />
         protected override void OnKeyUp(KeyEventArgs e)
         {
             if (e.Key == Key.Space &&
@@ -110,6 +113,7 @@ namespace CadViewer3D
             RequestRender();
         }
 
+        /// <inheritdoc />
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
@@ -150,6 +154,7 @@ namespace CadViewer3D
                 CaptureMouse();
             }
         }
+        /// <inheritdoc />
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
@@ -175,6 +180,7 @@ namespace CadViewer3D
             leftClickStart = null;
             leftClickMoved = false;
         }
+        /// <inheritdoc />
         protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased || !interactionOptions.EnablePanDrag) return;
@@ -187,6 +193,7 @@ namespace CadViewer3D
             CaptureMouse();
             e.Handled = true;
         }
+        /// <inheritdoc />
         protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
@@ -197,6 +204,7 @@ namespace CadViewer3D
             e.Handled = true;
         }
 
+        /// <inheritdoc />
         protected override void OnMouseDown(MouseButtonEventArgs e)
         {
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased && interactionOptions.EnablePanDrag)
@@ -212,6 +220,7 @@ namespace CadViewer3D
             }
             base.OnMouseDown(e);
         }
+        /// <inheritdoc />
         protected override void OnMouseUp(MouseButtonEventArgs e)
         {
             if (e.ChangedButton == MouseButton.Middle && mainCameraController != null && !resourcesReleased)
@@ -224,6 +233,7 @@ namespace CadViewer3D
             }
             base.OnMouseUp(e);
         }
+        /// <inheritdoc />
         protected override void OnMouseWheel(MouseWheelEventArgs e)
         {
             if (resourcesReleased || !interactionOptions.EnableMouseWheelZoom) return;
@@ -235,6 +245,7 @@ namespace CadViewer3D
             SyncCameraNotifications();
             RequestRender();
         }
+        /// <inheritdoc />
         protected override void OnMouseMove(MouseEventArgs e)
         {
             if (mainCameraController == null || resourcesReleased) return;
@@ -264,6 +275,7 @@ namespace CadViewer3D
             UpdateIdleCursor(pos);
         }
 
+        /// <inheritdoc />
         protected override void OnMouseLeave(MouseEventArgs e)
         {
             if (!compassDragActive && (InteractionController == null || !InteractionController.IsDragging))
@@ -335,6 +347,7 @@ namespace CadViewer3D
                 ReleaseMouseCapture();
         }
 
+        /// <inheritdoc />
         protected override void OnLostMouseCapture(MouseEventArgs e)
         {
             CancelInteractionDrag();

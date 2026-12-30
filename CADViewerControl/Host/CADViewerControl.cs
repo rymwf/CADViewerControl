@@ -30,6 +30,10 @@ using SceneType = CadViewer3D.Scene.Scene;
 
 namespace CadViewer3D
 {
+    /// <summary>
+    /// WPF control that hosts an OpenGL 4.5 DXF viewer via composition over <see cref="GLWpfControl"/>
+    /// without exposing OpenTK types on its public surface.
+    /// </summary>
     [TemplatePart(Name = ViewportHostPartName, Type = typeof(Border))]
     [TemplatePart(Name = PlaceholderHostPartName, Type = typeof(Border))]
     [TemplatePart(Name = PlaceholderContentPartName, Type = typeof(ContentPresenter))]
@@ -605,6 +609,7 @@ namespace CadViewer3D
             }
         }
 
+        /// <summary>Whether the background coordinate grid is displayed.</summary>
         public bool ShowGrid
         {
             get => showGrid;
@@ -972,6 +977,7 @@ namespace CadViewer3D
             }
         }
 
+        /// <inheritdoc />
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();

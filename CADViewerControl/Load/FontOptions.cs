@@ -39,6 +39,11 @@ namespace CadViewer3D.Load
 
         internal bool UseBundledCjkStrokeFallback { get; }
 
+        /// <summary>Creates a new <see cref="FontOptions"/> instance.</summary>
+        /// <param name="searchPaths">Optional font search directories (relative paths resolve from the drawing directory).</param>
+        /// <param name="substitutions">Optional case-insensitive mapping from source font names to substitute names or files.</param>
+        /// <param name="fallbackLatinFontFamily">Outline fallback family for Latin/primary text.</param>
+        /// <param name="fallbackCjkFontFamily">Optional outline fallback family for CJK text.</param>
         public FontOptions(
             IEnumerable<string>? searchPaths = null,
             IReadOnlyDictionary<string, string>? substitutions = null,

@@ -2,14 +2,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 namespace CadViewer3D
 {
+    /// <summary>Stages reported during asynchronous DXF loading.</summary>
     public enum DxfLoadProgressStage
     {
+        /// <summary>Reading and parsing the DXF input.</summary>
         ReadingFile,
+        /// <summary>Converting DXF entities into scene geometry.</summary>
         ConvertingEntities,
+        /// <summary>Updating bounds, coalescing geometry, and building spatial indices.</summary>
         FinalizingScene,
+        /// <summary>Uploading scene resources to OpenGL buffers on the Dispatcher thread.</summary>
         UploadingToGpu
     }
 
+    /// <summary>Progress snapshot raised on the viewer Dispatcher during asynchronous DXF loading.</summary>
     public sealed class DxfLoadProgressEventArgs : EventArgs
     {
         internal DxfLoadProgressEventArgs(
@@ -26,8 +32,10 @@ namespace CadViewer3D
             TotalEntities = totalEntities;
         }
 
+        /// <summary>File path or stream display name associated with this load request.</summary>
         public string FilePath { get; }
 
+        /// <summary>Current stage of the load operation.</summary>
         public DxfLoadProgressStage Stage { get; }
 
         /// <summary>Entity space being processed: Model or a paper-space layout name.</summary>
@@ -39,6 +47,7 @@ namespace CadViewer3D
         /// <summary>Entities in the current space.</summary>
         public int TotalEntities { get; }
 
+        /// <summary>True when progress is indeterminate for the current stage.</summary>
         public bool IsIndeterminate =>
             Stage != DxfLoadProgressStage.ConvertingEntities || TotalEntities <= 0;
 
@@ -48,6 +57,7 @@ namespace CadViewer3D
             : Math.Clamp(CurrentEntity * 100.0 / TotalEntities, 0, 100);
     }
 
+    /// <summary>Event arguments raised when an asynchronous DXF load finishes.</summary>
     public sealed class DxfLoadCompletedEventArgs : EventArgs
     {
         internal DxfLoadCompletedEventArgs(string filePath, DxfLoadResult result)
@@ -56,8 +66,10 @@ namespace CadViewer3D
             Result = result;
         }
 
+        /// <summary>File path or stream display name associated with this load request.</summary>
         public string FilePath { get; }
 
+        /// <summary>Final result and diagnostics of the load operation.</summary>
         public DxfLoadResult Result { get; }
     }
 }
