@@ -92,6 +92,7 @@
 | `IsOrtho` | `bool` | 读写（TwoWay 默认） | 是 | 是否正交投影（默认 `true`）；变更触发 `ProjectionChanged`。 |
 | `InitialCameraMode` | `InitialCameraMode` | 读写 | 是 | 加载后初始模型相机模式（`FitVisibleExtents` / `DxfActiveViewportOrFit`）。 |
 | `InteractionOptions` | `ViewerInteractionOptions` | 读写 | 是 | 键鼠、拾取、双进视口与文件拖放配置（默认关闭 `0`–`9` 图层热键）。 |
+| `PdfUnderlayRenderer` | `IPdfUnderlayRenderer?` | 读写 | 是 | 可选单控件 PDF 底图光栅化后端；为空时使用 `PdfUnderlayRendering.Default`（安装 `CADViewerControl.PdfUnderlay` 可零配置自动启用）。 |
 | `DiagnosticLogger` | `Action<ViewerLogEntry>?` | 读写 | 否 | 轻量同步结构化诊断日志回调（零外部依赖，吞掉回调异常）。 |
 | `HatchPatternFiles` | `IReadOnlyList<string>` | 读写 | 是 | 后续加载使用的有序 `.pat` 文件或目录列表。 |
 | `MaxHatchPatternSegments` | `int` | 读写 | 是 | 单个图案 `HATCH` 最大线段/点数（默认 `100,000`，范围 `100`–`10,000,000`）。 |
@@ -128,6 +129,7 @@
 
 - 初始化：`ViewerInitializationState`、`ViewerInitializationError`、`ViewerInitializationFailedEventArgs`
 - 交互：`ViewerInteractionOptions`、`ViewerFileDroppingEventArgs`
+- PDF 底图扩展：`IPdfUnderlayRenderer`、`PdfUnderlayPageImage`、`PdfUnderlayRendering`（可选包 `CADViewerControl.PdfUnderlay` 提供 `PdfToImageUnderlayRenderer` 与 `PdfUnderlaySupport`）
 - 图层：`ViewerLayerInfo`
 - 相机与坐标：`ViewerPoint3D`、`StandardView`、`ViewerCameraState`、`InitialCameraMode`
 - 诊断日志：`ViewerLogLevel`、`ViewerLogEntry`
@@ -191,12 +193,13 @@ dotnet test Tests/CADViewerControl.Tests.csproj -c Release -f net10.0-windows -p
 
 ## v1.0 预发布迁移说明（M1/M2）
 
-1. **控件基类变更（M1-01 / ADR-0002）**：`CADViewerControl` 改为继承 `System.Windows.Controls.Control`（不再继承 `GLWpfControl`）。原基类 `Render` 事件请迁移为 `FrameRendered`。
+1. **控件基类变更（M1-01）**：`CADViewerControl` 改为继承 `System.Windows.Controls.Control`（不再继承 `GLWpfControl`）。原基类 `Render` 事件请迁移为 `FrameRendered`。
 2. **内部类型收敛（M1-01）**：`Vec2`、`Vec3`、`Mat4`、`GeometryPrimitive` 收敛为 `internal`；公开 API 改用纯 BCL/WPF 类型（如 `ViewerPoint3D`、`ViewerCameraState`、`ViewerLayerInfo`、`System.Windows.Media.Color`）。
 3. **默认按需渲染与自动初始化（M1-02 / M1-04）**：`RenderOnDemand` 默认变为 `true`；`AutoInitialize` 默认变为 `true`（`Loaded` 自动调用非抛出的 `TryInit()`）。若宿主在 XAML 外手动控时机，请设置 `AutoInitialize = false`。
 4. **数字键图层热键默认关闭（M2-02）**：如需 `0`–`9` 快捷切换图层，请设置 `InteractionOptions = new ViewerInteractionOptions { EnableLayerHotkeys = true }`。
 5. **取消与覆盖状态细分（M2-09）**：取消与被取代的加载不再返回 `DxfLoadStatus.Failed`，而是分别返回 `DxfLoadStatus.Cancelled` 与 `DxfLoadStatus.Superseded`（并配合 `ErrorCode`）。判断加载是否提交请使用 `result.IsSuccess`。
 6. **图层索引接口标记过时（M2-03）**：`GetLayerName(int)` 已标记 `[Obsolete]`，请改用 `GetLayers()` 或 `TryGetLayer(...)`。
+7. **`PDFtoImage` 拆分为可选扩展包（M3-02）**：核心 `CADViewerControl` 不再强依赖 `PDFtoImage` / `SkiaSharp` / `PDFium`。如需渲染 `PDFUNDERLAY` 实体，请额外安装 `CADViewerControl.PdfUnderlay`（零配置自动注册）或设置 `PdfUnderlayRenderer`；否则将保留裁剪边界并报告 `StyleDegraded` 诊断。
 
 ## 内部实现
 
@@ -225,7 +228,7 @@ flowchart TD
   B -->|否| Z[Failed]
   B -->|是| C[取消上一次未完成加载]
   C --> D[DXFLoader.Load]
-  D --> E[校验扩展名与 DXF 版本 ≥ AC2000]
+  D --> E[校验扩展名与 DXF 版本 AC1009–AC1032]
   E --> F[ACadSharp 解析 CadDocument]
   F --> G[建图层表]
   G --> H[按所属 BlockRecord 取得有序实体]
@@ -256,7 +259,7 @@ flowchart TD
 
 | 阶段 | 内容 |
 | --- | --- |
-| 校验 | 仅 `.dxf`；`DXFLoader.Load` 要求 `$ACADVER` 为连续区间 `AC1009`–`AC1032`（AutoCAD R11/R12–2018，ASCII 与二进制）；低于 `AC1009`、高于 `AC1032` 或缺少 `$ACADVER` 将返回对应结构化错误码（见 `ADR-0001`） |
+| 校验 | 仅 `.dxf`；`DXFLoader.Load` 要求 `$ACADVER` 为连续区间 `AC1009`–`AC1032`（AutoCAD R11/R12–2018，ASCII 与二进制）；低于 `AC1009`、高于 `AC1032` 或缺少 `$ACADVER` 将返回对应结构化错误码 |
 | Parse | `DxfReader.Read`；读取 `CadDocument.ModelSpace` |
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
 | Entities | 按有效绘制顺序逐个转换模型空间实体。`register`、`properties`、`geometry` 分别计量注册、属性快照、`AddEntity`（含块内转换），均包含在 Entities 内；循环中的其他开销单独计入 Entities 总时间。纸空间布局在 Spatial 后加载，计入总耗时 |

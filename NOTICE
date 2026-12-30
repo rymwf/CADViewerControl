@@ -11,7 +11,7 @@ dependencies are included in LICENSES/ in build and publish outputs and in
 the CADViewerControl NuGet package. Keep this directory with redistributed
 binaries. The .NET package notices below also cover the net8.0-windows target.
 
-Last reviewed: 2026-12-22
+Last reviewed: 2026-12-30
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
@@ -115,7 +115,7 @@ NuGet: PDFtoImage 5.4.0
 Upstream: https://github.com/sungaila/PDFtoImage
 License: MIT
 Copyright (c) 2021-2025 David Sungaila
-The full license text is LICENSES/PDFtoImage/LICENSE.txt.
+The full license text is LICENSES/PDFtoImage/LICENSE.txt (shipped with the optional CADViewerControl.PdfUnderlay package, not the core CADViewerControl package).
 Used for: rendering PDF underlay pages into bitmaps.
 
 -------------------------------------------------------------------------------
@@ -131,7 +131,7 @@ Copyright (c) 2015-2016 Xamarin, Inc.
 Copyright (c) 2017-2018 Microsoft Corporation.
 The full wrapper license text is LICENSES/SkiaSharp/LICENSE.txt.
 The accompanying third-party notices are
-LICENSES/SkiaSharp/THIRD-PARTY-NOTICES.txt.
+LICENSES/SkiaSharp/THIRD-PARTY-NOTICES.txt (shipped with the optional CADViewerControl.PdfUnderlay package, not the core CADViewerControl package).
 Used for: rendering PDF pages to bitmaps.
 
 -------------------------------------------------------------------------------
@@ -145,7 +145,7 @@ Upstream: https://github.com/bblanchon/pdfium-binaries
 License: NuGet package metadata declares Apache-2.0; the upstream repository
 LICENSE at the pinned package commit is MIT:
 Copyright 2014-2025 Benoit Blanchon
-The upstream license text is LICENSES/PDFium/LICENSE.txt.
+The upstream license text is LICENSES/PDFium/LICENSE.txt (shipped with the optional CADViewerControl.PdfUnderlay package, not the core CADViewerControl package).
 Used for: native PDF rendering engine consumed by PDFtoImage.
 
 -------------------------------------------------------------------------------

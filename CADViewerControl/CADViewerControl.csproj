@@ -5,11 +5,20 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CADViewerControl</PackageId>
+    <Version>1.0.0</Version>
+    <Title>CADViewerControl</Title>
     <Authors>rymwf</Authors>
     <Copyright>Copyright (c) 2025-2026 rymwf</Copyright>
+    <Description>Embeddable read-only WPF DXF viewer control (AC1009-AC1032, ASCII &amp; binary) with OpenGL 4.5 rendering, AutoCAD visual styles, layers, paper-space layouts, and structured diagnostics. Dual-licensed under AGPL-3.0-only and commercial licensing.</Description>
+    <PackageTags>wpf;cad;dxf;viewer;opengl;autocad;2d;3d</PackageTags>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/rymwf/CADViewerControl</PackageProjectUrl>
     <RepositoryUrl>https://github.com/rymwf/CADViewerControl</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>See CHANGELOG.md in the repository for v1.0.0 release notes and pre-1.0 migration details.</PackageReleaseNotes>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeBundledACadSharpInPackage</TargetsForTfmSpecificBuildOutput>
   </PropertyGroup>
 
@@ -17,7 +26,6 @@
     <PackageReference Include="LibTessDotNet" Version="1.1.15" />
     <PackageReference Include="OpenTK" Version="4.9.4" />
     <PackageReference Include="OpenTK.GLWpfControl" Version="4.3.3" />
-    <PackageReference Include="PDFtoImage" Version="5.4.0" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
@@ -42,10 +50,12 @@
                       LogicalName="CadViewer3D.Fonts.%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
                       LogicalName="CadViewer3D.Fonts.Licenses.%(Filename)%(Extension)" />
+    <None Include="PACKAGE_README.md" Pack="true" PackagePath="README.md" />
     <None Include="..\LICENSE;..\NOTICE"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="" />
     <None Include="..\LICENSES\**\*"
+          Exclude="..\LICENSES\PDFium\**\*;..\LICENSES\PDFtoImage\**\*;..\LICENSES\SkiaSharp\**\*"
           Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Pack="true" PackagePath="LICENSES/" />

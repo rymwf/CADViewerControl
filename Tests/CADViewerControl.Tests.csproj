@@ -24,6 +24,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ACadSharp\src\ACadSharp\ACadSharp.csproj" />
     <ProjectReference Include="..\CADViewerControl\CADViewerControl.csproj" />
+    <ProjectReference Include="..\CADViewerControl.PdfUnderlay\CADViewerControl.PdfUnderlay.csproj" />
     <ProjectReference Include="..\Demo\Demo.csproj" Condition="'$(TargetFramework)' == 'net10.0-windows'" />
   </ItemGroup>
 

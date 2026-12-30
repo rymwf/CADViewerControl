@@ -18,8 +18,6 @@ using ViewerMesh = CadViewer3D.Scene.SceneGeometry;
 using ViewerVertex = CadViewer3D.Scene.Vertex;
 using ViewerImageTexture = CadViewer3D.Scene.SceneImageTexture;
 using CadViewer3D;
-using PDFtoImage;
-using SkiaSharp;
 
 namespace CadViewer3D.Load
 {
@@ -356,6 +354,18 @@ namespace CadViewer3D.Load
                 return DrawPdfUnderlayClipBoundary(scene, layer, underlay, context, clipContour);
             }
 
+            var renderer = PdfUnderlayRendering.Resolve(context.PdfUnderlayRenderer, context.AllowDefaultPdfUnderlayRenderer);
+            if (renderer == null)
+            {
+                GeometryWriter.AddIssue(
+                    context,
+                    underlay,
+                    underlay,
+                    DxfLoadIssueKind.StyleDegraded,
+                    $"PDF underlay '{pagePath}' could not be rendered because no IPdfUnderlayRenderer is registered. Install CADViewerControl.PdfUnderlay or set CADViewerControl.PdfUnderlayRenderer.");
+                return DrawPdfUnderlayClipBoundary(scene, layer, underlay, context, clipContour);
+            }
+
             try
             {
                 var pageNumber = ParsePdfPageNumber(underlay.Definition?.Page);
@@ -369,13 +379,32 @@ namespace CadViewer3D.Load
                     pdfBytes = File.ReadAllBytes(resourcePath);
                     context.PdfFileBytesCache[resourcePath] = pdfBytes;
                 }
-                var pageSize = Conversion.GetPageSize(pdfBytes, Index.FromStart(pageIndex));
-                if (pageSize.Width <= 0 || pageSize.Height <= 0)
-                    throw new InvalidDataException($"PDF page {pageNumber} has an invalid page size.");
+                var rendered = renderer.RenderPage(
+                    pdfBytes,
+                    pageIndex,
+                    PdfUnderlayMaximumRasterDimension,
+                    (underlay.Flags & UnderlayDisplayFlags.Monochrome) != 0);
+                if (rendered == null ||
+                    rendered.PixelWidth <= 0 ||
+                    rendered.PixelHeight <= 0 ||
+                    !double.IsFinite(rendered.PageWidthPoints) ||
+                    rendered.PageWidthPoints <= 0 ||
+                    !double.IsFinite(rendered.PageHeightPoints) ||
+                    rendered.PageHeightPoints <= 0)
+                    throw new InvalidDataException($"PDF page {pageNumber} has an invalid rendered image or page size.");
+                var expectedPixelBytes = checked(rendered.PixelWidth * rendered.PixelHeight * 4);
+                if (rendered.RgbaPixels == null || rendered.RgbaPixels.Length != expectedPixelBytes)
+                    throw new InvalidDataException($"PDF page {pageNumber} returned an invalid RGBA pixel buffer length.");
 
-                var pageWidth = pageSize.Width / PdfPagePointsPerUnit;
-                var pageHeight = pageSize.Height / PdfPagePointsPerUnit;
-                var texture = LoadPdfUnderlayTexture(pdfBytes, pageIndex, pageSize, underlay);
+                var pageWidth = rendered.PageWidthPoints / PdfPagePointsPerUnit;
+                var pageHeight = rendered.PageHeightPoints / PdfPagePointsPerUnit;
+                var texture = CreateImageTextureFromRgba(
+                    rendered.PixelWidth,
+                    rendered.PixelHeight,
+                    rendered.RgbaPixels,
+                    underlay.Contrast / 100.0,
+                    0,
+                    Math.Clamp(underlay.Fade / 100.0, 0.0, 1.0));
                 var uvTriangles = BuildPdfUnderlayTriangles(underlay, pageWidth, pageHeight, clipContour);
                 var loaded = uvTriangles.Count >= 3;
                 if (loaded)
@@ -430,31 +459,34 @@ namespace CadViewer3D.Load
             return pageNumber;
         }
 
-        private static ViewerImageTexture LoadPdfUnderlayTexture(
-            byte[] pdfBytes,
-            int pageIndex,
-            SizeF pageSize,
-            PdfUnderlay underlay)
+        private static ViewerImageTexture CreateImageTextureFromRgba(
+            int width,
+            int height,
+            byte[] sourceRgba,
+            double contrast,
+            double brightness,
+            double fade)
         {
-            var useWidth = pageSize.Width >= pageSize.Height;
-            var renderOptions = new RenderOptions
+            var rgba = new byte[width * height * 4];
+            var stride = width * 4;
+            contrast = Math.Clamp(contrast, 0.0, 2.0);
+            for (var y = 0; y < height; y++)
             {
-                Width = useWidth ? PdfUnderlayMaximumRasterDimension : null,
-                Height = useWidth ? null : PdfUnderlayMaximumRasterDimension,
-                WithAspectRatio = true,
-                BackgroundColor = SKColors.White,
-                Grayscale = (underlay.Flags & UnderlayDisplayFlags.Monochrome) != 0
-            };
+                var destinationY = height - 1 - y;
+                var sourceRowOffset = y * stride;
+                var targetRowOffset = destinationY * stride;
+                for (var x = 0; x < width; x++)
+                {
+                    var sourceOffset = sourceRowOffset + x * 4;
+                    var targetOffset = targetRowOffset + x * 4;
+                    rgba[targetOffset] = AdjustPixel(sourceRgba[sourceOffset], contrast, brightness, fade);
+                    rgba[targetOffset + 1] = AdjustPixel(sourceRgba[sourceOffset + 1], contrast, brightness, fade);
+                    rgba[targetOffset + 2] = AdjustPixel(sourceRgba[sourceOffset + 2], contrast, brightness, fade);
+                    rgba[targetOffset + 3] = sourceRgba[sourceOffset + 3];
+                }
+            }
 
-            using var pngStream = new MemoryStream();
-            Conversion.SavePng(pngStream, pdfBytes, Index.FromStart(pageIndex), null, renderOptions);
-            pngStream.Position = 0;
-            using var source = new Bitmap(pngStream);
-            return CreateImageTexture(
-                source,
-                underlay.Contrast / 100.0,
-                0,
-                Math.Clamp(underlay.Fade / 100.0, 0.0, 1.0));
+            return new ViewerImageTexture(width, height, rgba);
         }
 
         private static List<PointF>? TryBuildPdfUnderlayClipContour(PdfUnderlay underlay)

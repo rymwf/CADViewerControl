@@ -119,6 +119,10 @@ public sealed class HostPublicSurfaceContractTests
             type.Namespace != null && (type.Namespace == "OpenTK" || type.Namespace.StartsWith("OpenTK.", StringComparison.Ordinal)),
             $"Public member '{member}' leaks OpenTK type '{type.FullName}'.");
         Assert.False(
+            type.Namespace != null && (type.Namespace == "PDFtoImage" || type.Namespace.StartsWith("PDFtoImage.", StringComparison.Ordinal) ||
+                                       type.Namespace == "SkiaSharp" || type.Namespace.StartsWith("SkiaSharp.", StringComparison.Ordinal)),
+            $"Public member '{member}' leaks optional PDF backend type '{type.FullName}'.");
+        Assert.False(
             ForbiddenInternalTypeNames.Contains(type.FullName),
             $"Public member '{member}' leaks internal type '{type.FullName}'.");
         if (type.IsGenericType)

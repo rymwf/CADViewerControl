@@ -2,7 +2,7 @@
 
 可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为连续区间 `AC1009`–`AC1032`（AutoCAD R11/R12–2018，ASCII 与二进制）的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
 
-`AC1009` 对应 AutoCAD R11/R12，`AC1012` / `AC1014` 对应 R13 / R14，`AC1015` 对应 AutoCAD 2000，`AC1032` 对应 AutoCAD 2018（AutoCAD 2026 可另存为 AutoCAD 2018 DXF）。低于 `AC1009`（如 `AC1006`）、高于 `AC1032` 以及缺少 `$ACADVER` 版本标记的文件仍会被拒绝；R12–R14 旧式 `MVIEW` XDATA 纸空间视口按 [ADR-0001](docs/adr/0001-dxf-version-range-ac1009-to-ac1032.md) 报告 `StyleDegraded` 诊断（保留可绘制外框）。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
+`AC1009` 对应 AutoCAD R11/R12，`AC1012` / `AC1014` 对应 R13 / R14，`AC1015` 对应 AutoCAD 2000，`AC1032` 对应 AutoCAD 2018（AutoCAD 2026 可另存为 AutoCAD 2018 DXF）。低于 `AC1009`（如 `AC1006`）、高于 `AC1032` 以及缺少 `$ACADVER` 版本标记的文件仍会被拒绝；R12–R14 旧式 `MVIEW` XDATA 纸空间视口报告 `StyleDegraded` 诊断（保留可绘制外框）。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
 目标平台为 **Windows / WPF**（控件库支持 `net8.0-windows`、`net10.0-windows`；仓库内 `Demo` 与测试面向 `.NET 10 LTS`）。公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 
@@ -148,10 +148,12 @@ Relief SingleLine 的 SVG 和 Hei Stroke 的 PSF 字形数据均按 **SIL OFL 1.
 ## 仓库结构
 
 ```
-CADViewerControl/     # WPF 控件库（解析、场景、渲染、宿主 API）
-Demo/                 # 示例宿主应用
-Tests/                # 单元 / 集成测试（图纸夹具见 Tests/Fixtures/README.md）
-ACadSharp/            # submodule：DXF/DWG 解析
+CADViewerControl/                # 核心 WPF 控件库（解析、场景、渲染、宿主 API；不含 PDFium）
+CADViewerControl.PdfUnderlay/     # 可选 PDF 底图渲染扩展包（PDFtoImage / SkiaSharp / PDFium）
+Demo/                             # 示例宿主应用
+Tests/                            # 单元 / 集成 / Public API 快照测试（夹具见 Tests/Fixtures/README.md）
+scripts/                          # 打包与独立 WPF 宿主烟雾验证脚本
+ACadSharp/                        # submodule：DXF/DWG 解析
 docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 ```
 
@@ -162,6 +164,7 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 | 文档 | 内容 |
 | --- | --- |
 | [docs/CADViewer.md](docs/CADViewer.md) | Host API Reference、加载诊断、内部加载与渲染流程 |
+| [CHANGELOG.md](CHANGELOG.md) | v1.0.0 变更记录与 pre-1.0 破坏性整理迁移说明 |
 | [docs/dxf-compatibility-matrix.md](docs/dxf-compatibility-matrix.md) | 仓库内 49 份 DXF 样例的逐图加载结果与诊断基线 |
 | [docs/dxf-draw-order.md](docs/dxf-draw-order.md) | 绘制顺序 |
 | [docs/autocad-entity-visual-styles.md](docs/autocad-entity-visual-styles.md) | 实体视觉样式 |
@@ -175,9 +178,10 @@ docs/                 # 行为规范与 API/渲染说明（含 CADViewer.md）
 
 | 组件 | 用途 |
 | --- | --- |
-| [ACadSharp](https://github.com/rymwf/ACadSharp)（上游 [DomCR/ACadSharp](https://github.com/DomCR/ACadSharp)） | DXF 文档解析 |
+| [ACadSharp](https://github.com/rymwf/ACadSharp)（上游 [DomCR/ACadSharp](https://github.com/DomCR/ACadSharp)） | DXF 文档解析（私有随包捆绑） |
 | [OpenTK](https://opentk.net/) / [OpenTK.GLWpfControl](https://www.nuget.org/packages/OpenTK.GLWpfControl) | OpenGL 与 WPF 集成 |
 | [LibTessDotNet](https://github.com/speps/LibTessDotNet) | 多边形三角化 |
+| `CADViewerControl.PdfUnderlay`（可选） | `PDFtoImage` / `SkiaSharp` / `PDFium` PDF 底图光栅化（核心包不包含） |
 
 ## 许可
 

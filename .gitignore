@@ -32,3 +32,9 @@ Demo/Patterns/*.pat
 # Local user-mounted font/shape files
 Demo/Fonts/*
 !Demo/Fonts/README.md
+
+# Local-only planning, contract, backlog, and ADR notes
+/docs/PRODUCT_SPEC.md
+/docs/TASK_CONTRACT.md
+/docs/BACKLOG.md
+/docs/adr/

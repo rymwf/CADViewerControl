@@ -1,0 +1,396 @@
+== CADViewerControl ==
+class CadViewer3D.CADViewerControl : System.Windows.Controls.Control, System.ComponentModel.ISupportInitialize, System.IDisposable, System.Windows.IFrameworkInputElement, System.Windows.IInputElement, System.Windows.Markup.IHaveResources, System.Windows.Markup.IQueryAmbient, System.Windows.Media.Animation.IAnimatable, System.Windows.Media.Composition.DUCE+IResource
+  public .ctor()
+  public static readonly System.Windows.DependencyProperty ActiveLayoutNameProperty
+  public static readonly System.Windows.DependencyProperty AutoInitializeProperty
+  public static readonly System.Windows.DependencyProperty CurrentGridSpacingProperty
+  public static readonly System.Windows.DependencyProperty FallbackContentProperty
+  public static readonly System.Windows.DependencyProperty FontOptionsProperty
+  public static readonly System.Windows.DependencyProperty GradientShiftOptionsProperty
+  public static readonly System.Windows.DependencyProperty HatchPatternFilesProperty
+  public static readonly System.Windows.DependencyProperty InitialCameraModeProperty
+  public static readonly System.Windows.DependencyProperty InitializationErrorProperty
+  public static readonly System.Windows.DependencyProperty InitializationStateProperty
+  public static readonly System.Windows.DependencyProperty InteractionOptionsProperty
+  public static readonly System.Windows.DependencyProperty IsInViewportProperty
+  public static readonly System.Windows.DependencyProperty IsInitializedProperty
+  public static readonly System.Windows.DependencyProperty IsOrthoProperty
+  public static readonly System.Windows.DependencyProperty LastDxfLoadResultProperty
+  public static readonly System.Windows.DependencyProperty LastLoadedPathProperty
+  public static readonly System.Windows.DependencyProperty LayoutNamesProperty
+  public static readonly System.Windows.DependencyProperty MaxHatchPatternSegmentsProperty
+  public static readonly System.Windows.DependencyProperty PdfUnderlayRendererProperty
+  public static readonly System.Windows.DependencyProperty RenderOnDemandProperty
+  public static readonly System.Windows.DependencyProperty SelectedEntityProperty
+  public static readonly System.Windows.DependencyProperty ShowGridProperty
+  public static readonly System.Windows.DependencyProperty ViewportBackgroundColorProperty
+  public static readonly System.Windows.DependencyProperty VisualStyleProperty
+  public System.String ActiveLayoutName { get; }
+  public System.Boolean AutoInitialize { get; set; }
+  public CadViewer3D.GridSpacingInfo CurrentGridSpacing { get; }
+  public System.Action<CadViewer3D.ViewerLogEntry> DiagnosticLogger { get; set; }
+  public System.Object FallbackContent { get; set; }
+  public CadViewer3D.Load.FontOptions FontOptions { get; set; }
+  public CadViewer3D.Load.HatchGradientShiftOptions GradientShiftOptions { get; set; }
+  public System.Collections.Generic.IReadOnlyList<System.String> HatchPatternFiles { get; set; }
+  public CadViewer3D.InitialCameraMode InitialCameraMode { get; set; }
+  public CadViewer3D.ViewerInitializationError InitializationError { get; }
+  public CadViewer3D.ViewerInitializationState InitializationState { get; }
+  public CadViewer3D.ViewerInteractionOptions InteractionOptions { get; set; }
+  public System.Boolean IsInViewport { get; }
+  public System.Boolean IsInitialized { get; }
+  public System.Boolean IsOrtho { get; set; }
+  public CadViewer3D.DxfLoadResult LastDxfLoadResult { get; }
+  public System.String LastLoadedPath { get; }
+  public System.Collections.Generic.IReadOnlyList<System.String> LayoutNames { get; }
+  public System.Int32 MaxHatchPatternSegments { get; set; }
+  public CadViewer3D.IPdfUnderlayRenderer PdfUnderlayRenderer { get; set; }
+  public System.Boolean RenderOnDemand { get; set; }
+  public CadViewer3D.ViewerEntityDetails SelectedEntity { get; }
+  public System.Boolean ShowGrid { get; set; }
+  public System.Windows.Media.Color ViewportBackgroundColor { get; set; }
+  public CadViewer3D.VisualStyle VisualStyle { get; set; }
+  event System.EventHandler ActiveLayoutChanged
+  event System.EventHandler ActiveViewportChanged
+  event System.EventHandler CameraChanged
+  event System.EventHandler<CadViewer3D.ViewerLogEntry> DiagnosticLogReceived
+  event System.EventHandler<CadViewer3D.ViewerFileDroppingEventArgs> FileDropping
+  event System.EventHandler<System.TimeSpan> FrameRendered
+  event System.EventHandler GridSpacingChanged
+  event System.EventHandler<CadViewer3D.ViewerInitializationFailedEventArgs> InitializationFailed
+  event System.EventHandler LayerVisibilityChanged
+  event System.EventHandler<CadViewer3D.DxfLoadCompletedEventArgs> LoadCompleted
+  event System.EventHandler<CadViewer3D.DxfLoadProgressEventArgs> LoadProgressChanged
+  event System.EventHandler ProjectionChanged
+  event System.EventHandler<CadViewer3D.ViewerEntitySelectionChangedEventArgs> SelectionChanged
+  event System.EventHandler ShowGridChanged
+  event System.EventHandler VisualStyleChanged
+  protected System.Void OnDpiChanged(System.Windows.DpiScale oldDpi, System.Windows.DpiScale newDpi)
+  protected System.Void OnDrop(System.Windows.DragEventArgs e)
+  protected System.Void OnKeyDown(System.Windows.Input.KeyEventArgs e)
+  protected System.Void OnKeyUp(System.Windows.Input.KeyEventArgs e)
+  protected System.Void OnLostMouseCapture(System.Windows.Input.MouseEventArgs e)
+  protected System.Void OnMouseDown(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseLeave(System.Windows.Input.MouseEventArgs e)
+  protected System.Void OnMouseLeftButtonDown(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseMove(System.Windows.Input.MouseEventArgs e)
+  protected System.Void OnMouseRightButtonDown(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseRightButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseUp(System.Windows.Input.MouseButtonEventArgs e)
+  protected System.Void OnMouseWheel(System.Windows.Input.MouseWheelEventArgs e)
+  protected System.Void OnRenderSizeChanged(System.Windows.SizeChangedInfo info)
+  public CadViewer3D.DxfLoadResult LoadDxf(System.IO.Stream stream, System.String baseDirectory, System.String displayName)
+  public CadViewer3D.DxfLoadResult LoadDxf(System.String path)
+  public CadViewer3D.ViewerCameraState GetCameraState()
+  public CadViewer3D.ViewerEntityDetails GetActiveLayoutEntityDetails(System.Int32 entityId)
+  public CadViewer3D.ViewerEntityDetails GetEntityDetails(System.Int32 entityId)
+  public System.Boolean CenterAndFitActiveLayoutEntity(System.Int32 entityId)
+  public System.Boolean CenterAndFitEntity(System.Int32 entityId)
+  public System.Boolean GetActiveLayoutEntityVisibility(System.Int32 entityId)
+  public System.Boolean GetActiveLayoutLayerVisibility(System.String name)
+  public System.Boolean GetEntityVisibility(System.Int32 entityId)
+  public System.Boolean GetLayerFrozen(System.String name)
+  public System.Boolean GetLayerVisibility(System.String name)
+  public System.Boolean SelectActiveLayoutEntity(System.Int32 entityId)
+  public System.Boolean SelectEntity(System.Int32 entityId)
+  public System.Boolean SetActiveLayout(System.String name)
+  public System.Boolean SetActiveLayoutEntityVisibility(System.Int32 entityId, System.Boolean isVisible)
+  public System.Boolean SetActiveLayoutLayerVisibility(System.String name, System.Boolean isVisible)
+  public System.Boolean SetEntityVisibility(System.Int32 entityId, System.Boolean isVisible)
+  public System.Boolean TryGetLayer(System.String name, out CadViewer3D.ViewerLayerInfo layer)
+  public System.Boolean TryInit()
+  public System.Boolean TryScreenToWorld(System.Windows.Point screenPoint, out CadViewer3D.ViewerPoint3D worldPoint, System.Double planeZ)
+  public System.Boolean TrySetLayerFrozen(System.String name, System.Boolean isFrozen)
+  public System.Boolean TrySetLayerVisibility(System.String name, System.Boolean isVisible)
+  public System.Boolean TryWorldToScreen(CadViewer3D.ViewerPoint3D worldPoint, out System.Windows.Point screenPoint)
+  public System.Boolean ZoomToWindow(System.Windows.Point firstCorner, System.Windows.Point secondCorner)
+  public System.Collections.Generic.IReadOnlyList<CadViewer3D.ViewerEntitySummary> GetActiveLayoutEntitySummaries()
+  public System.Collections.Generic.IReadOnlyList<CadViewer3D.ViewerEntitySummary> GetEntitySummaries()
+  public System.Collections.Generic.IReadOnlyList<CadViewer3D.ViewerLayerInfo> GetLayers()
+  public System.Int32 GetLayerCount()
+  public System.String GetLayerName(System.Int32 index)
+  public System.Threading.Tasks.Task<CadViewer3D.DxfLoadResult> LoadDxfAsync(System.IO.Stream stream, System.String baseDirectory, System.String displayName, System.Threading.CancellationToken cancellationToken)
+  public System.Threading.Tasks.Task<CadViewer3D.DxfLoadResult> LoadDxfAsync(System.String path, System.Threading.CancellationToken cancellationToken)
+  public System.Void CenterAndFitContent()
+  public System.Void CenterAndFitLayer(System.String name)
+  public System.Void Clear()
+  public System.Void ClearEntitySelection()
+  public System.Void Dispose()
+  public System.Void ExitActiveViewport()
+  public System.Void HideAllLayers()
+  public System.Void Init()
+  public System.Void MoveToPoint(System.Double x, System.Double y, System.Double z)
+  public System.Void MoveToPoint(System.Single x, System.Single y, System.Single z)
+  public System.Void OnApplyTemplate()
+  public System.Void RemoveLayer(System.String name)
+  public System.Void RequestRender()
+  public System.Void ResetView()
+  public System.Void SetCameraState(CadViewer3D.ViewerCameraState state)
+  public System.Void SetLayerFrozen(System.String name, System.Boolean isFrozen)
+  public System.Void SetLayerVisibility(System.String name, System.Boolean isVisible)
+  public System.Void SetStandardView(CadViewer3D.StandardView view, System.Boolean fitContent)
+  public System.Void ShowAllLayers()
+  public System.Void ToggleProjection()
+  public System.Void ZoomIn()
+  public System.Void ZoomOut()
+  public System.Windows.Media.Imaging.BitmapSource RenderToBitmap(System.Nullable<System.Int32> pixelWidth, System.Nullable<System.Int32> pixelHeight)
+sealed class CadViewer3D.DxfLoadCompletedEventArgs : System.EventArgs
+  public System.String FilePath { get; }
+  public CadViewer3D.DxfLoadResult Result { get; }
+enum CadViewer3D.DxfLoadErrorCode
+  Cancelled = 10
+  FileNotFound = 4
+  GpuUploadFailed = 9
+  InvalidInput = 3
+  MissingVersionHeader = 6
+  None = 0
+  NotInitialized = 1
+  ParseFailed = 8
+  Superseded = 11
+  UnexpectedError = 12
+  UnsupportedFormat = 5
+  UnsupportedVersion = 7
+  WrongThread = 2
+sealed class CadViewer3D.DxfLoadIssue : System.IEquatable<CadViewer3D.DxfLoadIssue>
+  public .ctor(System.String EntityType, System.String EntityHandle, CadViewer3D.DxfLoadIssueKind Kind, System.String Message)
+  public System.String EntityHandle { get; set; }
+  public System.String EntityType { get; set; }
+  public CadViewer3D.DxfLoadIssueKind Kind { get; set; }
+  public System.String Message { get; set; }
+  public System.Boolean Equals(CadViewer3D.DxfLoadIssue other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out System.String EntityType, out System.String EntityHandle, out CadViewer3D.DxfLoadIssueKind Kind, out System.String Message)
+enum CadViewer3D.DxfLoadIssueKind
+  ConversionFailed = 1
+  MissingExternalResource = 2
+  StyleDegraded = 3
+  UnsupportedEntity = 0
+sealed class CadViewer3D.DxfLoadProgressEventArgs : System.EventArgs
+  public System.String Context { get; }
+  public System.Int32 CurrentEntity { get; }
+  public System.String FilePath { get; }
+  public System.Boolean IsIndeterminate { get; }
+  public System.Double Percentage { get; }
+  public CadViewer3D.DxfLoadProgressStage Stage { get; }
+  public System.Int32 TotalEntities { get; }
+enum CadViewer3D.DxfLoadProgressStage
+  ConvertingEntities = 1
+  FinalizingScene = 2
+  ReadingFile = 0
+  UploadingToGpu = 3
+sealed class CadViewer3D.DxfLoadResult
+  public CadViewer3D.DxfLoadErrorCode ErrorCode { get; }
+  public System.String ErrorMessage { get; }
+  public System.Boolean IsSuccess { get; }
+  public System.Collections.Generic.IReadOnlyList<CadViewer3D.DxfLoadIssue> Issues { get; }
+  public System.Int32 LoadedEntityCount { get; }
+  public System.Int32 SkippedEntityCount { get; }
+  public CadViewer3D.DxfLoadStatus Status { get; }
+enum CadViewer3D.DxfLoadStatus
+  Cancelled = 3
+  Failed = 2
+  PartialSuccess = 1
+  Success = 0
+  Superseded = 4
+struct CadViewer3D.GridSpacingInfo : System.IEquatable<CadViewer3D.GridSpacingInfo>
+  public .ctor(System.Single MinorStep, System.Single MajorStep)
+  public System.Single MajorStep { get; set; }
+  public System.Single MinorStep { get; set; }
+  public System.Boolean Equals(CadViewer3D.GridSpacingInfo other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out System.Single MinorStep, out System.Single MajorStep)
+interface CadViewer3D.IPdfUnderlayRenderer
+  public CadViewer3D.PdfUnderlayPageImage RenderPage(System.Byte[] pdfBytes, System.Int32 pageIndex, System.Int32 maxPixelDimension, System.Boolean monochrome)
+enum CadViewer3D.InitialCameraMode
+  DxfActiveViewportOrFit = 1
+  FitVisibleExtents = 0
+sealed class CadViewer3D.Load.FontOptions
+  public .ctor(System.Collections.Generic.IEnumerable<System.String> searchPaths, System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> substitutions, System.String fallbackLatinFontFamily, System.String fallbackCjkFontFamily)
+  public static CadViewer3D.Load.FontOptions Default { get; }
+  public System.String FallbackCjkFontFamily { get; }
+  public System.String FallbackLatinFontFamily { get; }
+  public System.Collections.Generic.IReadOnlyList<System.String> SearchPaths { get; }
+  public System.Collections.Generic.IReadOnlyDictionary<System.String, System.String> Substitutions { get; }
+sealed class CadViewer3D.Load.HatchGradientShiftOptions
+  public .ctor(System.Double centeredPosition, System.Double maximumOffsetFraction)
+  public .ctor(System.Double centeredPosition, System.Double maximumOffsetFraction, System.Double radialStartTangent, System.Double radialEndTangent)
+  public System.Double CenteredPosition { get; }
+  public static CadViewer3D.Load.HatchGradientShiftOptions Default { get; }
+  public System.Double MaximumOffsetFraction { get; }
+  public System.Double RadialEndTangent { get; }
+  public System.Double RadialStartTangent { get; }
+sealed class CadViewer3D.PdfUnderlayPageImage : System.IEquatable<CadViewer3D.PdfUnderlayPageImage>
+  public .ctor(System.Int32 PixelWidth, System.Int32 PixelHeight, System.Byte[] RgbaPixels, System.Double PageWidthPoints, System.Double PageHeightPoints)
+  public System.Double PageHeightPoints { get; set; }
+  public System.Double PageWidthPoints { get; set; }
+  public System.Int32 PixelHeight { get; set; }
+  public System.Int32 PixelWidth { get; set; }
+  public System.Byte[] RgbaPixels { get; set; }
+  public System.Boolean Equals(CadViewer3D.PdfUnderlayPageImage other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out System.Int32 PixelWidth, out System.Int32 PixelHeight, out System.Byte[] RgbaPixels, out System.Double PageWidthPoints, out System.Double PageHeightPoints)
+static class CadViewer3D.PdfUnderlayRendering
+  public static CadViewer3D.IPdfUnderlayRenderer Default { get; set; }
+enum CadViewer3D.StandardView
+  Back = 3
+  Bottom = 1
+  Front = 2
+  IsometricNE = 8
+  IsometricNW = 9
+  IsometricSE = 7
+  IsometricSW = 6
+  Left = 4
+  Right = 5
+  Top = 0
+sealed class CadViewer3D.ViewerCameraState : System.IEquatable<CadViewer3D.ViewerCameraState>
+  public .ctor(CadViewer3D.ViewerPoint3D Target, System.Double Distance, System.Double RotationX, System.Double RotationY, System.Double RotationZ, System.Double RotationW, System.Boolean IsOrtho, System.Double OrthoScale, System.Double FieldOfViewDegrees)
+  public System.Double Distance { get; set; }
+  public System.Double FieldOfViewDegrees { get; set; }
+  public System.Boolean IsOrtho { get; set; }
+  public System.Double OrthoScale { get; set; }
+  public System.Double RotationW { get; set; }
+  public System.Double RotationX { get; set; }
+  public System.Double RotationY { get; set; }
+  public System.Double RotationZ { get; set; }
+  public CadViewer3D.ViewerPoint3D Target { get; set; }
+  public System.Boolean Equals(CadViewer3D.ViewerCameraState other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out CadViewer3D.ViewerPoint3D Target, out System.Double Distance, out System.Double RotationX, out System.Double RotationY, out System.Double RotationZ, out System.Double RotationW, out System.Boolean IsOrtho, out System.Double OrthoScale, out System.Double FieldOfViewDegrees)
+sealed class CadViewer3D.ViewerEntityBounds
+  public System.Single MaxX { get; }
+  public System.Single MaxY { get; }
+  public System.Single MaxZ { get; }
+  public System.Single MinX { get; }
+  public System.Single MinY { get; }
+  public System.Single MinZ { get; }
+sealed class CadViewer3D.ViewerEntityDetails
+  public CadViewer3D.ViewerEntityBounds Bounds { get; }
+  public System.String EntityType { get; }
+  public System.String Handle { get; }
+  public System.Int32 Id { get; }
+  public System.String LayerName { get; }
+  public System.Collections.Generic.IReadOnlyList<CadViewer3D.ViewerEntityProperty> Properties { get; }
+sealed class CadViewer3D.ViewerEntityProperty
+  public System.String Name { get; }
+  public System.String Value { get; }
+sealed class CadViewer3D.ViewerEntitySelectionChangedEventArgs : System.EventArgs
+  public CadViewer3D.ViewerEntityDetails CurrentEntity { get; }
+  public CadViewer3D.ViewerEntityDetails PreviousEntity { get; }
+sealed class CadViewer3D.ViewerEntitySummary
+  public .ctor()
+  public System.String EntityType { get; set; }
+  public System.String Handle { get; set; }
+  public System.Boolean HasGeometry { get; set; }
+  public System.Int32 Id { get; set; }
+  public System.String LayerName { get; set; }
+sealed class CadViewer3D.ViewerFileDroppingEventArgs : System.EventArgs
+  public .ctor(System.String filePath, System.Collections.Generic.IReadOnlyList<System.String> droppedFiles)
+  public System.Boolean Cancel { get; set; }
+  public System.Collections.Generic.IReadOnlyList<System.String> DroppedFiles { get; }
+  public System.String FilePath { get; }
+  public System.Boolean Handled { get; set; }
+sealed class CadViewer3D.ViewerInitializationError
+  public .ctor(System.String message, System.String details, System.Exception exception)
+  public System.String Details { get; }
+  public System.Exception Exception { get; }
+  public System.String Message { get; }
+sealed class CadViewer3D.ViewerInitializationFailedEventArgs : System.EventArgs
+  public .ctor(CadViewer3D.ViewerInitializationError error)
+  public CadViewer3D.ViewerInitializationError Error { get; }
+enum CadViewer3D.ViewerInitializationState
+  DesignMode = 1
+  Disposed = 4
+  Failed = 3
+  Initialized = 2
+  Uninitialized = 0
+sealed class CadViewer3D.ViewerInteractionOptions : System.IEquatable<CadViewer3D.ViewerInteractionOptions>
+  public .ctor()
+  public static CadViewer3D.ViewerInteractionOptions Default { get; }
+  public System.Boolean EnableEntityPicking { get; set; }
+  public System.Boolean EnableEscapeExitViewport { get; set; }
+  public System.Boolean EnableFileDrop { get; set; }
+  public System.Boolean EnableLayerHotkeys { get; set; }
+  public System.Boolean EnableMouseWheelZoom { get; set; }
+  public System.Boolean EnableNavigationCompassDrag { get; set; }
+  public System.Boolean EnableOrbitDrag { get; set; }
+  public System.Boolean EnablePanDrag { get; set; }
+  public System.Boolean EnableSpaceProjectionToggle { get; set; }
+  public System.Boolean EnableViewportDoubleClickEnter { get; set; }
+  public System.Boolean Equals(CadViewer3D.ViewerInteractionOptions other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+sealed class CadViewer3D.ViewerLayerInfo : System.IEquatable<CadViewer3D.ViewerLayerInfo>
+  public .ctor(System.String Name, System.Boolean IsEnabled, System.Boolean IsFrozen, System.Boolean IsVisible, System.Windows.Media.Color Color, System.Boolean IsFrozenInActiveViewport)
+  public System.Windows.Media.Color Color { get; set; }
+  public System.Boolean IsEnabled { get; set; }
+  public System.Boolean IsFrozen { get; set; }
+  public System.Boolean IsFrozenInActiveViewport { get; set; }
+  public System.Boolean IsVisible { get; set; }
+  public System.String Name { get; set; }
+  public System.Boolean Equals(CadViewer3D.ViewerLayerInfo other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out System.String Name, out System.Boolean IsEnabled, out System.Boolean IsFrozen, out System.Boolean IsVisible, out System.Windows.Media.Color Color, out System.Boolean IsFrozenInActiveViewport)
+sealed class CadViewer3D.ViewerLogEntry : System.IEquatable<CadViewer3D.ViewerLogEntry>
+  public .ctor(CadViewer3D.ViewerLogLevel Level, System.String Category, System.String Message, System.Exception Exception)
+  public System.String Category { get; set; }
+  public System.Exception Exception { get; set; }
+  public CadViewer3D.ViewerLogLevel Level { get; set; }
+  public System.String Message { get; set; }
+  public System.Boolean Equals(CadViewer3D.ViewerLogEntry other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out CadViewer3D.ViewerLogLevel Level, out System.String Category, out System.String Message, out System.Exception Exception)
+enum CadViewer3D.ViewerLogLevel
+  Debug = 0
+  Error = 3
+  Info = 1
+  Warning = 2
+struct CadViewer3D.ViewerPoint3D : System.IEquatable<CadViewer3D.ViewerPoint3D>
+  public .ctor(System.Double X, System.Double Y, System.Double Z)
+  public System.Double X { get; set; }
+  public System.Double Y { get; set; }
+  public System.Double Z { get; set; }
+  public System.Boolean Equals(CadViewer3D.ViewerPoint3D other)
+  public System.Boolean Equals(System.Object obj)
+  public System.Int32 GetHashCode()
+  public System.String ToString()
+  public System.Void Deconstruct(out System.Double X, out System.Double Y, out System.Double Z)
+enum CadViewer3D.VisualStyle
+  Conceptual = 4
+  Grayscale = 7
+  Hidden = 2
+  Realistic = 3
+  Shaded = 5
+  ShadedWithEdges = 6
+  Sketchy = 8
+  TwoDWireframe = 0
+  Wireframe = 1
+  XRay = 9
+sealed class XamlGeneratedNamespace.GeneratedInternalTypeHelper : System.Windows.Markup.InternalTypeHelper
+  public .ctor()
+  protected System.Delegate CreateDelegate(System.Type delegateType, System.Object target, System.String handler)
+  protected System.Object CreateInstance(System.Type type, System.Globalization.CultureInfo culture)
+  protected System.Object GetPropertyValue(System.Reflection.PropertyInfo propertyInfo, System.Object target, System.Globalization.CultureInfo culture)
+  protected System.Void AddEventHandler(System.Reflection.EventInfo eventInfo, System.Object target, System.Delegate handler)
+  protected System.Void SetPropertyValue(System.Reflection.PropertyInfo propertyInfo, System.Object target, System.Object value, System.Globalization.CultureInfo culture)
+
+== CADViewerControl.PdfUnderlay ==
+sealed class CadViewer3D.PdfUnderlay.PdfToImageUnderlayRenderer : CadViewer3D.IPdfUnderlayRenderer
+  public static CadViewer3D.PdfUnderlay.PdfToImageUnderlayRenderer Instance { get; }
+  public CadViewer3D.PdfUnderlayPageImage RenderPage(System.Byte[] pdfBytes, System.Int32 pageIndex, System.Int32 maxPixelDimension, System.Boolean monochrome)
+static class CadViewer3D.PdfUnderlay.PdfUnderlaySupport
+  public static System.Void Register()
+

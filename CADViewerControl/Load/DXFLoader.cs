@@ -56,7 +56,9 @@ namespace CadViewer3D.Load
             HatchGradientShiftOptions? gradientShiftOptions = null,
             Action<DxfLoadProgressEventArgs>? progress = null,
             FontOptions? fontOptions = null,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
+            IPdfUnderlayRenderer? pdfUnderlayRenderer = null,
+            bool allowDefaultPdfUnderlayRenderer = true)
         {
             maxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
             try
@@ -81,7 +83,9 @@ namespace CadViewer3D.Load
                     gradientShiftOptions,
                     progress,
                     fontOptions,
-                    maxHatchPatternSegments);
+                    maxHatchPatternSegments,
+                    pdfUnderlayRenderer,
+                    allowDefaultPdfUnderlayRenderer);
             }
             catch (OperationCanceledException)
             {
@@ -107,7 +111,9 @@ namespace CadViewer3D.Load
             HatchGradientShiftOptions? gradientShiftOptions = null,
             Action<DxfLoadProgressEventArgs>? progress = null,
             FontOptions? fontOptions = null,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
+            IPdfUnderlayRenderer? pdfUnderlayRenderer = null,
+            bool allowDefaultPdfUnderlayRenderer = true)
         {
             maxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
             var scene = new SceneGraph();
@@ -179,7 +185,7 @@ namespace CadViewer3D.Load
 
                 var dxfVersion = document.Header.Version;
                 System.Diagnostics.Trace.WriteLine($"current dxf version {dxfVersion}");
-                // Support the contiguous AC1009 (R11/R12) through AC1032 (2018) range per ADR-0001.
+                // Support the contiguous AC1009 (R11/R12) through AC1032 (2018) range.
                 if (dxfVersion < ACadVersion.AC1009)
                     return Failed(scene, $"DXF version {dxfVersion} is older than the supported AC1009 (AutoCAD R11/R12) format.", DxfLoadErrorCode.UnsupportedVersion);
                 if (dxfVersion > ACadVersion.AC1032)
@@ -236,7 +242,9 @@ namespace CadViewer3D.Load
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions,
                     shapeFiles: shapeFiles,
-                    maxHatchPatternSegments: maxHatchPatternSegments);
+                    maxHatchPatternSegments: maxHatchPatternSegments,
+                    pdfUnderlayRenderer: pdfUnderlayRenderer,
+                    allowDefaultPdfUnderlayRenderer: allowDefaultPdfUnderlayRenderer);
                 context.FillMode = scene.FillMode;
                 context.DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document);
                 context.DisplayImageFrames = ResolveDisplayImageFrames(document);
@@ -355,7 +363,9 @@ namespace CadViewer3D.Load
                     shapeFiles,
                     file,
                     progress,
-                    maxHatchPatternSegments));
+                    maxHatchPatternSegments,
+                    pdfUnderlayRenderer,
+                    allowDefaultPdfUnderlayRenderer));
                 cancellationToken.ThrowIfCancellationRequested();
 
                 totalWatch.Stop();
@@ -447,7 +457,9 @@ namespace CadViewer3D.Load
             ShxShapeCatalog shapeFiles,
             string file,
             Action<DxfLoadProgressEventArgs>? progress,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
+            IPdfUnderlayRenderer? pdfUnderlayRenderer = null,
+            bool allowDefaultPdfUnderlayRenderer = true)
         {
             var result = new List<DxfLayoutSceneData>();
             SceneGraph? pendingPaperScene = null;
@@ -588,7 +600,9 @@ namespace CadViewer3D.Load
                     xclipFilters: xclipFilters,
                     gradientShiftOptions: gradientShiftOptions,
                     shapeFiles: shapeFiles,
-                    maxHatchPatternSegments: maxHatchPatternSegments)
+                    maxHatchPatternSegments: maxHatchPatternSegments,
+                    pdfUnderlayRenderer: pdfUnderlayRenderer,
+                    allowDefaultPdfUnderlayRenderer: allowDefaultPdfUnderlayRenderer)
                 {
                     FillMode = paperScene.FillMode,
                     DisplayWipeoutFrames = ResolveDisplayWipeoutFrames(document),

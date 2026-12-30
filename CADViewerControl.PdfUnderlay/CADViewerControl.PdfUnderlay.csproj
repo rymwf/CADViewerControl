@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net8.0-windows;net10.0-windows</TargetFrameworks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>CADViewerControl.PdfUnderlay</PackageId>
+    <Version>1.0.0</Version>
+    <Title>CADViewerControl.PdfUnderlay</Title>
+    <Authors>rymwf</Authors>
+    <Copyright>Copyright (c) 2025-2026 rymwf</Copyright>
+    <Description>Optional PDF underlay rendering extension for CADViewerControl powered by PDFtoImage (SkiaSharp + PDFium). Dual-licensed under AGPL-3.0-only and commercial licensing.</Description>
+    <PackageTags>wpf;cad;dxf;pdf;underlay;cadviewer</PackageTags>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/rymwf/CADViewerControl</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/rymwf/CADViewerControl</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>Initial v1.0.0 optional PDF underlay extension package extracted from CADViewerControl.</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\CADViewerControl\CADViewerControl.csproj" />
+    <PackageReference Include="PDFtoImage" Version="5.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="" />
+    <None Include="..\LICENSE;..\NOTICE"
+          Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="" />
+    <None Include="..\LICENSES\PDFtoImage\**\*"
+          Link="LICENSES\PDFtoImage\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/PDFtoImage/" />
+    <None Include="..\LICENSES\SkiaSharp\**\*"
+          Link="LICENSES\SkiaSharp\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/SkiaSharp/" />
+    <None Include="..\LICENSES\PDFium\**\*"
+          Link="LICENSES\PDFium\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="LICENSES/PDFium/" />
+  </ItemGroup>
+
+</Project>

@@ -26,7 +26,9 @@ namespace CadViewer3D.Load
             Dictionary<string, XClipFilter>? xclipFilters = null,
             HatchGradientShiftOptions? gradientShiftOptions = null,
             ShxShapeCatalog? shapeFiles = null,
-            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments,
+            IPdfUnderlayRenderer? pdfUnderlayRenderer = null,
+            bool allowDefaultPdfUnderlayRenderer = true)
         {
             ArgumentNullException.ThrowIfNull(fonts);
             BaseDirectory = baseDirectory;
@@ -40,6 +42,8 @@ namespace CadViewer3D.Load
             GradientShiftOptions = gradientShiftOptions ?? HatchGradientShiftOptions.Default;
             ShapeFiles = shapeFiles ?? ShxShapeCatalog.Empty;
             MaxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
+            PdfUnderlayRenderer = pdfUnderlayRenderer;
+            AllowDefaultPdfUnderlayRenderer = allowDefaultPdfUnderlayRenderer;
         }
 
         internal string BaseDirectory { get; }
@@ -90,6 +94,8 @@ namespace CadViewer3D.Load
         internal HatchGradientShiftOptions GradientShiftOptions { get; }
         internal ShxShapeCatalog ShapeFiles { get; }
         internal int MaxHatchPatternSegments { get; }
+        internal IPdfUnderlayRenderer? PdfUnderlayRenderer { get; }
+        internal bool AllowDefaultPdfUnderlayRenderer { get; }
         internal MTextLinkedColumnIndex MTextLinkedColumns { get; set; } = MTextLinkedColumnIndex.Empty;
         internal bool FillMode { get; set; } = true;
         /// <summary>

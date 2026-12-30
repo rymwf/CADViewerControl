@@ -141,6 +141,13 @@ namespace CadViewer3D
             typeof(CADViewerControl),
             new PropertyMetadata(ViewerInteractionOptions.Default, OnInteractionOptionsPropertyChanged, CoerceInteractionOptions));
 
+        /// <summary>Identifies the <see cref="PdfUnderlayRenderer"/> dependency property.</summary>
+        public static readonly DependencyProperty PdfUnderlayRendererProperty = DependencyProperty.Register(
+            nameof(PdfUnderlayRenderer),
+            typeof(IPdfUnderlayRenderer),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null, OnPdfUnderlayRendererPropertyChanged));
+
         private static readonly DependencyPropertyKey IsInitializedPropertyKey = DependencyProperty.RegisterReadOnly(
             nameof(IsInitialized),
             typeof(bool),
@@ -280,6 +287,7 @@ namespace CadViewer3D
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
         private System.Windows.Media.Color viewportBackgroundColor = ViewportBackground.DefaultColor;
         private ViewerInteractionOptions interactionOptions = ViewerInteractionOptions.Default;
+        private IPdfUnderlayRenderer? pdfUnderlayRenderer;
         private DxfLoadResult? lastDxfLoadResult;
         private string? lastLoadedPath;
         private ViewerEntityDetails? selectedEntity;
@@ -357,6 +365,25 @@ namespace CadViewer3D
                 VerifyDispatcherAccess();
                 ArgumentNullException.ThrowIfNull(value);
                 SetValue(InteractionOptionsProperty, value);
+            }
+        }
+
+        /// <summary>
+        /// Optional per-control backend used to rasterize DXF <c>PDFUNDERLAY</c> entities.
+        /// When null (the default), <see cref="PdfUnderlayRendering.Default"/> is used;
+        /// install <c>CADViewerControl.PdfUnderlay</c> to enable built-in PDFium rendering.
+        /// </summary>
+        public IPdfUnderlayRenderer? PdfUnderlayRenderer
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return pdfUnderlayRenderer;
+            }
+            set
+            {
+                VerifyDispatcherAccess();
+                SetValue(PdfUnderlayRendererProperty, value);
             }
         }
 
@@ -853,6 +880,12 @@ namespace CadViewer3D
         {
             if (d is CADViewerControl viewer)
                 viewer.interactionOptions = (ViewerInteractionOptions?)e.NewValue ?? ViewerInteractionOptions.Default;
+        }
+
+        private static void OnPdfUnderlayRendererPropertyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.pdfUnderlayRenderer = e.NewValue as IPdfUnderlayRenderer;
         }
 
         private void SetInitializationState(ViewerInitializationState state, ViewerInitializationError? error)

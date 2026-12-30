@@ -3,6 +3,7 @@
     "path": "CADViewerControl.sln",
     "projects": [
       "CADViewerControl\\CADViewerControl.csproj",
+      "CADViewerControl.PdfUnderlay\\CADViewerControl.PdfUnderlay.csproj",
       "Demo\\Demo.csproj",
       "Tests\\CADViewerControl.Tests.csproj"
     ]

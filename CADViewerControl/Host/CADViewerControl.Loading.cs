@@ -45,7 +45,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file.", errorCode: DxfLoadErrorCode.NotInitialized));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments);
+            var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments, pdfUnderlayRenderer: pdfUnderlayRenderer);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -69,7 +69,7 @@ namespace CadViewer3D
                 return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF stream.", errorCode: DxfLoadErrorCode.NotInitialized));
 
             loadCoordinator.CancelPending();
-            var outcome = DXFLoader.Load(stream, baseDirectory, label, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments);
+            var outcome = DXFLoader.Load(stream, baseDirectory, label, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments, pdfUnderlayRenderer: pdfUnderlayRenderer);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -164,8 +164,8 @@ namespace CadViewer3D
             return await LoadDxfAsyncCore(
                 label,
                 cancellationToken,
-                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments) =>
-                    DXFLoader.Load(stream, baseDirectory, label, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments),
+                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments, pdfRenderer) =>
+                    DXFLoader.Load(stream, baseDirectory, label, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments, pdfRenderer),
                 ApplyLoadOutcome).ConfigureAwait(true);
         }
 
@@ -255,14 +255,14 @@ namespace CadViewer3D
             LoadDxfAsyncCore(
                 path,
                 cancellationToken,
-                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments) =>
-                    DXFLoader.Load(path, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments),
+                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments, pdfRenderer) =>
+                    DXFLoader.Load(path, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments, pdfRenderer),
                 applyOutcome);
 
         internal async Task<DxfLoadResult> LoadDxfAsyncCore(
             string displayName,
             CancellationToken cancellationToken,
-            Func<CancellationToken, Action<DxfLoadProgressEventArgs>, IReadOnlyList<string>, HatchGradientShiftOptions, FontOptions, int, DxfLoadOutcome> loadFunc,
+            Func<CancellationToken, Action<DxfLoadProgressEventArgs>, IReadOnlyList<string>, HatchGradientShiftOptions, FontOptions, int, IPdfUnderlayRenderer?, DxfLoadOutcome> loadFunc,
             Func<DxfLoadOutcome, DxfLoadResult> applyOutcome)
         {
             VerifyDispatcherAccess();
@@ -270,6 +270,7 @@ namespace CadViewer3D
             var shiftOptions = gradientShiftOptions;
             var fonts = fontOptions;
             var maxHatchSegments = maxHatchPatternSegments;
+            var pdfRenderer = pdfUnderlayRenderer;
 
             var request = loadCoordinator.Begin(cancellationToken);
             try
@@ -298,7 +299,8 @@ namespace CadViewer3D
                         patternFiles,
                         shiftOptions,
                         fonts,
-                        maxHatchSegments),
+                        maxHatchSegments,
+                        pdfRenderer),
                     request.Token).ConfigureAwait(true);
             }
             catch (OperationCanceledException)

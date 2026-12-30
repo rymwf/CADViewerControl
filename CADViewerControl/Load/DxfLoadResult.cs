@@ -133,7 +133,7 @@ namespace CadViewer3D
 
 namespace CadViewer3D.Load
 {
-    /// <summary>CPU-side stage timings and counters for a single <see cref="DXFLoader.Load(string, CancellationToken, IReadOnlyList{string}?, HatchGradientShiftOptions?, Action{DxfLoadProgressEventArgs}?, FontOptions?, int)"/> call.</summary>
+    /// <summary>CPU-side stage timings and counters for a single <see cref="DXFLoader.Load(string, CancellationToken, IReadOnlyList{string}?, HatchGradientShiftOptions?, Action{DxfLoadProgressEventArgs}?, FontOptions?, int, IPdfUnderlayRenderer?, bool)"/> call.</summary>
     internal sealed class DxfLoadProfile
     {
         public long ParseMilliseconds { get; init; }

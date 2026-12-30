@@ -626,7 +626,9 @@ namespace CadViewer3D.Load
                 context.XClipFilters,
                 context.GradientShiftOptions,
                 context.ShapeFiles,
-                context.MaxHatchPatternSegments);
+                context.MaxHatchPatternSegments,
+                context.PdfUnderlayRenderer,
+                context.AllowDefaultPdfUnderlayRenderer);
             bakeContext.FillMode = context.FillMode;
             bakeContext.DisplayWipeoutFrames = context.DisplayWipeoutFrames;
             bakeContext.DisplayImageFrames = context.DisplayImageFrames;
