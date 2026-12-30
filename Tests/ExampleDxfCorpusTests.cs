@@ -55,7 +55,7 @@ public sealed class ExampleDxfCorpusTests
             ["image\\images.dxf"] = new(DxfLoadStatus.PartialSuccess, 233, 0, 2),
             ["image\\viewports.dxf"] = new(DxfLoadStatus.Success, 17, 0, 0),
             ["insert_bricscad_level_1.dxf"] = new(DxfLoadStatus.Success, 24, 0, 0),
-            ["Minimal_DXF_AC1006.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "older than AutoCAD 2000"),
+            ["Minimal_DXF_AC1006.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "older than the supported AC1009"),
             ["Minimal_DXF_AC1009.dxf"] = new(DxfLoadStatus.Failed, 0, 0, 0, "$ACADVER"),
             ["Minimal_DXF_AC1021.dxf"] = new(DxfLoadStatus.Success, 0, 0, 0),
             ["mtext_columns_R2000.dxf"] = new(DxfLoadStatus.Success, 9, 0, 0),

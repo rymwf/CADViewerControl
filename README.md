@@ -1,8 +1,8 @@
 # CADViewerControl
 
-可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为 `AC1009`（AutoCAD R11/R12）或 `AC1015`–`AC1032` 的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
+可嵌入的 WPF DXF 浏览控件：读取文件头 `$ACADVER` 为连续区间 `AC1009`–`AC1032`（AutoCAD R11/R12–2018，ASCII 与二进制）的 DXF 文件，经 OpenGL 实时渲染，并提供图层、实体选择与相机控制等宿主 API。
 
-`AC1015` 对应 AutoCAD 2000 DXF，`AC1032` 对应 AutoCAD 2018 DXF。AutoCAD 2026 可另存为 AutoCAD 2018 DXF。`AC1012`（R13）、`AC1014`（R14）以及缺少版本标记的文件仍不支持。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
+`AC1009` 对应 AutoCAD R11/R12，`AC1012` / `AC1014` 对应 R13 / R14，`AC1015` 对应 AutoCAD 2000，`AC1032` 对应 AutoCAD 2018（AutoCAD 2026 可另存为 AutoCAD 2018 DXF）。低于 `AC1009`（如 `AC1006`）、高于 `AC1032` 以及缺少 `$ACADVER` 版本标记的文件仍会被拒绝；R12–R14 旧式 `MVIEW` XDATA 纸空间视口按 [ADR-0001](docs/adr/0001-dxf-version-range-ac1009-to-ac1032.md) 报告 `StyleDegraded` 诊断（保留可绘制外框）。控件不依赖 AutoCAD；具体实体和特性的支持情况以本文的实体清单及加载诊断为准。
 
 目标平台为 **Windows / WPF**（控件库支持 `net8.0-windows`、`net10.0-windows`；仓库内 `Demo` 与测试面向 `.NET 10 LTS`）。公开接口见 [Host API Reference](docs/CADViewer.md#host-api-reference)。
 

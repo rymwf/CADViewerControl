@@ -110,4 +110,200 @@ public sealed class LegacyDxfTests
         Assert.Equal(new Vec3(3, 4, 0), line.AABB.Min);
         Assert.Equal(new Vec3(5, 4, 0), line.AABB.Max);
     }
+
+    [Theory]
+    [InlineData("AC1009")]
+    [InlineData("AC1012")]
+    [InlineData("AC1014")]
+    public void Group67PaperSpaceEntitiesWithoutOwnerRouteToFallbackLayout(string version)
+    {
+        var body =
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n" + version + "\n9\n$TILEMODE\n70\n0\n0\nENDSEC\n" +
+            "0\nSECTION\n2\nENTITIES\n" +
+            "0\nLINE\n8\n0\n10\n0\n20\n0\n30\n0\n11\n10\n21\n0\n31\n0\n" +
+            "0\nLINE\n8\n0\n67\n1\n10\n100\n20\n200\n30\n0\n11\n120\n21\n200\n31\n0\n" +
+            "0\nENDSEC\n0\nEOF\n";
+
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(body));
+        var outcome = DXFLoader.Load(stream, displayName: $"ps-{version}.dxf");
+        try
+        {
+            Assert.True(outcome.Scene != null, $"Status={outcome.Result.Status}, Code={outcome.Result.ErrorCode}, Error={outcome.Result.ErrorMessage}");
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            // Only model-space line is counted in LoadedEntityCount; paper-space line must NOT pollute model space.
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.InRange(outcome.Scene!.AABB.Max.X, 9.9f, 10.1f);
+
+            var layout = Assert.Single(outcome.Layouts!);
+            Assert.Equal("Layout1", layout.Name);
+            Assert.True(layout.IsInitiallyActive);
+            Assert.InRange(layout.PaperScene.AABB.Min.X, 99.9f, 100.1f);
+            Assert.InRange(layout.PaperScene.AABB.Max.X, 119.9f, 120.1f);
+        }
+        finally
+        {
+            DisposeOutcome(outcome);
+        }
+    }
+
+    [Fact]
+    public void Group67FallbackLayoutRespectsTileModeOne()
+    {
+        var body =
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1014\n9\n$TILEMODE\n70\n1\n0\nENDSEC\n" +
+            "0\nSECTION\n2\nENTITIES\n" +
+            "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n5\n21\n0\n" +
+            "0\nLINE\n8\n0\n67\n1\n10\n50\n20\n50\n11\n60\n21\n50\n" +
+            "0\nENDSEC\n0\nEOF\n";
+
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(body));
+        var outcome = DXFLoader.Load(stream, displayName: "tilemode1-ac1014.dxf");
+        try
+        {
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(1, outcome.Result.LoadedEntityCount);
+            var layout = Assert.Single(outcome.Layouts!);
+            Assert.False(layout.IsInitiallyActive);
+        }
+        finally
+        {
+            DisposeOutcome(outcome);
+        }
+    }
+
+    [Theory]
+    [InlineData("AC1012")]
+    [InlineData("AC1014")]
+    public void SubclasslessPolylinesAndDimensionsLoadCleanlyInR13AndR14(string version)
+    {
+        var body =
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n" + version + "\n0\nENDSEC\n" +
+            "0\nSECTION\n2\nENTITIES\n" +
+            // 2D POLYLINE (no 100 subclass marker, group 70 omitted => default 2D open)
+            "0\nPOLYLINE\n8\n0\n66\n1\n10\n0\n20\n0\n30\n0\n" +
+            "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n" +
+            "0\nVERTEX\n8\n0\n10\n5\n20\n0\n30\n0\n" +
+            "0\nSEQEND\n8\n0\n" +
+            // 3D POLYLINE (flag 8)
+            "0\nPOLYLINE\n8\n0\n66\n1\n10\n0\n20\n0\n30\n0\n70\n8\n" +
+            "0\nVERTEX\n8\n0\n10\n0\n20\n1\n30\n0\n70\n32\n" +
+            "0\nVERTEX\n8\n0\n10\n0\n20\n1\n30\n4\n70\n32\n" +
+            "0\nSEQEND\n8\n0\n" +
+            // PolyfaceMesh (flag 64) with 3 vertices (64+128=192) and 1 face record (128)
+            "0\nPOLYLINE\n8\n0\n66\n1\n10\n0\n20\n0\n30\n0\n70\n64\n71\n3\n72\n1\n" +
+            "0\nVERTEX\n8\n0\n10\n10\n20\n0\n30\n0\n70\n192\n" +
+            "0\nVERTEX\n8\n0\n10\n12\n20\n0\n30\n0\n70\n192\n" +
+            "0\nVERTEX\n8\n0\n10\n10\n20\n2\n30\n0\n70\n192\n" +
+            "0\nVERTEX\n8\n0\n10\n0\n20\n0\n30\n0\n70\n128\n71\n1\n72\n2\n73\n3\n" +
+            "0\nSEQEND\n8\n0\n" +
+            // Dimension (Aligned = 1, no 100 subclass marker, no anonymous block => text fallback OK)
+            "0\nDIMENSION\n8\n0\n10\n0\n20\n5\n30\n0\n11\n5\n21\n5\n31\n0\n70\n1\n1\n10\n13\n0\n23\n0\n33\n0\n14\n10\n24\n0\n34\n0\n" +
+            "0\nENDSEC\n0\nEOF\n";
+
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(body));
+        var outcome = DXFLoader.Load(stream, displayName: $"nosub-{version}.dxf");
+        try
+        {
+            Assert.True(outcome.Scene != null, $"Status={outcome.Result.Status}, Code={outcome.Result.ErrorCode}, Error={outcome.Result.ErrorMessage}");
+            Assert.True(outcome.Result.IsSuccess, outcome.Result.ErrorMessage);
+            Assert.Equal(4, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+            Assert.Contains(outcome.Scene!.Entities, e => e.EntityType == "Polyline2D");
+            Assert.Contains(outcome.Scene.Entities, e => e.EntityType == "Polyline3D");
+            Assert.Contains(outcome.Scene.Entities, e => e.EntityType == "PolyfaceMesh");
+            Assert.Contains(outcome.Scene.Entities, e => e.EntityType == "DimensionAligned");
+        }
+        finally
+        {
+            DisposeOutcome(outcome);
+        }
+    }
+
+    [Theory]
+    [InlineData("AC1009")]
+    [InlineData("AC1012")]
+    [InlineData("AC1014")]
+    public void LegacyMviewViewportEmitsStyleDegradedAndPreservesPaperBorder(string version)
+    {
+        var body =
+            "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\n" + version + "\n9\n$TILEMODE\n70\n0\n0\nENDSEC\n" +
+            "0\nSECTION\n2\nENTITIES\n" +
+            "0\nLINE\n8\n0\n10\n0\n20\n0\n11\n5\n21\n0\n" +
+            // Legacy paper viewport (id 1) + active model viewport (id 2) with zero view height / direction (MVIEW XDATA).
+            "0\nVIEWPORT\n8\n0\n67\n1\n10\n50\n20\n50\n30\n0\n40\n200\n41\n150\n68\n1\n69\n1\n" +
+            "0\nVIEWPORT\n8\n0\n67\n1\n10\n50\n20\n50\n30\n0\n40\n100\n41\n80\n68\n2\n69\n2\n1001\nACAD\n1000\nMVIEW\n" +
+            "0\nENDSEC\n0\nEOF\n";
+
+        using var stream = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(body));
+        var outcome = DXFLoader.Load(stream, displayName: $"mview-{version}.dxf");
+        try
+        {
+            Assert.True(outcome.Scene != null, $"Status={outcome.Result.Status}, Code={outcome.Result.ErrorCode}, Error={outcome.Result.ErrorMessage}");
+            Assert.Equal(DxfLoadStatus.PartialSuccess, outcome.Result.Status);
+            Assert.Contains(outcome.Result.Issues, i =>
+                i.EntityType == "VIEWPORT" &&
+                i.Kind == DxfLoadIssueKind.StyleDegraded &&
+                i.Message.Contains("MVIEW XDATA", StringComparison.OrdinalIgnoreCase));
+
+            var layout = Assert.Single(outcome.Layouts!);
+            Assert.Empty(layout.Viewports);
+            Assert.True(layout.ViewportBorderScene.AABB.IsValid);
+            Assert.Equal(100f, layout.ViewportBorderScene.AABB.Size().X, 2);
+            Assert.Equal(80f, layout.ViewportBorderScene.AABB.Size().Y, 2);
+        }
+        finally
+        {
+            DisposeOutcome(outcome);
+        }
+    }
+
+    [Theory]
+    [InlineData(ACadSharp.ACadVersion.AC1012, false)]
+    [InlineData(ACadSharp.ACadVersion.AC1014, false)]
+    [InlineData(ACadSharp.ACadVersion.AC1014, true)]
+    public void ACadSharpWrittenR13AndR14DrawingsLoadAcrossFormats(ACadSharp.ACadVersion version, bool binary)
+    {
+        var doc = new ACadSharp.CadDocument(version);
+        doc.Entities.Add(new ACadSharp.Entities.Line(new CSMath.XYZ(0, 0, 0), new CSMath.XYZ(12, 5, 0)));
+        if (version >= ACadSharp.ACadVersion.AC1014)
+        {
+            var lw = new ACadSharp.Entities.LwPolyline { IsClosed = true };
+            lw.Vertices.Add(new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(0, 0)));
+            lw.Vertices.Add(new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(4, 0)));
+            lw.Vertices.Add(new ACadSharp.Entities.LwPolyline.Vertex(new CSMath.XY(4, 3)));
+            doc.Entities.Add(lw);
+        }
+
+        byte[] bytes;
+        using (var writerStream = new MemoryStream())
+        {
+            ACadSharp.IO.DxfWriter.Write(writerStream, doc, binary: binary);
+            bytes = writerStream.ToArray();
+        }
+        using var stream = new MemoryStream(bytes);
+        var outcome = DXFLoader.Load(stream, displayName: $"{version}-{(binary ? "bin" : "asc")}.dxf");
+        try
+        {
+            Assert.True(outcome.Scene != null, $"Status={outcome.Result.Status}, Code={outcome.Result.ErrorCode}, Error={outcome.Result.ErrorMessage}");
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Equal(version >= ACadSharp.ACadVersion.AC1014 ? 2 : 1, outcome.Result.LoadedEntityCount);
+            Assert.Equal(0, outcome.Result.SkippedEntityCount);
+        }
+        finally
+        {
+            DisposeOutcome(outcome);
+        }
+    }
+
+    private static void DisposeOutcome(DxfLoadOutcome outcome)
+    {
+        outcome.Scene?.Dispose();
+        foreach (var layout in outcome.Layouts ?? [])
+        {
+            layout.PaperScene.Dispose();
+            layout.PaperSheetScene?.Dispose();
+            layout.ViewportBorderScene.Dispose();
+        }
+    }
 }

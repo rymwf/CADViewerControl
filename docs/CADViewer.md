@@ -256,7 +256,7 @@ flowchart TD
 
 | 阶段 | 内容 |
 | --- | --- |
-| 校验 | 仅 `.dxf`；`DXFLoader.Load` 要求 `$ACADVER` 为 `AC1009`（R11/R12）或 `AC1015`–`AC1032`（2000–2018），R13/R14 暂不支持 |
+| 校验 | 仅 `.dxf`；`DXFLoader.Load` 要求 `$ACADVER` 为连续区间 `AC1009`–`AC1032`（AutoCAD R11/R12–2018，ASCII 与二进制）；低于 `AC1009`、高于 `AC1032` 或缺少 `$ACADVER` 将返回对应结构化错误码（见 `ADR-0001`） |
 | Parse | `DxfReader.Read`；读取 `CadDocument.ModelSpace` |
 | Layers | 为每个 DXF 图层建 `Scene.Layer`（线型、可见、冻结） |
 | Entities | 按有效绘制顺序逐个转换模型空间实体。`register`、`properties`、`geometry` 分别计量注册、属性快照、`AddEntity`（含块内转换），均包含在 Entities 内；循环中的其他开销单独计入 Entities 总时间。纸空间布局在 Spatial 后加载，计入总耗时 |

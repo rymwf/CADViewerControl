@@ -1155,8 +1155,7 @@ public sealed class DxfLoaderTests
     }
 
     [Theory]
-    [InlineData(ACadVersion.AC1012)]
-    [InlineData(ACadVersion.AC1014)]
+    [InlineData(ACadVersion.AC1006)]
     public void RejectsDxfOutsideSupportedVersionRange(ACadVersion olderVersion)
     {
         var olderPath = Path.Combine(Path.GetTempPath(), $"cadviewer-old-version-{Guid.NewGuid():N}.dxf");
@@ -1180,8 +1179,10 @@ public sealed class DxfLoaderTests
             var newerOutcome = DXFLoader.Load(newerPath);
 
             Assert.Equal(DxfLoadStatus.Failed, olderOutcome.Result.Status);
+            Assert.Equal(DxfLoadErrorCode.UnsupportedVersion, olderOutcome.Result.ErrorCode);
             Assert.Null(olderOutcome.Scene);
             Assert.Equal(DxfLoadStatus.Failed, newerOutcome.Result.Status);
+            Assert.Equal(DxfLoadErrorCode.UnsupportedVersion, newerOutcome.Result.ErrorCode);
             Assert.Null(newerOutcome.Scene);
         }
         finally

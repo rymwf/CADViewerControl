@@ -163,6 +163,11 @@ namespace CadViewer3D.Load
                 {
                     throw;
                 }
+                catch (ACadSharp.Exceptions.CadNotSupportedException notSupportedException)
+                {
+                    System.Diagnostics.Trace.WriteLine($"DXF version not supported: {notSupportedException.Message}");
+                    return Failed(scene, notSupportedException.Message, DxfLoadErrorCode.UnsupportedVersion);
+                }
                 catch (Exception parseException)
                 {
                     System.Diagnostics.Trace.WriteLine($"DXF parse failed: {parseException.Message}");
@@ -174,9 +179,9 @@ namespace CadViewer3D.Load
 
                 var dxfVersion = document.Header.Version;
                 System.Diagnostics.Trace.WriteLine($"current dxf version {dxfVersion}");
-                // R11/R12 is a separate supported format. Keep the R13/R14 boundary explicit.
-                if (dxfVersion != ACadVersion.AC1009 && dxfVersion < ACadVersion.AC1015)
-                    return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.", DxfLoadErrorCode.UnsupportedVersion);
+                // Support the contiguous AC1009 (R11/R12) through AC1032 (2018) range per ADR-0001.
+                if (dxfVersion < ACadVersion.AC1009)
+                    return Failed(scene, $"DXF version {dxfVersion} is older than the supported AC1009 (AutoCAD R11/R12) format.", DxfLoadErrorCode.UnsupportedVersion);
                 if (dxfVersion > ACadVersion.AC1032)
                     return Failed(scene, $"DXF version {dxfVersion} is newer than the supported AC1032 format.", DxfLoadErrorCode.UnsupportedVersion);
 
@@ -450,29 +455,64 @@ namespace CadViewer3D.Load
             SceneGraph? pendingBorderScene = null;
             try
             {
-            foreach (var layout in document.Layouts.Where(layout => layout.IsPaperSpace).OrderBy(layout => layout.TabOrder))
+            var layoutEntries = (document.Layouts ?? Enumerable.Empty<Layout>())
+                .Where(layout => layout.IsPaperSpace && layout.AssociatedBlock != null)
+                .OrderBy(layout => layout.TabOrder)
+                .Select(layout => new PaperLayoutEntry(
+                    layout.Name,
+                    layout.TabOrder,
+                    layout.AssociatedBlock!,
+                    layout.Viewports ?? Enumerable.Empty<Viewport>(),
+                    layout.PaperViewport,
+                    layout))
+                .ToList();
+
+            // Pre-R2000 (AC1009-AC1014) DXF files lack ACAD_LAYOUT/LAYOUT objects; fall back to
+            // a single paper-space layout when *Paper_Space holds entities (e.g. group 67=1).
+            if (layoutEntries.Count == 0 &&
+                document.BlockRecords.TryGetValue(ACadSharp.Tables.BlockRecord.PaperSpaceName, out var fallbackPaperBlock) &&
+                fallbackPaperBlock.Entities.Count > 0)
+            {
+                var fallbackViewports = fallbackPaperBlock.Entities.OfType<Viewport>().ToArray();
+                layoutEntries.Add(new PaperLayoutEntry(
+                    "Layout1",
+                    1,
+                    fallbackPaperBlock,
+                    fallbackViewports,
+                    fallbackViewports.FirstOrDefault(v => v.RepresentsPaper),
+                    SourceLayout: null));
+            }
+
+            foreach (var entry in layoutEntries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (layout.AssociatedBlock == null)
-                    continue;
+                var layoutName = entry.Name;
+                var associatedBlock = entry.AssociatedBlock;
+                var layoutViewports = entry.Viewports;
+                var sourceLayout = entry.SourceLayout;
 
                 // With TILEMODE off the unsuffixed *Paper_Space identifies the saved tab, regardless of tab order.
                 var isInitiallyActive = !document.Header.ShowModelSpace &&
-                    string.Equals(layout.AssociatedBlock.Name, ACadSharp.Tables.BlockRecord.PaperSpaceName, StringComparison.OrdinalIgnoreCase);
+                    string.Equals(associatedBlock.Name, ACadSharp.Tables.BlockRecord.PaperSpaceName, StringComparison.OrdinalIgnoreCase);
 
                 var viewportData = new List<DxfViewportData>();
-                foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
+                foreach (var viewport in layoutViewports)
                 {
                     if (viewport.RepresentsPaper || viewport.ActiveStatus <= 0 ||
                         viewport.Status.HasFlag(ViewportStatusFlags.ViewportOff))
                         continue;
                     if (!IsDrawableViewport(viewport))
                     {
+                        var isLegacyMview = document.Header.Version <= ACadVersion.AC1014 ||
+                                            viewport.ExtendedData.TryGet("ACAD", out _);
+                        var vpMessage = isLegacyMview
+                            ? $"Layout '{layoutName}' contains a legacy R12-R14 viewport whose MVIEW XDATA camera parameters are not parsed; viewport content was skipped."
+                            : $"Layout '{layoutName}' contains a viewport with invalid paper bounds or view parameters; it was skipped.";
                         issues.Add(new DxfLoadIssue(
                             "VIEWPORT",
                             GeometryWriter.HandleOf(viewport),
                             DxfLoadIssueKind.StyleDegraded,
-                            $"Layout '{layout.Name}' contains a viewport with invalid paper bounds or view parameters; it was skipped."));
+                            vpMessage));
                         continue;
                     }
 
@@ -508,7 +548,7 @@ namespace CadViewer3D.Load
                             "VIEWPORT",
                             GeometryWriter.HandleOf(viewport),
                             DxfLoadIssueKind.StyleDegraded,
-                            $"Layout '{layout.Name}' viewport clipping boundary is non-rectangular; its rectangular extents are displayed."));
+                            $"Layout '{layoutName}' viewport clipping boundary is non-rectangular; its rectangular extents are displayed."));
                     }
                     if (viewport.Status.HasFlag(ViewportStatusFlags.FrontClipping) ||
                         viewport.Status.HasFlag(ViewportStatusFlags.BackClipping))
@@ -517,7 +557,7 @@ namespace CadViewer3D.Load
                             "VIEWPORT",
                             GeometryWriter.HandleOf(viewport),
                             DxfLoadIssueKind.StyleDegraded,
-                            $"Layout '{layout.Name}' viewport front/back clipping planes are not applied."));
+                            $"Layout '{layoutName}' viewport front/back clipping planes are not applied."));
                     }
                 }
 
@@ -558,15 +598,13 @@ namespace CadViewer3D.Load
                     AttributeVisibility = document.Header.AttributeVisibility
                 };
 
-                AssociateSequentialInsertAttributes(layout.AssociatedBlock);
+                AssociateSequentialInsertAttributes(associatedBlock);
                 var entities = BlockInstancing.GetBlockEntitiesInDrawOrder(
-                        layout.AssociatedBlock,
+                        associatedBlock,
                         excludeAttributeDefinitions: false)
                     .Where(entity => entity is not AttributeEntity and not Seqend and not Viewport)
                     .ToArray();
                 context.MTextLinkedColumns = MTextEntityConverter.BuildLinkedColumnIndex(entities);
-
-                var layoutName = layout.Name;
                 ReportProgress(progress, file, DxfLoadProgressStage.ConvertingEntities, layoutName, 0, entities.Length);
                 var entityProgressWatch = progress == null ? null : Stopwatch.StartNew();
                 for (var drawOrderIndex = 0; drawOrderIndex < entities.Length; drawOrderIndex++)
@@ -613,11 +651,13 @@ namespace CadViewer3D.Load
                 paperScene.UpdateAABB(cancellationToken);
                 paperScene.BuildSpatialIndex(cancellationToken);
 
-                foreach (var viewport in layout.Viewports ?? Enumerable.Empty<Viewport>())
+                var viewportBorderCount = 0;
+                foreach (var viewport in layoutViewports)
                 {
                     if (viewport.RepresentsPaper || viewport.ActiveStatus <= 0 ||
-                        viewport.Status.HasFlag(ViewportStatusFlags.ViewportOff) || !IsDrawableViewport(viewport))
+                        viewport.Status.HasFlag(ViewportStatusFlags.ViewportOff) || !HasValidViewportPaperBounds(viewport))
                         continue;
+                    viewportBorderCount++;
                     var borderLayer = GeometryWriter.GetLayer(borderScene, viewport.Layer?.Name);
                     var halfWidth = (float)Math.Max(0, viewport.Width * 0.5);
                     var halfHeight = (float)Math.Max(0, viewport.Height * 0.5);
@@ -642,11 +682,11 @@ namespace CadViewer3D.Load
                 borderScene.UpdateAABB(cancellationToken);
                 borderScene.BuildSpatialIndex(cancellationToken);
 
-                var paperSheet = CreatePaperSheet(layout);
+                var paperSheet = sourceLayout != null ? CreatePaperSheet(sourceLayout) : default;
                 var paperSheetScene = CreatePaperSheetScene(paperSheet);
                 pendingPaperSheetScene = paperSheetScene;
-                var paperBounds = CreatePaperBounds(layout, paperScene, viewportData, paperSheet);
-                if (!isInitiallyActive && entities.Length == 0 && viewportData.Count == 0)
+                var paperBounds = CreatePaperBounds(sourceLayout, paperScene, viewportData, borderScene.AABB, paperSheet);
+                if (!isInitiallyActive && entities.Length == 0 && viewportData.Count == 0 && viewportBorderCount == 0)
                 {
                     paperScene.Dispose();
                     paperSheetScene?.Dispose();
@@ -659,14 +699,14 @@ namespace CadViewer3D.Load
 
                 issues.AddRange(layoutIssues);
                 result.Add(new DxfLayoutSceneData(
-                    layout.Name,
-                    layout.TabOrder,
+                    layoutName,
+                    entry.TabOrder,
                     paperScene,
                     paperSheetScene,
                     borderScene,
                     paperBounds,
                     paperSheet,
-                    ReadGridSettings(layout.PaperViewport),
+                    ReadGridSettings(entry.PaperViewport),
                     viewportData.AsReadOnly())
                 {
                     IsInitiallyActive = isInitiallyActive
@@ -786,15 +826,34 @@ namespace CadViewer3D.Load
             return scene;
         }
 
+        private sealed record PaperLayoutEntry(
+            string Name,
+            int TabOrder,
+            ACadSharp.Tables.BlockRecord AssociatedBlock,
+            IEnumerable<Viewport> Viewports,
+            Viewport? PaperViewport,
+            Layout? SourceLayout);
+
+        private static bool HasValidViewportPaperBounds(Viewport viewport) =>
+            IsFiniteFloatValue(viewport.Center.X) &&
+            IsFiniteFloatValue(viewport.Center.Y) &&
+            IsFiniteFloatValue(viewport.Width) &&
+            IsFiniteFloatValue(viewport.Height) &&
+            viewport.Width > 0 &&
+            viewport.Height > 0;
+
         private static AABB CreatePaperBounds(
-            Layout layout,
+            Layout? layout,
             SceneGraph paperScene,
             IReadOnlyList<DxfViewportData> viewports,
+            AABB borderBounds,
             AABB paperSheet)
         {
             var bounds = new AABB();
             bounds.Reset();
             bounds.Merge(paperScene.AABB);
+            if (borderBounds.IsValid)
+                bounds.Merge(borderBounds);
             if (paperSheet.IsValid)
                 bounds.Merge(paperSheet);
             foreach (var viewport in viewports)
@@ -805,15 +864,18 @@ namespace CadViewer3D.Load
                 bounds.Merge(new Vec3(viewport.CenterX + halfWidth, viewport.CenterY + halfHeight, 0));
             }
 
-            var minX = Math.Min(layout.MinExtents.X, layout.MaxExtents.X);
-            var minY = Math.Min(layout.MinExtents.Y, layout.MaxExtents.Y);
-            var maxX = Math.Max(layout.MinExtents.X, layout.MaxExtents.X);
-            var maxY = Math.Max(layout.MinExtents.Y, layout.MaxExtents.Y);
-            if (double.IsFinite(minX) && double.IsFinite(minY) && double.IsFinite(maxX) && double.IsFinite(maxY) &&
-                maxX - minX > Epsilon && maxY - minY > Epsilon)
+            if (layout != null)
             {
-                bounds.Merge(new Vec3((float)minX, (float)minY, 0));
-                bounds.Merge(new Vec3((float)maxX, (float)maxY, 0));
+                var minX = Math.Min(layout.MinExtents.X, layout.MaxExtents.X);
+                var minY = Math.Min(layout.MinExtents.Y, layout.MaxExtents.Y);
+                var maxX = Math.Max(layout.MinExtents.X, layout.MaxExtents.X);
+                var maxY = Math.Max(layout.MinExtents.Y, layout.MaxExtents.Y);
+                if (double.IsFinite(minX) && double.IsFinite(minY) && double.IsFinite(maxX) && double.IsFinite(maxY) &&
+                    maxX - minX > Epsilon && maxY - minY > Epsilon)
+                {
+                    bounds.Merge(new Vec3((float)minX, (float)minY, 0));
+                    bounds.Merge(new Vec3((float)maxX, (float)maxY, 0));
+                }
             }
 
             return bounds;
