@@ -46,6 +46,7 @@
 | `void ZoomOut()` | 缩小当前视图。 |
 | `void ToggleProjection()` | 在正交和透视投影间切换；未进入模型视口时不改变纸空间投影。 |
 | `void MoveToPoint(float x, float y, float z)` | 设置当前交互相机的平移坐标。 |
+| `void RequestRender()` | 标记视口脏并调度一次重绘（默认按需渲染开启时用于外部触发刷新）。 |
 
 ### 属性
 
@@ -65,6 +66,7 @@
 | `VisualStyle` | `VisualStyle` | 读写 | 视口视觉样式，如线框、着色、真实和 X 射线。 |
 | `ViewportBackgroundColor` | `System.Windows.Media.Color` | 读写 | 视口背景色，也用于 `WIPEOUT` 遮罩。 |
 | `IsOrtho` | `bool` | 读写 | 当前交互相机是否使用正交投影；未进入模型视口时不改变纸空间投影。 |
+| `RenderOnDemand` | `bool` | 读写 | 是否启用按需渲染，默认 `true`（仅在状态/输入变更或调用 `RequestRender()` 时重绘）；设为 `false` 可切换为连续渲染，支持初始化前后动态切换。 |
 
 ### 事件
 

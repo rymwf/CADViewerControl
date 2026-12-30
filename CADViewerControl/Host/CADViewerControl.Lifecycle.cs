@@ -98,7 +98,7 @@ namespace CadViewer3D
                     MakeControlContextCurrent();
                 }
 
-                RenderContinuously = !renderOnDemand;
+                SyncContinuousRendering();
 
                 dpiScale = VisualTreeHelper.GetDpi(this);
 
@@ -216,6 +216,7 @@ namespace CadViewer3D
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
             Render -= Draw;
+            SyncContinuousRendering();
             Unloaded -= OnControlUnloaded;
             loadCoordinator.CancelPending();
             reinitOnNextLoad = true;
@@ -246,6 +247,7 @@ namespace CadViewer3D
             Unloaded += OnControlUnloaded;
             Render -= Draw;
             Render += Draw;
+            SyncContinuousRendering();
             RequestRender();
         }
 
@@ -273,6 +275,7 @@ namespace CadViewer3D
             if (IsMouseCaptured)
                 ReleaseMouseCapture();
             Render -= Draw;
+            SyncContinuousRendering();
             Unloaded -= OnControlUnloaded;
 
             loadCoordinator.Dispose();

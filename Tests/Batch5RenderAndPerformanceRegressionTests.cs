@@ -474,19 +474,129 @@ public sealed class Batch5RenderAndPerformanceRegressionTests
     }
 
     [Fact]
-    public void RenderOnDemandDefaultsFalseAndTogglesCleanlyOnSta()
+    public void RenderOnDemandDefaultsTrueAndTogglesCleanlyOnSta()
     {
         RunOnSta(() =>
         {
             var viewer = new ViewerControl();
-            Assert.False(viewer.RenderOnDemand);
-            viewer.RenderOnDemand = true;
             Assert.True(viewer.RenderOnDemand);
-            viewer.RequestRender();
             viewer.RenderOnDemand = false;
             Assert.False(viewer.RenderOnDemand);
+            viewer.RequestRender();
+            viewer.RenderOnDemand = true;
+            Assert.True(viewer.RenderOnDemand);
             var startedField = typeof(ViewerControl).GetField("glWpfStarted", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             Assert.False((bool)startedField.GetValue(viewer)!);
+        });
+    }
+
+    [Fact]
+    public void RenderOnDemandUpdatesRenderContinuouslyOnlyWhenActiveAndSyncsAcrossUnload()
+    {
+        RunOnSta(() =>
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var type = typeof(ViewerControl);
+            var viewer = new ViewerControl();
+            var initStartedField = type.GetField("initStarted", flags)!;
+            var releasedField = type.GetField("resourcesReleased", flags)!;
+            var rendererField = type.GetField("rendererContext", flags)!;
+            var renderSceneField = type.GetField("testRenderScene", flags)!;
+
+            // Default before Init(): on-demand enabled, continuous rendering inactive.
+            Assert.True(viewer.RenderOnDemand);
+            Assert.False(viewer.IsContinuousRenderingActive);
+
+            // Active initialized control (glWpfStarted stays false without a real WGL Start()).
+            initStartedField.SetValue(viewer, true);
+            releasedField.SetValue(viewer, false);
+            using var renderer = new RendererContext();
+            using var scene = new Scene();
+            var renderScene = new RenderScene(scene, null!);
+            rendererField.SetValue(viewer, renderer);
+            renderSceneField.SetValue(viewer, renderScene);
+
+            viewer.RenderOnDemand = false;
+            Assert.True(viewer.IsContinuousRenderingActive);
+            viewer.RenderOnDemand = true;
+            Assert.False(viewer.IsContinuousRenderingActive);
+
+            // Unload stops continuous rendering even when RenderOnDemand is false; reload restores it.
+            viewer.RenderOnDemand = false;
+            Assert.True(viewer.IsContinuousRenderingActive);
+            type.GetMethod("OnControlUnloaded", flags)!.Invoke(viewer, [viewer, new System.Windows.RoutedEventArgs()]);
+            Assert.False(viewer.IsContinuousRenderingActive);
+            Assert.False(viewer.RenderOnDemand);
+
+            type.GetMethod("OnControlLoaded", flags)!.Invoke(viewer, [viewer, new System.Windows.RoutedEventArgs()]);
+            Assert.True(viewer.IsContinuousRenderingActive);
+
+            // Toggling while suspended preserves preference without activating continuous rendering prematurely.
+            type.GetMethod("OnControlUnloaded", flags)!.Invoke(viewer, [viewer, new System.Windows.RoutedEventArgs()]);
+            Assert.False(viewer.IsContinuousRenderingActive);
+            viewer.RenderOnDemand = true;
+            Assert.True(viewer.RenderOnDemand);
+            Assert.False(viewer.IsContinuousRenderingActive);
+
+            type.GetMethod("OnControlLoaded", flags)!.Invoke(viewer, [viewer, new System.Windows.RoutedEventArgs()]);
+            Assert.False(viewer.IsContinuousRenderingActive);
+
+            // Permanent disposal always leaves continuous rendering inactive.
+            viewer.RenderOnDemand = false;
+            Assert.True(viewer.IsContinuousRenderingActive);
+            viewer.Dispose();
+            Assert.False(viewer.IsContinuousRenderingActive);
+        });
+    }
+
+    [Fact]
+    public void PaperSpaceCenterAndFitContentResetsCameraWithRenderOnDemandEnabled()
+    {
+        RunOnSta(() =>
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var viewer = new ViewerControl();
+            Assert.True(viewer.RenderOnDemand);
+
+            var paperCamera = new CadViewer3D.Camera.Camera { Width = 800, Height = 600, IsOrtho = true, OrthoScale = 1f };
+            paperCamera.ParentTransform.Translation = new Vector3(10f, 20f, 0f);
+            var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
+            paperController.SetInitCamera((CadViewer3D.Camera.Camera)paperCamera.Clone());
+
+            // Pan away from the initial paper-space camera.
+            paperCamera.ParentTransform.Translation = new Vector3(250f, -120f, 0f);
+            paperCamera.OrthoScale = 4f;
+
+            using var paperScene = new Scene();
+            using var borderScene = new Scene();
+            var layoutData = new DxfLayoutSceneData(
+                "Layout1",
+                1,
+                paperScene,
+                null,
+                borderScene,
+                new AABB { Min = new Vec3(0, 0, 0), Max = new Vec3(297, 210, 0) },
+                new AABB(),
+                new DxfGridSettings(false, 10f, 10f, 5, true, false, false),
+                []);
+            var paperRenderScene = new RenderScene(paperScene, null!);
+            var borderRenderScene = new RenderScene(borderScene, null!);
+            var layout = new ViewerControl.LoadedLayout(
+                layoutData,
+                paperRenderScene,
+                null,
+                borderRenderScene,
+                paperCamera,
+                paperController,
+                []);
+
+            typeof(ViewerControl).GetField("activeLayout", flags)!.SetValue(viewer, layout);
+
+            viewer.CenterAndFitContent();
+
+            Assert.Equal(10f, paperCamera.ParentTransform.Translation.X, 3);
+            Assert.Equal(20f, paperCamera.ParentTransform.Translation.Y, 3);
+            Assert.Equal(1f, paperCamera.OrthoScale, 3);
         });
     }
 

@@ -210,6 +210,7 @@ namespace CadViewer3D
             }
 
             InteractionController?.Reset();
+            RequestRender();
         }
         public void CenterAndFitLayer(string name)
         {

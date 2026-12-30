@@ -68,7 +68,7 @@ namespace CadViewer3D
         private bool disposed;
         private bool glWpfStarted;
         private bool reinitOnNextLoad;
-        private bool renderOnDemand;
+        private bool renderOnDemand = true;
         private bool showGrid = true;
         private VisualStyle visualStyle = VisualStyle.TwoDWireframe;
         private System.Windows.Media.Color viewportBackgroundColor = ViewportBackground.DefaultColor;
@@ -229,9 +229,9 @@ namespace CadViewer3D
         public event EventHandler<ViewerEntitySelectionChangedEventArgs>? SelectionChanged;
 
         /// <summary>
-        /// When true, the control renders only after <see cref="RequestRender"/> or state/input changes
-        /// rather than continuously every WPF composition tick. Must be configured before <see cref="Init"/>
-        /// for GLWpfControl to stop continuous rendering.
+        /// When true (the default), the control renders only after <see cref="RequestRender"/> or
+        /// state/input changes rather than continuously every WPF composition tick. Can be changed
+        /// before or after <see cref="Init"/>.
         /// </summary>
         public bool RenderOnDemand
         {
@@ -246,12 +246,20 @@ namespace CadViewer3D
                 if (renderOnDemand == value)
                     return;
                 renderOnDemand = value;
-                if (initStarted)
+                if (initStarted && !resourcesReleased && !disposed)
                 {
-                    RenderContinuously = !renderOnDemand;
+                    SyncContinuousRendering();
                     RequestRender();
                 }
             }
+        }
+
+        internal bool IsContinuousRenderingActive => initStarted && !resourcesReleased && !disposed && !renderOnDemand;
+
+        private void SyncContinuousRendering()
+        {
+            if (glWpfStarted)
+                RenderContinuously = IsContinuousRenderingActive;
         }
 
         /// <summary>Marks the viewport dirty and schedules a frame when <see cref="RenderOnDemand"/> is enabled.</summary>
