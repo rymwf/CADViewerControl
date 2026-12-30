@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.IO;
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
@@ -33,18 +34,42 @@ namespace CadViewer3D
         /// <summary>
         /// Loads a DXF file on the control's Dispatcher thread and replaces the current drawing
         /// only after parsing and GPU upload complete successfully.
-        /// Prefer <see cref="LoadDxfAsync"/> so parsing does not block the UI thread.
+        /// Prefer <see cref="LoadDxfAsync(string, CancellationToken)"/> so parsing does not block the UI thread.
         /// </summary>
         public DxfLoadResult LoadDxf(string path)
         {
             if (!Dispatcher.CheckAccess())
-                return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread.");
+                return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread.", errorCode: DxfLoadErrorCode.WrongThread);
             LastLoadedPath = path;
             if (!glReady)
-                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file."));
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF file.", errorCode: DxfLoadErrorCode.NotInitialized));
 
             loadCoordinator.CancelPending();
             var outcome = DXFLoader.Load(path, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments);
+            return ApplyLoadOutcome(outcome);
+        }
+
+        /// <summary>
+        /// Loads a DXF stream on the control's Dispatcher thread without disposing the caller's stream.
+        /// Prefer <see cref="LoadDxfAsync(Stream, string?, string?, CancellationToken)"/> so parsing does not block the UI thread.
+        /// </summary>
+        /// <param name="stream">Readable DXF stream (non-seekable streams or streams not at position 0 are buffered).</param>
+        /// <param name="baseDirectory">Optional base directory used to resolve relative external resources (fonts, PAT files, images).</param>
+        /// <param name="displayName">Optional display name recorded in <see cref="LastLoadedPath"/> and progress events.</param>
+        public DxfLoadResult LoadDxf(Stream stream, string? baseDirectory = null, string? displayName = null)
+        {
+            if (!Dispatcher.CheckAccess())
+                return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "LoadDxf must be called on the control's Dispatcher thread.", errorCode: DxfLoadErrorCode.WrongThread);
+            if (stream == null)
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "DXF stream must not be null.", errorCode: DxfLoadErrorCode.InvalidInput));
+
+            var label = string.IsNullOrWhiteSpace(displayName) ? "<stream>" : displayName;
+            LastLoadedPath = label;
+            if (!glReady)
+                return SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Initialize the control with Init() before loading a DXF stream.", errorCode: DxfLoadErrorCode.NotInitialized));
+
+            loadCoordinator.CancelPending();
+            var outcome = DXFLoader.Load(stream, baseDirectory, label, CancellationToken.None, hatchPatternFiles, gradientShiftOptions, fontOptions: fontOptions, maxHatchPatternSegments: maxHatchPatternSegments);
             return ApplyLoadOutcome(outcome);
         }
 
@@ -65,7 +90,8 @@ namespace CadViewer3D
             {
                 var notInitialized = SetLoadResult(new DxfLoadResult(
                     DxfLoadStatus.Failed,
-                    errorMessage: "Initialize the control with Init() before loading a DXF file."));
+                    errorMessage: "Initialize the control with Init() before loading a DXF file.",
+                    errorCode: DxfLoadErrorCode.NotInitialized));
                 try
                 {
                     LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(path, notInitialized));
@@ -80,8 +106,164 @@ namespace CadViewer3D
             return await LoadDxfAsyncCore(path, cancellationToken, ApplyLoadOutcome).ConfigureAwait(true);
         }
 
+        /// <summary>
+        /// Parses and converts a DXF stream on a background thread without disposing the caller's stream,
+        /// then uploads GPU resources on the Dispatcher thread. Concurrent loads cancel the previous parse.
+        /// </summary>
+        /// <param name="stream">Readable DXF stream (buffered before background parsing if needed).</param>
+        /// <param name="baseDirectory">Optional base directory used to resolve relative external resources.</param>
+        /// <param name="displayName">Optional display name recorded in <see cref="LastLoadedPath"/> and events.</param>
+        /// <param name="cancellationToken">Cancellation token for the load request.</param>
+        public async Task<DxfLoadResult> LoadDxfAsync(
+            Stream stream,
+            string? baseDirectory = null,
+            string? displayName = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                return await await Dispatcher.InvokeAsync(
+                    () => LoadDxfAsync(stream, baseDirectory, displayName, cancellationToken)).Task.ConfigureAwait(false);
+            }
+
+            var label = string.IsNullOrWhiteSpace(displayName) ? "<stream>" : displayName;
+            LastLoadedPath = label;
+            if (stream == null)
+            {
+                var invalid = SetLoadResult(new DxfLoadResult(
+                    DxfLoadStatus.Failed,
+                    errorMessage: "DXF stream must not be null.",
+                    errorCode: DxfLoadErrorCode.InvalidInput));
+                try
+                {
+                    LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(label, invalid));
+                }
+                catch (Exception exception)
+                {
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Load completed callback failed: {exception.Message}", exception);
+                }
+                return invalid;
+            }
+            if (!glReady)
+            {
+                var notInitialized = SetLoadResult(new DxfLoadResult(
+                    DxfLoadStatus.Failed,
+                    errorMessage: "Initialize the control with Init() before loading a DXF stream.",
+                    errorCode: DxfLoadErrorCode.NotInitialized));
+                try
+                {
+                    LoadCompleted?.Invoke(this, new DxfLoadCompletedEventArgs(label, notInitialized));
+                }
+                catch (Exception exception)
+                {
+                    LogDiagnostic(ViewerLogLevel.Error, "HostCallback", $"Load completed callback failed: {exception.Message}", exception);
+                }
+                return notInitialized;
+            }
+
+            return await LoadDxfAsyncCore(
+                label,
+                cancellationToken,
+                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments) =>
+                    DXFLoader.Load(stream, baseDirectory, label, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments),
+                ApplyLoadOutcome).ConfigureAwait(true);
+        }
+
+        /// <summary>
+        /// Clears the currently displayed drawing, releases its scene and layout GPU resources,
+        /// and resets selection, active layout, camera, <see cref="LastLoadedPath"/>, and <see cref="LastDxfLoadResult"/>.
+        /// The OpenGL context remains initialized for subsequent loads.
+        /// </summary>
+        public void Clear()
+        {
+            VerifyDispatcherAccess();
+            loadCoordinator.CancelPending();
+            CancelInteractionDrag();
+
+            var previousSelection = selectedEntity;
+            selectedEntity = null;
+            selectedEntityScene = null;
+            SetValue(SelectedEntityPropertyKey, null);
+
+            var previousScene = testScene;
+            var previousRenderScene = testRenderScene;
+            var previousLayouts = loadedLayouts;
+            var previousSelectionScene = selectionRenderScene;
+            selectionRenderScene = null;
+            var wasInViewport = DetachViewport();
+
+            var emptyScene = new SceneType();
+            RenderScene? emptyRenderScene = null;
+
+            if (glReady && !resourcesReleased && rendererContext != null)
+            {
+                try
+                {
+                    MakeControlContextCurrent();
+                    if (previousSelectionScene != null)
+                        previousSelectionScene.Dispose();
+                    DisposeLayoutSet(previousLayouts);
+                    if (previousRenderScene != null)
+                        previousRenderScene.Dispose();
+                    else
+                        previousScene.Dispose();
+                    emptyRenderScene = rendererContext.UploadScene(emptyScene);
+                }
+                catch (Exception exception)
+                {
+                    LogDiagnostic(ViewerLogLevel.Error, "Lifecycle", $"Failed to release resources during Clear(): {exception.Message}", exception);
+                }
+            }
+            else
+            {
+                previousSelectionScene?.Data.Dispose();
+                foreach (var layout in previousLayouts)
+                {
+                    layout.PaperRenderScene.Data.Dispose();
+                    layout.PaperSheetRenderScene?.Data.Dispose();
+                    layout.BorderRenderScene.Data.Dispose();
+                    layout.PaperCamera.GPUBuffer = null;
+                    foreach (var viewport in layout.Viewports)
+                        viewport.PreviewCamera.GPUBuffer = null;
+                }
+                if (previousRenderScene != null)
+                    previousRenderScene.Data.Dispose();
+                else
+                    previousScene.Dispose();
+            }
+
+            testScene = emptyScene;
+            testRenderScene = emptyRenderScene;
+            loadedLayouts = [];
+            loadedActiveViewport = null;
+            activeLayout = null;
+            pendingInitialCameraFit = false;
+            LastLoadedPath = null;
+            LastDxfLoadResult = null;
+            mainCameraController?.Reset();
+            SyncLayoutDependencyProperties();
+            SyncCameraNotifications();
+            RequestRender();
+            NotifySceneTransition(previousSelection, wasInViewport, emptyRenderScene);
+            SafeInvokeEvent(LayerVisibilityChanged, nameof(LayerVisibilityChanged));
+            if (emptyRenderScene == null)
+                SafeInvokeEvent(ActiveLayoutChanged, nameof(ActiveLayoutChanged));
+        }
+
+        internal Task<DxfLoadResult> LoadDxfAsyncCore(
+            string path, CancellationToken cancellationToken, Func<DxfLoadOutcome, DxfLoadResult> applyOutcome) =>
+            LoadDxfAsyncCore(
+                path,
+                cancellationToken,
+                (token, onProgress, patternFiles, shiftOptions, fonts, maxHatchSegments) =>
+                    DXFLoader.Load(path, token, patternFiles, shiftOptions, onProgress, fonts, maxHatchSegments),
+                applyOutcome);
+
         internal async Task<DxfLoadResult> LoadDxfAsyncCore(
-            string path, CancellationToken cancellationToken, Func<DxfLoadOutcome, DxfLoadResult> applyOutcome)
+            string displayName,
+            CancellationToken cancellationToken,
+            Func<CancellationToken, Action<DxfLoadProgressEventArgs>, IReadOnlyList<string>, HatchGradientShiftOptions, FontOptions, int, DxfLoadOutcome> loadFunc,
+            Func<DxfLoadOutcome, DxfLoadResult> applyOutcome)
         {
             VerifyDispatcherAccess();
             var patternFiles = hatchPatternFiles;
@@ -93,7 +275,7 @@ namespace CadViewer3D
             try
             {
                 PublishLoadProgress(request, new DxfLoadProgressEventArgs(
-                    path,
+                    displayName,
                     DxfLoadProgressStage.ReadingFile,
                     string.Empty,
                     0,
@@ -102,20 +284,19 @@ namespace CadViewer3D
             catch
             {
                 loadCoordinator.Complete(request);
-                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load progress callback failed."));
-                return CompleteLoadRequest(request, path, failed);
+                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load progress callback failed.", errorCode: DxfLoadErrorCode.UnexpectedError));
+                return CompleteLoadRequest(request, displayName, failed);
             }
 
             DxfLoadOutcome outcome;
             try
             {
                 outcome = await Task.Run(
-                    () => DXFLoader.Load(
-                        path,
+                    () => loadFunc(
                         request.Token,
+                        progress => PublishLoadProgress(request, progress),
                         patternFiles,
                         shiftOptions,
-                        progress => PublishLoadProgress(request, progress),
                         fonts,
                         maxHatchSegments),
                     request.Token).ConfigureAwait(true);
@@ -123,25 +304,25 @@ namespace CadViewer3D
             catch (OperationCanceledException)
             {
                 if (!loadCoordinator.IsCurrent(request))
-                    return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
-                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
-                return CompleteLoadRequest(request, path, cancelled);
+                    return new DxfLoadResult(DxfLoadStatus.Superseded, errorMessage: "Load superseded.", errorCode: DxfLoadErrorCode.Superseded);
+                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Cancelled, errorMessage: "Load cancelled.", errorCode: DxfLoadErrorCode.Cancelled));
+                return CompleteLoadRequest(request, displayName, cancelled);
             }
 
             if (!loadCoordinator.CanCommit(request))
             {
                 DisposeOutcomeScenes(outcome);
                 if (!loadCoordinator.IsCurrent(request))
-                    return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+                    return new DxfLoadResult(DxfLoadStatus.Superseded, errorMessage: "Load superseded.", errorCode: DxfLoadErrorCode.Superseded);
 
-                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
-                return CompleteLoadRequest(request, path, cancelled);
+                var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Cancelled, errorMessage: "Load cancelled.", errorCode: DxfLoadErrorCode.Cancelled));
+                return CompleteLoadRequest(request, displayName, cancelled);
             }
 
             if (outcome.Scene != null)
             {
                 PublishLoadProgress(request, new DxfLoadProgressEventArgs(
-                    path,
+                    displayName,
                     DxfLoadProgressStage.UploadingToGpu,
                     string.Empty,
                     0,
@@ -150,23 +331,23 @@ namespace CadViewer3D
                 {
                     DisposeOutcomeScenes(outcome);
                     if (!loadCoordinator.IsCurrent(request))
-                        return new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load superseded.");
+                        return new DxfLoadResult(DxfLoadStatus.Superseded, errorMessage: "Load superseded.", errorCode: DxfLoadErrorCode.Superseded);
 
-                    var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: "Load cancelled."));
-                    return CompleteLoadRequest(request, path, cancelled);
+                    var cancelled = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Cancelled, errorMessage: "Load cancelled.", errorCode: DxfLoadErrorCode.Cancelled));
+                    return CompleteLoadRequest(request, displayName, cancelled);
                 }
             }
 
             try
             {
                 var result = applyOutcome(outcome);
-                return CompleteLoadRequest(request, path, result);
+                return CompleteLoadRequest(request, displayName, result);
             }
             catch (Exception exception)
             {
                 DisposeOutcomeScenes(outcome);
-                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: exception.Message));
-                return CompleteLoadRequest(request, path, failed);
+                var failed = SetLoadResult(new DxfLoadResult(DxfLoadStatus.Failed, errorMessage: exception.Message, errorCode: DxfLoadErrorCode.GpuUploadFailed));
+                return CompleteLoadRequest(request, displayName, failed);
             }
         }
 

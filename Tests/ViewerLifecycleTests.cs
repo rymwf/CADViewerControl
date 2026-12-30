@@ -103,7 +103,8 @@ public sealed class ViewerLifecycleTests
                 source.Cancel();
         };
         var result = await viewer.LoadDxfAsyncCore(Drawing, source.Token, _ => throw new InvalidOperationException("Unexpected upload"));
-        Assert.Equal(DxfLoadStatus.Failed, result.Status);
+        Assert.Equal(DxfLoadStatus.Cancelled, result.Status);
+        Assert.Equal(DxfLoadErrorCode.Cancelled, result.ErrorCode);
         Assert.Equal("Load cancelled.", result.ErrorMessage);
         Assert.Same(result, Assert.Single(completions));
         Assert.Same(result, viewer.LastDxfLoadResult);
@@ -175,7 +176,8 @@ public sealed class ViewerLifecycleTests
                     if (e.Stage == DxfLoadProgressStage.UploadingToGpu) viewer.Dispose();
                 };
                 var discarded = await viewer.LoadDxfAsync(Drawing);
-                Assert.Equal(DxfLoadStatus.Failed, discarded.Status);
+                Assert.Equal(DxfLoadStatus.Cancelled, discarded.Status);
+                Assert.Equal(DxfLoadErrorCode.Cancelled, discarded.ErrorCode);
                 Assert.Equal(2, completed);
                 Assert.Empty(current.Data.EntityMappings);
                 Assert.Equal(0, current.Resources.VertexBuffer);

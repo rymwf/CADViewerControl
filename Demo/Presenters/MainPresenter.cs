@@ -515,7 +515,7 @@ namespace Demo.Presenters
         private void OnViewerLoadCompleted(object? sender, DxfLoadCompletedEventArgs e)
         {
             _lastSeenLoadResult = e.Result;
-            if (e.Result.Status != DxfLoadStatus.Failed)
+            if (e.Result.IsSuccess)
             {
                 _activeFilePath = e.FilePath;
                 FileNameText = Path.GetFileName(e.FilePath);
@@ -603,13 +603,15 @@ namespace Demo.Presenters
             {
                 DxfLoadStatus.Success => "加载成功",
                 DxfLoadStatus.PartialSuccess => GetPartialSuccessStatus(result),
+                DxfLoadStatus.Cancelled => "已取消加载",
+                DxfLoadStatus.Superseded => "加载已被新请求取代",
                 DxfLoadStatus.Failed => string.IsNullOrWhiteSpace(result.ErrorMessage)
                     ? "加载失败"
                     : $"加载失败：{result.ErrorMessage}",
                 _ => "未知状态"
             };
 
-            if (result.Status != DxfLoadStatus.Failed)
+            if (result.IsSuccess)
             {
                 _selectedVisualStyleOption = ToStyleOption(_viewer.VisualStyle);
                 OnPropertyChanged(nameof(SelectedVisualStyleOption));

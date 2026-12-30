@@ -235,7 +235,8 @@ public sealed class HostCameraPickerAndDemoTests
             loadCoordinator.Complete(secondRequest);
 
             var firstResult = firstTask.GetAwaiter().GetResult();
-            Assert.Equal(DxfLoadStatus.Failed, firstResult.Status);
+            Assert.Equal(DxfLoadStatus.Superseded, firstResult.Status);
+            Assert.Equal(DxfLoadErrorCode.Superseded, firstResult.ErrorCode);
             Assert.Equal("Load superseded.", firstResult.ErrorMessage);
             Assert.Same(previousResult, viewer.LastDxfLoadResult);
         });

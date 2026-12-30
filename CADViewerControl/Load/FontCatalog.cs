@@ -659,12 +659,22 @@ namespace CadViewer3D.Load
             }
 
             string? found = null;
-            var candidates = new List<string> { baseDirectory };
+            var candidates = new List<string>();
+            if (!string.IsNullOrWhiteSpace(baseDirectory))
+                candidates.Add(baseDirectory);
             foreach (var searchPath in options.SearchPaths)
             {
                 try
                 {
-                    candidates.Add(Path.GetFullPath(searchPath, baseDirectory));
+                    if (string.IsNullOrWhiteSpace(baseDirectory))
+                    {
+                        if (Path.IsPathRooted(searchPath))
+                            candidates.Add(Path.GetFullPath(searchPath));
+                    }
+                    else
+                    {
+                        candidates.Add(Path.GetFullPath(searchPath, baseDirectory));
+                    }
                 }
                 catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
                 {

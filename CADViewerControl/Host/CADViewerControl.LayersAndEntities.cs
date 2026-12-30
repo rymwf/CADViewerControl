@@ -53,18 +53,90 @@ namespace CadViewer3D
             LayerVisibilityChanged?.Invoke(this, EventArgs.Empty);
             RequestRender();
         }
+        /// <summary>Returns an immutable snapshot of layers in the active layout or model space (including viewport-freeze state when inside a paper-space viewport).</summary>
+        public IReadOnlyList<ViewerLayerInfo> GetLayers()
+        {
+            VerifyDispatcherAccess();
+            var scene = GetActiveEntityScene();
+            var result = new ViewerLayerInfo[scene.Layers.Count];
+            for (var i = 0; i < scene.Layers.Count; i++)
+                result[i] = ToViewerLayerInfo(scene.Layers[i]);
+            return Array.AsReadOnly(result);
+        }
+
+        /// <summary>Looks up a layer snapshot by name (case-insensitive) in the active layout or model space.</summary>
+        public bool TryGetLayer(string name, out ViewerLayerInfo? layer)
+        {
+            VerifyDispatcherAccess();
+            if (string.IsNullOrEmpty(name))
+            {
+                layer = null;
+                return false;
+            }
+            var found = GetActiveEntityScene().GetLayer(name);
+            if (found == null)
+            {
+                layer = null;
+                return false;
+            }
+            layer = ToViewerLayerInfo(found);
+            return true;
+        }
+
+        private ViewerLayerInfo ToViewerLayerInfo(Layer layer)
+        {
+            var frozenInViewport = enteredViewport != null &&
+                enteredViewport.Data.FrozenLayers.Any(vpLayer =>
+                    string.Equals(vpLayer, layer.Name, StringComparison.OrdinalIgnoreCase));
+            var c = layer.Color;
+            var color = System.Windows.Media.Color.FromArgb(
+                (byte)((c >> 24) & 0xFFu),
+                (byte)(c & 0xFFu),
+                (byte)((c >> 8) & 0xFFu),
+                (byte)((c >> 16) & 0xFFu));
+            var isVisible = layer.Enable && !layer.Frozen && !frozenInViewport;
+            return new ViewerLayerInfo(layer.Name, layer.Enable, layer.Frozen, isVisible, color, frozenInViewport);
+        }
+
+        /// <summary>Sets a layer's visibility in the document/active space and returns false if no matching layer exists.</summary>
+        public bool TrySetLayerVisibility(string name, bool isVisible)
+        {
+            VerifyDispatcherAccess();
+            if (string.IsNullOrEmpty(name))
+                return false;
+            var scene = GetActiveEntityScene();
+            if (scene.GetLayer(name) == null && testScene.GetLayer(name) == null)
+                return false;
+            return SetActiveLayoutLayerVisibility(name, isVisible);
+        }
+
+        /// <summary>Sets a layer's document-wide frozen state and returns false if no matching layer exists.</summary>
+        public bool TrySetLayerFrozen(string name, bool isFrozen)
+        {
+            VerifyDispatcherAccess();
+            if (string.IsNullOrEmpty(name))
+                return false;
+            var layer = testScene.GetLayer(name);
+            if (layer == null)
+                return false;
+            SetLayerFrozen(name, isFrozen);
+            return true;
+        }
+
         public int GetLayerCount()
         {
             VerifyDispatcherAccess();
-            return testScene.Layers.Count;
+            return GetActiveEntityScene().Layers.Count;
         }
 
+        [Obsolete("Use GetLayers() or TryGetLayer(string, out ViewerLayerInfo?) instead.")]
         public string GetLayerName(int index)
         {
             VerifyDispatcherAccess();
-            if (index >= testScene.Layers.Count || index < 0)
+            var layers = GetActiveEntityScene().Layers;
+            if (index >= layers.Count || index < 0)
                 return null!;
-            return testScene.Layers[(int)index].Name;
+            return layers[index].Name;
         }
 
         public void SetLayerVisibility(string name, bool isVisible)
@@ -135,21 +207,30 @@ namespace CadViewer3D
             }
         }
 
-        /// <summary>Returns whether the named layer is visible (enabled and not frozen), or false if not found.</summary>
+        /// <summary>Returns whether the named layer is visible (enabled, not frozen, and not frozen in the entered viewport), or false if not found.</summary>
         public bool GetLayerVisibility(string name)
         {
             VerifyDispatcherAccess();
             var layer = GetActiveEntityScene().GetLayer(name);
-            return layer != null && layer.Enable && !layer.Frozen;
+            if (layer == null || !layer.Enable || layer.Frozen)
+                return false;
+            return enteredViewport == null || !IsLayerFrozenInEnteredViewport(name);
         }
 
-        /// <summary>Returns whether the named layer is frozen, or false if not found.</summary>
+        /// <summary>Returns whether the named layer is frozen document-wide or in the entered viewport, or false if not found.</summary>
         public bool GetLayerFrozen(string name)
         {
             VerifyDispatcherAccess();
             var layer = GetActiveEntityScene().GetLayer(name);
-            return layer != null && layer.Frozen;
+            if (layer == null)
+                return false;
+            return layer.Frozen || IsLayerFrozenInEnteredViewport(name);
         }
+
+        private bool IsLayerFrozenInEnteredViewport(string name) =>
+            enteredViewport != null &&
+            enteredViewport.Data.FrozenLayers.Any(vpLayer =>
+                string.Equals(vpLayer, name, StringComparison.OrdinalIgnoreCase));
 
         /// <summary>Sets the frozen state of the named layer (case-insensitive).</summary>
         public void SetLayerFrozen(string name, bool isFrozen)

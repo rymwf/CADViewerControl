@@ -46,7 +46,17 @@ namespace CadViewer3D.Load
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
-                    var path = Path.GetFullPath(entry, baseDirectory);
+                    string path;
+                    if (string.IsNullOrWhiteSpace(baseDirectory))
+                    {
+                        if (!Path.IsPathRooted(entry))
+                            continue;
+                        path = Path.GetFullPath(entry);
+                    }
+                    else
+                    {
+                        path = Path.GetFullPath(entry, baseDirectory);
+                    }
                     if (Directory.Exists(path))
                     {
                         LoadDirectory(path, entry, visited);

@@ -9,6 +9,7 @@ namespace CadViewer3D.Scene
         public List<SceneGeometry> Drawables { get; set; } = [];
         public bool Enable { get; set; } = true;
         public bool Frozen { get; set; }
+        public uint Color { get; set; } = 0xFFFFFFFFu;
         public string Name { get; } = "DefaultLayer";
         public LineType LineType = LineType.Continuous;
         public AABB AABB = new AABB();

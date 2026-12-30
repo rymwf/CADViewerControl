@@ -46,11 +46,62 @@ namespace CadViewer3D.Load
             MTextEntityConverter.MeasureMTextLinePitch(textHeight, lineSpacingFactor);
 
         /// <summary>
-        /// Parses and converts a DXF on the calling thread. Cooperative cancellation is checked
+        /// Parses and converts a DXF file on the calling thread. Cooperative cancellation is checked
         /// between entities and inside block bake/explode loops; the synchronous ACadSharp reader itself is not interruptible.
         /// </summary>
         internal static DxfLoadOutcome Load(
             string file,
+            CancellationToken cancellationToken = default,
+            IReadOnlyList<string>? hatchPatternFiles = null,
+            HatchGradientShiftOptions? gradientShiftOptions = null,
+            Action<DxfLoadProgressEventArgs>? progress = null,
+            FontOptions? fontOptions = null,
+            int maxHatchPatternSegments = HatchConversion.DefaultMaxHatchPatternSegments)
+        {
+            maxHatchPatternSegments = HatchConversion.ValidateMaxHatchPatternSegments(maxHatchPatternSegments);
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(file))
+                    return Failed(new SceneGraph(), "DXF file path must not be null or empty.", DxfLoadErrorCode.InvalidInput);
+                if (!string.Equals(Path.GetExtension(file), ".dxf", StringComparison.OrdinalIgnoreCase))
+                    return Failed(new SceneGraph(), "Only DXF files can be loaded.", DxfLoadErrorCode.UnsupportedFormat);
+                if (!File.Exists(file))
+                    return Failed(new SceneGraph(), $"DXF file not found: '{file}'.", DxfLoadErrorCode.FileNotFound);
+
+                var fullPath = Path.GetFullPath(file);
+                var baseDirectory = Path.GetDirectoryName(fullPath);
+                using var stream = File.OpenRead(fullPath);
+                return Load(
+                    stream,
+                    baseDirectory,
+                    file,
+                    cancellationToken,
+                    hatchPatternFiles,
+                    gradientShiftOptions,
+                    progress,
+                    fontOptions,
+                    maxHatchPatternSegments);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                System.Diagnostics.Trace.WriteLine($"DXF load failed: {exception.Message}");
+                return Failed(new SceneGraph(), exception.Message, DxfLoadErrorCode.UnexpectedError);
+            }
+        }
+
+        /// <summary>
+        /// Parses and converts a DXF stream on the calling thread without disposing the caller's stream.
+        /// Non-seekable streams or streams not positioned at byte 0 are buffered into memory before parsing.
+        /// </summary>
+        internal static DxfLoadOutcome Load(
+            Stream stream,
+            string? baseDirectory = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default,
             IReadOnlyList<string>? hatchPatternFiles = null,
             HatchGradientShiftOptions? gradientShiftOptions = null,
@@ -67,37 +118,67 @@ namespace CadViewer3D.Load
             var totalWatch = Stopwatch.StartNew();
             var stageWatch = new Stopwatch();
             FontCatalog? fonts = null;
+            MemoryStream? bufferedStream = null;
+            var file = string.IsNullOrWhiteSpace(displayName) ? "<stream>" : displayName;
+            var resolvedBaseDirectory = string.IsNullOrWhiteSpace(baseDirectory)
+                ? string.Empty
+                : Path.GetFullPath(baseDirectory);
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (stream == null)
+                    return Failed(scene, "DXF stream must not be null.", DxfLoadErrorCode.InvalidInput);
+                if (!stream.CanRead)
+                    return Failed(scene, "DXF stream is not readable.", DxfLoadErrorCode.InvalidInput);
 
-                if (!string.Equals(Path.GetExtension(file), ".dxf", StringComparison.OrdinalIgnoreCase))
-                    return Failed(scene, "Only DXF files can be loaded.");
+                Stream parseStream;
+                if (!stream.CanSeek || stream.Position != 0)
+                {
+                    bufferedStream = new MemoryStream();
+                    stream.CopyTo(bufferedStream);
+                    bufferedStream.Position = 0;
+                    parseStream = bufferedStream;
+                }
+                else
+                {
+                    // ACadSharp's DxfReader.Read disposes the stream it receives; shield the caller's stream.
+                    parseStream = new NonDisposingStream(stream);
+                }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 stageWatch.Restart();
                 CadDocument? document;
-                using (var versionStream = File.OpenRead(file))
-                {
-                    if (!HasTextDxfVersionMarker(versionStream))
-                        return Failed(scene, "DXF header does not contain an $ACADVER version marker.");
+                if (!HasTextDxfVersionMarker(parseStream))
+                    return Failed(scene, "DXF header does not contain an $ACADVER version marker.", DxfLoadErrorCode.MissingVersionHeader);
 
-                    versionStream.Position = 0;
-                    // Keep ACadSharp's global DxfMap reflection cache intact across concurrent loads;
-                    // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
-                    document = DxfReader.Read(versionStream, new DxfReaderConfiguration { ClearCache = false });
+                parseStream.Position = 0;
+                // Keep ACadSharp's global DxfMap reflection cache intact across concurrent loads;
+                // DxfReader.Dispose() clears the shared static cache when ClearCache is true.
+                try
+                {
+                    document = DxfReader.Read(parseStream, new DxfReaderConfiguration { ClearCache = false });
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception parseException)
+                {
+                    System.Diagnostics.Trace.WriteLine($"DXF parse failed: {parseException.Message}");
+                    return Failed(scene, parseException.Message, DxfLoadErrorCode.ParseFailed);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 if (document == null)
-                    return Failed(scene, $"Failed to load DXF file '{file}'.");
+                    return Failed(scene, $"Failed to load DXF '{file}'.", DxfLoadErrorCode.ParseFailed);
 
                 var dxfVersion = document.Header.Version;
                 System.Diagnostics.Trace.WriteLine($"current dxf version {dxfVersion}");
                 // R11/R12 is a separate supported format. Keep the R13/R14 boundary explicit.
                 if (dxfVersion != ACadVersion.AC1009 && dxfVersion < ACadVersion.AC1015)
-                    return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.");
+                    return Failed(scene, $"DXF version {dxfVersion} is older than AutoCAD 2000.", DxfLoadErrorCode.UnsupportedVersion);
                 if (dxfVersion > ACadVersion.AC1032)
-                    return Failed(scene, $"DXF version {dxfVersion} is newer than the supported AC1032 format.");
+                    return Failed(scene, $"DXF version {dxfVersion} is newer than the supported AC1032 format.", DxfLoadErrorCode.UnsupportedVersion);
 
                 // POINT display is a drawing-wide AutoCAD setting. Keep the raw header
                 // values on the scene so the renderer can resolve the marker in screen space.
@@ -131,18 +212,18 @@ namespace CadViewer3D.Load
                     {
                         LineType = StyleResolver.MapLineType(dxfLayer.LineType),
                         Enable = dxfLayer.IsOn,
-                        Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen)
+                        Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen),
+                        Color = StyleResolver.GetColor(ACadSharp.Color.ByLayer, dxfLayer)
                     };
                     scene.Layers.Add(layer);
                 }
                 var layerSetupMilliseconds = stageWatch.ElapsedMilliseconds;
 
-                var baseDirectory = Path.GetDirectoryName(Path.GetFullPath(file))!;
-                fonts = new FontCatalog(baseDirectory, fontOptions, issues, document.Header.CodePage);
-                var shapeFiles = new ShxShapeCatalog(baseDirectory, document.TextStyles, fontOptions ?? FontOptions.Default);
-                var hatchPatterns = new HatchPatternCatalog(baseDirectory, hatchPatternFiles ?? [], cancellationToken);
+                fonts = new FontCatalog(resolvedBaseDirectory, fontOptions, issues, document.Header.CodePage);
+                var shapeFiles = new ShxShapeCatalog(resolvedBaseDirectory, document.TextStyles, fontOptions ?? FontOptions.Default);
+                var hatchPatterns = new HatchPatternCatalog(resolvedBaseDirectory, hatchPatternFiles ?? [], cancellationToken);
                 var context = new LoadContext(
-                    baseDirectory,
+                    resolvedBaseDirectory,
                     issues,
                     hatchPatterns,
                     fonts,
@@ -260,7 +341,7 @@ namespace CadViewer3D.Load
                     document,
                     scene,
                     issues,
-                    baseDirectory,
+                    resolvedBaseDirectory,
                     hatchPatterns,
                     cancellationToken,
                     xclipFilters,
@@ -316,10 +397,11 @@ namespace CadViewer3D.Load
             {
                 System.Diagnostics.Trace.WriteLine($"DXF load failed: {exception.Message}");
                 DisposeLayouts(layoutScenes);
-                return Failed(scene, exception.Message, loadedEntityCount, skippedEntityCount, issues);
+                return Failed(scene, exception.Message, DxfLoadErrorCode.UnexpectedError, loadedEntityCount, skippedEntityCount, issues);
             }
             finally
             {
+                bufferedStream?.Dispose();
                 fonts?.Dispose();
             }
         }
@@ -451,7 +533,8 @@ namespace CadViewer3D.Load
                     {
                         LineType = StyleResolver.MapLineType(dxfLayer.LineType),
                         Enable = dxfLayer.IsOn,
-                        Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen)
+                        Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen),
+                        Color = StyleResolver.GetColor(ACadSharp.Color.ByLayer, dxfLayer)
                     });
                 }
                 pendingBorderScene = borderScene;
@@ -626,7 +709,8 @@ namespace CadViewer3D.Load
                 {
                     LineType = StyleResolver.MapLineType(dxfLayer.LineType),
                     Enable = dxfLayer.IsOn,
-                    Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen)
+                    Frozen = dxfLayer.Flags.HasFlag(ACadSharp.Tables.LayerFlags.Frozen),
+                    Color = StyleResolver.GetColor(ACadSharp.Color.ByLayer, dxfLayer)
                 });
             }
             return scene;
@@ -961,7 +1045,8 @@ namespace CadViewer3D.Load
 
         private static bool HasTextDxfVersionMarker(Stream stream)
         {
-            if (DxfReader.IsBinary(stream, resetPos: true))
+            if (stream.CanSeek && stream.Length - stream.Position >= BinaryDxfSignature.Length &&
+                DxfReader.IsBinary(stream, resetPos: true))
                 return true;
 
             stream.Position = 0;
@@ -991,6 +1076,7 @@ namespace CadViewer3D.Load
         private static DxfLoadOutcome Failed(
             SceneGraph scene,
             string message,
+            DxfLoadErrorCode errorCode = DxfLoadErrorCode.UnexpectedError,
             int loadedEntityCount = 0,
             int skippedEntityCount = 0,
             IEnumerable<DxfLoadIssue>? issues = null)
@@ -1003,7 +1089,8 @@ namespace CadViewer3D.Load
                     loadedEntityCount,
                     skippedEntityCount,
                     issues,
-                    message));
+                    message,
+                    errorCode));
         }
 
         private static bool AddEntity(
@@ -1546,6 +1633,29 @@ namespace CadViewer3D.Load
                 detail,
                 currentEntity,
                 totalEntities));
+        }
+
+        private sealed class NonDisposingStream(Stream inner) : Stream
+        {
+            public override bool CanRead => inner.CanRead;
+            public override bool CanSeek => inner.CanSeek;
+            public override bool CanWrite => false;
+            public override long Length => inner.Length;
+            public override long Position
+            {
+                get => inner.Position;
+                set => inner.Position = value;
+            }
+            public override void Flush() => inner.Flush();
+            public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+            public override int Read(Span<byte> buffer) => inner.Read(buffer);
+            public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            protected override void Dispose(bool disposing)
+            {
+                // Intentionally leave the caller-owned stream open.
+            }
         }
 
         internal static bool IsUnsafeExternalPath(string path)
