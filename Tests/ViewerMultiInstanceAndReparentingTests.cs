@@ -469,7 +469,7 @@ public sealed class ViewerMultiInstanceAndReparentingTests
         }
     }
 
-    private sealed class IndependentOffscreenContext : IBindingsContext, IDisposable
+    internal sealed class IndependentOffscreenContext : IBindingsContext, IDisposable
     {
         private const uint OwnDeviceContext = 0x0020;
         private const uint DrawToWindow = 0x00000004;

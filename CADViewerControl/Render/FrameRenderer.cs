@@ -159,5 +159,86 @@ namespace CadViewer3D.Render
                 state.EndFrame();
             }
         }
+
+        /// <summary>
+        /// Renders <paramref name="renderAction"/> into a temporary offscreen RGBA8/Depth24Stencil8 FBO,
+        /// reads back top-down BGRA32 pixels, and restores the caller's framebuffer, viewport, and scissor state.
+        /// </summary>
+        internal static byte[] RenderToBgraPixels(int width, int height, Action renderAction)
+        {
+            if (width <= 0)
+                throw new ArgumentOutOfRangeException(nameof(width));
+            if (height <= 0)
+                throw new ArgumentOutOfRangeException(nameof(height));
+            ArgumentNullException.ThrowIfNull(renderAction);
+
+            var prevFbo = GL.GetInteger(GetPName.FramebufferBinding);
+            var prevViewport = new int[4];
+            GL.GetInteger(GetPName.Viewport, prevViewport);
+            var prevScissor = GL.IsEnabled(EnableCap.ScissorTest);
+            var prevPackAlignment = GL.GetInteger(GetPName.PackAlignment);
+
+            var fbo = 0;
+            var colorRbo = 0;
+            var depthRbo = 0;
+            try
+            {
+                fbo = GL.GenFramebuffer();
+                colorRbo = GL.GenRenderbuffer();
+                depthRbo = GL.GenRenderbuffer();
+
+                GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, colorRbo);
+                GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Rgba8, width, height);
+
+                GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer, depthRbo);
+                GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer, RenderbufferStorage.Depth24Stencil8, width, height);
+
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
+                GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, colorRbo);
+                GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, depthRbo);
+
+                var status = GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);
+                if (status != FramebufferErrorCode.FramebufferComplete)
+                    throw new InvalidOperationException($"Offscreen snapshot framebuffer is incomplete: {status}.");
+
+                GL.Disable(EnableCap.ScissorTest);
+                GL.Viewport(0, 0, width, height);
+                renderAction();
+
+                var stride = width * 4;
+                var pixels = new byte[stride * height];
+                GL.PixelStore(PixelStoreParameter.PackAlignment, 1);
+                GL.ReadPixels(0, 0, width, height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
+
+                // Flip scanlines vertically so row 0 is the top edge (WPF BitmapSource convention).
+                var rowBuffer = new byte[stride];
+                for (var y = 0; y < height / 2; y++)
+                {
+                    var topOffset = y * stride;
+                    var bottomOffset = (height - 1 - y) * stride;
+                    System.Buffer.BlockCopy(pixels, topOffset, rowBuffer, 0, stride);
+                    System.Buffer.BlockCopy(pixels, bottomOffset, pixels, topOffset, stride);
+                    System.Buffer.BlockCopy(rowBuffer, 0, pixels, bottomOffset, stride);
+                }
+
+                return pixels;
+            }
+            finally
+            {
+                GL.PixelStore(PixelStoreParameter.PackAlignment, prevPackAlignment);
+                GL.BindFramebuffer(FramebufferTarget.Framebuffer, prevFbo);
+                GL.Viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+                if (prevScissor)
+                    GL.Enable(EnableCap.ScissorTest);
+                else
+                    GL.Disable(EnableCap.ScissorTest);
+                if (depthRbo != 0)
+                    GL.DeleteRenderbuffer(depthRbo);
+                if (colorRbo != 0)
+                    GL.DeleteRenderbuffer(colorRbo);
+                if (fbo != 0)
+                    GL.DeleteFramebuffer(fbo);
+            }
+        }
     }
 }
