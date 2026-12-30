@@ -279,7 +279,13 @@ namespace CadViewer3D
                 MakeControlContextCurrent();
 
                 candidate = rendererContext.UploadScene(candidateData);
-                candidateLayouts = UploadLayouts(rendererContext, outcome.Layouts ?? [], candidateData, mainCamera.Width, mainCamera.Height);
+                candidateLayouts = UploadLayouts(
+                    rendererContext,
+                    outcome.Layouts ?? [],
+                    candidateData,
+                    mainCamera.Width,
+                    mainCamera.Height,
+                    (float)Math.Max(dpiScale.DpiScaleX, 1.0));
 
                 cameraInitialized = ApplyInitialModelCamera(
                     mainCamera,

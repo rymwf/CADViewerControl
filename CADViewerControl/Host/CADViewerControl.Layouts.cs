@@ -60,7 +60,8 @@ namespace CadViewer3D
             IReadOnlyList<DxfLayoutSceneData> layoutData,
             SceneType modelSceneData,
             int viewportWidth,
-            int viewportHeight)
+            int viewportHeight,
+            float dpiScaleFactor = 1f)
         {
             var result = new List<LoadedLayout>(layoutData.Count);
             var uploadedPaperScenes = new HashSet<SceneType>();
@@ -86,7 +87,10 @@ namespace CadViewer3D
                         uploadedBorderScenes.Add(data.ViewportBorderScene);
 
                         var paperCamera = new CameraType();
-                        var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false);
+                        var paperController = new CameraController(paperCamera, adjustOrthographicDistance: false)
+                        {
+                            DpiScale = MathF.Max(dpiScaleFactor, 1f)
+                        };
                         DxfViewportCamera.ConfigurePaper(paperCamera, data.PaperBounds, viewportWidth, viewportHeight);
                         paperController.SetInitCamera((CameraType)paperCamera.Clone());
                         var loadedViewports = new List<LoadedViewport>(data.Viewports.Count);

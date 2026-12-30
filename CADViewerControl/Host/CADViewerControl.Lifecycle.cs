@@ -140,7 +140,7 @@ namespace CadViewer3D
 
                 SyncContinuousRendering();
 
-                dpiScale = VisualTreeHelper.GetDpi(this);
+                dpiScale = GetCurrentDpiScale();
 
 #if DEBUG
                 Trace.WriteLine(GL.GetString(StringName.Vendor));
@@ -161,9 +161,7 @@ namespace CadViewer3D
 
                 rendererContext = new RendererContext();
                 mainCameraController ??= new CameraController(mainCamera);
-                mainCameraController.DpiScale = (float)Math.Max(dpiScale.DpiScaleX, 1.0);
-                if (ActualWidth > 0 && ActualHeight > 0)
-                    ApplyFramebufferSize(new Size(ActualWidth, ActualHeight));
+                ApplyDpiScale(dpiScale);
 
                 var axisData = new SceneType();
                 SceneType.BuildAxis(axisData);
@@ -268,15 +266,18 @@ namespace CadViewer3D
             var context = (glControl != null ? GlWpfContextProperty?.GetValue(glControl) : null)
                 ?? throw new InvalidOperationException("The OpenGL context is not available.");
             var contextType = context.GetType();
-            if (!ReferenceEquals(cachedContextType, contextType))
+            var accessors = cachedContextAccessors;
+            if (accessors == null || !ReferenceEquals(accessors.ContextType, contextType))
             {
-                cachedIsCurrentProperty = contextType.GetProperty("IsCurrent");
-                cachedMakeCurrentMethod = contextType.GetMethod("MakeCurrent", Type.EmptyTypes);
-                cachedContextType = contextType;
+                accessors = new ContextAccessors(
+                    contextType,
+                    contextType.GetProperty("IsCurrent"),
+                    contextType.GetMethod("MakeCurrent", Type.EmptyTypes));
+                cachedContextAccessors = accessors;
             }
-            if (cachedIsCurrentProperty?.GetValue(context) is not true)
+            if (accessors.IsCurrentProperty?.GetValue(context) is not true)
             {
-                var makeCurrent = cachedMakeCurrentMethod
+                var makeCurrent = accessors.MakeCurrentMethod
                     ?? throw new InvalidOperationException("The OpenGL context cannot be made current.");
                 makeCurrent.Invoke(context, null);
             }
@@ -356,6 +357,7 @@ namespace CadViewer3D
                 glControl.Render += OnGlRender;
             }
             SyncContinuousRendering();
+            ApplyDpiScale(GetCurrentDpiScale());
             RequestRender();
         }
 
@@ -487,6 +489,11 @@ namespace CadViewer3D
         protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
         {
             base.OnDpiChanged(oldDpi, newDpi);
+            ApplyDpiScale(newDpi);
+        }
+
+        private void ApplyDpiScale(DpiScale newDpi)
+        {
             dpiScale = newDpi;
             var factor = (float)Math.Max(dpiScale.DpiScaleX, 1.0);
             if (mainCameraController != null)

@@ -39,9 +39,12 @@ namespace CadViewer3D
         private const string PlaceholderHostPartName = "PART_PlaceholderHost";
         private const string PlaceholderContentPartName = "PART_PlaceholderContent";
         private static readonly PropertyInfo? GlWpfContextProperty = typeof(GLWpfControl).GetProperty("Context");
-        private static Type? cachedContextType;
-        private static PropertyInfo? cachedIsCurrentProperty;
-        private static MethodInfo? cachedMakeCurrentMethod;
+        private sealed record ContextAccessors(
+            Type ContextType,
+            PropertyInfo? IsCurrentProperty,
+            MethodInfo? MakeCurrentMethod);
+
+        private static volatile ContextAccessors? cachedContextAccessors;
 
         /// <summary>Identifies the <see cref="FallbackContent"/> dependency property.</summary>
         public static readonly DependencyProperty FallbackContentProperty = DependencyProperty.Register(
@@ -58,6 +61,7 @@ namespace CadViewer3D
         private ViewerInitializationState initializationState = ViewerInitializationState.Uninitialized;
         private ViewerInitializationError? initializationError;
         internal Func<bool>? DesignModeOverride;
+        internal Func<DpiScale>? DpiScaleOverride;
         internal Action<GLWpfControl, GLWpfControlSettings>? StartGlHostOverride;
 
         private SceneType testScene = new SceneType();
@@ -489,6 +493,9 @@ namespace CadViewer3D
 
         private bool IsInDesignMode() =>
             DesignModeOverride?.Invoke() ?? DesignerProperties.GetIsInDesignMode(this);
+
+        private DpiScale GetCurrentDpiScale() =>
+            DpiScaleOverride?.Invoke() ?? VisualTreeHelper.GetDpi(this);
 
         private void UpdatePlaceholderVisual()
         {
