@@ -1,6 +1,7 @@
 // Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
@@ -30,16 +31,34 @@ using SceneType = CadViewer3D.Scene.Scene;
 namespace CadViewer3D
 {
     [TemplatePart(Name = ViewportHostPartName, Type = typeof(Border))]
+    [TemplatePart(Name = PlaceholderHostPartName, Type = typeof(Border))]
+    [TemplatePart(Name = PlaceholderContentPartName, Type = typeof(ContentPresenter))]
     public partial class CADViewerControl : Control, IDisposable
     {
         private const string ViewportHostPartName = "PART_ViewportHost";
+        private const string PlaceholderHostPartName = "PART_PlaceholderHost";
+        private const string PlaceholderContentPartName = "PART_PlaceholderContent";
         private static readonly PropertyInfo? GlWpfContextProperty = typeof(GLWpfControl).GetProperty("Context");
         private static Type? cachedContextType;
         private static PropertyInfo? cachedIsCurrentProperty;
         private static MethodInfo? cachedMakeCurrentMethod;
 
+        /// <summary>Identifies the <see cref="FallbackContent"/> dependency property.</summary>
+        public static readonly DependencyProperty FallbackContentProperty = DependencyProperty.Register(
+            nameof(FallbackContent),
+            typeof(object),
+            typeof(CADViewerControl),
+            new PropertyMetadata(null, OnFallbackContentChanged));
+
         private GLWpfControl? glControl;
         private Border? viewportHost;
+        private Border? placeholderHost;
+        private ContentPresenter? placeholderContent;
+        private bool autoInitialize = true;
+        private ViewerInitializationState initializationState = ViewerInitializationState.Uninitialized;
+        private ViewerInitializationError? initializationError;
+        internal Func<bool>? DesignModeOverride;
+        internal Action<GLWpfControl, GLWpfControlSettings>? StartGlHostOverride;
 
         private SceneType testScene = new SceneType();
         private SceneType? selectedEntityScene;
@@ -89,6 +108,64 @@ namespace CadViewer3D
 
         /// <summary>Raised on the viewer Dispatcher after each rendered frame with the elapsed frame delta.</summary>
         public event EventHandler<TimeSpan>? FrameRendered;
+
+        /// <summary>Raised on the viewer Dispatcher when OpenGL viewport initialization fails.</summary>
+        public event EventHandler<ViewerInitializationFailedEventArgs>? InitializationFailed;
+
+        /// <summary>
+        /// When true (the default), the control automatically calls <see cref="TryInit"/> when loaded
+        /// outside a XAML designer. Set to false to control initialization explicitly via <see cref="Init"/> or <see cref="TryInit"/>.
+        /// </summary>
+        public bool AutoInitialize
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return autoInitialize;
+            }
+            set
+            {
+                VerifyDispatcherAccess();
+                autoInitialize = value;
+            }
+        }
+
+        /// <summary>Whether the OpenGL viewport and rendering resources are initialized and ready.</summary>
+        public new bool IsInitialized
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return initializationState == ViewerInitializationState.Initialized;
+            }
+        }
+
+        /// <summary>Current rendering initialization lifecycle state.</summary>
+        public ViewerInitializationState InitializationState
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return initializationState;
+            }
+        }
+
+        /// <summary>Structured error details from the most recent failed initialization, or null.</summary>
+        public ViewerInitializationError? InitializationError
+        {
+            get
+            {
+                VerifyDispatcherAccess();
+                return initializationError;
+            }
+        }
+
+        /// <summary>Optional custom content shown in place of the default fallback message when initialization fails.</summary>
+        public object? FallbackContent
+        {
+            get => GetValue(FallbackContentProperty);
+            set => SetValue(FallbackContentProperty, value);
+        }
 
         /// <summary>Raised on the viewer Dispatcher as the current asynchronous DXF load advances.</summary>
         public event EventHandler<DxfLoadProgressEventArgs>? LoadProgressChanged;
@@ -383,14 +460,93 @@ namespace CadViewer3D
                 new FrameworkPropertyMetadata(typeof(CADViewerControl)));
         }
 
+        /// <summary>Creates a new <see cref="CADViewerControl"/> instance.</summary>
+        public CADViewerControl()
+        {
+            Loaded += OnControlLoaded;
+            if (IsInDesignMode())
+                initializationState = ViewerInitializationState.DesignMode;
+        }
+
+        private static void OnFallbackContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            if (d is CADViewerControl viewer)
+                viewer.UpdatePlaceholderVisual();
+        }
+
         public override void OnApplyTemplate()
         {
             base.OnApplyTemplate();
             if (viewportHost != null)
                 viewportHost.Child = null;
             viewportHost = GetTemplateChild(ViewportHostPartName) as Border;
+            placeholderHost = GetTemplateChild(PlaceholderHostPartName) as Border;
+            placeholderContent = GetTemplateChild(PlaceholderContentPartName) as ContentPresenter;
             if (viewportHost != null && glControl != null)
                 viewportHost.Child = glControl;
+            UpdatePlaceholderVisual();
+        }
+
+        private bool IsInDesignMode() =>
+            DesignModeOverride?.Invoke() ?? DesignerProperties.GetIsInDesignMode(this);
+
+        private void UpdatePlaceholderVisual()
+        {
+            if (placeholderHost == null || placeholderContent == null)
+                return;
+
+            if (initializationState == ViewerInitializationState.DesignMode || IsInDesignMode())
+            {
+                placeholderContent.Content = BuildDefaultPlaceholder(
+                    "CADViewerControl",
+                    "Design-time preview (OpenGL disabled)");
+                placeholderHost.Visibility = Visibility.Visible;
+                return;
+            }
+
+            if (initializationState == ViewerInitializationState.Failed)
+            {
+                placeholderContent.Content = FallbackContent ?? BuildDefaultPlaceholder(
+                    initializationError?.Message ?? "OpenGL viewport initialization failed.",
+                    initializationError?.Details);
+                placeholderHost.Visibility = Visibility.Visible;
+                return;
+            }
+
+            placeholderContent.Content = null;
+            placeholderHost.Visibility = Visibility.Collapsed;
+        }
+
+        private static UIElement BuildDefaultPlaceholder(string title, string? details)
+        {
+            var panel = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 520,
+            };
+            panel.Children.Add(new TextBlock
+            {
+                Text = title,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xEA, 0xEE, 0xF3)),
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            if (!string.IsNullOrWhiteSpace(details))
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = details,
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xB0, 0xBA, 0xC6)),
+                    FontSize = 12,
+                    Margin = new Thickness(0, 8, 0, 0),
+                    TextAlignment = TextAlignment.Center,
+                    TextWrapping = TextWrapping.Wrap,
+                });
+            }
+            return panel;
         }
 
         private GLWpfControl EnsureGlControl()

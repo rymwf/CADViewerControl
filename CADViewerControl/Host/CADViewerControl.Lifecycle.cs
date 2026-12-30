@@ -62,13 +62,49 @@ namespace CadViewer3D
         }
 #endif
 
+        /// <summary>
+        /// Explicitly initializes the OpenGL viewport and rendering resources.
+        /// Idempotent after initialization. Throws if initialization fails (prefer <see cref="TryInit"/> or default <see cref="AutoInitialize"/> for non-throwing startup).
+        /// </summary>
         public void Init()
         {
             VerifyDispatcherAccess();
             if (disposed)
                 throw new ObjectDisposedException(nameof(CADViewerControl));
+            if (IsInDesignMode())
+            {
+                initializationState = ViewerInitializationState.DesignMode;
+                UpdatePlaceholderVisual();
+                return;
+            }
             if (initStarted)
                 return;
+            InitializeCore(throwOnFailure: true);
+        }
+
+        /// <summary>
+        /// Attempts to initialize the OpenGL viewport without throwing on graphics/driver errors.
+        /// On failure, populates <see cref="InitializationError"/>, sets <see cref="InitializationState"/> to <see cref="ViewerInitializationState.Failed"/>,
+        /// shows the fallback placeholder UI, and raises <see cref="InitializationFailed"/>.
+        /// </summary>
+        public bool TryInit()
+        {
+            VerifyDispatcherAccess();
+            if (disposed)
+                return false;
+            if (IsInDesignMode())
+            {
+                initializationState = ViewerInitializationState.DesignMode;
+                UpdatePlaceholderVisual();
+                return false;
+            }
+            if (initStarted)
+                return true;
+            return InitializeCore(throwOnFailure: false);
+        }
+
+        private bool InitializeCore(bool throwOnFailure)
+        {
             initStarted = true;
             resourcesReleased = false;
             reinitOnNextLoad = false;
@@ -91,7 +127,10 @@ namespace CadViewer3D
                 var host = EnsureGlControl();
                 if (!glWpfStarted)
                 {
-                    host.Start(settings);
+                    if (StartGlHostOverride != null)
+                        StartGlHostOverride(host, settings);
+                    else
+                        host.Start(settings);
                     glWpfStarted = true;
                 }
                 else
@@ -135,11 +174,15 @@ namespace CadViewer3D
                 testRenderScene = rendererContext.UploadScene(testScene);
 
                 glReady = true;
+                initializationState = ViewerInitializationState.Initialized;
+                initializationError = null;
+                UpdatePlaceholderVisual();
                 host.Render -= OnGlRender;
                 host.Render += OnGlRender;
                 RequestRender();
+                return true;
             }
-            catch
+            catch (Exception ex)
             {
                 glReady = false;
                 initStarted = false;
@@ -154,8 +197,50 @@ namespace CadViewer3D
                 testRenderScene = null;
                 rendererContext?.Dispose();
                 rendererContext = null;
-                throw;
+
+                var error = CreateInitializationError(ex);
+                initializationState = ViewerInitializationState.Failed;
+                initializationError = error;
+                UpdatePlaceholderVisual();
+                try
+                {
+                    InitializationFailed?.Invoke(this, new ViewerInitializationFailedEventArgs(error));
+                }
+                catch (Exception callbackError)
+                {
+                    Trace.WriteLine($"InitializationFailed callback failed: {callbackError.Message}");
+                }
+
+                if (throwOnFailure)
+                    throw;
+                return false;
             }
+        }
+
+        private static ViewerInitializationError CreateInitializationError(Exception exception)
+        {
+            var rawMessage = exception.Message;
+            if (rawMessage.Contains("NV_DX_interop", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ViewerInitializationError(
+                    "OpenGL/Direct3D interop (WGL_NV_DX_interop) is unavailable.",
+                    "A Windows desktop session with a graphics driver supporting OpenGL 4.5 and WGL_NV_DX_interop is required. Do not copy software Mesa opengl32.dll into the app directory.",
+                    exception);
+            }
+
+            if (rawMessage.Contains("OpenGL", StringComparison.OrdinalIgnoreCase) ||
+                rawMessage.Contains("WGL", StringComparison.OrdinalIgnoreCase))
+            {
+                return new ViewerInitializationError(
+                    "OpenGL 4.5 viewport initialization failed.",
+                    rawMessage,
+                    exception);
+            }
+
+            return new ViewerInitializationError(
+                "Failed to initialize the CAD viewport.",
+                rawMessage,
+                exception);
         }
 
         public void Dispose()
@@ -204,10 +289,22 @@ namespace CadViewer3D
 
         private void OnControlLoaded(object sender, RoutedEventArgs e)
         {
-            if (disposed || !reinitOnNextLoad)
+            if (disposed)
                 return;
-            Loaded -= OnControlLoaded;
-            ResumeAfterUnload();
+            if (reinitOnNextLoad)
+            {
+                Loaded -= OnControlLoaded;
+                ResumeAfterUnload();
+                return;
+            }
+            if (IsInDesignMode())
+            {
+                initializationState = ViewerInitializationState.DesignMode;
+                UpdatePlaceholderVisual();
+                return;
+            }
+            if (!initStarted && autoInitialize)
+                _ = TryInit();
         }
 
         private void SuspendForUnload()
@@ -241,13 +338,15 @@ namespace CadViewer3D
             {
                 initStarted = false;
                 resourcesReleased = true;
-                Init();
+                _ = TryInit();
                 reinitOnNextLoad = false;
                 return;
             }
 
             resourcesReleased = false;
             glReady = true;
+            initializationState = ViewerInitializationState.Initialized;
+            UpdatePlaceholderVisual();
             reinitOnNextLoad = false;
             Unloaded -= OnControlUnloaded;
             Unloaded += OnControlUnloaded;
@@ -379,6 +478,9 @@ namespace CadViewer3D
             activeLayout = null;
             leftClickStart = null;
             compassDragActive = false;
+            initializationState = ViewerInitializationState.Disposed;
+            initializationError = null;
+            UpdatePlaceholderVisual();
             NotifySceneTransition(previousSelection, wasInViewport, committed: null);
         }
 

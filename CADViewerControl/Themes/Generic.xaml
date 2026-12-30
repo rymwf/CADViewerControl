@@ -15,6 +15,16 @@
                         <Border x:Name="PART_ViewportHost"
                                 HorizontalAlignment="Stretch"
                                 VerticalAlignment="Stretch" />
+                        <Border x:Name="PART_PlaceholderHost"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Stretch"
+                                Background="#FF212830"
+                                Visibility="Collapsed">
+                            <ContentPresenter x:Name="PART_PlaceholderContent"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              Margin="16" />
+                        </Border>
                     </Grid>
                 </ControlTemplate>
             </Setter.Value>

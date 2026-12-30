@@ -20,7 +20,8 @@
 
 | 签名 | 说明 |
 | --- | --- |
-| `void Init()` | 初始化控件和渲染资源；加载图纸前必须调用。 |
+| `void Init()` | 显式初始化控件和渲染资源；默认 `AutoInitialize = true` 时会在 `Loaded` 自动调用 `TryInit()`，也可手动提前调用（幂等，失败时抛出异常）。 |
+| `bool TryInit()` | 尝试初始化控件和渲染资源；失败时不抛异常，改为更新 `InitializationState`/`InitializationError`、显示降级占位并触发 `InitializationFailed`。 |
 | `void Dispose()` | 在控件的 Dispatcher 线程上永久释放资源。宿主窗口关闭时调用；重复调用安全。 |
 | `DxfLoadResult LoadDxf(string path)` | 同步加载 DXF，阻塞控件 Dispatcher 直至完成；返回[加载诊断](#加载诊断)。 |
 | `Task<DxfLoadResult> LoadDxfAsync(string path, CancellationToken cancellationToken = default)` | 推荐的加载入口。后台解析，在控件 Dispatcher 上上传并换景；支持取消。拖放 DXF 也走异步加载。 |
@@ -66,6 +67,11 @@
 | `VisualStyle` | `VisualStyle` | 读写 | 视口视觉样式，如线框、着色、真实和 X 射线。 |
 | `ViewportBackgroundColor` | `System.Windows.Media.Color` | 读写 | 视口背景色，也用于 `WIPEOUT` 遮罩。 |
 | `IsOrtho` | `bool` | 读写 | 当前交互相机是否使用正交投影；未进入模型视口时不改变纸空间投影。 |
+| `AutoInitialize` | `bool` | 读写 | 是否在 `Loaded` 时自动调用 `TryInit()`（设计时自动跳过），默认 `true`。 |
+| `IsInitialized` | `bool` | 只读 | OpenGL 视口与核心渲染资源是否已就绪。 |
+| `InitializationState` | `ViewerInitializationState` | 只读 | 初始化生命周期状态：`Uninitialized`、`DesignMode`、`Initialized`、`Failed`、`Disposed`。 |
+| `InitializationError` | `ViewerInitializationError?` | 只读 | 最近一次初始化失败的结构化错误（消息、诊断说明与原始异常）。 |
+| `FallbackContent` | `object?` | 读写 | 依赖属性；初始化失败时显示在占位层上的自定义降级内容，为 `null` 时显示默认提示。 |
 | `RenderOnDemand` | `bool` | 读写 | 是否启用按需渲染，默认 `true`（仅在状态/输入变更或调用 `RequestRender()` 时重绘）；设为 `false` 可切换为连续渲染，支持初始化前后动态切换。 |
 
 ### 事件
@@ -73,6 +79,7 @@
 | 事件 | 类型 | 何时触发 |
 | --- | --- | --- |
 | `FrameRendered` | `EventHandler<TimeSpan>?` | 每次完成一帧 OpenGL 绘制后（替代原基类 `GLWpfControl.Render` 事件）。 |
+| `InitializationFailed` | `EventHandler<ViewerInitializationFailedEventArgs>?` | OpenGL 视口初始化失败时（`Loaded` 自动初始化、`TryInit()` 或 `Init()`）。 |
 | `LoadProgressChanged` | `EventHandler<DxfLoadProgressEventArgs>?` | 当前异步加载报告进度时。 |
 | `LoadCompleted` | `EventHandler<DxfLoadCompletedEventArgs>?` | 当前异步加载结束时，包括成功、部分成功、失败或取消。参数的 `FilePath` 和 `Result` 对应同一次加载。 |
 | `ActiveLayoutChanged` | `EventHandler?` | 切换到另一布局或新图纸已提交时。用 `LoadCompleted` 或加载返回值读取本次加载结果。 |
