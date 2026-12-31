@@ -1,6 +1,6 @@
 # DXF 真实图纸兼容性基线
 
-核验日期为 2026-12-23，基于 `f7c43e3a` 及 MTEXT 分栏与富文本内联排版统一改动。表格由当前 `DXFLoader` 逐份加载仓库内的 47 份 `examples_dxf`、`Tests/Fixtures/sample.dxf` 和 `Tests/Fixtures/sample binary.dxf` 生成。
+核验日期为 2026-12-31，基于 `f0314e6c`（解耦未支持实体诊断、允许 MTEXT 转义花括号、内联 `\F` 按 SHX 路由）。表格由当前 `DXFLoader` 逐份加载仓库内的 47 份 `examples_dxf`、`Tests/Fixtures/sample.dxf` 和 `Tests/Fixtures/sample binary.dxf` 生成。
 
 ## 汇总
 
@@ -9,12 +9,12 @@
 | 图纸数 | 49 份，合计 6.07 MiB |
 | 加载状态 | `Success` 38，`PartialSuccess` 9，`Failed` 2 |
 | 顶层模型空间实体 | 已加载 5546，跳过 4 |
-| 诊断记录 | 25 条，其中 `UnsupportedEntity` 1，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 9 |
+| 诊断记录 | 23 条，其中 `UnsupportedEntity` 0，`ConversionFailed` 2，`MissingExternalResource` 13，`StyleDegraded` 8 |
 | DXF 版本 | `AC1006` 1 份，`AC1015` 2 份，`AC1018` 1 份，`AC1021` 3 份，`AC1027` 26 份，`AC1032` 15 份，版本缺失 1 份 |
 
 `Loaded` 和 `Skipped` 是顶层模型空间实体的数量。`Success` 表示场景已提交且没有诊断记录，`PartialSuccess` 表示场景已提交但存在降级、跳过或缺失资源，`Failed` 表示没有提交新场景。
 
-较 2026-12-22 基线（`3ee6c369`）：`Success` 由 31 增至 **38**，`PartialSuccess` 由 16 降至 **9**；跳过实体由 13 降至 **4**；诊断总数由 67 降至 **25**（其中 `UnsupportedEntity` 9 → **1**，`StyleDegraded` 43 → **9**）。
+较 2026-12-23 基线（`f7c43e3a`）：诊断总数由 25 降至 **23**（其中 `UnsupportedEntity` 1 → **0**，`StyleDegraded` 9 → **8**）；较 2026-12-22 基线（`3ee6c369`）：`Success` 由 31 增至 **38**，`PartialSuccess` 由 16 降至 **9**，跳过实体由 13 降至 **4**，诊断总数由 67 降至 **23**。
 
 ## 详细结果
 
@@ -61,7 +61,7 @@
 | `text_stacked_shx_font.dxf` | `AC1027` | 170.3 | `Success` | 439 | 0 | — |
 | `text_stacked_true_type_font.dxf` | `AC1027` | 170.4 | `Success` | 439 | 0 | — |
 | `transform_hatch_pattern.dxf` | `AC1027` | 90.3 | `Success` | 24 | 0 | — |
-| `uncommon.dxf` | `AC1032` | 366.5 | `PartialSuccess` | 80 | 2 | UnsupportedEntity × 1<br>StyleDegraded × 2 |
+| `uncommon.dxf` | `AC1032` | 366.5 | `PartialSuccess` | 80 | 2 | StyleDegraded × 1 |
 | `valid_lineweights.dxf` | `AC1027` | 25.2 | `Success` | 50 | 0 | — |
 | `viewport_frozen_layers.dxf` | `AC1027` | 84.1 | `Success` | 4 | 0 | — |
 | `visibility.dxf` | `AC1032` | 131.8 | `Success` | 6 | 0 | — |

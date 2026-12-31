@@ -40,7 +40,7 @@ cd CADViewerControl
 dotnet build CADViewerControl.slnf -c Release
 ```
 
-仅安装 .NET 10 SDK 时，推荐使用解决方案过滤文件 `CADViewerControl.slnf`（仅加载 `CADViewerControl`、`Demo` 与 `Tests` 三个主工程，避开 `CADViewerControl.sln` 中 `ACadSharp` 的 `net48` 目标）。也可按项目分别构建。
+仅安装 .NET 10 SDK 时，推荐使用解决方案过滤文件 `CADViewerControl.slnf`（加载 `CADViewerControl`、`CADViewerControl.PdfUnderlay`、`Demo` 与 `Tests` 四个主工程，避开 `CADViewerControl.sln` 中 `ACadSharp` 的 `net48` 目标）。也可按项目分别构建。
 
 若已克隆但未拉取 submodule：
 
@@ -60,8 +60,15 @@ CI 里的 Mesa `llvmpipe` 仅用于离屏渲染测试，不能替代 Demo 所需
 
 ### 嵌入宿主应用
 
-1. 将 WPF 宿主的目标框架设为 `net8.0-windows` 及以上（如 `net8.0-windows`、`net9.0-windows`、`net10.0-windows`），并引用 `CADViewerControl` 项目（或程序集）
-2. 在 XAML 中声明控件并初始化
+1. 将 WPF 宿主的目标框架设为 `net8.0-windows` 及以上（如 `net8.0-windows`、`net9.0-windows`、`net10.0-windows`），安装 NuGet 包（或在仓库内直接引用 `CADViewerControl` 项目）：
+
+```bash
+dotnet add package CADViewerControl
+# 可选：如需渲染 DXF PDFUNDERLAY 实体，再安装扩展包
+dotnet add package CADViewerControl.PdfUnderlay
+```
+
+2. 在 XAML 中声明控件（默认 `AutoInitialize="True"`，会在 `Loaded` 自动完成初始化并支持设计时安全占位）：
 
 ```xml
 xmlns:cad="clr-namespace:CadViewer3D;assembly=CADViewerControl"
@@ -70,15 +77,18 @@ xmlns:cad="clr-namespace:CadViewer3D;assembly=CADViewerControl"
 ```
 
 ```csharp
-Viewer.Init();
 var result = await Viewer.LoadDxfAsync(@"C:\drawings\sample.dxf");
-if (result.Status != DxfLoadStatus.Success)
+if (!result.IsSuccess)
 {
-    // 部分成功：查看 result.Issues；失败：先查看 result.ErrorMessage。
+    // 失败、取消或被新请求取代：先查看 result.ErrorCode / result.ErrorMessage。
+}
+else if (result.Issues.Count > 0)
+{
+    // 部分成功：查看 result.Issues 中的降级、跳过或缺失资源诊断。
 }
 ```
 
-完整的方法、属性、事件和线程约束见 [Host API Reference](docs/CADViewer.md#host-api-reference)；`DxfLoadResult` 的状态和问题类型见[加载诊断](docs/CADViewer.md#加载诊断)。
+如需自行控制初始化时机，可设置 `AutoInitialize="False"` 并显式调用 `TryInit()` / `Init()`。完整的方法、属性、事件和线程约束见 [Host API Reference](docs/CADViewer.md#host-api-reference)；`DxfLoadResult` 的状态、错误码和问题类型见[加载诊断](docs/CADViewer.md#加载诊断)。
 
 ## 支持的实体
 
@@ -95,7 +105,7 @@ if (result.Status != DxfLoadStatus.Success)
 支持边界：
 
 - `INSERT` 支持普通块参照，不支持动态块；`IMAGE` 需要可读取的外部图像文件，资源缺失时只显示位置轮廓。
-- `PDF UNDERLAY` 通过 PDFtoImage/PDFium 渲染单页内容；页面尺寸按 PDF 默认用户空间点值（72 点 = 1 图形单位）换算后再应用 underlay 缩放。显示标志、裁剪与几何变换依据 DXF UNDERLAY 组码和 PDF 页面单位实现，但尚未在 AutoCAD 中逐项对照单色/对比度/淡化曲线、非默认法向下的显示和裁剪边界细节；`AdjustForBackground` 以及深色绘图背景下的单色反相尚未实现，PDF 页面当前按白色背景栅格化。详见[验证边界](docs/autocad-entity-visual-styles.md#pdf-underlay-验证边界)。
+- `PDF UNDERLAY` 的栅格化后端（`PDFtoImage`/`PDFium`）由可选包 `CADViewerControl.PdfUnderlay`（或自定义 `IPdfUnderlayRenderer`）提供；核心包未安装扩展包时保留裁剪边界并报告 `StyleDegraded`。启用后端后，页面尺寸按 PDF 默认用户空间点值（72 点 = 1 图形单位）换算后再应用 underlay 缩放。显示标志、裁剪与几何变换依据 DXF UNDERLAY 组码和 PDF 页面单位实现，但尚未在 AutoCAD 中逐项对照单色/对比度/淡化曲线、非默认法向下的显示和裁剪边界细节；`AdjustForBackground` 以及深色绘图背景下的单色反相尚未实现，PDF 页面当前按白色背景栅格化。详见[验证边界](docs/autocad-entity-visual-styles.md#pdf-underlay-验证边界)。
 - `MTEXT` 的部分内嵌格式和分栏排版会近似处理；`MULTILEADER` 的自定义箭头块不渲染。
 - `HATCH` 图案与渐变的具体覆盖范围见下节；`DIMENSION` 缺少尺寸块时会降级为仅显示文字。
 - 未覆盖或未能转换的实体会写入 `DxfLoadResult.Issues`；请区分 `UnsupportedEntity`、`StyleDegraded` 和 `MissingExternalResource`，不要仅凭实体类型判断单张图纸的最终显示结果。
@@ -191,7 +201,7 @@ Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 
 如需在 AGPL 条款之外取得闭源集成或随产品再分发的授权，请联系版权方 [rymwf](mailto:yangzs8888@hotmail.com)。商业授权以双方另行签署的书面协议为准，本说明不授予额外权利。
 
-第三方组件与随附资源沿用各自许可，详见 [NOTICE](NOTICE)。分发时须保留 `NOTICE` 及适用的版权声明；`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
+第三方组件与随附资源沿用各自许可，详见 [NOTICE](NOTICE)。分发时须保留 `NOTICE` 及适用的版权声明；NuGet 包通过 `buildTransitive` 自动将 `LICENSE`、`NOTICE` 与 `LICENSES/` 复制到宿主的构建及发布输出目录（可在宿主 `.csproj` 中设置 `<CADViewerControlCopyLicenseFiles>false</CADViewerControlCopyLicenseFiles>` 关闭自动复制）。`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
 
 在适用法律允许的范围内，软件按“现状”提供。担保与责任限制以适用的许可证或已签署的商业协议为准。
 
@@ -199,4 +209,4 @@ Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 
 欢迎通过 Issue 报告问题或提出建议。
 
-本仓库同时提供 `AGPL-3.0-only` 与独立商业授权。提交代码、测试、文档或资源修改前，请先通过 Issue 沟通，并在合入前由有权主体明确书面确认，允许项目方在 AGPL 与独立商业条款下修改、分发及再许可其贡献。贡献者保留其版权。
+本仓库同时提供 `AGPL-3.0-only` 与独立商业授权。提交代码、测试、文档或资源修改前，请先阅读 [贡献指南](CONTRIBUTING.md) 与 [贡献者许可协议](CLA.md)，通过 Issue 沟通，并在合入前由有权主体按协议流程明确书面确认，允许项目方在 AGPL 与独立商业条款下修改、分发及再许可其贡献。贡献者保留其版权。

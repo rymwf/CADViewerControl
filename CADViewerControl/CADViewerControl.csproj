@@ -19,7 +19,12 @@
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageReleaseNotes>See CHANGELOG.md in the repository for v1.0.0 release notes and pre-1.0 migration details.</PackageReleaseNotes>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeBundledACadSharpInPackage</TargetsForTfmSpecificBuildOutput>
+    <TargetsForTfmSpecificDebugSymbolsInPackage>$(TargetsForTfmSpecificDebugSymbolsInPackage);IncludeBundledACadSharpSymbolsInPackage</TargetsForTfmSpecificDebugSymbolsInPackage>
   </PropertyGroup>
 
   <ItemGroup>
@@ -40,7 +45,17 @@
   <Target Name="IncludeBundledACadSharpInPackage" DependsOnTargets="BuildOnlySettings;ResolveReferences">
     <ItemGroup>
       <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)"
-                            Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'ACadSharp' and ('%(ReferenceCopyLocalPaths.Extension)' == '.dll' or '%(ReferenceCopyLocalPaths.Extension)' == '.pdb' or '%(ReferenceCopyLocalPaths.Extension)' == '.xml')" />
+                            Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'ACadSharp' and ('%(ReferenceCopyLocalPaths.Extension)' == '.dll' or '%(ReferenceCopyLocalPaths.Extension)' == '.xml')" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="IncludeBundledACadSharpSymbolsInPackage" DependsOnTargets="BuildOnlySettings;ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificDebugSymbolsFile Include="@(ReferenceCopyLocalPaths)"
+                                   Condition="'%(ReferenceCopyLocalPaths.Filename)' == 'ACadSharp' and '%(ReferenceCopyLocalPaths.Extension)' == '.pdb'">
+        <TargetPath>/lib/$(TargetFramework)$(TargetPlatformVersion)/ACadSharp.pdb</TargetPath>
+        <TargetFramework>$(TargetFramework)</TargetFramework>
+      </TfmSpecificDebugSymbolsFile>
     </ItemGroup>
   </Target>
 
@@ -51,6 +66,7 @@
     <EmbeddedResource Include="..\LICENSES\Relief-SingleLine-OFL.txt;..\LICENSES\Hei-Stroke-OFL.txt"
                       LogicalName="CadViewer3D.Fonts.Licenses.%(Filename)%(Extension)" />
     <None Include="PACKAGE_README.md" Pack="true" PackagePath="README.md" />
+    <None Include="buildTransitive\CADViewerControl.targets" Pack="true" PackagePath="buildTransitive\" />
     <None Include="..\LICENSE;..\NOTICE"
           Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" Pack="true" PackagePath="" />

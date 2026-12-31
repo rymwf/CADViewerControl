@@ -1,0 +1,9 @@
+<Project>
+  <ItemGroup Condition="'$(CADViewerControlCopyLicenseFiles)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)..\LICENSES\**\*"
+          Link="LICENSES\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Visible="false" />
+  </ItemGroup>
+</Project>

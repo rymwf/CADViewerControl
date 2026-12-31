@@ -31,4 +31,4 @@ Copyright (c) 2025-2026 rymwf <yangzs8888@hotmail.com>
 
 CADViewerControl source code and documentation are offered under **AGPL-3.0-only** (`LICENSE`). For closed-source embedding or redistribution outside AGPL terms, contact the copyright holder for a separate commercial license agreement.
 
-Third-party components and bundled font/shape assets remain under their own licenses — retain `NOTICE` and the `LICENSES/` directory when redistributing. `ACadSharp` is privately bundled under its MIT license (`LICENSES/ACadSharp/LICENSE`).
+Third-party components and bundled font/shape assets remain under their own licenses — retain `NOTICE` and the `LICENSES/` directory when redistributing. `LICENSE`, `NOTICE`, and `LICENSES/` are copied automatically to consumer build and publish outputs via `buildTransitive` MSBuild targets (set `<CADViewerControlCopyLicenseFiles>false</CADViewerControlCopyLicenseFiles>` to opt out). `ACadSharp` is privately bundled under its MIT license (`LICENSES/ACadSharp/LICENSE`).

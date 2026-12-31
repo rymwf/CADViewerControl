@@ -43,6 +43,35 @@ function Invoke-GuiAndWait {
     }
 }
 
+function Assert-ZipEntryContainsText {
+    param([System.IO.Compression.ZipArchive]$Archive, [string]$EntryPath, [string]$ExpectedText, [string]$Message)
+    $entry = $Archive.GetEntry($EntryPath)
+    Assert-True ($null -ne $entry) "Archive missing entry '$EntryPath' ($Message)"
+    $ms = New-Object System.IO.MemoryStream
+    $stream = $entry.Open()
+    try {
+        $stream.CopyTo($ms)
+    }
+    finally {
+        $stream.Dispose()
+    }
+    $text = [System.Text.Encoding]::UTF8.GetString($ms.ToArray())
+    $ms.Dispose()
+    Assert-True ($text.Contains($ExpectedText)) $Message
+}
+
+function Assert-LicenseFiles {
+    param([string]$OutputDir, [string[]]$RequiredRelativePaths, [string[]]$ForbiddenRelativeDirs)
+    foreach ($rel in $RequiredRelativePaths) {
+        $full = Join-Path $OutputDir $rel
+        Assert-True (Test-Path -Path $full -PathType Leaf) "Expected license file missing in '$OutputDir': $rel"
+    }
+    foreach ($relDir in $ForbiddenRelativeDirs) {
+        $full = Join-Path $OutputDir $relDir
+        Assert-True (-not (Test-Path -Path $full)) "Forbidden license directory present in '$OutputDir': $relDir"
+    }
+}
+
 try {
     New-Item -ItemType Directory -Path $packDir, $packagesDir, $coreHostDir, $pdfHostDir -Force | Out-Null
 
@@ -51,9 +80,13 @@ try {
     Invoke-Checked 'dotnet' @('pack', (Join-Path $repoRoot 'CADViewerControl.PdfUnderlay\CADViewerControl.PdfUnderlay.csproj'), '-c', 'Release', '--no-restore', '-o', $packDir, '-m:1', '-nodeReuse:false') $repoRoot
 
     $corePkg = Join-Path $packDir "CADViewerControl.$version.nupkg"
+    $coreSnupkg = Join-Path $packDir "CADViewerControl.$version.snupkg"
     $pdfPkg = Join-Path $packDir "CADViewerControl.PdfUnderlay.$version.nupkg"
+    $pdfSnupkg = Join-Path $packDir "CADViewerControl.PdfUnderlay.$version.snupkg"
     Assert-True (Test-Path $corePkg) "Missing $corePkg"
+    Assert-True (Test-Path $coreSnupkg) "Missing $coreSnupkg"
     Assert-True (Test-Path $pdfPkg) "Missing $pdfPkg"
+    Assert-True (Test-Path $pdfSnupkg) "Missing $pdfSnupkg"
 
     Write-Host '==> Inspecting core .nupkg contents and nuspec...'
     $coreZip = [System.IO.Compression.ZipFile]::OpenRead($corePkg)
@@ -63,17 +96,21 @@ try {
             'LICENSE',
             'NOTICE',
             'README.md',
+            'buildTransitive/CADViewerControl.targets',
             'lib/net8.0-windows7.0/CADViewerControl.dll',
             'lib/net8.0-windows7.0/CADViewerControl.xml',
             'lib/net8.0-windows7.0/ACadSharp.dll',
+            'lib/net8.0-windows7.0/ACadSharp.xml',
             'lib/net10.0-windows7.0/CADViewerControl.dll',
             'lib/net10.0-windows7.0/CADViewerControl.xml',
             'lib/net10.0-windows7.0/ACadSharp.dll',
+            'lib/net10.0-windows7.0/ACadSharp.xml',
             'LICENSES/ACadSharp/LICENSE',
             'LICENSES/CSUtilities/LICENSE'
         )) {
             Assert-True ($coreEntries -contains $required) "Core .nupkg missing entry: $required"
         }
+        Assert-True (-not ($coreEntries | Where-Object { $_.EndsWith('.pdb', [System.StringComparison]::OrdinalIgnoreCase) })) 'Core .nupkg must not contain .pdb files (expected in .snupkg)'
         foreach ($forbiddenPrefix in @('LICENSES/PDFtoImage/', 'LICENSES/SkiaSharp/', 'LICENSES/PDFium/')) {
             Assert-True (-not ($coreEntries | Where-Object { $_.StartsWith($forbiddenPrefix, [System.StringComparison]::OrdinalIgnoreCase) })) "Core .nupkg must not include $forbiddenPrefix"
         }
@@ -85,6 +122,8 @@ try {
         Assert-True ($coreNuspec -match '<version>1\.0\.0</version>') 'Core nuspec version mismatch'
         Assert-True ($coreNuspec -match '<license type="expression">AGPL-3\.0-only</license>') 'Core nuspec license mismatch'
         Assert-True ($coreNuspec -match '<readme>README\.md</readme>') 'Core nuspec readme missing'
+        Assert-True ($coreNuspec -match '<repository[^>]*type="git"[^>]*url="https://github\.com/rymwf/CADViewerControl"[^>]*>') 'Core nuspec repository metadata missing'
+        Assert-True ($coreNuspec -match '<repository[^>]*commit="[0-9a-fA-F]{40}"') 'Core nuspec repository commit SHA missing'
         Assert-True ($coreNuspec -match 'id="OpenTK"') 'Core nuspec missing OpenTK dependency'
         Assert-True ($coreNuspec -match 'id="OpenTK\.GLWpfControl"') 'Core nuspec missing OpenTK.GLWpfControl dependency'
         Assert-True ($coreNuspec -match 'id="LibTessDotNet"') 'Core nuspec missing LibTessDotNet dependency'
@@ -97,6 +136,24 @@ try {
         $coreZip.Dispose()
     }
 
+    Write-Host '==> Inspecting core .snupkg contents and SourceLink metadata...'
+    $coreSnupkgZip = [System.IO.Compression.ZipFile]::OpenRead($coreSnupkg)
+    try {
+        $coreSnupkgEntries = $coreSnupkgZip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+        foreach ($required in @(
+            'lib/net8.0-windows7.0/CADViewerControl.pdb',
+            'lib/net8.0-windows7.0/ACadSharp.pdb',
+            'lib/net10.0-windows7.0/CADViewerControl.pdb',
+            'lib/net10.0-windows7.0/ACadSharp.pdb'
+        )) {
+            Assert-True ($coreSnupkgEntries -contains $required) "Core .snupkg missing entry: $required"
+        }
+        Assert-ZipEntryContainsText $coreSnupkgZip 'lib/net10.0-windows7.0/CADViewerControl.pdb' 'https://raw.githubusercontent.com/rymwf/CADViewerControl/' 'Core net10 PDB missing SourceLink GitHub raw URL'
+    }
+    finally {
+        $coreSnupkgZip.Dispose()
+    }
+
     Write-Host '==> Inspecting PdfUnderlay .nupkg contents and nuspec...'
     $pdfZip = [System.IO.Compression.ZipFile]::OpenRead($pdfPkg)
     try {
@@ -105,6 +162,7 @@ try {
             'LICENSE',
             'NOTICE',
             'README.md',
+            'buildTransitive/CADViewerControl.PdfUnderlay.targets',
             'lib/net8.0-windows7.0/CADViewerControl.PdfUnderlay.dll',
             'lib/net8.0-windows7.0/CADViewerControl.PdfUnderlay.xml',
             'lib/net10.0-windows7.0/CADViewerControl.PdfUnderlay.dll',
@@ -115,17 +173,36 @@ try {
         )) {
             Assert-True ($pdfEntries -contains $required) "PdfUnderlay .nupkg missing entry: $required"
         }
+        Assert-True (-not ($pdfEntries | Where-Object { $_.EndsWith('.pdb', [System.StringComparison]::OrdinalIgnoreCase) })) 'PdfUnderlay .nupkg must not contain .pdb files (expected in .snupkg)'
 
         $nuspecEntry = $pdfZip.GetEntry('CADViewerControl.PdfUnderlay.nuspec')
         Assert-True ($null -ne $nuspecEntry) 'PdfUnderlay .nupkg missing CADViewerControl.PdfUnderlay.nuspec'
         $reader = New-Object System.IO.StreamReader($nuspecEntry.Open())
         try { $pdfNuspec = $reader.ReadToEnd() } finally { $reader.Dispose() }
         Assert-True ($pdfNuspec -match '<version>1\.0\.0</version>') 'PdfUnderlay nuspec version mismatch'
+        Assert-True ($pdfNuspec -match '<repository[^>]*type="git"[^>]*url="https://github\.com/rymwf/CADViewerControl"[^>]*>') 'PdfUnderlay nuspec repository metadata missing'
+        Assert-True ($pdfNuspec -match '<repository[^>]*commit="[0-9a-fA-F]{40}"') 'PdfUnderlay nuspec repository commit SHA missing'
         Assert-True ($pdfNuspec -match 'id="CADViewerControl"') 'PdfUnderlay nuspec missing CADViewerControl dependency'
         Assert-True ($pdfNuspec -match 'id="PDFtoImage"') 'PdfUnderlay nuspec missing PDFtoImage dependency'
     }
     finally {
         $pdfZip.Dispose()
+    }
+
+    Write-Host '==> Inspecting PdfUnderlay .snupkg contents and SourceLink metadata...'
+    $pdfSnupkgZip = [System.IO.Compression.ZipFile]::OpenRead($pdfSnupkg)
+    try {
+        $pdfSnupkgEntries = $pdfSnupkgZip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+        foreach ($required in @(
+            'lib/net8.0-windows7.0/CADViewerControl.PdfUnderlay.pdb',
+            'lib/net10.0-windows7.0/CADViewerControl.PdfUnderlay.pdb'
+        )) {
+            Assert-True ($pdfSnupkgEntries -contains $required) "PdfUnderlay .snupkg missing entry: $required"
+        }
+        Assert-ZipEntryContainsText $pdfSnupkgZip 'lib/net10.0-windows7.0/CADViewerControl.PdfUnderlay.pdb' 'https://raw.githubusercontent.com/rymwf/CADViewerControl/' 'PdfUnderlay net10 PDB missing SourceLink GitHub raw URL'
+    }
+    finally {
+        $pdfSnupkgZip.Dispose()
     }
 
     $nugetConfig = @"
@@ -265,6 +342,22 @@ public partial class App : Application
 
     Invoke-Checked 'dotnet' @('restore', 'SmokeHost.csproj', '--ignore-failed-sources') $coreHostDir
     Invoke-Checked 'dotnet' @('build', 'SmokeHost.csproj', '-c', 'Release', '--no-restore', '-m:1', '-nodeReuse:false') $coreHostDir
+    $coreRequiredLicenses = @(
+        'LICENSE',
+        'NOTICE',
+        'LICENSES\ACadSharp\LICENSE',
+        'LICENSES\CSUtilities\LICENSE',
+        'LICENSES\OpenTK\LICENSE.md'
+    )
+    $coreForbiddenLicenseDirs = @(
+        'LICENSES\PDFium',
+        'LICENSES\PDFtoImage',
+        'LICENSES\SkiaSharp'
+    )
+    Assert-LicenseFiles (Join-Path $coreHostDir 'bin\Release\net8.0-windows') $coreRequiredLicenses $coreForbiddenLicenseDirs
+    Assert-LicenseFiles (Join-Path $coreHostDir 'bin\Release\net10.0-windows') $coreRequiredLicenses $coreForbiddenLicenseDirs
+    Invoke-Checked 'dotnet' @('publish', 'SmokeHost.csproj', '-c', 'Release', '-f', 'net10.0-windows', '--no-restore', '-m:1', '-nodeReuse:false') $coreHostDir
+    Assert-LicenseFiles (Join-Path $coreHostDir 'bin\Release\net10.0-windows\publish') @('LICENSE', 'NOTICE', 'LICENSES\ACadSharp\LICENSE') $coreForbiddenLicenseDirs
     Invoke-GuiAndWait (Join-Path $coreHostDir 'bin\Release\net8.0-windows\SmokeHost.exe') @('--smoke-core') $coreHostDir
     Invoke-GuiAndWait (Join-Path $coreHostDir 'bin\Release\net10.0-windows\SmokeHost.exe') @('--smoke-core') $coreHostDir
 
@@ -293,9 +386,20 @@ public partial class App : Application
 
     Invoke-Checked 'dotnet' @('restore', 'SmokeHost.csproj', '--ignore-failed-sources') $pdfHostDir
     Invoke-Checked 'dotnet' @('build', 'SmokeHost.csproj', '-c', 'Release', '--no-restore', '-m:1', '-nodeReuse:false') $pdfHostDir
+    Invoke-Checked 'dotnet' @('publish', 'SmokeHost.csproj', '-c', 'Release', '-f', 'net10.0-windows', '--no-restore', '-m:1', '-nodeReuse:false') $pdfHostDir
+    $pdfRequiredLicenses = @(
+        'LICENSE',
+        'NOTICE',
+        'LICENSES\ACadSharp\LICENSE',
+        'LICENSES\PDFtoImage\LICENSE.txt',
+        'LICENSES\SkiaSharp\LICENSE.txt',
+        'LICENSES\PDFium\LICENSE.txt'
+    )
+    Assert-LicenseFiles (Join-Path $pdfHostDir 'bin\Release\net10.0-windows') $pdfRequiredLicenses @()
+    Assert-LicenseFiles (Join-Path $pdfHostDir 'bin\Release\net10.0-windows\publish') $pdfRequiredLicenses @()
     Invoke-GuiAndWait (Join-Path $pdfHostDir 'bin\Release\net10.0-windows\SmokeHost.exe') @('--smoke-pdf', $samplePdf) $pdfHostDir
 
-    Write-Host 'SUCCESS: .nupkg archive checks and standalone WPF host smoke tests passed!'
+    Write-Host 'SUCCESS: .nupkg/.snupkg archive checks, SourceLink checks, buildTransitive license checks, and standalone WPF host smoke tests passed!'
 }
 finally {
     if (Test-Path $tempRoot) {

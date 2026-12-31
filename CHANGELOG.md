@@ -3,7 +3,7 @@
 All notable changes to **CADViewerControl** are documented in this file.
 Starting with **`1.0.0`**, this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - 2026-12-30
+## [1.0.0] - 2026-12-31
 
 First stable NuGet release of **CADViewerControl** (plus the optional **`CADViewerControl.PdfUnderlay`** extension package). Dual-licensed under **`AGPL-3.0-only`** and separate commercial licensing (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
@@ -27,7 +27,8 @@ First stable NuGet release of **CADViewerControl** (plus the optional **`CADView
 - **Camera, coordinate conversion & snapshots**: `StandardView` (10 presets), `ViewerPoint3D`, `ViewerCameraState`, `TryScreenToWorld`, `TryWorldToScreen` (RTC large-coordinate aware), `SetStandardView`, `GetCameraState`, `SetCameraState`, `ZoomToWindow`, and `RenderToBitmap`.
 - **Cursor feedback & focus contract**: Automatic cursor switching and restoration for pan/compass drag (`SizeAll`) and orbit/viewport/compass hover (`Hand`), with `KeyboardNavigation.TabNavigation="None"` and `glControl.Focusable = false`.
 - **DXF `AC1009–AC1032` support**: Expanded version gate to the contiguous R11/R12–2018 range (ASCII and binary), routed `67=1` ownerless entities to `*Paper_Space` with single `"Layout1"` fallback when `ACAD_LAYOUT` is absent, tolerated subclass-less `AC1012`/`AC1014` `POLYLINE` and `DIMENSION` entities, and emitted `StyleDegraded` diagnostics (preserving paper borders) for legacy `MVIEW` XDATA viewports.
-- **NuGet packaging & verification**: Full NuGet metadata, `GenerateDocumentationFile=true` XML docs for `net8.0-windows` and `net10.0-windows`, `CADViewerControl.PdfUnderlay` optional package, Public API snapshot test (`Tests/PublicApiSnapshotTests.cs`), PDF decoupling tests (`Tests/PdfUnderlayDecouplingTests.cs`), `CADViewerControl.slnf` solution filter, and standalone `.nupkg` minimal WPF host smoke script (`scripts/verify-nupkg-smoke.ps1`).
+- **NuGet packaging & verification**: Full NuGet metadata, `GenerateDocumentationFile=true` XML docs for `net8.0-windows` and `net10.0-windows`, `.snupkg` symbol packages (moving bundled `ACadSharp.pdb` out of the main `.nupkg` into `.snupkg`), SDK built-in SourceLink repository metadata, deterministic CI builds (`ContinuousIntegrationBuild`), `buildTransitive` license/notice auto-copy targets (`CADViewerControlCopyLicenseFiles` opt-out), `CADViewerControl.PdfUnderlay` optional package, Public API snapshot test (`Tests/PublicApiSnapshotTests.cs`), PDF decoupling tests (`Tests/PdfUnderlayDecouplingTests.cs`), `CADViewerControl.slnf` solution filter, and standalone `.nupkg` minimal WPF host smoke script (`scripts/verify-nupkg-smoke.ps1`).
+- **Demo entity search**: Added an entity search bar to the Demo left sidebar to filter and locate entities quickly.
 
 ### Fixed
 
@@ -35,3 +36,5 @@ First stable NuGet release of **CADViewerControl** (plus the optional **`CADView
 - Fixed short DXF streams misclassifying missing `$ACADVER` headers as `UnexpectedError` instead of `MissingVersionHeader`.
 - Fixed `Viewport.AssignDocument`/`UnassignDocument` null safety when `CadDocument.Scales` is absent in pre-R2000 DXFs and prevented synthetic `Layout`/`Viewport` creation during `*Paper_Space` fallback construction in `ACadSharp`.
 - Classified `CadNotSupportedException` from `ACadSharp` as `DxfLoadErrorCode.UnsupportedVersion`.
+- Decoupled unsupported-entity diagnostics from handled no-geometry entities, allowed escaped braces in `MTEXT`, and routed inline `\F` font overrides as SHX.
+- Updated the `ACadSharp` submodule to the rebased `cadviewer` branch (`v3.8.101`).

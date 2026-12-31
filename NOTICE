@@ -8,10 +8,12 @@ copyright notices when redistributing.
 
 License texts and applicable third-party notices for the control's runtime
 dependencies are included in LICENSES/ in build and publish outputs and in
-the CADViewerControl NuGet package. Keep this directory with redistributed
+the CADViewerControl NuGet packages (copied automatically to consumer build
+and publish outputs via buildTransitive MSBuild targets; opt out with
+CADViewerControlCopyLicenseFiles=false). Keep this directory with redistributed
 binaries. The .NET package notices below also cover the net8.0-windows target.
 
-Last reviewed: 2026-12-30
+Last reviewed: 2026-12-31
 
 -------------------------------------------------------------------------------
 ACadSharp (Git submodule)
