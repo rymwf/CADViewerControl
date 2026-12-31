@@ -1,0 +1,141 @@
+name: Publish NuGet Packages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Git tag to build and publish (e.g. v1.0.0)'
+        required: true
+        type: string
+        default: 'v1.0.0'
+      dry_run:
+        description: 'Pack and validate without pushing to NuGet.org'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  publish:
+    if: ${{ github.repository == 'rymwf/CADViewerControl' }}
+    runs-on: windows-latest
+
+    steps:
+      - name: Resolve release ref and expected version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ref = if ($env:EVENT_NAME -eq 'release') { $env:RELEASE_TAG } else { $env:INPUT_TAG }
+          if ($ref -notmatch '^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            throw "Release tag '$ref' must match 'v<SemVer>' (e.g. v1.0.0 or v1.0.0-rc.1)."
+          }
+          $version = $Matches[1]
+          "ref=$ref" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Publishing ref '$ref' (NuGet version '$version')."
+
+      - name: Check out repository and submodules
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.meta.outputs.ref }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Verify csproj versions match tag
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($proj in @(
+            'CADViewerControl/CADViewerControl.csproj',
+            'CADViewerControl.PdfUnderlay/CADViewerControl.PdfUnderlay.csproj'
+          )) {
+            [xml]$xml = Get-Content -Path $proj -Raw
+            $actual = ($xml.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+            if ($actual -ne $env:EXPECTED_VERSION) {
+              throw "Version mismatch in ${proj}: expected '$($env:EXPECTED_VERSION)', found '$actual'."
+            }
+            Write-Host "Verified $proj version = $actual"
+          }
+
+      - name: Set up .NET 8 and 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Restore and pack NuGet packages
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'nupkg'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          dotnet restore CADViewerControl/CADViewerControl.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore CADViewerControl failed.' }
+
+          dotnet restore CADViewerControl.PdfUnderlay/CADViewerControl.PdfUnderlay.csproj
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet restore CADViewerControl.PdfUnderlay failed.' }
+
+          dotnet pack CADViewerControl/CADViewerControl.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true -o $outDir -m:1 -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet pack CADViewerControl failed.' }
+
+          dotnet pack CADViewerControl.PdfUnderlay/CADViewerControl.PdfUnderlay.csproj -c Release --no-restore -p:ContinuousIntegrationBuild=true -o $outDir -m:1 -nodeReuse:false
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet pack CADViewerControl.PdfUnderlay failed.' }
+
+          $v = $env:EXPECTED_VERSION
+          foreach ($file in @(
+            "CADViewerControl.$v.nupkg",
+            "CADViewerControl.$v.snupkg",
+            "CADViewerControl.PdfUnderlay.$v.nupkg",
+            "CADViewerControl.PdfUnderlay.$v.snupkg"
+          )) {
+            $full = Join-Path $outDir $file
+            if (-not (Test-Path -Path $full -PathType Leaf)) {
+              throw "Expected package artifact not found: $full"
+            }
+          }
+
+          Get-ChildItem $outDir | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: NuGet Login (OIDC Trusted Publishing)
+        if: ${{ inputs.dry_run != true }}
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: rymwf
+
+      - name: Push packages to NuGet.org
+        if: ${{ inputs.dry_run != true }}
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'nupkg'
+          $v = $env:EXPECTED_VERSION
+
+          # Push core package first because CADViewerControl.PdfUnderlay depends on it.
+          # Matching .snupkg symbol packages in the same directory are pushed automatically.
+          dotnet nuget push (Join-Path $outDir "CADViewerControl.$v.nupkg") --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push CADViewerControl.$v.nupkg" }
+
+          dotnet nuget push (Join-Path $outDir "CADViewerControl.PdfUnderlay.$v.nupkg") --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+          if ($LASTEXITCODE -ne 0) { throw "Failed to push CADViewerControl.PdfUnderlay.$v.nupkg" }
