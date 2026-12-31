@@ -1195,18 +1195,19 @@ namespace CadViewer3D.Load
 
             try
             {
-                var loaded = AddEntityCore(scene, entity, sourceEntity, context);
+                var status = AddEntityCore(scene, entity, sourceEntity, context);
+                var loaded = status == EntityConversionStatus.Converted;
                 if (loaded)
                 {
                     GeometryWriter.AssignSceneEntity(scene, context, layers, meshCounts, entity);
                     AddLinetypeDiagnostic(sourceEntity, context, issueCount);
                 }
-                if (!loaded)
+                else
                 {
                     RollbackEntity(scene, vertexCount, indexCount, instanceCount, textureCount, layers, meshCounts, context);
                     if (context.PendingInfiniteLines.Count > pendingCount)
                         context.PendingInfiniteLines.RemoveRange(pendingCount, context.PendingInfiniteLines.Count - pendingCount);
-                    if (context.Issues.Count == issueCount)
+                    if (status == EntityConversionStatus.NotHandled && context.Issues.Count == issueCount)
                         AddIssue(context, sourceEntity, entity, DxfLoadIssueKind.UnsupportedEntity, "Entity type is not supported.");
                 }
                 return loaded;
@@ -1285,20 +1286,23 @@ namespace CadViewer3D.Load
         private static ACadSharp.Tables.LineType? ResolveLinetype(Entity entity) =>
             StyleResolver.ResolveLinetype(entity);
 
-        private static bool AddEntityCore(
+        private static EntityConversionStatus AddEntityCore(
             SceneGraph scene,
             Entity entity,
             Entity sourceEntity,
             LoadContext context)
         {
-            if (EntityConverterRegistry.Default.TryConvert(scene, entity, sourceEntity, context))
-                return true;
+            var status = EntityConverterRegistry.Default.TryConvert(scene, entity, sourceEntity, context);
+            if (status != EntityConversionStatus.NotHandled)
+                return status;
 
             return entity switch
             {
-                Light light => AddLight(scene, light, context),
-                Viewport => false,
-                _ => false
+                Light light => AddLight(scene, light, context)
+                    ? EntityConversionStatus.Converted
+                    : EntityConversionStatus.NoGeometry,
+                Viewport => EntityConversionStatus.NotHandled,
+                _ => EntityConversionStatus.NotHandled
             };
         }
 

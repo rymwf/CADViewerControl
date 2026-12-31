@@ -17,17 +17,17 @@ namespace CadViewer3D.Load
 {
     internal sealed class MeshEntityConverter : IEntityConverter
     {
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
-                Face3D face => ConvertFace3D(scene, face, context),
-                Solid solid => ConvertSolid(scene, solid, context),
-                Mesh dxfMesh => ConvertMesh(scene, dxfMesh, context),
-                PolyfaceMesh polyFaceMesh => ConvertPolyfaceMesh(scene, polyFaceMesh, context),
-                PolygonMesh polygonMesh => ConvertPolygonMesh(scene, polygonMesh, context),
-                ModelerGeometry modelerGeometry => ConvertModelerGeometry(scene, modelerGeometry, context),
-                Wipeout wipeout => ConvertWipeout(scene, wipeout, context),
-                _ => false
+                Face3D face => ConvertFace3D(scene, face, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Solid solid => ConvertSolid(scene, solid, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Mesh dxfMesh => ConvertMesh(scene, dxfMesh, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                PolyfaceMesh polyFaceMesh => ConvertPolyfaceMesh(scene, polyFaceMesh, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                PolygonMesh polygonMesh => ConvertPolygonMesh(scene, polygonMesh, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                ModelerGeometry modelerGeometry => ConvertModelerGeometry(scene, modelerGeometry, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Wipeout wipeout => ConvertWipeout(scene, wipeout, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                _ => EntityConversionStatus.NotHandled
             };
 
         private static bool ConvertFace3D(SceneGraph scene, Face3D face, LoadContext context)

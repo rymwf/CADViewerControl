@@ -28,14 +28,14 @@ namespace CadViewer3D.Load
         // apply to the unscaled page footprint in drawing units, with 72 points per unit.
         private const double PdfPagePointsPerUnit = 72.0;
 
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
-                Hatch hatch => HatchConversion.Convert(scene, hatch, context),
-                Insert insert => BlockInstancing.ConvertInsert(scene, insert, sourceEntity, context),
-                RasterImage image => ConvertRasterImage(scene, image, context),
-                PdfUnderlay underlay => ConvertPdfUnderlay(scene, underlay, context),
-                _ => false
+                Hatch hatch => HatchConversion.Convert(scene, hatch, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Insert insert => BlockInstancing.ConvertInsert(scene, insert, sourceEntity, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                RasterImage image => ConvertRasterImage(scene, image, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                PdfUnderlay underlay => ConvertPdfUnderlay(scene, underlay, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                _ => EntityConversionStatus.NotHandled
             };
 
         private static bool ConvertRasterImage(SceneGraph scene, RasterImage image, LoadContext context)

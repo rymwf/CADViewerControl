@@ -18,8 +18,10 @@ namespace CadViewer3D.Load
 
     internal sealed class DimensionEntityConverter : IEntityConverter
     {
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
-            entity is Dimension dimension && ConvertDimension(scene, dimension, context);
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+            entity is Dimension dimension
+                ? (ConvertDimension(scene, dimension, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry)
+                : EntityConversionStatus.NotHandled;
 
         private bool ConvertDimension(SceneGraph scene, Dimension dimension, LoadContext context)
         {

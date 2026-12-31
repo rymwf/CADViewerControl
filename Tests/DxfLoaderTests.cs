@@ -12742,7 +12742,7 @@ public sealed class DxfLoaderTests
                 new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
                 fonts);
 
-            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, polyface, polyface, context));
+            Assert.Equal(EntityConversionStatus.Converted, EntityConverterRegistry.Default.TryConvert(scene, polyface, polyface, context));
             var redMesh = Assert.Single(scene.Layers.Single(l => l.Name == "FACE_RED").Drawables,
                 m => m.primitiveType == GeometryPrimitive.Triangles);
             var redColor = scene.InstanceAttributes[(int)redMesh.firstInstance].Color;

@@ -14,12 +14,19 @@ namespace CadViewer3D.Load
     internal sealed class TextEntityConverter : IEntityConverter
     {
 
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
         {
             if (entity is AttributeEntity attr && IsMultiLineAttribute(attr))
-                return MTextEntityConverter.ConvertMText(scene, CreateMTextFromAttribute(attr), context);
+                return MTextEntityConverter.ConvertMText(scene, CreateMTextFromAttribute(attr), context)
+                    ? EntityConversionStatus.Converted
+                    : EntityConversionStatus.NoGeometry;
 
-            return entity is TextEntity text && ConvertTextEntity(scene, text, context);
+            if (entity is TextEntity text)
+                return ConvertTextEntity(scene, text, context)
+                    ? EntityConversionStatus.Converted
+                    : EntityConversionStatus.NoGeometry;
+
+            return EntityConversionStatus.NotHandled;
         }
 
         internal static bool IsMultiLineAttribute(AttributeBase attribute) =>

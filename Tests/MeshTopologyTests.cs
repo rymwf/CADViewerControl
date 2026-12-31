@@ -1201,7 +1201,7 @@ public sealed class MeshTopologyTests
                 new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
                 fonts);
 
-            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, solid, solid, context));
+            Assert.Equal(EntityConversionStatus.Converted, EntityConverterRegistry.Default.TryConvert(scene, solid, solid, context));
             var mesh = Assert.Single(scene.Layers.SelectMany(l => l.Drawables),
                 m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
 
@@ -1261,7 +1261,7 @@ public sealed class MeshTopologyTests
                 new HatchPatternCatalog(tempDir.FullName, [], CancellationToken.None),
                 fonts);
 
-            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, lMesh, lMesh, context));
+            Assert.Equal(EntityConversionStatus.Converted, EntityConverterRegistry.Default.TryConvert(scene, lMesh, lMesh, context));
             var lDrawable = Assert.Single(scene.Layers.SelectMany(l => l.Drawables),
                 m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill);
             var lArea = 0.0;
@@ -1275,7 +1275,7 @@ public sealed class MeshTopologyTests
             Assert.InRange(Math.Abs(lArea - 75.0), 0, 0.05);
 
             var beforeBig = scene.Layers.SelectMany(l => l.Drawables).Count();
-            Assert.True(EntityConverterRegistry.Default.TryConvert(scene, bigMesh, bigMesh, context));
+            Assert.Equal(EntityConversionStatus.Converted, EntityConverterRegistry.Default.TryConvert(scene, bigMesh, bigMesh, context));
             var bigDrawables = scene.Layers.SelectMany(l => l.Drawables).Skip(beforeBig)
                 .Where(m => m.RenderState.Role == GeometryRenderRole.SurfaceMeshFill)
                 .ToArray();

@@ -172,14 +172,14 @@ namespace CadViewer3D.Load
                 : ResolveOutlineFamilyName(primary, FallbackCjk, requested, reportMissingFamily: isExplicitTrueTypeFamily);
         }
 
-        internal string ResolveInlineCjkFontName(string? fontName)
+        internal string ResolveInlineCjkFontName(string? fontName, bool preferShx = false)
         {
             if (string.IsNullOrWhiteSpace(fontName))
                 return ResolveStrokeCjkFallback();
 
             var substituted = ApplySubstitution(fontName.Trim());
             if (string.Equals(substituted, fontName.Trim(), StringComparison.OrdinalIgnoreCase))
-                substituted = ResolveExtensionlessShxName(substituted);
+                substituted = ResolveExtensionlessShxName(substituted, assumeShxWhenMissing: preferShx);
 
             if (IsShxFileName(substituted))
             {
@@ -252,16 +252,16 @@ namespace CadViewer3D.Load
             ? BundledStrokeFonts.Cjk
             : ResolveOutlineFamilyName(FallbackCjk, FallbackCjk);
 
-        /// <summary>Resolves an MTEXT <c>\f</c> inline font expression and diagnoses missing families.</summary>
-        internal string ResolveInlineFontName(string? fontName) =>
-            ResolvePrimaryFontName(fontName, reportMissingFamily: !string.IsNullOrWhiteSpace(fontName));
+        /// <summary>Resolves an MTEXT <c>\f</c> / <c>\F</c> inline font expression and diagnoses missing families or SHX files.</summary>
+        internal string ResolveInlineFontName(string? fontName, bool preferShx = false) =>
+            ResolvePrimaryFontName(fontName, reportMissingFamily: !string.IsNullOrWhiteSpace(fontName), preferShx: preferShx);
 
-        /// <summary>Resolves an MTEXT <c>\f</c> font expression or STYLE primary file name.</summary>
-        internal string ResolvePrimaryFontName(string? fontName, bool reportMissingFamily = false)
+        /// <summary>Resolves an MTEXT <c>\f</c> / <c>\F</c> font expression or STYLE primary file name.</summary>
+        internal string ResolvePrimaryFontName(string? fontName, bool reportMissingFamily = false, bool preferShx = false)
         {
             var substituted = GetSubstitutedPrimaryFontName(fontName, out var requested);
             if (string.Equals(substituted, requested, StringComparison.OrdinalIgnoreCase))
-                substituted = ResolveExtensionlessShxName(substituted);
+                substituted = ResolveExtensionlessShxName(substituted, assumeShxWhenMissing: preferShx);
 
             if (IsShxFileName(substituted))
                 return ResolveShxKey(substituted, reportMissing: !string.IsNullOrWhiteSpace(fontName) ||
@@ -279,7 +279,7 @@ namespace CadViewer3D.Load
             return ApplySubstitution(requested);
         }
 
-        private string ResolveExtensionlessShxName(string fontName)
+        private string ResolveExtensionlessShxName(string fontName, bool assumeShxWhenMissing = false)
         {
             if (string.IsNullOrWhiteSpace(fontName) || Path.HasExtension(fontName))
                 return fontName;
@@ -289,7 +289,17 @@ namespace CadViewer3D.Load
                 return fontName;
 
             var shxFileName = $"{fileName}.shx";
-            return FindFile(shxFileName) != null ? shxFileName : fontName;
+            if (FindFile(shxFileName) != null)
+                return shxFileName;
+
+            if (assumeShxWhenMissing &&
+                !BundledStrokeFonts.Contains(fontName) &&
+                !TryResolveInstalledFamilyName(fontName, out _))
+            {
+                return shxFileName;
+            }
+
+            return fontName;
         }
 
         internal bool IsShapeFont(string? fontName) =>

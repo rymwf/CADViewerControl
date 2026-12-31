@@ -19,12 +19,12 @@ namespace CadViewer3D.Load
 
     internal sealed class InfiniteLineConverter : IEntityConverter
     {
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
-                Ray ray => ConvertRay(scene, ray, sourceEntity, context),
-                XLine xline => ConvertXLine(scene, xline, sourceEntity, context),
-                _ => false
+                Ray ray => ConvertRay(scene, ray, sourceEntity, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                XLine xline => ConvertXLine(scene, xline, sourceEntity, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                _ => EntityConversionStatus.NotHandled
             };
 
                 private static bool ConvertRay(SceneGraph scene, Ray ray, Entity rootEntity, LoadContext context)

@@ -17,8 +17,19 @@ namespace CadViewer3D.Load
 {
     internal sealed class TableEntityConverter : IEntityConverter
     {
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
-            entity is TableEntity table && ConvertTableFallback(scene, table, context);
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
+        {
+            if (entity is not TableEntity table)
+                return EntityConversionStatus.NotHandled;
+
+            // When the cached *T anonymous block is present, defer to BlockEntityConverter.
+            if (table.Block != null && table.Block.Entities.Count > 0)
+                return EntityConversionStatus.NotHandled;
+
+            return ConvertTableFallback(scene, table, context)
+                ? EntityConversionStatus.Converted
+                : EntityConversionStatus.NoGeometry;
+        }
 
         private static bool ConvertTableFallback(SceneGraph scene, TableEntity table, LoadContext context)
         {

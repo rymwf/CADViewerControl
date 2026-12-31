@@ -355,7 +355,7 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
         using var fonts = new FontCatalog(directory.FullName, FontOptions.Default, issues);
         var context = new LoadContext(directory.FullName, issues, new HatchPatternCatalog(directory.FullName, [], CancellationToken.None), fonts);
         context.CurrentSceneEntityId = scene.RegisterSceneEntity("2", "DimensionAligned", dimLayer.Name);
-        Assert.True(new DimensionEntityConverter().TryConvert(scene, dim, dim, context));
+        Assert.Equal(EntityConversionStatus.Converted, new DimensionEntityConverter().TryConvert(scene, dim, dim, context));
 
         var inheritedLayer = Assert.Single(scene.Layers, l => l.Name == "DIM_LAYER");
         var mesh = Assert.Single(inheritedLayer.Drawables);
@@ -417,7 +417,7 @@ public sealed class AnnotationAndMLineRegressionTests : IDisposable
         using var fonts = new FontCatalog(directory.FullName, FontOptions.Default, issues);
         var context = new LoadContext(directory.FullName, issues, new HatchPatternCatalog(directory.FullName, [], CancellationToken.None), fonts);
         context.CurrentSceneEntityId = scene.RegisterSceneEntity("3", "MLine", "0");
-        Assert.True(new CurveEntityConverter().TryConvert(scene, mline, mline, context));
+        Assert.Equal(EntityConversionStatus.Converted, new CurveEntityConverter().TryConvert(scene, mline, mline, context));
 
         var drawables = scene.Layers.SelectMany(l => l.Drawables).ToList();
         var fillIndex = drawables.FindIndex(m => m.RenderState.Role == GeometryRenderRole.Fill2D);

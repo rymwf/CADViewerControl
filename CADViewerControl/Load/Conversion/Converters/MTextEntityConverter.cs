@@ -20,8 +20,10 @@ namespace CadViewer3D.Load
     {
         private const double MTextDefaultLinePitchScale = 5.0 / 3.0;
 
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
-            entity is MText mtext && ConvertMText(scene, mtext, context);
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+            entity is MText mtext
+                ? (ConvertMText(scene, mtext, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry)
+                : EntityConversionStatus.NotHandled;
 
         internal static double MeasureMTextLinePitch(double textHeight, double lineSpacingFactor)
         {
@@ -2014,12 +2016,13 @@ namespace CadViewer3D.Load
                         var specParts = rawFontSpec.Split(',', 2);
                         var primarySpec = specParts[0].Trim();
                         var bigFontSpec = specParts.Length > 1 ? specParts[1].Trim() : null;
+                        var isShxFontCode = command == 'F';
                         var nextFontName = !string.IsNullOrWhiteSpace(primarySpec)
-                            ? fonts.ResolveInlineFontName(primarySpec)
+                            ? fonts.ResolveInlineFontName(primarySpec, preferShx: isShxFontCode)
                             : style.FontName;
                         string nextCjkFontName;
                         if (!string.IsNullOrWhiteSpace(bigFontSpec))
-                            nextCjkFontName = fonts.ResolveInlineCjkFontName(bigFontSpec);
+                            nextCjkFontName = fonts.ResolveInlineCjkFontName(bigFontSpec, preferShx: isShxFontCode);
                         else if (!string.IsNullOrWhiteSpace(primarySpec))
                             nextCjkFontName = !fonts.IsShapeFont(nextFontName) ? nextFontName : fonts.ResolveInlineCjkFontName(null);
                         else
@@ -2709,7 +2712,7 @@ namespace CadViewer3D.Load
                     continue;
 
                 var next = value[index + 1];
-                if (next is '\\' or 'P' or 'p' or 'N' or ':' or '~' or 'C' or 'c' or 'H' or 'W' or 'f' or 'F')
+                if (next is '\\' or '{' or '}' or 'P' or 'p' or 'N' or ':' or '~' or 'C' or 'c' or 'H' or 'W' or 'f' or 'F')
                 {
                     index++;
                     continue;

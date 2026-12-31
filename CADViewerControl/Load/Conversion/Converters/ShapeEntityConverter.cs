@@ -15,12 +15,12 @@ namespace CadViewer3D.Load
 
     internal sealed class ShapeEntityConverter : IEntityConverter
     {
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
-                Shape shape => ConvertShape(scene, shape, context),
-                Tolerance tolerance => ConvertTolerance(scene, tolerance, context),
-                _ => false
+                Shape shape => ConvertShape(scene, shape, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Tolerance tolerance => ConvertTolerance(scene, tolerance, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                _ => EntityConversionStatus.NotHandled
             };
         private readonly record struct ToleranceTextRun(
             string Text,
@@ -275,7 +275,7 @@ namespace CadViewer3D.Load
                             Flush();
                             var parts = rawCell[(index + 2)..semicolon].Split('|');
                             if (!string.IsNullOrWhiteSpace(parts[0]))
-                                currentFont = fonts.ResolveInlineFontName(parts[0]);
+                                currentFont = fonts.ResolveInlineFontName(parts[0], preferShx: next == 'F');
                             currentStyle = ParseToleranceFontStyle(parts);
                             index = semicolon;
                             continue;

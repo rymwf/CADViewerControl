@@ -25,15 +25,16 @@ namespace CadViewer3D.Load
             _converters = converters;
         }
 
-        internal bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
+        internal EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context)
         {
             foreach (var converter in _converters)
             {
-                if (converter.TryConvert(scene, entity, sourceEntity, context))
-                    return true;
+                var status = converter.TryConvert(scene, entity, sourceEntity, context);
+                if (status != EntityConversionStatus.NotHandled)
+                    return status;
             }
 
-            return false;
+            return EntityConversionStatus.NotHandled;
         }
     }
 }

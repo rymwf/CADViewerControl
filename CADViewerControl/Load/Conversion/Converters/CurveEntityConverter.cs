@@ -24,22 +24,22 @@ namespace CadViewer3D.Load
     {
         private const double Epsilon = 1e-8;
 
-        public bool TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
+        public EntityConversionStatus TryConvert(SceneGraph scene, Entity entity, Entity sourceEntity, LoadContext context) =>
             entity switch
             {
-                ACadSharp.Entities.Point point => Convert(scene, point),
-                Line line => Convert(scene, line, context),
-                Arc arc => Convert(scene, arc, context),
-                Circle circle => Convert(scene, circle, context),
-                Ellipse ellipse => Convert(scene, ellipse, context),
-                Polyline2D polyline2D => Convert(scene, polyline2D, context),
-                LwPolyline lwPolyline => Convert(scene, lwPolyline, context),
-                Polyline3D polyline3D => Convert(scene, polyline3D, context),
-                Spline spline => Convert(scene, spline, context),
-                MLine mline => Convert(scene, mline, sourceEntity, context),
-                Leader leader => Convert(scene, leader, context),
-                MultiLeader multiLeader => Convert(scene, multiLeader, context),
-                _ => false
+                ACadSharp.Entities.Point point => Convert(scene, point) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Line line => Convert(scene, line, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Arc arc => Convert(scene, arc, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Circle circle => Convert(scene, circle, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Ellipse ellipse => Convert(scene, ellipse, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Polyline2D polyline2D => Convert(scene, polyline2D, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                LwPolyline lwPolyline => Convert(scene, lwPolyline, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Polyline3D polyline3D => Convert(scene, polyline3D, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Spline spline => Convert(scene, spline, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                MLine mline => Convert(scene, mline, sourceEntity, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                Leader leader => Convert(scene, leader, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                MultiLeader multiLeader => Convert(scene, multiLeader, context) ? EntityConversionStatus.Converted : EntityConversionStatus.NoGeometry,
+                _ => EntityConversionStatus.NotHandled
             };
 
         private static bool Convert(SceneGraph scene, ACadSharp.Entities.Point point)
