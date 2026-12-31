@@ -1,6 +1,6 @@
 ---
 name: dxf-visual-behavior
-description: "在修改 CADViewerControl 的 DXF 实体视觉样式、填充、边、遮挡或绘制顺序时，按仓库的 AutoCAD 行为和 DXF 排序规则实现并验证。"
+description: "在修改 CADViewerControl 的 DXF 解析或显示行为（实体视觉样式、填充、边、遮挡、绘制顺序等）时，按仓库的 AutoCAD 行为和 DXF 规则实现并验证。"
 ---
 
 # DXF 视觉样式与绘制顺序
