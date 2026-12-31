@@ -6901,6 +6901,162 @@ public sealed class DxfLoaderTests
     }
 
     [Fact]
+    public void PdfReferenceEntityRendersFullPageAndSupportsBlockInsert()
+    {
+        var pdfPath = WriteMinimalPdfFixture();
+        var path = Save(document =>
+        {
+            var customLayer = new ACadSharp.Tables.Layer("PdfRefLayer");
+            document.Layers.Add(customLayer);
+
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "PdfRefPage",
+                File = Path.GetFileName(pdfPath),
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay,
+                InsertPoint = new XYZ(10, 20, 0),
+                Rotation = Math.PI / 2,
+                XScale = 2,
+                YScale = 3
+            });
+
+            var blockRecord = new BlockRecord("PdfRefBlock");
+            blockRecord.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay,
+                InsertPoint = new XYZ(0, 0, 0),
+                XScale = 1,
+                YScale = 1
+            });
+            document.BlockRecords.Add(blockRecord);
+            document.Entities.Add(new Insert(blockRecord)
+            {
+                Layer = customLayer,
+                InsertPoint = new XYZ(50, 30, 0)
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var dxfText = File.ReadAllText(path, Encoding.UTF8);
+            var newline = dxfText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            dxfText = System.Text.RegularExpressions.Regex.Replace(
+                dxfText,
+                @"(?<=^(?:  0|0|  1|1)\r?\n)PDFUNDERLAY(?=\r?\n)",
+                "PDFREFERENCE",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            Assert.Contains($"{newline}PDFREFERENCE{newline}", dxfText);
+            Assert.DoesNotContain($"{newline}PDFUNDERLAY{newline}", dxfText);
+            File.WriteAllText(path, dxfText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Equal(DxfLoadStatus.Success, outcome.Result.Status);
+            Assert.Empty(outcome.Result.Issues);
+
+            var underlayMeshes = scene.Layers.SelectMany(layer => layer.Drawables)
+                .Where(candidate => candidate.primitiveType == GeometryPrimitive.Triangles &&
+                                    candidate.RenderState.Role == GeometryRenderRole.PdfUnderlay)
+                .ToArray();
+            Assert.Equal(2, underlayMeshes.Length);
+
+            var boundsList = underlayMeshes
+                .Select(mesh =>
+                {
+                    var positions = scene.Vertices.Skip(mesh.vertexOffset).Take((int)mesh.vertexCount)
+                        .Select(vertex => vertex.Position)
+                        .ToArray();
+                    return (
+                        MinX: positions.Min(p => p.X),
+                        MaxX: positions.Max(p => p.X),
+                        MinY: positions.Min(p => p.Y),
+                        MaxY: positions.Max(p => p.Y));
+                })
+                .OrderBy(b => b.MinX)
+                .ToArray();
+
+            Assert.InRange(boundsList[0].MinX, 7.8167f, 8.0167f);
+            Assert.InRange(boundsList[0].MaxX, 9.9f, 10.1f);
+            Assert.InRange(boundsList[0].MinY, 19.9f, 20.1f);
+            Assert.InRange(boundsList[0].MaxY, 22.6777f, 22.8777f);
+
+            Assert.InRange(boundsList[1].MinX, 49.9f, 50.1f);
+            Assert.InRange(boundsList[1].MaxX, 51.2889f, 51.4889f);
+            Assert.InRange(boundsList[1].MinY, 29.9f, 30.1f);
+            Assert.InRange(boundsList[1].MaxY, 30.5944f, 30.7944f);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+            File.Delete(pdfPath);
+        }
+    }
+
+    [Fact]
+    public void PdfReferenceEntityReportsMissingResourceAndDrawsClipBoundary()
+    {
+        var path = Save(document =>
+        {
+            var definition = new PdfUnderlayDefinition
+            {
+                Name = "MissingPdfRef",
+                File = "missing-pdf-reference.pdf",
+                Page = "1"
+            };
+            document.PdfDefinitions.Add(definition);
+            document.Entities.Add(new PdfUnderlay(definition)
+            {
+                Flags = UnderlayDisplayFlags.ShowUnderlay | UnderlayDisplayFlags.ClippingOn,
+                ClipBoundaryVertices = [new XY(0, 0), new XY(20, 10)]
+            });
+        });
+
+        DxfLoadOutcome? outcome = null;
+        try
+        {
+            var dxfText = File.ReadAllText(path, Encoding.UTF8);
+            var newline = dxfText.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+            dxfText = System.Text.RegularExpressions.Regex.Replace(
+                dxfText,
+                @"(?<=^(?:  0|0|  1|1)\r?\n)PDFUNDERLAY(?=\r?\n)",
+                "PDFREFERENCE",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+            var marker = $"100{newline}AcDbUnderlayReference{newline}";
+            var markerIndex = dxfText.IndexOf(marker, StringComparison.Ordinal);
+            Assert.True(markerIndex > 0);
+            dxfText = dxfText.Insert(
+                markerIndex,
+                $"160{newline}8{newline}310{newline}0800000000000000{newline}");
+            File.WriteAllText(path, dxfText, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+            outcome = DXFLoader.Load(path);
+            var scene = Assert.IsType<SceneGraph>(outcome.Scene);
+            Assert.Contains(outcome.Result.Issues,
+                issue => issue.Kind == DxfLoadIssueKind.MissingExternalResource &&
+                         issue.Message.Contains("missing-pdf-reference.pdf", StringComparison.Ordinal));
+            Assert.Collection(
+                outcome.Result.Issues,
+                issue => Assert.Equal(DxfLoadIssueKind.MissingExternalResource, issue.Kind),
+                issue => Assert.Equal(DxfLoadIssueKind.StyleDegraded, issue.Kind));
+            Assert.Contains(scene.Layers.SelectMany(layer => layer.Drawables),
+                candidate => candidate.primitiveType == GeometryPrimitive.LineStrip);
+            Assert.Empty(scene.ImageTextures);
+        }
+        finally
+        {
+            outcome?.Scene?.Dispose();
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void WipeoutSkipsMaskFillWhenFillModeIsOffButStillDrawsFrame()
     {
         var wipeout = new Wipeout(new ClippingBoundary(new[]
