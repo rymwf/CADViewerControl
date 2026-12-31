@@ -52,6 +52,12 @@ namespace Demo.Presenters
         private bool? _lastDisplayedGridVisibility;
         private string _selectedVisualStyleOption = StyleTwoDWireframe;
         private string _selectedLayoutOption = "Model";
+        private readonly List<EntityLayerNode> _allEntityLayers = new();
+        private string _entitySearchText = string.Empty;
+        private string _entitySearchSummaryText = string.Empty;
+        private Visibility _clearEntitySearchVisibility = Visibility.Collapsed;
+        private Visibility _entitySearchEmptyVisibility = Visibility.Collapsed;
+        private int _totalEntityCount;
         private ViewerEntityDetails? _selectedEntityDetails;
         private bool _syncingTreeSelection;
         private string _selectedEntityTypeText = string.Empty;
@@ -127,6 +133,39 @@ namespace Demo.Presenters
         }
 
         public ObservableCollection<EntityLayerNode> EntityTree { get; }
+
+        public string EntitySearchText
+        {
+            get => _entitySearchText;
+            set
+            {
+                var normalized = value ?? string.Empty;
+                if (!SetField(ref _entitySearchText, normalized))
+                    return;
+                ClearEntitySearchVisibility = string.IsNullOrEmpty(normalized)
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+                ApplyEntitySearchFilter();
+            }
+        }
+
+        public string EntitySearchSummaryText
+        {
+            get => _entitySearchSummaryText;
+            private set => SetField(ref _entitySearchSummaryText, value);
+        }
+
+        public Visibility ClearEntitySearchVisibility
+        {
+            get => _clearEntitySearchVisibility;
+            private set => SetField(ref _clearEntitySearchVisibility, value);
+        }
+
+        public Visibility EntitySearchEmptyVisibility
+        {
+            get => _entitySearchEmptyVisibility;
+            private set => SetField(ref _entitySearchEmptyVisibility, value);
+        }
 
         public ViewerEntityDetails? SelectedEntityDetails
         {
@@ -327,6 +366,7 @@ namespace Demo.Presenters
                 "透视模式：左键拖动旋转，中键/右键拖动平移，左键单击选择\n" +
                 "Esc：退出图纸空间激活视口\n" +
                 "工具栏样式：二维线框 / 线框 / 隐藏 / 真实 / 概念 / 着色 / 带边着色 / 灰度 / 勾画 / X 射线\n" +
+                "Ctrl+F：搜索左侧实体\n" +
                 "左侧实体树：按图层浏览，选中实体可缩放至\n" +
                 "左侧眼睛：切换图层/实体可见性\n" +
                 "数字键 0 / 1–9：默认关闭，可通过 InteractionOptions.EnableLayerHotkeys 启用\n" +
@@ -363,6 +403,38 @@ namespace Demo.Presenters
                 Owner = owner ?? Application.Current?.MainWindow
             };
             dialog.ShowDialog();
+        }
+
+        public void ClearEntitySearch() => EntitySearchText = string.Empty;
+
+        public bool SelectNextSearchMatch(bool backwards = false)
+        {
+            var matches = new List<EntityItemNode>();
+            foreach (var layer in EntityTree)
+            {
+                foreach (var item in layer.Children)
+                {
+                    if (item.HasGeometry)
+                        matches.Add(item);
+                }
+            }
+
+            if (matches.Count == 0)
+                return false;
+
+            int? currentId = _viewer.SelectedEntity?.Id;
+            int currentIndex = currentId.HasValue
+                ? matches.FindIndex(item => item.Id == currentId.Value)
+                : -1;
+            int targetIndex = currentIndex < 0
+                ? (backwards ? matches.Count - 1 : 0)
+                : (currentIndex + (backwards ? -1 : 1) + matches.Count) % matches.Count;
+
+            var target = matches[targetIndex];
+            _viewer.SelectActiveLayoutEntity(target.Id);
+            _viewer.CenterAndFitActiveLayoutEntity(target.Id);
+            SyncTreeSelection(target.Id);
+            return true;
         }
 
         public void OnEntityTreeSelectionChanged(object? selected)
@@ -408,7 +480,16 @@ namespace Demo.Presenters
             _viewer.SetActiveLayoutLayerVisibility(node.Name, isVisible);
             node.IsVisible = isVisible;
             // Visual cascade only: keep entity.Visible; restore when layer is shown again.
-            ApplyLayerChildrenEyeVisual(node, isVisible);
+            var sourceLayer = _allEntityLayers.FirstOrDefault(layer => layer.Name == node.Name);
+            if (sourceLayer != null && !ReferenceEquals(sourceLayer, node))
+            {
+                sourceLayer.IsVisible = isVisible;
+                ApplyLayerChildrenEyeVisual(sourceLayer, isVisible);
+            }
+            else
+            {
+                ApplyLayerChildrenEyeVisual(node, isVisible);
+            }
         }
 
         public void OnEntityEyeToggled(EntityItemNode node, bool isVisible)
@@ -637,41 +718,139 @@ namespace Demo.Presenters
                 : $"部分成功（问题 {result.Issues.Count}）";
         }
 
-        private void ClearEntityTree() => EntityTree.Clear();
+        private void ClearEntityTree()
+        {
+            _allEntityLayers.Clear();
+            _totalEntityCount = 0;
+            _syncingTreeSelection = true;
+            try
+            {
+                EntityTree.Clear();
+            }
+            finally
+            {
+                _syncingTreeSelection = false;
+            }
+
+            bool hasQuery = !string.IsNullOrWhiteSpace(_entitySearchText);
+            EntitySearchSummaryText = hasQuery ? "无匹配实体" : string.Empty;
+            EntitySearchEmptyVisibility = hasQuery ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         private void RefreshEntityTree()
         {
-            EntityTree.Clear();
+            _allEntityLayers.Clear();
 
             var summaries = _viewer.GetActiveLayoutEntitySummaries();
-            if (summaries.Count == 0)
-                return;
-
-            var groups = summaries
-                .GroupBy(s => string.IsNullOrWhiteSpace(s.LayerName) ? UnspecifiedLayerLabel : s.LayerName!)
-                .OrderBy(g => g.Key == UnspecifiedLayerLabel ? 1 : 0)
-                .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
-
-            foreach (var group in groups)
+            _totalEntityCount = summaries.Count;
+            if (summaries.Count > 0)
             {
-                bool isUnspecified = group.Key == UnspecifiedLayerLabel;
-                bool layerGateVisible = isUnspecified || _viewer.GetActiveLayoutLayerVisibility(group.Key);
-                var children = group
-                    .OrderBy(s => s.Id)
-                    .Select(summary => CreateEntityItemNode(summary, layerGateVisible))
-                    .ToList();
-                bool canToggleLayer = !isUnspecified || children.Any(child => child.CanToggleVisibility);
-                bool layerVisible = isUnspecified
-                    ? children.Where(child => child.CanToggleVisibility).All(child => child.IsVisible)
-                    : layerGateVisible;
+                var groups = summaries
+                    .GroupBy(s => string.IsNullOrWhiteSpace(s.LayerName) ? UnspecifiedLayerLabel : s.LayerName!)
+                    .OrderBy(g => g.Key == UnspecifiedLayerLabel ? 1 : 0)
+                    .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase);
 
-                var layerNode = new EntityLayerNode(group.Key, canToggleLayer, layerVisible);
-                foreach (var child in children)
-                    layerNode.Children.Add(child);
-                EntityTree.Add(layerNode);
+                foreach (var group in groups)
+                {
+                    bool isUnspecified = group.Key == UnspecifiedLayerLabel;
+                    bool layerGateVisible = isUnspecified || _viewer.GetActiveLayoutLayerVisibility(group.Key);
+                    var children = group
+                        .OrderBy(s => s.Id)
+                        .Select(summary => CreateEntityItemNode(summary, layerGateVisible))
+                        .ToList();
+                    bool canToggleLayer = !isUnspecified || children.Any(child => child.CanToggleVisibility);
+                    bool layerVisible = isUnspecified
+                        ? children.Where(child => child.CanToggleVisibility).All(child => child.IsVisible)
+                        : layerGateVisible;
+
+                    var layerNode = new EntityLayerNode(group.Key, canToggleLayer, layerVisible);
+                    foreach (var child in children)
+                        layerNode.Children.Add(child);
+                    _allEntityLayers.Add(layerNode);
+                }
+            }
+
+            ApplyEntitySearchFilter();
+        }
+
+        private void ApplyEntitySearchFilter()
+        {
+            var query = _entitySearchText.Trim();
+            var tokens = query.Length == 0
+                ? Array.Empty<string>()
+                : query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+            _syncingTreeSelection = true;
+            try
+            {
+                EntityTree.Clear();
+
+                if (tokens.Length == 0)
+                {
+                    foreach (var layer in _allEntityLayers)
+                        EntityTree.Add(layer);
+                    EntitySearchSummaryText = string.Empty;
+                    EntitySearchEmptyVisibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    int matchedCount = 0;
+                    foreach (var sourceLayer in _allEntityLayers)
+                    {
+                        var matchingChildren = sourceLayer.Children
+                            .Where(child => MatchesAllTokens(sourceLayer.Name, child.DisplayName, tokens))
+                            .ToList();
+                        if (matchingChildren.Count == 0)
+                            continue;
+
+                        matchedCount += matchingChildren.Count;
+                        bool isUnspecified = sourceLayer.Name == UnspecifiedLayerLabel;
+                        bool canToggleLayer = isUnspecified
+                            ? matchingChildren.Any(child => child.CanToggleVisibility)
+                            : sourceLayer.CanToggleVisibility;
+                        bool layerVisible = isUnspecified
+                            ? matchingChildren.Where(child => child.CanToggleVisibility).All(child => child.IsVisible)
+                            : sourceLayer.IsVisible;
+
+                        var filteredLayer = new EntityLayerNode(
+                            sourceLayer.Name,
+                            canToggleLayer,
+                            layerVisible,
+                            totalChildCount: sourceLayer.Children.Count,
+                            isExpanded: true);
+                        foreach (var child in matchingChildren)
+                            filteredLayer.Children.Add(child);
+                        EntityTree.Add(filteredLayer);
+                    }
+
+                    EntitySearchSummaryText = matchedCount > 0
+                        ? $"匹配 {matchedCount} / {_totalEntityCount}"
+                        : "无匹配实体";
+                    EntitySearchEmptyVisibility = matchedCount == 0
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                }
+            }
+            finally
+            {
+                _syncingTreeSelection = false;
             }
 
             SyncTreeSelection(_viewer.SelectedEntity?.Id);
+        }
+
+        private static bool MatchesAllTokens(string layerName, string itemDisplayName, string[] tokens)
+        {
+            foreach (var token in tokens)
+            {
+                if (!layerName.Contains(token, StringComparison.OrdinalIgnoreCase) &&
+                    !itemDisplayName.Contains(token, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private void OnViewerSelectionChanged(object? sender, ViewerEntitySelectionChangedEventArgs e)
@@ -691,17 +870,26 @@ namespace Demo.Presenters
             _syncingTreeSelection = true;
             try
             {
+                foreach (var layer in _allEntityLayers)
+                    SyncLayerTreeSelection(layer, selectedId);
+
                 foreach (var layer in EntityTree)
                 {
-                    layer.IsSelected = false;
-                    foreach (var item in layer.Children)
-                        item.IsSelected = item.Id == selectedId;
+                    if (!_allEntityLayers.Contains(layer))
+                        SyncLayerTreeSelection(layer, selectedId);
                 }
             }
             finally
             {
                 _syncingTreeSelection = false;
             }
+        }
+
+        private static void SyncLayerTreeSelection(EntityLayerNode layer, int? selectedId)
+        {
+            layer.IsSelected = false;
+            foreach (var item in layer.Children)
+                item.IsSelected = item.Id == selectedId;
         }
 
         private EntityItemNode CreateEntityItemNode(ViewerEntitySummary summary, bool layerGateVisible)
@@ -759,7 +947,14 @@ namespace Demo.Presenters
 
         private void SyncUnspecifiedLayerEyeFromChildren()
         {
-            var unspecified = EntityTree.FirstOrDefault(node => node.Name == UnspecifiedLayerLabel);
+            SyncUnspecifiedLayerNode(EntityTree.FirstOrDefault(node => node.Name == UnspecifiedLayerLabel));
+            var sourceUnspecified = _allEntityLayers.FirstOrDefault(node => node.Name == UnspecifiedLayerLabel);
+            if (sourceUnspecified != null && !EntityTree.Contains(sourceUnspecified))
+                SyncUnspecifiedLayerNode(sourceUnspecified);
+        }
+
+        private static void SyncUnspecifiedLayerNode(EntityLayerNode? unspecified)
+        {
             if (unspecified == null || !unspecified.CanToggleVisibility)
                 return;
 
@@ -773,24 +968,33 @@ namespace Demo.Presenters
         private void SyncEntityTreeLayerVisibility()
         {
             foreach (var layerNode in EntityTree)
+                SyncLayerNodeVisibility(layerNode);
+
+            foreach (var sourceLayer in _allEntityLayers)
             {
-                if (!layerNode.CanToggleVisibility)
-                    continue;
-
-                if (layerNode.Name == UnspecifiedLayerLabel)
-                {
-                    var toggleable = layerNode.Children.Where(child => child.CanToggleVisibility).ToArray();
-                    layerNode.IsVisible = toggleable.Length == 0 || toggleable.All(child => child.IsVisible);
-                    continue;
-                }
-
-                bool layerVisible = _viewer.GetActiveLayoutLayerVisibility(layerNode.Name);
-                if (layerNode.IsVisible == layerVisible)
-                    continue;
-
-                layerNode.IsVisible = layerVisible;
-                ApplyLayerChildrenEyeVisual(layerNode, layerVisible);
+                if (!EntityTree.Contains(sourceLayer))
+                    SyncLayerNodeVisibility(sourceLayer);
             }
+        }
+
+        private void SyncLayerNodeVisibility(EntityLayerNode layerNode)
+        {
+            if (!layerNode.CanToggleVisibility)
+                return;
+
+            if (layerNode.Name == UnspecifiedLayerLabel)
+            {
+                var toggleable = layerNode.Children.Where(child => child.CanToggleVisibility).ToArray();
+                layerNode.IsVisible = toggleable.Length == 0 || toggleable.All(child => child.IsVisible);
+                return;
+            }
+
+            bool layerVisible = _viewer.GetActiveLayoutLayerVisibility(layerNode.Name);
+            if (layerNode.IsVisible == layerVisible)
+                return;
+
+            layerNode.IsVisible = layerVisible;
+            ApplyLayerChildrenEyeVisual(layerNode, layerVisible);
         }
 
         private void SyncProjectionFromViewer()

@@ -399,6 +399,162 @@ public sealed class HostCameraPickerAndDemoTests
             Assert.Single(presenter.EntityTree);
         });
     }
+
+    [Fact]
+    public void MainPresenterEntitySearchFiltersMatchesSyncsVisibilitySelectionAndCyclesMatches()
+    {
+        RunOnSta(() =>
+        {
+            using var viewer = new ViewerControl();
+            var mainCamera = GetPrivateField<Camera>(viewer, "mainCamera");
+            mainCamera.Width = 200;
+            mainCamera.Height = 200;
+            SetPrivateField(viewer, "mainCameraController", new CameraController(mainCamera));
+
+            var scene = GetPrivateField<Scene>(viewer, "testScene");
+            var walls = new Layer("Walls") { Enable = true };
+            var doors = new Layer("Doors") { Enable = true };
+            scene.Layers.Add(walls);
+            scene.Layers.Add(doors);
+
+            SceneEntity AddEntity(string handle, string type, Layer layer, Vec3 min, Vec3 max, bool hasGeometry = true)
+            {
+                var id = scene.RegisterSceneEntity(handle, type, layer.Name);
+                Assert.True(scene.TryGetSceneEntity(id, out var entity) && entity != null);
+                if (hasGeometry)
+                {
+                    entity.AABB = MakeBounds(min, max);
+                    var geometry = new SceneGeometry
+                    {
+                        primitiveType = GeometryPrimitive.Lines,
+                        vertexOffset = scene.Vertices.Count,
+                        vertexCount = 2
+                    };
+                    scene.Vertices.Add(new Vertex(min));
+                    scene.Vertices.Add(new Vertex(max));
+                    var range = new EntityGeometryRange(entity, 0, 2, 0, 0);
+                    geometry.EntityRanges.Add(range);
+                    entity.GeometryRanges.Add(range);
+                    layer.Drawables.Add(geometry);
+                }
+
+                return entity;
+            }
+
+            var wallLine = AddEntity("2A", "LINE", walls, new Vec3(0, 0, 0), new Vec3(10, 0, 0));
+            var wallCircle = AddEntity("3B", "CIRCLE", walls, new Vec3(20, 0, 0), new Vec3(30, 10, 0));
+            var doorSkipped = AddEntity("4C", "INSERT", doors, Vec3.Zero, Vec3.Zero, hasGeometry: false);
+            var doorArc = AddEntity("5D", "ARC", doors, new Vec3(40, 0, 0), new Vec3(50, 10, 0));
+
+            using var presenter = new MainPresenter(viewer);
+            var applyLoadResult = typeof(MainPresenter).GetMethod("ApplyLoadResult", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            applyLoadResult.Invoke(presenter, [new DxfLoadResult(DxfLoadStatus.Success, loadedEntityCount: 3, skippedEntityCount: 1)]);
+
+            Assert.Equal(2, presenter.EntityTree.Count);
+            Assert.Equal(string.Empty, presenter.EntitySearchSummaryText);
+            Assert.Equal(Visibility.Collapsed, presenter.ClearEntitySearchVisibility);
+            Assert.Equal(Visibility.Collapsed, presenter.EntitySearchEmptyVisibility);
+
+            // Search by type (case-insensitive)
+            presenter.EntitySearchText = "circle";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal("Walls (1/2)", presenter.EntityTree[0].DisplayName);
+            Assert.True(presenter.EntityTree[0].IsExpanded);
+            Assert.Equal(wallCircle.Id, presenter.EntityTree[0].Children[0].Id);
+            Assert.Equal("匹配 1 / 4", presenter.EntitySearchSummaryText);
+            Assert.Equal(Visibility.Visible, presenter.ClearEntitySearchVisibility);
+            Assert.Equal(Visibility.Collapsed, presenter.EntitySearchEmptyVisibility);
+
+            // Search by handle with and without '#'
+            presenter.EntitySearchText = "2a";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal(wallLine.Id, presenter.EntityTree[0].Children[0].Id);
+            presenter.EntitySearchText = "#2A";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal(wallLine.Id, presenter.EntityTree[0].Children[0].Id);
+
+            // Search by layer name
+            presenter.EntitySearchText = "Walls";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal("Walls (2)", presenter.EntityTree[0].DisplayName);
+            Assert.Equal("匹配 2 / 4", presenter.EntitySearchSummaryText);
+
+            // Multi-token AND across layer + type
+            presenter.EntitySearchText = "walls line";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal("Walls (1/2)", presenter.EntityTree[0].DisplayName);
+            Assert.Equal(wallLine.Id, presenter.EntityTree[0].Children[0].Id);
+
+            // Search skipped entities
+            presenter.EntitySearchText = "跳过";
+            Assert.Single(presenter.EntityTree);
+            Assert.Equal(doorSkipped.Id, presenter.EntityTree[0].Children[0].Id);
+            Assert.False(presenter.SelectNextSearchMatch());
+
+            // No-match state
+            presenter.EntitySearchText = "nonexistent-entity-xyz";
+            Assert.Empty(presenter.EntityTree);
+            Assert.Equal("无匹配实体", presenter.EntitySearchSummaryText);
+            Assert.Equal(Visibility.Visible, presenter.EntitySearchEmptyVisibility);
+
+            // Selection preservation across filtering & clearing stale selection on filtered-out items
+            presenter.ClearEntitySearch();
+            Assert.Equal(2, presenter.EntityTree.Count);
+            Assert.Equal(string.Empty, presenter.EntitySearchSummaryText);
+            Assert.Equal(Visibility.Collapsed, presenter.ClearEntitySearchVisibility);
+            Assert.Equal(Visibility.Collapsed, presenter.EntitySearchEmptyVisibility);
+
+            Assert.True(viewer.SelectActiveLayoutEntity(wallLine.Id));
+            presenter.EntitySearchText = "Doors";
+            Assert.Equal(wallLine.Id, viewer.SelectedEntity?.Id);
+
+            // Forward/backward match cycling skips doorSkipped (HasGeometry == false)
+            Assert.True(presenter.SelectNextSearchMatch(backwards: false));
+            Assert.Equal(doorArc.Id, viewer.SelectedEntity?.Id);
+            Assert.True(presenter.EntityTree[0].Children.Single(c => c.Id == doorArc.Id).IsSelected);
+
+            // Toggling filtered layer eye updates both filtered and unfiltered siblings
+            presenter.OnLayerEyeToggled(presenter.EntityTree[0], false);
+            Assert.False(doors.Enable);
+            Assert.False(presenter.EntityTree[0].IsVisible);
+
+            // External viewer layer visibility change while filtered keeps unfiltered siblings in sync
+            presenter.EntitySearchText = "circle";
+            Assert.Single(presenter.EntityTree);
+            viewer.SetLayerVisibility("Walls", false);
+            Assert.False(presenter.EntityTree[0].IsVisible);
+            Assert.False(presenter.EntityTree[0].Children[0].IsVisible);
+
+            // Clear search: verify stale selection on wallLine was cleared and all siblings reflect layer visibility
+            presenter.ClearEntitySearch();
+            var restoredWalls = presenter.EntityTree.Single(l => l.Name == "Walls");
+            var restoredDoors = presenter.EntityTree.Single(l => l.Name == "Doors");
+            Assert.False(restoredWalls.IsVisible);
+            Assert.All(restoredWalls.Children, c => Assert.False(c.IsVisible));
+            Assert.False(restoredDoors.IsVisible);
+            Assert.False(restoredWalls.Children.Single(c => c.Id == wallLine.Id).IsSelected);
+            Assert.False(restoredDoors.Children.Single(c => c.Id == doorArc.Id).IsSelected);
+
+            // Re-enable layers and verify forward & backward wrap-around cycling across layers
+            viewer.SetLayerVisibility("Walls", true);
+            viewer.SetLayerVisibility("Doors", true);
+            Assert.True(restoredWalls.IsVisible);
+            Assert.All(restoredWalls.Children, c => Assert.True(c.IsVisible));
+            Assert.True(restoredDoors.IsVisible);
+
+            viewer.ClearEntitySelection();
+            Assert.True(presenter.SelectNextSearchMatch(backwards: false));
+            Assert.Equal(doorArc.Id, viewer.SelectedEntity?.Id);
+            Assert.True(presenter.SelectNextSearchMatch(backwards: false));
+            Assert.Equal(wallLine.Id, viewer.SelectedEntity?.Id);
+            Assert.True(presenter.SelectNextSearchMatch(backwards: false));
+            Assert.Equal(wallCircle.Id, viewer.SelectedEntity?.Id);
+            Assert.True(presenter.SelectNextSearchMatch(backwards: true));
+            Assert.Equal(wallLine.Id, viewer.SelectedEntity?.Id);
+            Assert.True(presenter.SelectNextSearchMatch(backwards: true));
+            Assert.Equal(doorArc.Id, viewer.SelectedEntity?.Id);
+        });
+    }
 #endif
 
     private static AABB MakeBounds(Vec3 min, Vec3 max) => new() { Min = min, Max = max };

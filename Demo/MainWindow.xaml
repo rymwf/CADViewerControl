@@ -121,17 +121,69 @@
                     <RowDefinition Height="*" MinHeight="100"/>
                 </Grid.RowDefinitions>
                 <DockPanel Grid.Row="0">
-                    <TextBlock DockPanel.Dock="Top"
-                               Text="实体"
-                               FontWeight="SemiBold"
-                               Margin="10,8,10,6"/>
+                    <DockPanel DockPanel.Dock="Top" Margin="10,8,10,6">
+                        <TextBlock Text="实体"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding EntitySearchSummaryText}"
+                                   Foreground="#FF666666"
+                                   FontSize="11"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="8,0,0,0"/>
+                    </DockPanel>
+                    <Grid DockPanel.Dock="Top" Margin="4,0,4,4">
+                        <TextBox x:Name="EntitySearchTextBox"
+                                 Text="{Binding EntitySearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 Padding="4,3,22,3"
+                                 VerticalContentAlignment="Center"
+                                 ToolTip="按类型、句柄或图层搜索实体（空格分隔多条件，Enter 跳转下一匹配，Esc 清除）"
+                                 KeyDown="EntitySearchTextBox_KeyDown"/>
+                        <TextBlock Text="搜索实体（类型 / 句柄 / 图层）"
+                                   Foreground="#FF888888"
+                                   Margin="7,0,22,0"
+                                   VerticalAlignment="Center"
+                                   IsHitTestVisible="False"
+                                   TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=EntitySearchTextBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Button Content="×"
+                                Width="20"
+                                Height="20"
+                                Padding="0"
+                                Margin="0,0,2,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Foreground="#FF666666"
+                                FontSize="13"
+                                Focusable="False"
+                                Cursor="Hand"
+                                ToolTip="清除搜索 (Esc)"
+                                Visibility="{Binding ClearEntitySearchVisibility}"
+                                Click="ClearEntitySearch_Click"/>
+                    </Grid>
+                    <Grid Margin="4,0,4,4">
                     <TreeView x:Name="EntityTreeView"
-                              Margin="4,0,4,4"
                               ItemsSource="{Binding EntityTree}"
+                              VirtualizingStackPanel.IsVirtualizing="True"
+                              VirtualizingStackPanel.VirtualizationMode="Standard"
                               SelectedItemChanged="EntityTree_SelectedItemChanged">
                     <TreeView.ItemContainerStyle>
                         <Style TargetType="TreeViewItem">
                             <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}"/>
+                            <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}"/>
                         </Style>
                     </TreeView.ItemContainerStyle>
                     <TreeView.Resources>
@@ -185,6 +237,13 @@
                         </DataTemplate>
                     </TreeView.Resources>
                     </TreeView>
+                    <TextBlock Text="未找到匹配的实体"
+                               Foreground="#FF777777"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               IsHitTestVisible="False"
+                               Visibility="{Binding EntitySearchEmptyVisibility}"/>
+                    </Grid>
                 </DockPanel>
 
                 <GridSplitter Grid.Row="1"

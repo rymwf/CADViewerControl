@@ -25,6 +25,8 @@ namespace Demo
 
             CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => _presenter.OpenFile()));
             InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
+            CommandBindings.Add(new CommandBinding(ApplicationCommands.Find, (_, _) => FocusEntitySearch()));
+            InputBindings.Add(new KeyBinding(ApplicationCommands.Find, Key.F, ModifierKeys.Control));
         }
 
         private void OnWindowClosed(object? sender, EventArgs e)
@@ -60,6 +62,40 @@ namespace Demo
 
         private void EntityTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
             => _presenter?.OnEntityTreeSelectionChanged(e.NewValue);
+
+        private void FocusEntitySearch()
+        {
+            EntitySearchTextBox.Focus();
+            EntitySearchTextBox.SelectAll();
+        }
+
+        private void ClearEntitySearch_Click(object sender, RoutedEventArgs e)
+        {
+            _presenter?.ClearEntitySearch();
+            EntitySearchTextBox.Focus();
+        }
+
+        private void EntitySearchTextBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (_presenter == null)
+                return;
+
+            if (e.Key == Key.Escape)
+            {
+                if (!string.IsNullOrEmpty(_presenter.EntitySearchText))
+                    _presenter.ClearEntitySearch();
+                else
+                    CADViewerControl.Focus();
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Enter)
+            {
+                _presenter.SelectNextSearchMatch((Keyboard.Modifiers & ModifierKeys.Shift) != 0);
+                e.Handled = true;
+            }
+        }
 
         private void EntityEye_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {

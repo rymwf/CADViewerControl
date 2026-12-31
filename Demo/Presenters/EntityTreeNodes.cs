@@ -8,14 +8,23 @@ namespace Demo.Presenters
 {
     public sealed class EntityLayerNode : INotifyPropertyChanged
     {
+        private readonly int? _totalChildCount;
         private bool _isVisible = true;
         private bool _isSelected;
+        private bool _isExpanded;
 
-        public EntityLayerNode(string name, bool canToggleVisibility, bool isVisible = true)
+        public EntityLayerNode(
+            string name,
+            bool canToggleVisibility,
+            bool isVisible = true,
+            int? totalChildCount = null,
+            bool isExpanded = false)
         {
             Name = name;
             CanToggleVisibility = canToggleVisibility;
             _isVisible = isVisible;
+            _totalChildCount = totalChildCount;
+            _isExpanded = isExpanded;
             Children = new ObservableCollection<EntityItemNode>();
         }
 
@@ -23,9 +32,23 @@ namespace Demo.Presenters
 
         public ObservableCollection<EntityItemNode> Children { get; }
 
-        public string DisplayName => $"{Name} ({Children.Count})";
+        public string DisplayName => _totalChildCount is int total && total != Children.Count
+            ? $"{Name} ({Children.Count}/{total})"
+            : $"{Name} ({Children.Count})";
 
         public bool CanToggleVisibility { get; }
+
+        public bool IsExpanded
+        {
+            get => _isExpanded;
+            set
+            {
+                if (_isExpanded == value)
+                    return;
+                _isExpanded = value;
+                OnPropertyChanged();
+            }
+        }
 
         public bool IsSelected
         {
@@ -78,6 +101,12 @@ namespace Demo.Presenters
         public bool HasGeometry { get; }
 
         public bool CanToggleVisibility { get; }
+
+        public bool IsExpanded
+        {
+            get => false;
+            set { }
+        }
 
         public bool IsSelected
         {
