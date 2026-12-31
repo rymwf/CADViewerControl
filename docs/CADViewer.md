@@ -14,7 +14,7 @@
 
 ## Host API Reference
 
-下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性（含 WPF 依赖属性）和事件，不包含 WPF `Control` 基类成员。控件继承自 `System.Windows.Controls.Control` 并实现 `IDisposable`，通过组合封装内部 `GLWpfControl`，公开继承链与导出类型不再暴露 OpenTK 或内部数学/图元类型（`Vec2`、`Vec3`、`Mat4`、`GeometryPrimitive`）。首次接入见 [README 的嵌入示例](../README.md#嵌入宿主应用)，完整宿主示例见 [`Demo`](../Demo/)。
+下表覆盖 [`CadViewer3D.CADViewerControl`](../CADViewerControl/Host/CADViewerControl.cs) 自身声明的公开方法、属性（含 WPF 依赖属性）和事件，不包含 WPF `Control` 基类成员。控件继承自 `System.Windows.Controls.Control` 并实现 `IDisposable`，通过组合封装内部 `GLWpfControl`，公开继承链与导出类型不再暴露 OpenTK 或内部数学/图元类型（`Vec2`、`Vec3`、`Mat4`、`GeometryPrimitive`）。首次接入见 [中文 README 快速开始](../README.zh-CN.md#快速开始)（或英文 [Quick Start](../README.md#quick-start)），完整宿主示例见 [`Demo`](../Demo/)。
 
 控件、加载结果、诊断、交互配置、图层快照、相机类型、事件参数、`VisualStyle` 和 `GridSpacingInfo` 位于 `CadViewer3D`；`FontOptions` 和 `HatchGradientShiftOptions` 位于 `CadViewer3D.Load`。
 
