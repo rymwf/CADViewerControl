@@ -379,13 +379,6 @@ enum CadViewer3D.VisualStyle
   TwoDWireframe = 0
   Wireframe = 1
   XRay = 9
-sealed class XamlGeneratedNamespace.GeneratedInternalTypeHelper : System.Windows.Markup.InternalTypeHelper
-  public .ctor()
-  protected System.Delegate CreateDelegate(System.Type delegateType, System.Object target, System.String handler)
-  protected System.Object CreateInstance(System.Type type, System.Globalization.CultureInfo culture)
-  protected System.Object GetPropertyValue(System.Reflection.PropertyInfo propertyInfo, System.Object target, System.Globalization.CultureInfo culture)
-  protected System.Void AddEventHandler(System.Reflection.EventInfo eventInfo, System.Object target, System.Delegate handler)
-  protected System.Void SetPropertyValue(System.Reflection.PropertyInfo propertyInfo, System.Object target, System.Object value, System.Globalization.CultureInfo culture)
 
 == CADViewerControl.PdfUnderlay ==
 sealed class CadViewer3D.PdfUnderlay.PdfToImageUnderlayRenderer : CadViewer3D.IPdfUnderlayRenderer

@@ -38,7 +38,9 @@ public sealed class PublicApiSnapshotTests
         foreach (var assembly in assemblies.OrderBy(a => a.GetName().Name, StringComparer.Ordinal))
         {
             sb.Append("== ").Append(assembly.GetName().Name).AppendLine(" ==");
-            foreach (var type in assembly.GetExportedTypes().OrderBy(t => t.FullName, StringComparer.Ordinal))
+            foreach (var type in assembly.GetExportedTypes()
+                         .Where(t => !string.Equals(t.Namespace, "XamlGeneratedNamespace", StringComparison.Ordinal))
+                         .OrderBy(t => t.FullName, StringComparer.Ordinal))
             {
                 sb.AppendLine(FormatTypeHeader(type));
                 const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
