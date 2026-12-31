@@ -1,21 +1,3 @@
-<!-- gitnexus:start -->
-<!-- gitnexus:keep -->
-# GitNexus — Code Intelligence
-
-Indexed as **CADViewerControl** (1075 symbols, 3025 relationships, 92 execution flows)
-
-> 索引新鲜度：`node .gitnexus/run.cjs status` 显示 stale 时，先运行 `node .gitnexus/run.cjs analyze --index-only` 刷新（未安装 `.gitnexus/run.cjs` 时用 `npx`/`bunx`/`pnpm dlx gitnexus@latest analyze`）。无法刷新时，图查询结论必须标注为基于过期索引、尚未证实。
-
-## 使用规则
-
-- **代码改动前先做影响分析**：涉及函数、类、方法、API 或运行时行为的改动，先用 `impact({target: "symbolName", direction: "upstream"})`（CLI：`node .gitnexus/run.cjs impact "<Symbol>" --direction upstream --repo .`）并报告 callers、processes、risk。文档、注释、格式或纯测试数据改动不需要。HIGH/CRITICAL risk 必须在编辑前告知用户；`risk: UNKNOWN` 视为未解析，先用文本检索确认引用，不得当作“无人调用”。
-- **提交前做图谱变更分析**：`detect_changes({scope: "all"})`（CLI：`node .gitnexus/run.cjs detect-changes --scope all --repo .`）；`partial: true` 或 `truncated: true` 不算干净。回归评审用 `scope: "compare", base_ref: "master"`。
-- **先图后文本**：理解概念/执行流用 `query({search_query})`，查看命名符号用 `context({name})`，查影响面用 `impact`。CLI 回退：`query "<concept>"`、`context "<Symbol>"`、`trace`。仅在图结果为空、`UNKNOWN` 或查字面量时改用文本检索。
-- **重命名**：优先 GitNexus `rename` 并复核其建议编辑；工具不可用时，用能解析引用的 IDE 改名或逐处人工修改并做全局验证，禁止无脑全局替换。
-- **安全审查**：`explain({target})` 列出 taint 发现（需 `analyze --pdg`）。
-- 工具/资源/技能说明见 `.claude/skills/gitnexus-*/SKILL.md`（`gitnexus-guide`、`gitnexus-impact-analysis`、`gitnexus-exploring`、`gitnexus-debugging`、`gitnexus-refactoring`、`gitnexus-cli`）。
-<!-- gitnexus:end -->
-
 ## 先读
 
 - 开始规划或实现功能、WPF 宿主控件、公开 API、打包类变更前，读取 `docs/TASK_CONTRACT.md`（单任务契约、硬不变量、停止规则与验证命令）、`docs/PRODUCT_SPEC.md`（v1.0 范围与 WPF 集成标准）和 `docs/BACKLOG.md`。跨越已记录范围或触发停止规则前，先更新 `docs/PRODUCT_SPEC.md` 或在 `docs/adr/` 记录 ADR。
