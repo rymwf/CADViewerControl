@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discussions & Roadmap Voting / 讨论与路线图投票
+    url: https://github.com/rymwf/CADViewerControl/discussions
+    about: Ask usage questions, share integration ideas, or vote on v1.1 / v2.0 roadmap priorities. / 使用交流、集成思路分享或参与路线图需求投票。
+  - name: Commercial Licensing & Confidential Drawings / 商业授权与涉密图纸排查
+    url: https://github.com/rymwf/CADViewerControl#licensing
+    about: See the Licensing section (or CONTRIBUTING.md) for commercial inquiries and private email contact (yangzs8888@hotmail.com). Confidential drawings emailed for troubleshooting are debugged locally only and deleted afterward. / 商业授权咨询或涉密图纸排查请查看 Licensing 与 CONTRIBUTING.md 中的邮箱（yangzs8888@hotmail.com），涉密图纸仅用于本地调试、排查后删除。

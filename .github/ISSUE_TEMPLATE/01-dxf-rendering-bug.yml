@@ -1,0 +1,95 @@
+name: "DXF Rendering or Compatibility Bug / DXF 图纸显示或兼容异常"
+description: "Report missing entities, geometry/text/hatch/layout mismatches, or DXF loading failures. / 报告实体漏画、几何/文字/填充/布局显示异常或加载失败。"
+title: "[DXF]: "
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交图纸显示或兼容反馈！ / Thanks for reporting a DXF rendering or compatibility issue!
+
+        - **AutoCAD** is the sole visual reference for CAD behavior. / 显示行为以 **AutoCAD** 为唯一对照标准。
+        - Publicly attached drawings or screenshots must be non-confidential and authorized for sharing. / 公开上传的图纸与截图请确保不含涉密信息且有权公开。
+        - **Confidential drawings / 涉密图纸**：不便公开时，请发送至 `yangzs8888@hotmail.com`（邮件注明“仅用于本地调试、排查后删除”），并在此 Issue 中简述现象。
+
+  - type: input
+    id: package_version
+    attributes:
+      label: "CADViewerControl version / 控件版本"
+      description: "NuGet version or commit SHA, and whether `CADViewerControl.PdfUnderlay` is installed. / 请注明版本号或提交 SHA，以及是否安装了 `CADViewerControl.PdfUnderlay`。"
+      placeholder: "e.g. 1.0.0 (PdfUnderlay: Yes / No) / Demo-win-x64"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: acadver
+    attributes:
+      label: "DXF version ($ACADVER) / 图纸版本"
+      description: "Check the `$ACADVER` header value in the DXF file if known. / 如已知，请选择 DXF 文件头中的 `$ACADVER` 版本。"
+      options:
+        - "AC1032 (AutoCAD 2018+)"
+        - "AC1027 (AutoCAD 2013)"
+        - "AC1024 (AutoCAD 2010)"
+        - "AC1021 (AutoCAD 2007)"
+        - "AC1018 (AutoCAD 2004)"
+        - "AC1015 (AutoCAD 2000)"
+        - "AC1014 / AC1012 (R14 / R13)"
+        - "AC1009 (R11 / R12)"
+        - "Unknown / Missing $ACADVER"
+        - "Other (specify below)"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: symptoms
+    attributes:
+      label: "Symptoms / 异常症状"
+      description: "Select all that apply. / 可多选。"
+      options:
+        - label: "Missing or skipped entities / 实体缺失或被跳过"
+        - label: "Position, shape, or size mismatch / 位置、形状或尺寸偏差"
+        - label: "Text, MTEXT, or SHX font issue / 文字、多行文字或 SHX 字体异常"
+        - label: "Hatch, gradient, wipeout, or draw order / 填充、渐变、遮罩或绘制顺序异常"
+        - label: "Paper space, viewport, or layout / 纸空间、视口或布局异常"
+        - label: "Crash, freeze, or large-drawing performance / 崩溃、卡顿或大图纸性能问题"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Problem description & AutoCAD comparison / 问题描述与 AutoCAD 对照"
+      description: "Describe the mismatch, entity handle (if known), active visual style, and attach comparison screenshots from CADViewerControl and AutoCAD if available. / 请描述具体差异、实体句柄（如有）、当前视觉样式，并建议附上 CADViewerControl 与 AutoCAD 的对比截图。"
+      placeholder: |
+        - Active layout / visual style: Model / TwoDWireframe
+        - Entity handle (if known): e.g. 2AB
+        - Observed in CADViewerControl:
+        - Expected in AutoCAD:
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "DxfLoadResult diagnostics (optional) / 加载诊断信息（可选）"
+      description: "Paste `Status`, `ErrorCode`, `Issues`, or Demo diagnostic output. Remove sensitive file paths if needed. / 请粘贴 `Status`、`ErrorCode`、`Issues` 或 Demo 诊断输出（可提前移除敏感路径）。"
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: "Minimal reproduction DXF / 最小复现图纸与步骤"
+      description: "Drag and drop a desensitized `.dxf`/`.zip` here, or state that it was sent privately by email. / 请拖入脱敏后的最小复现 `.dxf`/`.zip`，或说明已通过私密邮件发送。"
+      placeholder: "Attached sample.zip / Sent privately to yangzs8888@hotmail.com / Steps to reproduce..."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: rights_check
+    attributes:
+      label: "Public sharing confirmation / 公开分享确认"
+      options:
+        - label: "I confirm I have the right to publicly share any files/screenshots attached to this issue, or no private files are attached. / 我确认有权公开本 Issue 中附带的全部文件与截图，或本 Issue 未附带私有文件。"
+          required: true

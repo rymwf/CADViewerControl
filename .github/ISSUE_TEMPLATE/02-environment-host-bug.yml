@@ -1,0 +1,62 @@
+name: "OpenGL Initialization or WPF Host Bug / OpenGL 初始化或 WPF 宿主异常"
+description: "Report OpenGL 4.5 / WGL_NV_DX_interop init failures, WPF bindings/lifecycle/DPI/reparenting bugs, or NuGet issues. / 报告 OpenGL 初始化失败、WPF 绑定/生命周期/DPI/跨窗体问题或 NuGet 集成异常。"
+title: "[Host/GL]: "
+labels:
+  - bug
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请提供运行环境与初始化错误细节，便于快速复现和定位。 / Please share environment and initialization details so we can reproduce and diagnose quickly.
+
+  - type: input
+    id: package_version
+    attributes:
+      label: "CADViewerControl version & target framework / 控件版本与目标框架"
+      description: "e.g. `CADViewerControl 1.0.0`, `net8.0-windows` or `net10.0-windows`."
+      placeholder: "1.0.0 / net8.0-windows"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: runtime_env
+    attributes:
+      label: "Runtime environment / 运行环境"
+      options:
+        - "Local Windows Desktop (Physical GPU) / 本地桌面物理显卡"
+        - "Remote Desktop (RDP) / 远程桌面"
+        - "Virtual Machine / VDI (VMware, Citrix, Hyper-V) / 虚拟机或云桌面"
+        - "Industrial PC (Integrated GPU) / 工控机核显"
+        - "XAML Designer (Visual Studio / Rider) / XAML 设计器"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: input
+    id: os_gpu
+    attributes:
+      label: "OS, DPI scaling & GPU/driver / 操作系统、DPI 缩放与显卡驱动"
+      placeholder: "e.g. Windows 11 24H2, 150% DPI, NVIDIA RTX 3060 (driver 566.x)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: error_details
+    attributes:
+      label: "InitializationError, stack trace, or diagnostic logs / 错误状态、堆栈或诊断日志"
+      description: "Include `InitializationState`, `InitializationError`, exception stack trace, or `DiagnosticLogReceived` output. / 请提供 `InitializationState`、`InitializationError`、异常堆栈或 `DiagnosticLogReceived` 日志。"
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: "Minimal reproduction steps & snippet / 最小复现步骤与代码片段"
+      description: "Include relevant XAML/C# (e.g. TabItem switching, docking/reparenting, multi-instance setup, or NuGet restore output). / 请附上复现步骤及相关 XAML/C# 片段（如切换 Tab、跨窗体停靠、多实例或 NuGet 报错输出）。"
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true

@@ -1,0 +1,54 @@
+name: "Feature Request / 功能需求与业务场景建议"
+description: "Propose a new capability or API enhancement grounded in a real-world workflow. / 基于真实业务场景提出新能力或 API 改进建议。"
+title: "[Feature]: "
+labels:
+  - enhancement
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `CADViewerControl` focuses on being a lightweight, embeddable **read-only** CAD viewer and extensibility base for host apps.
+        `CADViewerControl` 专注于轻量级、可嵌入的**只读** CAD 浏览与业务二次开发底座。
+
+        You can also browse and vote on roadmap priorities in [Discussions](https://github.com/rymwf/CADViewerControl/discussions). / 也可以在 [Discussions](https://github.com/rymwf/CADViewerControl/discussions) 中查看并参与路线图投票。
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: "Category / 需求类别"
+      options:
+        - "DWG Read-Only Support / 只读 DWG 支持"
+        - "RDP / VM / Non-Interop Fallback Renderer / 远程桌面或受限环境渲染兼容"
+        - "Business Overlays & Interaction (Pins, Heatmaps, Multi-Select) / 业务覆盖层与交互"
+        - "Measurement & Object Snap (OSNAP) / 测量与对象捕捉"
+        - "DXF Entities / SHX Bigfont / Performance / DXF 实体、大字体或性能"
+        - "WPF Host API / Packaging / WPF 宿主 API 或打包"
+        - "Cross-Platform (Avalonia / Linux) / 跨平台"
+        - "Other / 其他"
+    validations:
+      required: true
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "Business scenario & pain point / 业务场景与痛点"
+      description: "Tell us your domain (e.g. MES, SCADA, BIM, CNC/laser, engineering review) and why the current APIs do not meet your need. / 请描述你的使用场景（如 MES/SCADA/BIM/激光切割/审图）以及现有 API 的不足。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior or API sketch / 期望行为或 API 形态"
+      description: "Describe the ideal UX, API signature, or behavior from a host application's perspective. / 从宿主应用视角描述期望的交互或接口。"
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Current workarounds / references (optional) / 当前临时方案或参考（可选）"
+      description: "Any workarounds you currently use, or references to AutoCAD behavior/specs. / 你目前采用的替代方案，或相关 AutoCAD 行为/规范参考。"
+    validations:
+      required: false
