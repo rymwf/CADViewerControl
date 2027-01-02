@@ -296,6 +296,55 @@ public sealed class HostCameraPickerAndDemoTests
         });
     }
 
+    [Fact]
+    public void PaperSpaceCameraConfigurePreservesCenterAcrossStateRoundTripAndZoomToWindow()
+    {
+        var paperBounds = MakeBounds(new Vec3(10, 20, 0), new Vec3(210, 120, 0));
+        var paperCamera = new Camera();
+        var controller = new CameraController(paperCamera, adjustOrthographicDistance: false);
+
+        DxfViewportCamera.ConfigurePaper(paperCamera, paperBounds, 400, 200);
+        Assert.Equal(new Vector3(110f, 70f, 0f), paperCamera.ParentTransform.Translation);
+        Assert.Equal(new Vector3(0f, 0f, 1000f), paperCamera.LocalTransform.Translation);
+
+        var captured = ViewerCameraMath.CaptureCameraState(paperCamera, Vec3d.Zero);
+        Assert.Equal(110.0, captured.Target.X, 4);
+        Assert.Equal(70.0, captured.Target.Y, 4);
+        Assert.Equal(0.0, captured.Target.Z, 4);
+        Assert.Equal(1000.0, captured.Distance, 4);
+
+        var initialScale = captured.OrthoScale;
+        ViewerCameraMath.ApplyCameraState(
+            paperCamera,
+            controller,
+            captured with { OrthoScale = initialScale * 0.5 },
+            Vec3d.Zero,
+            paperBounds,
+            allowProjectionChange: false);
+
+        Assert.Equal(110f, paperCamera.ParentTransform.Translation.X, 3);
+        Assert.Equal(70f, paperCamera.ParentTransform.Translation.Y, 3);
+        Assert.Equal(0f, paperCamera.ParentTransform.Translation.Z, 3);
+        Assert.Equal(initialScale * 0.5, paperCamera.OrthoScale, 5);
+
+        var worldMatrix = paperCamera.LocalTransform.GetMatrix() * paperCamera.ParentTransform.GetMatrix();
+        var worldPos = Vector3.TransformPosition(Vector3.Zero, worldMatrix);
+        Assert.Equal(110f, worldPos.X, 3);
+        Assert.Equal(70f, worldPos.Y, 3);
+        Assert.Equal(1000f, worldPos.Z, 3);
+
+        var scaleBeforeBoxZoom = paperCamera.OrthoScale;
+        Assert.True(ViewerCameraMath.TryZoomToWindow(
+            paperCamera,
+            controller,
+            new DpiScale(1, 1),
+            new Point(100, 50),
+            new Point(300, 150)));
+        Assert.Equal(110f, paperCamera.ParentTransform.Translation.X, 3);
+        Assert.Equal(70f, paperCamera.ParentTransform.Translation.Y, 3);
+        Assert.Equal(scaleBeforeBoxZoom * 0.5f, paperCamera.OrthoScale, 5);
+    }
+
 #if NET10_0_OR_GREATER
     [Fact]
     public void DemoLayoutComboBoxShowsCurrentTabAcrossLoadsAndManualChanges()

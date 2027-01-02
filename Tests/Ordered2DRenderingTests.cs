@@ -363,7 +363,8 @@ public sealed class Ordered2DRenderingTests
                 Assert.NotNull(layout.PaperSheetRenderScene);
 
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(50f, 30f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
 
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
                 GL.Enable(EnableCap.DepthTest);
@@ -438,7 +439,8 @@ public sealed class Ordered2DRenderingTests
             {
                 var layout = Assert.Single(layouts);
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(50f, 30f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
 
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
                 GL.Enable(EnableCap.DepthTest);
@@ -847,7 +849,8 @@ public sealed class Ordered2DRenderingTests
             {
                 var layout = Assert.Single(layouts);
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(70f, 40f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(70f, 40f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
                 GL.Enable(EnableCap.DepthTest);
                 GL.DepthMask(true);
@@ -1274,7 +1277,8 @@ public sealed class Ordered2DRenderingTests
                 var layout = Assert.Single(layouts);
                 Assert.True(layout.Data.PaperGrid.Enabled);
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(50f, 30f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
                 GL.Enable(EnableCap.DepthTest);
                 GL.DepthMask(true);
@@ -1347,7 +1351,8 @@ public sealed class Ordered2DRenderingTests
                 Assert.True(loadedViewport.Data.Grid.Enabled);
 
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(50f, 30f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(50f, 30f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
                 GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffer.Handle);
                 GL.Enable(EnableCap.DepthTest);
                 GL.DepthMask(true);
@@ -1421,7 +1426,8 @@ public sealed class Ordered2DRenderingTests
                 var layout = Assert.Single(layouts);
                 Assert.Equal(2, layout.Viewports.Count);
                 layout.PaperCamera.OrthoScale = 1f;
-                layout.PaperCamera.LocalTransform.Translation = new Vector3(64f, 32f, 1000f);
+                layout.PaperCamera.ParentTransform.Translation = new Vector3(64f, 32f, 0f);
+                layout.PaperCamera.LocalTransform.Translation = new Vector3(0f, 0f, 1000f);
                 var modelLayer = Assert.Single(modelScene.Data.Layers, layer => layer.Name == viewportLayer.Name);
                 Assert.False(modelLayer.Frozen);
 

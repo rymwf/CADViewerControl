@@ -134,8 +134,9 @@ namespace CadViewer3D.Camera
             var size = new Vector3(sceneSize.X, sceneSize.Y, sceneSize.Z);
             var worldHeight = Math.Max(size.Y, size.X * safeHeight / safeWidth);
             camera.ParentTransform = Transform.Identity;
+            camera.ParentTransform.Translation = (center.X, center.Y, 0f);
             camera.LocalTransform = Transform.Identity;
-            camera.LocalTransform.Translation = (center.X, center.Y, 1000f);
+            camera.LocalTransform.Translation = (0f, 0f, 1000f);
             camera.Width = safeWidth;
             camera.Height = safeHeight;
             camera.IsOrtho = true;
