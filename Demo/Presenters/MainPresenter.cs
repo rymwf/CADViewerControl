@@ -416,6 +416,22 @@ namespace Demo.Presenters
             dialog.ShowDialog();
         }
 
+        public void ShowContactInfo(Window? owner = null)
+        {
+            MessageBox.Show(
+                owner ?? Application.Current?.MainWindow,
+                "GitHub Issues：https://github.com/rymwf/CADViewerControl/issues\n" +
+                "邮箱：yangzs8888@hotmail.com\n" +
+                "微信：dongzhen_123（添加好友请备注 CADViewerControl）\n\n" +
+                "欢迎用于：\n" +
+                "• 图纸显示异常或 OpenGL 兼容问题反馈\n" +
+                "• 涉密 DXF 图纸私下排查（仅本地调试，排查后删除）\n" +
+                "• 闭源集成与商业授权咨询",
+                "联系与反馈",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+
         public void ShowDiagnosticReport(Window? owner = null)
         {
             var targetOwner = owner ?? Application.Current?.MainWindow;

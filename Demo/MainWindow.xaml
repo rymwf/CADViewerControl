@@ -35,6 +35,7 @@
                 <MenuItem Header="快捷键说明" Click="Shortcuts_Click"/>
                 <Separator/>
                 <MenuItem Header="诊断报告(_R)..." Click="DiagnosticReport_Click"/>
+                <MenuItem Header="联系与反馈(_C)" Click="Contact_Click"/>
             </MenuItem>
         </Menu>
 

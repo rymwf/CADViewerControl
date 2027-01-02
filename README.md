@@ -153,7 +153,7 @@ Copyright (c) 2025-2026 rymwf &lt;yangzs8888@hotmail.com&gt;
 | **Redistribution terms** | Must comply with [AGPL-3.0-only](LICENSE) (including source disclosure) | Governed by separate written agreement |
 | **How to obtain** | Included in this repository ([LICENSE](LICENSE)) | Contact [rymwf](mailto:yangzs8888@hotmail.com) |
 
-**Evaluation & commercial inquiries:** You are welcome to download the Demo or NuGet packages free of charge for evaluation and internal prototyping. Commercial licensing options are available for indie developers, startups, and enterprises — contact [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) to discuss your use case.
+**Evaluation & commercial inquiries:** You are welcome to download the Demo or NuGet packages free of charge for evaluation and internal prototyping. Commercial licensing options are available for indie developers, startups, and enterprises — contact [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) or WeChat: `dongzhen_123` (please note `"CADViewerControl"`) to discuss your use case.
 
 Third-party components and bundled font/shape assets retain their own licenses — see [NOTICE](NOTICE). NuGet packages automatically copy `LICENSE`, `NOTICE`, and `LICENSES/` into consumer build and publish outputs via `buildTransitive` MSBuild targets (set `<CADViewerControlCopyLicenseFiles>false</CADViewerControlCopyLicenseFiles>` to opt out). The `ACadSharp` submodule remains under its upstream [MIT License](ACadSharp/LICENSE).
 
@@ -163,6 +163,6 @@ To the extent permitted by applicable law, this software is provided "as is". Wa
 
 Issues, bug reports, and feature suggestions are welcome!
 
-For confidential DXF drawings that cannot be shared publicly on GitHub Issues, you may email them privately to [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) (used for local debugging only and deleted after investigation).
+For confidential DXF drawings that cannot be shared publicly on GitHub Issues, you may email them privately to [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) or contact via WeChat: `dongzhen_123` (note `"CADViewerControl"`) (used for local debugging only and deleted after investigation).
 
 Because this project is offered under both `AGPL-3.0-only` and separate commercial terms, please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md) before submitting code, tests, documentation, or assets. Open an issue to discuss changes first, and confirm the contributor license agreement in writing before merge. Contributors retain their copyright.

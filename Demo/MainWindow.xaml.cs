@@ -60,6 +60,8 @@ namespace Demo
 
         private void DiagnosticReport_Click(object sender, RoutedEventArgs e) => _presenter?.ShowDiagnosticReport(this);
 
+        private void Contact_Click(object sender, RoutedEventArgs e) => _presenter?.ShowContactInfo(this);
+
         private void LoadDetails_Click(object sender, RoutedEventArgs e) => _presenter?.ShowLoadDetails(this);
 
         private void EntityTree_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)

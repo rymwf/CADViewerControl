@@ -12,11 +12,16 @@
         ShowInTaskbar="False"
         ResizeMode="CanResizeWithGrip">
     <DockPanel Margin="12">
-        <TextBlock DockPanel.Dock="Top"
-                   Text="已自动隐藏本地目录路径。你可以直接编辑、补充说明或删减敏感信息后再复制到剪贴板。"
-                   Foreground="#FF555555"
-                   TextWrapping="Wrap"
-                   Margin="0,0,0,8"/>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="已自动隐藏本地目录路径。你可以直接编辑、补充说明或删减敏感信息后再复制到剪贴板。"
+                       Foreground="#FF555555"
+                       TextWrapping="Wrap"/>
+            <TextBlock Text="反馈渠道：GitHub Issues · 邮箱 yangzs8888@hotmail.com · 微信 dongzhen_123（备注 CADViewerControl）"
+                       Foreground="#FF777777"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Margin="0,4,0,0"/>
+        </StackPanel>
 
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">

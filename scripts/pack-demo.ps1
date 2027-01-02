@@ -123,6 +123,7 @@ English
 - System requirements: Windows 10/11 x64 desktop session with a GPU driver supporting OpenGL 4.5 and WGL_NV_DX_interop.
 - Optional fonts/shapes (.shx/.ttf) and hatch libraries (.pat) can be placed in Fonts\ and Patterns\ next to Demo.exe.
 - Feedback & Issues: https://github.com/rymwf/CADViewerControl/issues
+- Contact (troubleshooting / confidential drawings / commercial licensing): Email yangzs8888@hotmail.com | WeChat dongzhen_123 (note "CADViewerControl")
 - Licensing (AGPL-3.0-only + Commercial): see LICENSE, NOTICE, and LICENSES\ in this folder.
 
 简体中文
@@ -132,6 +133,7 @@ English
 - 运行要求：Windows 10/11 x64 桌面环境，显卡驱动需支持 OpenGL 4.5 与 WGL_NV_DX_interop。
 - 如需补充自定义字体/形文件（.shx/.ttf）或填充库（.pat），可放入 Demo.exe 同级的 Fonts\ 与 Patterns\ 目录。
 - 问题反馈：https://github.com/rymwf/CADViewerControl/issues
+- 联系方式（问题排查/涉密图纸/商业授权）：邮箱 yangzs8888@hotmail.com · 微信 dongzhen_123（备注 CADViewerControl）
 - 许可说明（AGPL-3.0-only + 商业双授权）：请查阅同目录下的 LICENSE、NOTICE 与 LICENSES\。
 "@
     [System.IO.File]::WriteAllText((Join-Path $appDir 'README.txt'), $readmeContent, (New-Object System.Text.UTF8Encoding($false)))

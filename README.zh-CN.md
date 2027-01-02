@@ -151,9 +151,9 @@ Copyright (c) 2025-2026 rymwf &lt;yangzs8888@hotmail.com&gt;
 | **适用场景** | 开源项目及遵守 AGPL 条款的商业应用 | 闭源产品与专有软件嵌入集成 |
 | **闭源集成** | 不允许（须遵守 AGPL 义务） | 允许（以签署的商业协议为准） |
 | **再分发要求** | 须遵守 [AGPL-3.0-only](LICENSE)（含源码公开等条款） | 按双方签署的书面商业协议执行 |
-| **获取方式** | 随本仓库提供（[LICENSE](LICENSE)） | 联系版权方 [rymwf](mailto:yangzs8888@hotmail.com) |
+| **获取方式** | 随本仓库提供（[LICENSE](LICENSE)） | 联系版权方 [rymwf](mailto:yangzs8888@hotmail.com) 或微信 `dongzhen_123`（备注 `CADViewerControl`） |
 
-**评估与商业咨询：** 欢迎免费下载 Demo 或 NuGet 包用于评估与内部原型验证；如需闭源集成，可联系 [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) 沟通商业授权方案（对个人开发者、小团队与企业均友好）。
+**评估与商业咨询：** 欢迎免费下载 Demo 或 NuGet 包用于评估与内部原型验证；如需闭源集成，可联系 [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) 或微信 `dongzhen_123`（请备注 `CADViewerControl`）沟通商业授权方案（对个人开发者、小团队与企业均友好）。
 
 第三方组件与随附资源沿用各自许可，详见 [NOTICE](NOTICE)。NuGet 包通过 `buildTransitive` 自动将 `LICENSE`、`NOTICE` 与 `LICENSES/` 复制到宿主的构建及发布输出目录（可在宿主 `.csproj` 中设置 `<CADViewerControlCopyLicenseFiles>false</CADViewerControlCopyLicenseFiles>` 关闭自动复制）。`ACadSharp` 子模块仍遵循其上游 [MIT License](ACadSharp/LICENSE)。
 
@@ -163,6 +163,6 @@ Copyright (c) 2025-2026 rymwf &lt;yangzs8888@hotmail.com&gt;
 
 欢迎通过 Issue 报告问题、提交复现或提出建议！
 
-如果工程图纸涉密不便在 GitHub Issue 中公开，可私下发送至 [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com)（仅用于本地调试，排查完成后删除）。
+如果工程图纸涉密不便在 GitHub Issue 中公开，可私下发送至 [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) 或微信 `dongzhen_123`（请备注 `CADViewerControl`）（仅用于本地调试，排查完成后删除）。
 
 本仓库同时提供 `AGPL-3.0-only` 与独立商业授权。提交代码、测试、文档或资源修改前，请先阅读 [贡献指南](CONTRIBUTING.md) 与 [贡献者许可协议](CLA.md)，通过 Issue 沟通，并在合入前由有权主体按协议流程明确书面确认，允许项目方在 AGPL 与独立商业条款下修改、分发及再许可其贡献。贡献者保留其版权。
