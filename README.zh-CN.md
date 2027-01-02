@@ -12,8 +12,8 @@
   <p><a href="README.md">English</a> | <strong>简体中文</strong></p>
   <p><strong><a href="https://github.com/rymwf/CADViewerControl/releases">下载免安装体验版 Demo（Windows x64，无需 .NET 运行时或 AutoCAD）</a></strong> · <a href="https://github.com/rymwf/CADViewerControl/issues">问题反馈</a></p>
   <br />
-  <img src="docs/images/demo.png" alt="CADViewerControl Demo 的图层树、二维线框视图和导航指南针" width="900" />
-  <p><sub>图纸：仓库随附的 netDxf 示例 <a href="Tests/Fixtures/sample.dxf"><code>sample.dxf</code></a>（<a href="Tests/Fixtures/netDxf-MIT.txt">MIT</a>）</sub></p>
+  <img src="https://github.com/user-attachments/assets/f5c40da8-d1ae-49b0-8707-a16c67b58fb8" alt="CADViewerControl Demo 实机演示：3D 旋转与 AutoCAD 视觉样式、2D 建筑工程图缩放搜索拾取、纸空间布局" width="800" />
+  <p><sub>实机演示：3D 环绕与 AutoCAD 视觉样式切换 · 3.7 万+ 实体 2D 建筑图缩放/搜索/拾取 · 纸空间布局（<a href="Tests/Fixtures/sample.dxf"><code>sample.dxf</code></a>，<a href="Tests/Fixtures/netDxf-MIT.txt">MIT</a>）</sub></p>
 </div>
 
 ---

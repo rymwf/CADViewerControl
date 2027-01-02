@@ -12,8 +12,8 @@
   <p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
   <p><strong><a href="https://github.com/rymwf/CADViewerControl/releases">Try the Demo (Windows x64, no .NET runtime or AutoCAD required)</a></strong> · <a href="https://github.com/rymwf/CADViewerControl/issues">Report an Issue</a></p>
   <br />
-  <img src="docs/images/demo.png" alt="CADViewerControl Demo showing layer tree, 2D wireframe view, and navigation compass" width="900" />
-  <p><sub>Drawing: bundled netDxf sample <a href="Tests/Fixtures/sample.dxf"><code>sample.dxf</code></a> (<a href="Tests/Fixtures/netDxf-MIT.txt">MIT</a>)</sub></p>
+  <img src="https://github.com/user-attachments/assets/f5c40da8-d1ae-49b0-8707-a16c67b58fb8" alt="CADViewerControl Demo showcasing 3D orbit, AutoCAD visual styles, 2D architectural plan search/picking, and paper-space layout" width="800" />
+  <p><sub>Live Demo: 3D orbit &amp; AutoCAD visual styles · 2D architectural plan (37k+ entities) zoom, search &amp; picking · paper-space layout (<a href="Tests/Fixtures/sample.dxf"><code>sample.dxf</code></a>, <a href="Tests/Fixtures/netDxf-MIT.txt">MIT</a>)</sub></p>
 </div>
 
 ---
