@@ -9,15 +9,24 @@ namespace Demo
 {
     public partial class LoadDetailsWindow : Window
     {
+        private readonly Action<Window>? _onCopyDiagnosticReport;
+
         public LoadDetailsWindow(
             string? fileName,
             int layerCount,
             DxfLoadResult result,
-            IReadOnlyList<ViewerEntitySummary> summaries)
+            IReadOnlyList<ViewerEntitySummary> summaries,
+            Action<Window>? onCopyDiagnosticReport = null)
         {
             InitializeComponent();
+            _onCopyDiagnosticReport = onCopyDiagnosticReport;
+            CopyDiagnosticReportButton.Visibility = onCopyDiagnosticReport != null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             DataContext = LoadDetailsViewModel.From(fileName, layerCount, result, summaries);
         }
+
+        private void CopyDiagnosticReport_Click(object sender, RoutedEventArgs e) => _onCopyDiagnosticReport?.Invoke(this);
 
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
     }

@@ -15,13 +15,13 @@ namespace Demo
         {
             InitializeComponent();
 
-            CADViewerControl.Init();
-            CADViewerControl.Focus();
-
             _presenter = new MainPresenter(CADViewerControl);
             DataContext = _presenter;
             CADViewerControl.FrameRendered += OnRender;
             Closed += OnWindowClosed;
+
+            if (CADViewerControl.TryInit())
+                CADViewerControl.Focus();
 
             CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, _) => _presenter.OpenFile()));
             InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
@@ -57,6 +57,8 @@ namespace Demo
         private void ToggleProjection_Click(object sender, RoutedEventArgs e) => _presenter?.ToggleProjection();
 
         private void Shortcuts_Click(object sender, RoutedEventArgs e) => _presenter?.ShowShortcutsHelp();
+
+        private void DiagnosticReport_Click(object sender, RoutedEventArgs e) => _presenter?.ShowDiagnosticReport(this);
 
         private void LoadDetails_Click(object sender, RoutedEventArgs e) => _presenter?.ShowLoadDetails(this);
 

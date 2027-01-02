@@ -33,6 +33,8 @@
             </MenuItem>
             <MenuItem Header="帮助(_H)">
                 <MenuItem Header="快捷键说明" Click="Shortcuts_Click"/>
+                <Separator/>
+                <MenuItem Header="诊断报告(_R)..." Click="DiagnosticReport_Click"/>
             </MenuItem>
         </Menu>
 

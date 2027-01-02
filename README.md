@@ -10,6 +10,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only%20%2B%20Commercial-blue.svg" alt="Dual License" /></a>
   </p>
   <p><strong>English</strong> | <a href="README.zh-CN.md">简体中文</a></p>
+  <p><strong><a href="https://github.com/rymwf/CADViewerControl/releases">Try the Demo (Windows x64, no .NET runtime or AutoCAD required)</a></strong> · <a href="https://github.com/rymwf/CADViewerControl/issues">Report an Issue</a></p>
   <br />
   <img src="docs/images/demo.png" alt="CADViewerControl Demo showing layer tree, 2D wireframe view, and navigation compass" width="900" />
   <p><sub>Drawing: bundled netDxf sample <a href="Tests/Fixtures/sample.dxf"><code>sample.dxf</code></a> (<a href="Tests/Fixtures/netDxf-MIT.txt">MIT</a>)</sub></p>
@@ -152,6 +153,8 @@ Copyright (c) 2025-2026 rymwf &lt;yangzs8888@hotmail.com&gt;
 | **Redistribution terms** | Must comply with [AGPL-3.0-only](LICENSE) (including source disclosure) | Governed by separate written agreement |
 | **How to obtain** | Included in this repository ([LICENSE](LICENSE)) | Contact [rymwf](mailto:yangzs8888@hotmail.com) |
 
+**Evaluation & commercial inquiries:** You are welcome to download the Demo or NuGet packages free of charge for evaluation and internal prototyping. Commercial licensing options are available for indie developers, startups, and enterprises — contact [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) to discuss your use case.
+
 Third-party components and bundled font/shape assets retain their own licenses — see [NOTICE](NOTICE). NuGet packages automatically copy `LICENSE`, `NOTICE`, and `LICENSES/` into consumer build and publish outputs via `buildTransitive` MSBuild targets (set `<CADViewerControlCopyLicenseFiles>false</CADViewerControlCopyLicenseFiles>` to opt out). The `ACadSharp` submodule remains under its upstream [MIT License](ACadSharp/LICENSE).
 
 To the extent permitted by applicable law, this software is provided "as is". Warranties and liability limitations are governed by the applicable license or signed commercial agreement.
@@ -159,5 +162,7 @@ To the extent permitted by applicable law, this software is provided "as is". Wa
 ## Contributing
 
 Issues, bug reports, and feature suggestions are welcome!
+
+For confidential DXF drawings that cannot be shared publicly on GitHub Issues, you may email them privately to [yangzs8888@hotmail.com](mailto:yangzs8888@hotmail.com) (used for local debugging only and deleted after investigation).
 
 Because this project is offered under both `AGPL-3.0-only` and separate commercial terms, please read [CONTRIBUTING.md](CONTRIBUTING.md) and [CLA.md](CLA.md) before submitting code, tests, documentation, or assets. Open an issue to discuss changes first, and confirm the contributor license agreement in writing before merge. Contributors retain their copyright.

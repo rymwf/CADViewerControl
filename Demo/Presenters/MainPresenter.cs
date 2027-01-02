@@ -6,9 +6,12 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using CadViewer3D;
+using Demo.Diagnostics;
 using Microsoft.Win32;
 
 namespace Demo.Presenters
@@ -27,8 +30,13 @@ namespace Demo.Presenters
         public const string StyleXRay = "X 射线";
         public const string UnspecifiedLayerLabel = "(未指定图层)";
 
+        private const int MaxRecentDiagnosticLogs = 50;
+
         private readonly CADViewerControl _viewer;
         private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+        private readonly Stopwatch _loadTimer = new();
+        private readonly List<ViewerLogEntry> _recentDiagnosticLogs = new();
+        private TimeSpan? _lastLoadDuration;
         private DxfLoadResult? _lastSeenLoadResult;
         private string? _activeFilePath;
         private bool _disposed;
@@ -96,6 +104,7 @@ namespace Demo.Presenters
             _viewer.GridSpacingChanged += OnViewerGridSpacingChanged;
             _viewer.ShowGridChanged += OnViewerShowGridChanged;
             _viewer.VisualStyleChanged += OnViewerVisualStyleChanged;
+            _viewer.DiagnosticLogReceived += OnViewerDiagnosticLogReceived;
             UpdateProjectionText();
             UpdateGridSpacingText();
         }
@@ -115,6 +124,7 @@ namespace Demo.Presenters
             _viewer.GridSpacingChanged -= OnViewerGridSpacingChanged;
             _viewer.ShowGridChanged -= OnViewerShowGridChanged;
             _viewer.VisualStyleChanged -= OnViewerVisualStyleChanged;
+            _viewer.DiagnosticLogReceived -= OnViewerDiagnosticLogReceived;
         }
 
         public ObservableCollection<string> VisualStyleOptions { get; }
@@ -398,11 +408,78 @@ namespace Demo.Presenters
                 fileName,
                 _viewer.GetLayerCount(),
                 result,
-                _viewer.GetEntitySummaries())
+                _viewer.GetEntitySummaries(),
+                w => ShowDiagnosticReport(w))
             {
                 Owner = owner ?? Application.Current?.MainWindow
             };
             dialog.ShowDialog();
+        }
+
+        public void ShowDiagnosticReport(Window? owner = null)
+        {
+            var targetOwner = owner ?? Application.Current?.MainWindow;
+            string report = BuildDiagnosticReport(targetOwner);
+            var dialog = new DiagnosticReportWindow(report)
+            {
+                Owner = targetOwner
+            };
+            dialog.ShowDialog();
+        }
+
+        public string BuildDiagnosticReport(Visual? dpiSource = null)
+        {
+            var result = _lastSeenLoadResult ?? _viewer.LastDxfLoadResult;
+            var fileName = !string.IsNullOrEmpty(_viewer.LastLoadedPath)
+                ? Path.GetFileName(_viewer.LastLoadedPath)
+                : (!string.IsNullOrEmpty(_activeFilePath) ? Path.GetFileName(_activeFilePath) : null);
+
+            var environment = DiagnosticReportBuilder.CaptureEnvironment(
+                dpiSource ?? Application.Current?.MainWindow,
+                _viewer.PdfUnderlayRenderer);
+
+            return DiagnosticReportBuilder.Build(new DiagnosticReportInput(
+                Environment: environment,
+                InitializationState: _viewer.InitializationState,
+                InitializationError: _viewer.InitializationError,
+                ActiveLayoutName: _viewer.ActiveLayoutName,
+                LayoutCount: _viewer.LayoutNames.Count,
+                VisualStyle: _viewer.VisualStyle,
+                IsOrtho: _viewer.IsOrtho,
+                ShowGrid: _viewer.ShowGrid,
+                RenderOnDemand: _viewer.RenderOnDemand,
+                IsInViewport: _viewer.IsInViewport,
+                LayerCount: _viewer.GetLayerCount(),
+                FileName: fileName,
+                LoadResult: result,
+                LoadDuration: _lastLoadDuration,
+                EntitySummaries: _viewer.GetEntitySummaries(),
+                RecentLogs: _recentDiagnosticLogs));
+        }
+
+        public void CopyDiagnosticReport(Window? owner = null)
+        {
+            var targetOwner = owner ?? Application.Current?.MainWindow;
+            string report = BuildDiagnosticReport(targetOwner);
+            try
+            {
+                Clipboard.SetText(report);
+                MessageBox.Show(
+                    targetOwner,
+                    "已复制诊断报告到剪贴板（已自动隐藏本地目录路径），可直接粘贴到 GitHub Issue。",
+                    "复制诊断报告",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            }
+            catch (ExternalException ex)
+            {
+                MessageBox.Show(
+                    targetOwner,
+                    $"无法访问剪贴板：{ex.Message}",
+                    "复制诊断报告",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
 
         public void ClearEntitySearch() => EntitySearchText = string.Empty;
@@ -522,6 +599,7 @@ namespace Demo.Presenters
 
         private async Task LoadPathAsync(string path)
         {
+            _loadTimer.Restart();
             try
             {
                 await _viewer.LoadDxfAsync(path).ConfigureAwait(true);
@@ -529,6 +607,11 @@ namespace Demo.Presenters
             }
             catch (Exception ex)
             {
+                if (_loadTimer.IsRunning)
+                {
+                    _loadTimer.Stop();
+                    _lastLoadDuration = _loadTimer.Elapsed;
+                }
                 LoadProgressVisibility = Visibility.Collapsed;
                 LoadProgressIsIndeterminate = false;
                 LoadStatusText = $"加载失败：{ex.Message}";
@@ -571,8 +654,17 @@ namespace Demo.Presenters
             }
         }
 
+        private void OnViewerDiagnosticLogReceived(object? sender, ViewerLogEntry entry)
+        {
+            if (_recentDiagnosticLogs.Count >= MaxRecentDiagnosticLogs)
+                _recentDiagnosticLogs.RemoveAt(0);
+            _recentDiagnosticLogs.Add(entry);
+        }
+
         private void OnViewerLoadProgressChanged(object? sender, DxfLoadProgressEventArgs e)
         {
+            if (!_loadTimer.IsRunning)
+                _loadTimer.Restart();
             LoadProgressVisibility = Visibility.Visible;
             LoadProgressIsIndeterminate = e.IsIndeterminate;
             LoadProgressValue = e.Percentage;
@@ -595,6 +687,11 @@ namespace Demo.Presenters
 
         private void OnViewerLoadCompleted(object? sender, DxfLoadCompletedEventArgs e)
         {
+            if (_loadTimer.IsRunning)
+            {
+                _loadTimer.Stop();
+                _lastLoadDuration = _loadTimer.Elapsed;
+            }
             _lastSeenLoadResult = e.Result;
             if (e.Result.IsSuccess)
             {
