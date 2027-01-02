@@ -92,7 +92,7 @@ Supported file header range: **`AC1009`–`AC1032`** (AutoCAD R11/R12–2018, AS
 ## Building from Source & Running the Demo
 
 - **To build or run via `dotnet run`:** install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
-- **To run a pre-built `Demo.exe`:** install the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+- **To try the pre-built Demo (no .NET runtime required):** download `CADViewerControl-Demo-<version>-win-x64.zip` from [GitHub Releases](https://github.com/rymwf/CADViewerControl/releases), extract the folder, and run `Demo.exe`. Open the bundled `Samples/sample.dxf` or drag and drop your own DXF (requires a Windows GPU driver supporting OpenGL 4.5 and `WGL_NV_DX_interop`).
 
 ```bash
 git clone --recurse-submodules https://github.com/rymwf/CADViewerControl.git
@@ -112,7 +112,7 @@ CADViewerControl/                # Core WPF viewer control (no PDFium dependency
 CADViewerControl.PdfUnderlay/    # Optional PDFUNDERLAY extension (PDFtoImage / SkiaSharp / PDFium)
 Demo/                            # Sample WPF host application
 Tests/                           # Unit, integration, DXF corpus, and Public API snapshot tests
-scripts/                         # NuGet packaging & standalone WPF host smoke verification
+scripts/                         # Demo packaging & NuGet standalone WPF host smoke verification
 ACadSharp/                       # Git submodule: DXF/DWG parser (rymwf/ACadSharp)
 docs/                            # API reference, rendering specs, and compatibility docs
 ```

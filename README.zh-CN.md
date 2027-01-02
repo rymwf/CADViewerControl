@@ -92,7 +92,7 @@ var snapshot = Viewer.RenderToBitmap();
 ## 从源码构建与运行 Demo
 
 - **从源码构建或用 `dotnet run` 启动：** 安装 [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)。
-- **仅运行已构建的 `Demo.exe`：** 安装 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)。
+- **直接体验预编译 Demo（无需安装 .NET 运行时）：** 从 [GitHub Releases](https://github.com/rymwf/CADViewerControl/releases) 下载独立部署包 `CADViewerControl-Demo-<version>-win-x64.zip`，完整解压后双击 `Demo.exe` 即可运行。可打开自带 `Samples/sample.dxf` 或拖入你自己的 DXF 图纸（显卡驱动仍需支持 OpenGL 4.5 与 `WGL_NV_DX_interop`）。
 
 ```bash
 git clone --recurse-submodules https://github.com/rymwf/CADViewerControl.git
@@ -112,7 +112,7 @@ CADViewerControl/                # 核心 WPF 控件库（不含 PDFium）
 CADViewerControl.PdfUnderlay/    # 可选 PDF 底图渲染扩展包（PDFtoImage / SkiaSharp / PDFium）
 Demo/                            # 示例 WPF 宿主应用
 Tests/                           # 单元 / 集成 / DXF 语料 / Public API 快照测试
-scripts/                         # NuGet 打包与独立 WPF 宿主烟雾验证脚本
+scripts/                         # Demo 独立打包与 NuGet 独立 WPF 宿主烟雾验证脚本
 ACadSharp/                       # Git submodule：DXF/DWG 解析（rymwf/ACadSharp）
 docs/                            # API 参考、渲染规范与兼容性文档
 ```

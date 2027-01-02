@@ -1,0 +1,114 @@
+name: Release Self-Contained Demo
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Target GitHub Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+        default: 'v1.0.0'
+      source_ref:
+        description: 'Optional Git ref to build from (defaults to tag; pass master when backfilling an older tag)'
+        required: false
+        type: string
+        default: ''
+      dry_run:
+        description: 'Pack and upload workflow artifact only (skip GitHub Release upload)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  release-demo:
+    if: ${{ github.repository == 'rymwf/CADViewerControl' }}
+    runs-on: windows-latest
+
+    steps:
+      - name: Resolve release tag, version, and checkout ref
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_SOURCE_REF: ${{ inputs.source_ref }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:EVENT_NAME -eq 'release') { $env:RELEASE_TAG } else { $env:INPUT_TAG }
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$') {
+            throw "Release tag '$tag' must match 'v<SemVer>' (e.g. v1.0.0 or v1.0.0-rc.1)."
+          }
+          $version = $Matches[1]
+          $checkoutRef = if ([string]::IsNullOrWhiteSpace($env:INPUT_SOURCE_REF)) { $tag } else { $env:INPUT_SOURCE_REF.Trim() }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "checkout_ref=$checkoutRef" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Release tag '$tag' (version '$version'), building from '$checkoutRef'."
+
+      - name: Check out repository and submodules
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.meta.outputs.checkout_ref }}
+          submodules: recursive
+
+      - name: Verify csproj version matches release tag
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $proj = 'CADViewerControl/CADViewerControl.csproj'
+          [xml]$xml = Get-Content -Path $proj -Raw
+          $actual = ($xml.Project.PropertyGroup.Version | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+          if ($actual -ne $env:EXPECTED_VERSION) {
+            throw "Version mismatch in ${proj}: expected '$($env:EXPECTED_VERSION)', found '$actual'."
+          }
+          Write-Host "Verified $proj version = $actual"
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack self-contained Demo (win-x64)
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'demo-dist'
+          pwsh -NoProfile -File scripts/pack-demo.ps1 -Version $env:EXPECTED_VERSION -Runtime win-x64 -Configuration Release -OutputDir $outDir
+          if ($LASTEXITCODE -ne 0) {
+            throw "scripts/pack-demo.ps1 failed with exit code $LASTEXITCODE."
+          }
+          Get-ChildItem -Path $outDir | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload Demo workflow artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: CADViewerControl-Demo-${{ steps.meta.outputs.version }}-win-x64
+          path: demo-dist/*
+          retention-days: 14
+
+      - name: Upload Demo archive to GitHub Release
+        if: ${{ inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $outDir = Join-Path $env:GITHUB_WORKSPACE 'demo-dist'
+          $zipPath = Join-Path $outDir "CADViewerControl-Demo-$($env:EXPECTED_VERSION)-win-x64.zip"
+          $shaPath = "$zipPath.sha256"
+          gh release upload $env:RELEASE_TAG $zipPath $shaPath --clobber
+          if ($LASTEXITCODE -ne 0) {
+            throw "gh release upload failed with exit code $LASTEXITCODE."
+          }
